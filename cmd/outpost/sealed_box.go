@@ -64,6 +64,8 @@ type sealedMerge struct {
 	New  map[string]any `json:"new"` // only for a file that is not there yet: the person may change these
 }
 
+const sealedMergeMax = 4 << 20
+
 func (m *sealedMerge) apply() error {
 	cfg := map[string]any{}
 	put := func(at map[string]any) {
@@ -72,7 +74,11 @@ func (m *sealedMerge) apply() error {
 			jsonObj(cfg, p[:len(p)-1]...)[p[len(p)-1]] = v
 		}
 	}
-	b, err := os.ReadFile(m.File)
+	fi, err := os.Lstat(m.File)
+	var b []byte
+	if err == nil && fi.Mode().IsRegular() && fi.Size() <= sealedMergeMax { // the app can put anything there, a pipe or a folder too
+		b, err = os.ReadFile(m.File)
+	}
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 		put(m.New)
@@ -80,6 +86,7 @@ func (m *sealedMerge) apply() error {
 		return err
 	case json.Unmarshal(b, &cfg) != nil || cfg == nil:
 		// The app may read more than plain JSON, this does not. Its owner cannot get at the file while it does not start.
+		_ = os.RemoveAll(m.File + ".unreadable") // a folder of that name would be in the way
 		if err := os.Rename(m.File, m.File+".unreadable"); err != nil {
 			return err
 		}

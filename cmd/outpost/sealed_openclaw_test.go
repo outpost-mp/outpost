@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -98,6 +99,15 @@ func TestSealedMergeKeepsWhatIsThePersons(t *testing.T) {
 		kept, _ := os.ReadFile(f + ".unreadable")
 		if v["browser"] == nil || v["gateway"] == nil || string(kept) != bad {
 			t.Errorf("%q: %v, kept %q", bad, v, kept)
+		}
+	}
+	// The app can put something else there. It must start all the same.
+	for range 2 {
+		if err := errors.Join(os.Remove(f), os.MkdirAll(filepath.Join(f, "x"), 0o700)); err != nil {
+			t.Fatal(err)
+		}
+		if v := read(); v["browser"] == nil {
+			t.Errorf("a folder in its place: %v", v)
 		}
 	}
 }

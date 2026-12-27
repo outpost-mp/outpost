@@ -64,14 +64,14 @@ type quietTLS struct{}
 
 func (quietTLS) Write(b []byte) (int, error) { return len(b), nil }
 
-// sealedVisitor is the account that is signed in to Outpost in this browser. API tokens do not count here.
-func (c *Controller) sealedVisitor(r *http.Request) *User {
+// sealedVisitor is the account that is signed in to Outpost in this browser, and its sign-in. API tokens do not count here.
+func (c *Controller) sealedVisitor(r *http.Request) (*User, sessKey) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if k, found := c.liveSessionLocked(r); found {
-		return c.sessionUserLocked(k)
+		return c.sessionUserLocked(k), k
 	}
-	return nil
+	return nil, ""
 }
 
 func (h *sealedApp) serveWeb(w http.ResponseWriter, r *http.Request) {
@@ -83,14 +83,17 @@ func (h *sealedApp) serveWeb(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "no service workers here", http.StatusForbidden)
 		return
 	}
-	u := h.c.sealedVisitor(r)
+	u, signIn := h.c.sealedVisitor(r)
 	if u == nil {
 		w.Header().Set("Clear-Site-Data", `"storage"`)
 		h.page(w, r, http.StatusUnauthorized, "Sign in to Outpost first", "Open Outpost in this browser and sign in. Then open "+h.kind.Name+" again.", false)
 		return
 	}
+	if !h.sameSignIn(w, r, signIn) {
+		h.page(w, r, http.StatusUnauthorized, "Open "+h.kind.Name+" from Outpost again", "Somebody signed in to Outpost since this page was opened. Close this tab, then open "+h.kind.Name+" from Outpost's sidebar.", false)
+		return
+	}
 	if sealedNavigation(r) {
-		h.forgetLastPerson(w, r, u)
 		if _, err := h.start(u.ID, true); err != nil {
 			h.page(w, r, http.StatusServiceUnavailable, h.kind.Name+" could not be started", explainErr(err), false)
 			return
@@ -119,21 +122,31 @@ func (h *sealedApp) serveWeb(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// forgetLastPerson empties what the app's page keeps in this browser when somebody else used it last: these apps keep
-// drafts and chats there. Whose it is stands in a cookie that a page's script cannot change.
-func (h *sealedApp) forgetLastPerson(w http.ResponseWriter, r *http.Request, u *User) {
-	name, sum := "__Host-outpost_"+h.kind.ID, sha256.Sum256([]byte(h.kind.ID+"/"+u.ID))
-	mark := hex.EncodeToString(sum[:8])
+// sameSignIn reports whether a request belongs to the sign-in that the app was opened with in this browser. The page of
+// the person before may still be open in another tab, and its scripts would otherwise reach the copy of whoever signed
+// in since. The first visit of a sign-in must come from outside the app's page; it also empties what the page kept in
+// the browser, such as drafts and chats. The cookie is out of a script's reach, and nothing a script sees tells its value.
+func (h *sealedApp) sameSignIn(w http.ResponseWriter, r *http.Request, signIn sessKey) bool {
+	name, sum := "__Host-outpost_"+h.kind.ID, sha256.Sum256([]byte(h.kind.ID+"/"+string(signIn)))
+	mark := hex.EncodeToString(sum[:16])
 	if k, err := r.Cookie(name); err == nil && k.Value == mark {
-		return
+		return true
 	}
-	w.Header().Set("Clear-Site-Data", `"storage"`)
+	if !sealedNavigation(r) || r.Header.Get("Sec-Fetch-Site") == "same-origin" {
+		return false
+	}
+	w.Header().Set("Clear-Site-Data", `"cache", "storage"`)
 	http.SetCookie(w, &http.Cookie{Name: name, Value: mark, Path: "/", MaxAge: 400 * 24 * 3600, Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode})
+	return true
 }
 
-// sealedNavigation is a person opening the page, as opposed to something the page asks for.
+// sealedNavigation is a person opening the page in a tab, as opposed to something the page asks for. A script can ask
+// for text/html too, but not set the Sec-Fetch headers; only an older browser sends none.
 func sealedNavigation(r *http.Request) bool {
-	return r.Method == http.MethodGet && r.Header.Get("Upgrade") == "" && strings.Contains(r.Header.Get("Accept"), "text/html")
+	if r.Method != http.MethodGet || r.Header.Get("Upgrade") != "" || !strings.Contains(r.Header.Get("Accept"), "text/html") {
+		return false
+	}
+	return r.Header.Get("Sec-Fetch-Site") == "" || r.Header.Get("Sec-Fetch-Mode") == "navigate" && r.Header.Get("Sec-Fetch-Dest") == "document"
 }
 
 // sealedOwnRequest reports whether the browser says this came from the app's own page, or is a person opening it. The
@@ -148,7 +161,7 @@ func sealedOwnRequest(r *http.Request) bool {
 	case "": // an older browser, or a program: a change or a WebSocket must at least name its page
 		return r.Header.Get("Origin") != "" || (r.Method == http.MethodGet || r.Method == http.MethodHead) && r.Header.Get("Upgrade") == ""
 	}
-	return sealedNavigation(r) && r.Header.Get("Sec-Fetch-Mode") == "navigate" && r.Header.Get("Sec-Fetch-Dest") == "document" // a link, such as the button
+	return sealedNavigation(r) // a link, such as the button
 }
 
 // proxyWeb passes a request on to the person's copy and its answer back.
@@ -210,7 +223,7 @@ func (h *sealedApp) whileSignedIn(ctx context.Context, cancel func(), r *http.Re
 			cancel()
 			return
 		case <-t.C:
-			if u := h.c.sealedVisitor(r); u == nil || u.ID != b.uid {
+			if u, _ := h.c.sealedVisitor(r); u == nil || u.ID != b.uid {
 				cancel()
 				return
 			}

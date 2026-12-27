@@ -111,6 +111,8 @@ Most of Outpost is built and tested against stand-ins (a stub cloud model, a fak
 
 **OpenClaw in Outpost.** The same needs and limits as Hermes above. Tried with the real OpenClaw 2026.12.21 on one Debian 13 virtual machine. Its messaging apps, voice and plugins that need more than web addresses were not tried. It has no browser in there. Outpost's settings for it are written for this version: when its makers rename one, a new version fails its trial and the old one stays.
 
+**Hermes and OpenClaw on a shared browser.** A tab of theirs that one person left open works as the next person's page once that person signed in to Outpost and opened the app. Close such tabs before somebody else signs in, or give each person a browser profile.
+
 ## Languages
 
 The interface is in English; what people type, upload and search can be in any language ([what was tried](roadmap/every-language.md)). Known gaps:

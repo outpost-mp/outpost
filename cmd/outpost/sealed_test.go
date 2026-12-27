@@ -209,12 +209,29 @@ func TestSealedOpensEachPersonTheirOwn(t *testing.T) {
 	if want := "auth=Bearer " + a.Token + " host=hermes.outpost.internal origin=https://hermes.outpost.internal cookie= fwd="; w.Code != 200 || w.Body.String() != want {
 		t.Fatalf("sam's: %d %q, want %q", w.Code, w.Body, want)
 	}
-	if got := w.Header().Values("Set-Cookie"); len(got) != 1 || !strings.HasPrefix(got[0], "__Host-outpost_hermes=") || w.Header().Get("Clear-Site-Data") != `"storage"` {
-		t.Errorf("the first visit of somebody else: %v", w.Header())
-	} else if w := visit("/x", sam+"; "+strings.Split(got[0], ";")[0], nil); w.Header().Get("Set-Cookie") != "" || w.Header().Get("Clear-Site-Data") != "" {
-		t.Errorf("the next one: %v", w.Header())
-	} else if w := visit("/x", admin+"; "+strings.Split(got[0], ";")[0], nil); w.Header().Get("Clear-Site-Data") == "" {
+	set := w.Header().Values("Set-Cookie")
+	if len(set) != 1 || !strings.HasPrefix(set[0], "__Host-outpost_hermes=") || w.Header().Get("Clear-Site-Data") != `"cache", "storage"` {
+		t.Fatalf("the first visit of a sign-in: %v", w.Header())
+	}
+	mark := "; " + strings.Split(set[0], ";")[0]
+	if w := visit("/x", sam+mark, nil); w.Code != 200 || w.Header().Get("Set-Cookie") != "" || w.Header().Get("Clear-Site-Data") != "" {
+		t.Errorf("the next one: %d %v", w.Code, w.Header())
+	}
+	if w := visit("/x", admin+mark, nil); w.Header().Get("Clear-Site-Data") == "" {
 		t.Error("the admin gets what sam's page kept in the browser")
+	}
+	// Sam's page is still open in a tab when the admin signs in: it must not reach the admin's copy, nor start it.
+	starts := len(host.starts)
+	for _, x := range []map[string]string{
+		{"Sec-Fetch-Site": "same-origin", "Sec-Fetch-Mode": "cors", "Sec-Fetch-Dest": "empty"},
+		{"Sec-Fetch-Site": "same-origin", "Sec-Fetch-Mode": "cors", "Sec-Fetch-Dest": "empty", "Accept": "*/*"},
+		{"Sec-Fetch-Site": "same-origin", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "iframe"},
+		{"Sec-Fetch-Site": "same-origin", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document"},
+		{"Upgrade": "websocket", "Origin": "https://ctl.example.local:8446", "Accept": ""},
+	} {
+		if w := visit("/x", admin+mark, x); w.Code != 401 || w.Header().Get("Set-Cookie") != "" || strings.Contains(w.Body.String(), b.Token) || len(host.starts) != starts {
+			t.Errorf("sam's open page, %v: %d %v %s", x, w.Code, w.Header(), w.Body)
+		}
 	}
 	if w := visit("/x", admin, nil); !strings.Contains(w.Body.String(), b.Token) {
 		t.Fatalf("the admin got %q", w.Body)
@@ -238,7 +255,7 @@ func TestSealedOpensEachPersonTheirOwn(t *testing.T) {
 		{map[string]string{"Upgrade": "websocket", "Origin": "https://ctl.example.local:8443"}, false},
 		{map[string]string{"Sec-Fetch-Site": "same-origin", "Accept": "*/*"}, true},
 	} {
-		if w := visit("/x", sam, x.h); (w.Code == 200) != x.in {
+		if w := visit("/x", sam+mark, x.h); (w.Code == 200) != x.in {
 			t.Errorf("%v: %d", x.h, w.Code)
 		}
 	}
