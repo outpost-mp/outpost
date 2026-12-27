@@ -58,7 +58,9 @@ func pdfMatrixOf(at func(int) float64) pdfMatrix {
 type pdfFont struct {
 	letters   [256]string    // of a font of single-byte codes
 	charset   *pdf.Charset   // of a font of longer codes, when they are in a known order
-	unicode   map[int]string // from the font's ToUnicode table, which wins over both
+	font      pdf.Value      // of a composite font, until cids is asked for
+	cids      func(int) rune // letters of glyph numbers, where the tables above say nothing
+	unicode   map[int]string // from the font's ToUnicode table, which wins over all
 	composite bool           // two bytes per code
 	widths    map[int]float64
 	missing   float64
@@ -71,6 +73,7 @@ func newPDFFont(v pdf.Value) *pdfFont {
 	}
 	if v.Key("Subtype").Name() == "Type0" {
 		f.composite, f.missing, f.charset = true, 1, pdf.CharsetOf(v)
+		f.font = v
 		d := v.Key("DescendantFonts").Index(0)
 		if dw := d.Key("DW"); !dw.IsNull() {
 			f.missing = dw.Float64() / 1000
@@ -242,6 +245,9 @@ func (f *pdfFont) glyphs(raw string) []pdfGlyph {
 			for _, c := range []byte(raw[1:n]) {
 				g.code = g.code<<8 | int(c)
 			}
+			if g.text == string(utf8.RuneError) && f.unicode[g.code] == "" {
+				g.text = f.cidText(glyph, g.text)
+			}
 			if glyph >= 0 {
 				g.width = f.width(glyph)
 			} else if g.width = f.missing; len(g.text) == 1 { // the widths are by glyph: a Latin letter is about half as wide
@@ -253,6 +259,9 @@ func (f *pdfFont) glyphs(raw string) []pdfGlyph {
 			n = 2
 			g.code = g.code<<8 | int(raw[1])
 			g.text, g.width = string(utf8.RuneError), f.width(g.code)
+			if f.unicode[g.code] == "" {
+				g.text = f.cidText(g.code, g.text)
+			}
 		}
 		if s := f.unicode[g.code]; s != "" {
 			g.text = s
@@ -260,6 +269,19 @@ func (f *pdfFont) glyphs(raw string) []pdfGlyph {
 		out, raw = append(out, g), raw[n:]
 	}
 	return out
+}
+
+// cidText is the letter of a glyph number, or other when the font does not tell.
+func (f *pdfFont) cidText(cid int, other string) string {
+	if !f.font.IsNull() { // only now: it may mean reading the whole font program
+		f.cids, f.font = pdf.CIDLetters(f.font), pdf.Value{}
+	}
+	if f.cids != nil {
+		if r := f.cids(cid); r != 0 {
+			return string(r)
+		}
+	}
+	return other
 }
 
 // standardWidths are the widths of the characters from space to ~ in one of the fonts every viewer has, in thousandths of
