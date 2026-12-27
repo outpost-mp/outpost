@@ -131,7 +131,7 @@ func (c *Controller) poolTried(main string, with *poolGave, err error) string {
 	wait := poolRetryWait(lv.poolFails)
 	lv.poolNext = poolNow().Add(wait)
 	if gave.Unreached {
-		return fmt.Sprintf(" (tried again by itself in about %d minutes; a model that runs on the node stays until the helper is reached. Load it yourself to try sooner)", int((wait + time.Minute - 1).Minutes()))
+		return fmt.Sprintf(" (tried again by itself in about %d minutes; a model running on the node keeps running until the helper is reached; load this model yourself to try sooner)", int((wait + time.Minute - 1).Minutes()))
 	}
 	return fmt.Sprintf(" (tried again by itself in about %d minutes, unless another model runs on the node then; load it yourself to try sooner)", int((wait + time.Minute - 1).Minutes()))
 }
