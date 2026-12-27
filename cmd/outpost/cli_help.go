@@ -46,7 +46,7 @@ const cliHelpText = `  outpost status [--json]
   outpost spending [--month 2026-11]
   outpost updates                 (versions of the controller and each node; changes nothing)
   outpost completion bash|zsh|powershell
-  outpost launch claude|codex|opencode [--local] [--model M] [--dry-run] [-- TOOL ARGS...]
+  outpost launch claude|codex|opencode|hermes [--local] [--model M] [--dry-run] [-- TOOL ARGS...]
                                   (the tool with the cluster attached: its MCP tools, or with --local a cluster model;
                                    token from OUTPOST_MCP_TOKEN, or OUTPOST_CHAT_TOKEN with --local, else OUTPOST_TOKEN)
 `

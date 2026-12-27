@@ -10,4 +10,3 @@ Ideas, not built:
 
 - A load by name could use a context large enough for the request, or the library could let you set a model's context. Today such a load takes the library's size (8K to 32K).
 - Refuse or explain early when an agent's model has under 64K context, as `outpost launch` warns.
-- `outpost launch hermes`, writing the settings the way it does for the coding tools.
