@@ -1,6 +1,7 @@
 package pdf
 
 import (
+	"io"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -20,25 +21,52 @@ func Letters(font Value) (out [256]string) {
 		base = enc.Key("BaseEncoding").Name()
 	}
 	table := &standardEncoding
+	kind, face := font.Key("Subtype").Name(), font.Key("BaseFont").Name()
+	dingbats := strings.HasSuffix(face, "ZapfDingbats")
+	var own map[int]string // the names in the font itself
 	switch base {
 	case "WinAnsiEncoding":
 		table = &winAnsiEncoding
 	case "MacRomanEncoding":
 		table = &macRomanEncoding
 	default:
-		// The font's own order, which only the font itself knows. A TrueType font is most often in that of Windows.
-		if font.Key("Subtype").Name() == "TrueType" {
+		// The font's own order, which only the font itself knows. A TrueType font is most often in that of Windows, and the
+		// glyphs of a Type 3 font are drawings that have no standard order.
+		if kind == "TrueType" || kind == "Type3" {
 			table = &winAnsiEncoding
 		}
-		if _, name, ok := strings.Cut("+"+font.Key("BaseFont").Name(), "+Symbol"); ok && !strings.Contains(name, "Neu") {
+		if _, name, ok := strings.Cut("+"+face, "+Symbol"); ok && !strings.Contains(name, "Neu") {
 			table = &symbolEncoding
 		}
+		if dingbats {
+			table = &dingbatsEncoding
+		}
+		if kind == "Type1" || kind == "MMType1" {
+			own = fontProgramNames(font.Key("FontDescriptor").Key("FontFile"))
+		}
+	}
+	text := func(code int, name string) string {
+		if dingbats && dingbatNames[name] != 0 {
+			return string(dingbatNames[name])
+		}
+		if s := glyphText(name); s != "" {
+			return s
+		}
+		if len(name) > 1 && code >= 0x80 && name[1:] == strconv.Itoa(code) && winAnsiEncoding[code] != utf8.RuneError { // "a228", "c228": just the code
+			return string(winAnsiEncoding[code])
+		}
+		return ""
 	}
 	for i, r := range table {
 		if r != 0 && r != utf8.RuneError {
 			out[i] = string(r)
 		} else {
 			out[i] = string(rune(i))
+		}
+	}
+	for code, name := range own {
+		if s := text(code, name); s != "" {
+			out[code] = s
 		}
 	}
 	n := 0
@@ -49,7 +77,7 @@ func Letters(font Value) (out [256]string) {
 			n = int(x.Int64())
 		case Name:
 			if n >= 0 && n < 256 {
-				if s := glyphText(x.Name()); s != "" {
+				if s := text(n, x.Name()); s != "" {
 					out[n] = s
 				}
 			}
@@ -58,6 +86,39 @@ func Letters(font Value) (out [256]string) {
 	}
 	return out
 }
+
+// fontProgramNames reads the names that a Type 1 font gives its codes, from the readable part it begins with. TeX writes its
+// own fonts without any other word about them: "fi", "ff" and the bullet of a list are at codes of their own there, and
+// "efficient" was read as "e\x0ecient".
+func fontProgramNames(program Value) map[int]string {
+	if program.Kind() != Stream {
+		return nil
+	}
+	data, _ := io.ReadAll(io.LimitReader(program.Reader(), 64<<10))
+	head, _, _ := strings.Cut(string(data), "eexec")
+	_, head, ok := strings.Cut(head, "/Encoding")
+	if !ok {
+		return nil
+	}
+	names := map[int]string{}
+	words := strings.Fields(strings.ReplaceAll(head, "/", " /")) // some write "dup 45/hyphen put"
+	for i, w := range words {
+		if w == "def" { // also of "StandardEncoding def"
+			break
+		}
+		if w != "dup" || i+2 >= len(words) {
+			continue
+		}
+		code, err := strconv.Atoi(words[i+1])
+		if name, isName := strings.CutPrefix(words[i+2], "/"); err == nil && isName && code >= 0 && code < 256 {
+			names[code] = name
+		}
+	}
+	return names
+}
+
+// texNames are glyphs of TeX's fonts whose names are not in the common list.
+var texNames = map[string]rune{"epsilon1": 'ϵ', "prime": '′', "star": '⋆', "visiblespace": '␣', "hyphenminus": '-'}
 
 // glyphText is what the glyph of a name stands for, "" when the name does not tell.
 func glyphText(name string) string {
@@ -82,6 +143,14 @@ func glyphText(name string) string {
 	if hex, ok := strings.CutPrefix(name, "u"); ok && len(hex) >= 4 && len(hex) <= 6 {
 		if n, err := strconv.ParseUint(hex, 16, 21); err == nil {
 			return string(rune(n))
+		}
+	}
+	if r := texNames[name]; r != 0 {
+		return string(r)
+	}
+	for _, size := range []string{"Bigg", "bigg", "Big", "big", "display", "text"} { // "summationdisplay", "parenleftbig"
+		if plain, ok := strings.CutSuffix(name, size); ok && nameToRune[plain] != 0 {
+			return string(nameToRune[plain])
 		}
 	}
 	if strings.Contains(name, "_") { // "f_f_i"
@@ -115,6 +184,7 @@ type Charset struct {
 type codeMap struct {
 	spaces []codeRange
 	ranges []codeRange
+	known  map[string]int // glyphs looked up before: a long document asks for the same few thousand all the time
 }
 
 type codeRange struct {
@@ -180,12 +250,22 @@ found:
 		}
 		return x
 	}
+	if glyph, ok := m.known[code]; ok {
+		return n, glyph
+	}
 	for _, r := range m.ranges {
 		if len(r.low) == n && len(r.high) == n && r.low <= code && code <= r.high {
-			return n, r.glyph + number(code) - number(r.low)
+			glyph = r.glyph + number(code) - number(r.low)
+			break
 		}
 	}
-	return n, 0
+	if m.known == nil {
+		m.known = map[string]int{}
+	}
+	if len(m.known) < maxCodeRanges {
+		m.known[strings.Clone(code)] = glyph
+	}
+	return n, glyph
 }
 
 // inRange: each byte of a code is between those of the range.
@@ -301,4 +381,33 @@ var symbolEncoding = func() (t [256]rune) {
 	t[0xF1] = '〉'
 	t[0xF2] = '∫'
 	return t
+}()
+
+// The signs of the font ZapfDingbats, D.6, in the order of their codes, and the names of their glyphs. Forms tick their
+// boxes with it, and older programs take the bullets of a list from it: a tick is at the code of "4", a bullet at that of "l".
+const (
+	dingbats   = "✁✂✃✄☎✆✇✈✉☛☞✌✍✎✏✐✑✒✓✔✕✖✗✘✙✚✛✜✝✞✟✠✡✢✣✤✥✦✧★✩✪✫✬✭✮✯✰✱✲✳✴✵✶✷✸✹✺✻✼✽✾✿❀❁❂❃❄❅❆❇❈❉❊❋●❍■❏❐❑❒▲▼◆❖◗❘❙❚❛❜❝❞❨❩❪❫❬❭❮❯❰❱❲❳❴❵❡❢❣❤❥❦❧♣♦♥♠①②③④⑤⑥⑦⑧⑨⑩❶❷❸❹❺❻❼❽❾❿➀➁➂➃➄➅➆➇➈➉➊➋➌➍➎➏➐➑➒➓➔→↔↕➘➙➚➛➜➝➞➟➠➡➢➣➤➥➦➧➨➩➪➫➬➭➮➯➱➲➳➴➵➶➷➸➹➺➻➼➽➾"
+	dingbatIDs = "a1 a2 a202 a3 a4 a5 a119 a118 a117 a11 a12 a13 a14 a15 a16 a105 a17 a18 a19 a20 a21 a22 a23 a24 a25 a26 a27 " +
+		"a28 a6 a7 a8 a9 a10 a29 a30 a31 a32 a33 a34 a35 a36 a37 a38 a39 a40 a41 a42 a43 a44 a45 a46 a47 a48 a49 a50 " +
+		"a51 a52 a53 a54 a55 a56 a57 a58 a59 a60 a61 a62 a63 a64 a65 a66 a67 a68 a69 a70 a71 a72 a73 a74 a203 a75 a204 " +
+		"a76 a77 a78 a79 a81 a82 a83 a84 a97 a98 a99 a100 a89 a90 a93 a94 a91 a92 a205 a85 a206 a86 a87 a88 a95 a96 " +
+		"a101 a102 a103 a104 a106 a107 a108 a112 a111 a110 a109 a120 a121 a122 a123 a124 a125 a126 a127 a128 a129 a130 " +
+		"a131 a132 a133 a134 a135 a136 a137 a138 a139 a140 a141 a142 a143 a144 a145 a146 a147 a148 a149 a150 a151 a152 " +
+		"a153 a154 a155 a156 a157 a158 a159 a160 a161 a163 a164 a196 a165 a192 a166 a167 a168 a169 a170 a171 a172 a173 " +
+		"a162 a174 a175 a176 a177 a178 a179 a193 a180 a199 a181 a200 a182 a201 a183 a184 a197 a185 a194 a198 a186 a195 " +
+		"a187 a188 a189 a190 a191"
+)
+
+var dingbatsEncoding, dingbatNames = func() (t [256]rune, names map[string]rune) {
+	names = map[string]rune{}
+	ids := strings.Fields(dingbatIDs)
+	signs := []rune(dingbats)
+	t[' '] = ' '
+	for _, codes := range [][2]int{{33, 126}, {128, 141}, {161, 239}, {241, 254}} {
+		for i := codes[0]; i <= codes[1]; i++ {
+			t[i], names[ids[0]] = signs[0], signs[0]
+			signs, ids = signs[1:], ids[1:]
+		}
+	}
+	return t, names
 }()

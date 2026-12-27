@@ -24,6 +24,17 @@ func TestImportCoversEverySetting(t *testing.T) {
 	}
 }
 
+// The answer said "10 settings imported" for a file of which this controller keeps its own proxies and origins.
+func TestImportCountsWhatItTook(t *testing.T) {
+	c := &Controller{settings: defaultSettings(), dataDir: t.TempDir(), nodes: map[string]*NodeRec{}}
+	n, _, _, err := c.applyConfigImport(&configExport{Format: configExportFormat, Settings: map[string]any{
+		"health_amber": 5, "local_only": true, "trusted_proxies": []string{"192.0.2.1/32"}, "api_cors_origins": []string{"https://app.example.local"}, "no_such_setting": 1,
+	}}, "")
+	if err != nil || n != 2 || !c.settings.LocalOnly || len(c.settings.TrustedProxies) != 0 {
+		t.Errorf("%d counted, %v, %+v", n, err, c.settings.TrustedProxies)
+	}
+}
+
 func TestImportPutsBadSettingsBack(t *testing.T) {
 	c := &Controller{settings: defaultSettings(), dataDir: t.TempDir(), nodes: map[string]*NodeRec{}}
 	c.settings.DefaultCapUSD = 5

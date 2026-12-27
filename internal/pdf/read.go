@@ -49,6 +49,7 @@ const (
 	maxObjStmCached = 64 << 20
 	maxPages        = 1 << 20
 	maxPageDepth    = 256
+	maxPagesAgain   = 100000 // pages that are there because their part of the tree is listed once more
 )
 
 // NewReader opens a file. The error is ErrPassword when it can only be read with a password.
@@ -443,17 +444,35 @@ func (r *Reader) Pages() []Page {
 }
 
 func (r *Reader) walkPages() {
-	seen := map[objptr]bool{}
+	// A page, or a part of the tree, can be listed twice, and viewers show it twice: left out, the pages after it would have
+	// the wrong numbers. Each is read once; the next time, the pages it gave then are added again. Parts that name others
+	// twice, and those the next, would never end: there is a limit.
+	type span struct{ from, to int }
+	gave := map[objptr]span{} // by reference; nothing yet for one that is being read, so a part of itself ends there
+	again := 0
+	repeat := func(s span) {
+		if s.to > len(r.pages) { // the index was made new meanwhile, and the walk begins again
+			return
+		}
+		n := min(s.to-s.from, maxPagesAgain-again, maxPages-len(r.pages))
+		if n > 0 {
+			again += n
+			r.pages = append(r.pages, r.pages[s.from:s.from+n]...)
+		}
+	}
 	var walk func(v, res Value, depth int)
 	walk = func(v, res Value, depth int) {
 		if v.Kind() != Dict || depth > maxPageDepth || len(r.pages) >= maxPages {
 			return
 		}
 		if v.ptr.id != 0 {
-			if seen[v.ptr] {
+			if s, ok := gave[v.ptr]; ok {
+				repeat(s)
 				return
 			}
-			seen[v.ptr] = true
+			from := len(r.pages)
+			gave[v.ptr] = span{}
+			defer func() { gave[v.ptr] = span{from, len(r.pages)} }()
 		}
 		if own := v.Key("Resources"); own.Kind() == Dict {
 			res = own
@@ -466,9 +485,15 @@ func (r *Reader) walkPages() {
 			return
 		}
 		for i := 0; i < kids.Len(); i++ {
-			if kid, ok := kids.data.(array)[i].(objptr); ok { // a page given in place has no number, and all would look the same
-				walk(r.resolve(kid, 0), res, depth+1)
-			} else if kid := kids.Index(i); kid.Kind() == Dict {
+			if ref, ok := kids.data.(array)[i].(objptr); ok {
+				if s, ok := gave[ref]; ok {
+					repeat(s)
+					continue
+				}
+				from := len(r.pages)
+				walk(r.resolve(ref, 0), res, depth+1)
+				gave[ref] = span{from, len(r.pages)} // also of what is no page, which would be read again and again
+			} else if kid := kids.Index(i); kid.Kind() == Dict { // a page given in place has no number, and all would look the same
 				kid.ptr = objptr{}
 				walk(kid, res, depth+1)
 			}

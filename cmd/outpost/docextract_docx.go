@@ -634,6 +634,96 @@ func chartText(part []byte) string {
 	return b.String()
 }
 
+// odfObjects returns what an object in an OpenDocument text or presentation says, by the address its frame has for it: the
+// numbers of a chart as in chartText, or the cells of a table from a spreadsheet. The frame itself holds only a picture.
+func odfObjects(zr *zip.Reader) func(href string) string {
+	p := &partReader{zr: zr, budget: maxPartsUnpacked}
+	read := 0
+	return func(href string) string {
+		if href = strings.Trim(strings.TrimPrefix(href, "./"), "/"); href == "" || read >= maxDocxParts {
+			return ""
+		}
+		read++
+		part, err := p.read(href + "/content.xml")
+		if err != nil {
+			return ""
+		}
+		if text := odfObjectText(part); text != "" {
+			return "\n" + text + "\n"
+		}
+		return ""
+	}
+}
+
+func odfObjectText(part []byte) string {
+	var titles, lines, row []string
+	var text strings.Builder
+	chart, inTitle, inCell, inText, repeat, size := false, 0, 0, 0, 1, 0
+	dec := newXMLWalker(strings.NewReader(string(part)))
+	dec.Strict = false
+	for len(lines) <= maxChartPoints && size < maxDocText {
+		tok, err := dec.Token()
+		if err != nil {
+			break
+		}
+		switch t := tok.(type) {
+		case xml.StartElement:
+			switch t.Name.Local {
+			case "chart":
+				chart = true
+			case "title", "subtitle":
+				inTitle++
+				text.Reset()
+			case "table-row":
+				row = nil
+			case "table-cell", "covered-table-cell":
+				inCell++
+				text.Reset()
+				n, _ := strconv.Atoi(xmlAttr(t, "number-columns-repeated"))
+				repeat = max(n, 1)
+			case "p":
+				inText++
+				if text.Len() > 0 {
+					text.WriteByte(' ')
+				}
+			case "annotation":
+				_ = dec.Skip() // an error comes back from the next Token
+			}
+		case xml.EndElement:
+			switch t.Name.Local {
+			case "title", "subtitle":
+				inTitle--
+				if s := strings.TrimSpace(cellClean.Replace(text.String())); s != "" && chart {
+					titles = append(titles, s)
+					size += len(s)
+				}
+				text.Reset()
+			case "table-row":
+				if line := strings.TrimRight(strings.Join(row, "\t"), "\t"); line != "" {
+					lines = append(lines, line)
+					size += len(line)
+				}
+			case "table-cell", "covered-table-cell":
+				inCell--
+				s := strings.TrimSpace(cellClean.Replace(text.String()))
+				for i := 0; i < repeat && len(row) <= maxChartSeries; i++ {
+					row = append(row, s)
+				}
+			case "p":
+				inText--
+			}
+		case xml.CharData:
+			if inText > 0 && (inTitle > 0 || inCell > 0) { // one cell can be the whole part, and be repeated in its row
+				text.Write(t[:min(len(t), max(0, maxCellText*4-text.Len()))])
+			}
+		}
+	}
+	if head := strings.TrimSpace("[chart] " + strings.Join(titles, " ")); chart && (len(lines) > 0 || len(titles) > 0) {
+		lines = append([]string{head}, lines...)
+	}
+	return strings.Join(lines, "\n")
+}
+
 // odfNotes writes the footnotes that xmlText took out of an OpenDocument text.
 func odfNotes(notes []string) string {
 	if len(notes) == 0 {
@@ -658,8 +748,13 @@ func odtText(data []byte) (string, error) {
 	if err != nil {
 		return "", errors.New("not an OpenDocument text (content.xml is missing)")
 	}
+	object := odfObjects(zr)
 	opts := func(notes *[]string) xmlTextOpts {
-		return xmlTextOpts{isText: isODFText, breaks: map[string]bool{"p": true, "h": true}, tab: map[string]bool{"tab": true}, notes: notes}
+		return xmlTextOpts{start: func(t xml.StartElement, b *strings.Builder) {
+			if t.Name.Local == "object" {
+				b.WriteString(object(xmlAttr(t, "href")))
+			}
+		}, isText: isODFText, breaks: map[string]bool{"p": true, "h": true}, tab: map[string]bool{"tab": true}, notes: notes}
 	}
 	var notes []string
 	text, err := xmlTextWith(part, opts(&notes))

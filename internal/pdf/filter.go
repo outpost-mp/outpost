@@ -159,8 +159,9 @@ func paeth(a, b, c byte) byte {
 
 // ascii85Text hands on the digits up to the "~>" that ends them, without a "<~" before them.
 type ascii85Text struct {
-	in   *bufio.Reader
-	done bool
+	in    *bufio.Reader
+	begun bool
+	done  bool
 }
 
 func (a *ascii85Text) Read(p []byte) (int, error) {
@@ -171,10 +172,12 @@ func (a *ascii85Text) Read(p []byte) (int, error) {
 		case err != nil || c == '~':
 			a.done = true
 		case c >= '!' && c <= 'u' || c == 'z':
-			if next, _ := a.in.Peek(1); c == '<' && len(next) == 1 && next[0] == '~' {
+			if next, _ := a.in.Peek(1); !a.begun && c == '<' && len(next) == 1 && next[0] == '~' {
+				a.begun = true // later a < is a digit, also just before the end
 				_, _ = a.in.Discard(1)
 				continue
 			}
+			a.begun = true
 			p[n] = c
 			n++
 		}
