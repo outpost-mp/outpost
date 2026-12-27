@@ -629,7 +629,7 @@ func (l *llamaMgr) loadWith(ml ModelLoad, want int, waiting bool) bool {
 			if over() {
 				return false
 			}
-			fail("%v", err)
+			fail("%v. %s", err, helperUnreached)
 			return true
 		}
 	}

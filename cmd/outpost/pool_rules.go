@@ -119,7 +119,8 @@ func (c *Controller) poolLookLocked(main string, tried time.Time, settled string
 	if l.rests {
 		l.changed = c.poolMayWorkLocked(main, settled)
 		// featSaysPooled came after the look for helpers before the model is stopped, so a node with it has both.
-		l.harmless = n.PoolGave.Unreached && n.Hello != nil && slices.Contains(n.Hello.Features, featSaysPooled)
+		// Not during an update of the nodes, as for a change: a try then meets mixed versions.
+		l.harmless = n.PoolGave.Unreached && !c.rollout.running() && n.Hello != nil && slices.Contains(n.Hello.Features, featSaysPooled)
 	}
 	if old := c.poolTLSBlockerLocked(main, n.Pool); old != "" {
 		// A pool saved before pools were TLS only, with a node too old for it.

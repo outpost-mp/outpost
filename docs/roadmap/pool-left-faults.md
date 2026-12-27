@@ -3,7 +3,7 @@ title: A pool behind a firewall comes up by itself once the firewall is opened
 status: Built (this PR); untested on the real cluster
 size: S
 stages: pool
-manual: With a model running on the main node, block a helper's peer port and load the model with that helper (the model stays), then open the port: within the retry wait the pool loads by itself. Go test `TestPoolOrders` (its fifth opening)
+manual: With a model running on the main node, block a helper's peer port and load the model with that helper (the model stays), then open the port: within the retry wait the pool loads by itself. Go test `TestPoolOrders` (its opening with the firewall)
 ---
 Follow-up to pool-rules-in-one-place, which listed seven faults it left. One is fixed here.
 
@@ -11,7 +11,8 @@ Follow-up to pool-rules-in-one-place, which listed seven faults it left. One is 
 
 - **A pool behind a firewall stayed down after the firewall was opened**, while another model answered on the main node,
   until a node restarted or a person pressed Load: the controller sees no change when a firewall rule goes. A pool
-  whose last try ended with "cannot reach a helper" (`helperUnreached`, noted as `poolGave.Unreached`) is now tried in
+  whose last try ended at the main node's first look for its helpers, before anything was stopped (the error then ends
+  with `helperUnreached`, noted as `poolGave.Unreached`) is now tried in
   its turn (90 seconds, doubling to an hour). That costs the answering model nothing: the main node looks for its
   helpers before it stops anything. Only for main nodes that do so (those with the feature `hb.pooled`).
 

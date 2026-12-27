@@ -315,7 +315,10 @@ func (n *orderNode) handle(env Envelope, run int) {
 				n.takeDownLocked() // it stopped its model before it looked for the helpers
 			}
 			if !reach {
-				msg := "this node cannot reach a helper, " + helperUnreached + ", on port 8444"
+				msg := "this node cannot reach a helper, which is to lend this model memory, on port 8444"
+				if !n.old() {
+					msg += ". " + helperUnreached // it looked before it stopped anything
+				}
 				if n.old() {
 					n.err = msg
 				}
