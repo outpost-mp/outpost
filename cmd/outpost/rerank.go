@@ -65,8 +65,10 @@ const (
 	rerankSlowPause = 2 * time.Minute
 )
 
-// Both by monoNow.
-var rerankCoolUntil, rerankSlowAt atomic.Int64
+var (
+	rerankCoolUntil, rerankSlowAt atomic.Int64 // by monoNow; rerankSlowAt is 0 after a search that got its scores
+	rerankFailMu                  sync.Mutex   // one rerankFailed at a time
+)
 
 func rerankCooling() bool { return monoNow() < rerankCoolUntil.Load() }
 func rerankCoolDown()     { rerankCoolUntil.Store(monoNow() + int64(rerankCooldown)) }
@@ -75,6 +77,11 @@ func rerankCoolDown()     { rerankCoolUntil.Store(monoNow() + int64(rerankCooldo
 func rerankFailed(err error) {
 	if !errors.Is(err, context.DeadlineExceeded) {
 		rerankCoolDown()
+		return
+	}
+	rerankFailMu.Lock()
+	defer rerankFailMu.Unlock()
+	if rerankCooling() { // it ran beside the search that set the pause
 		return
 	}
 	now := monoNow()
@@ -206,6 +213,7 @@ func (c *Controller) rerankHits(ctx context.Context, q string, hits []hitView, k
 		}
 		return hits[:min(len(hits), k)], false
 	}
+	rerankSlowAt.Store(0)
 	idx := make([]int, len(cand))
 	for i := range idx {
 		idx[i] = i

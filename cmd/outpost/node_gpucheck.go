@@ -115,10 +115,9 @@ func (n *Node) ensureGPUCheck(rt *runtimeRecord, model string, waiting bool) *GP
 	// A build that was timed before (the node switches between Vulkan and CUDA while it
 	// compares them) reuses its timing instead of running again. The figures of an older build only fill in until this
 	// one is timed, or when it cannot be.
-	t := trialFor(n.gpuTrials(gpus), rt.Variant)
-	before := checkFromTrial(t, key)
-	if before != nil && t.Build == rt.Build {
-		c := before
+	trials := n.gpuTrials(gpus)
+	before := checkFromTrial(trialFor(trials, rt.Variant), key)
+	if c := checkFromTrial(trialOfBuild(trials, rt.Variant, rt.Build), key); c != nil {
 		if b, err := json.Marshal(c); err == nil {
 			_ = os.WriteFile(n.gpuCheckFile(), b, 0o644)
 		}
@@ -134,8 +133,13 @@ func (n *Node) ensureGPUCheck(rt *runtimeRecord, model string, waiting bool) *GP
 	n.opStatus("model.load", model, "checking GPU speed", 0, 0, "")
 	c := n.runGPUCheck(rt, gpus, hw.RAMBytes)
 	c.Key, c.At = key, time.Now()
-	if c.Skipped != "" && before != nil {
-		log.Printf("GPU speed check: this llama.cpp build could not be timed (%s); using the speeds of an earlier build", c.Skipped)
+	why := c.Skipped
+	if why == "" && c.GPUTPS == 0 && (last == nil || last.Older == "") { // something else can have used the card: believed the second time
+		why = c.Note
+	}
+	if why != "" && before != nil {
+		log.Printf("GPU speed check: this llama.cpp build could not be timed (%s); using the speeds of an earlier build", why)
+		before.Older, before.Model, before.At = why, c.Model, c.At
 		c = before
 	} else if c.Skipped == "" {
 		t := GPUTrial{Variant: rt.Variant, Build: rt.Build, GPUTPS: c.GPUTPS, CPUTPS: c.CPUTPS}
@@ -165,11 +169,11 @@ const (
 	gpuCheckRetryDay = 24 * time.Hour // a run that failed is tried again after this, with the same model
 )
 
-// gpuCheckAgain says whether a check that was skipped is worth another try: its reason has passed (there is a model for it
+// gpuCheckAgain says whether a check that was skipped, or uses the speeds of an older build, is worth another try: its reason has passed (there is a model for it
 // now, or a llama-bench), or the run failed and there is another model or a day has gone by. A failing try can take
 // minutes, so never at every load.
 func gpuCheckAgain(c *GPUCheck, bench, model string, now time.Time) bool {
-	if c.Skipped == "" || model == "" {
+	if c.Skipped == "" && c.Older == "" || model == "" {
 		return false
 	}
 	if _, err := os.Stat(bench); err != nil {

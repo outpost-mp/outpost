@@ -123,6 +123,8 @@ type GPUCheck struct {
 	Skipped string    `json:"skipped,omitempty"` // why no check ran
 	Note    string    `json:"note,omitempty"`
 	At      time.Time `json:"at"`
+	// Older is why this llama.cpp build has no timing of its own: the speeds are those of an earlier build.
+	Older string `json:"older,omitempty"`
 }
 
 // GPUTrial is one llama.cpp build's timing on this node's GPUs, kept while the node tries

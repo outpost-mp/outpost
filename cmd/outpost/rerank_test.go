@@ -95,10 +95,16 @@ func TestRerankPauseAfterASlowSearch(t *testing.T) {
 	if d := left(); d <= 0 || d >= embedIdle {
 		t.Fatalf("after one slow search the pause is %s: the server is gone after %s", d, embedIdle)
 	}
+	rerankFailed(slow) // a search that ran beside it
+	if d := left(); d >= embedIdle {
+		t.Fatalf("two searches at once count as two in a row: the pause is %s", d)
+	}
+	rerankCoolUntil.Store(0) // the pause is over
 	rerankFailed(slow)
 	if d := left(); d < rerankCooldown-time.Minute {
 		t.Errorf("slow again with the model loaded: the pause is %s", d)
 	}
+	rerankCoolUntil.Store(0)
 	rerankSlowAt.Store(monoNow() - int64(embedIdle) - 1) // the server has stopped since
 	rerankFailed(slow)
 	if d := left(); d >= embedIdle {

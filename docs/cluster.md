@@ -303,7 +303,7 @@ the features llama.cpp's fast kernels need). Before the first model load on a ne
 change, a node with a discrete GPU times the smallest model it has (one that fits in 60% of its biggest GPU) with
 `llama-bench`: once all on the GPU and once all on the CPU. This takes about a minute, once per build, and the load shows
 "checking GPU speed". A load that a chat is waiting for is not held up: until the next ordinary load, the speeds measured with
-the build before it are used, as they are when the new build cannot be timed.
+the build before it are used, as they are when the new build cannot be timed (that is tried again a day later).
 If the GPU generates under 90% of the CPU's speed, loads on that node run on the CPU (an explicit
 GPU layer count in the Load dialog is kept), Pick best stops counting its VRAM, and the node's details say
 "GPU slower than CPU here". Otherwise the details show both speeds, and Pick best uses the measured ratio to estimate
