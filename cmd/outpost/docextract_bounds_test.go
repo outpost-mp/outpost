@@ -47,7 +47,7 @@ func xlsxRowsByStruct(part []byte, shared []string) (string, error) {
 		col := 0
 		for _, c := range row.Cells {
 			if want := xlsxCol(c.Ref); want > col {
-				for ; col < want && col < 200; col++ {
+				for ; col < want && col < maxXLSXRowCells; col++ {
 					cells = append(cells, "")
 				}
 			}

@@ -6,12 +6,9 @@ package main
 
 import (
 	"bytes"
-	"fmt"
 	"io"
 	"strconv"
 	"strings"
-
-	"github.com/ledongthuc/pdf"
 )
 
 const (
@@ -19,42 +16,14 @@ const (
 	pdfMaxImageHead = 16 << 10 // from BI to ID
 )
 
-// pdfWithoutImages returns strm, or when it holds inline images the same instructions without them.
-func pdfWithoutImages(strm pdf.Value) pdf.Value {
-	var parts []io.Reader // as pdf.Interpret joins them
-	if strm.Kind() == pdf.Array {
-		for i := 0; i < strm.Len(); i++ {
-			parts = append(parts, strm.Index(i).Reader())
-		}
-	} else {
-		parts = append(parts, strm.Reader())
-	}
-	// A stream that is damaged further on gives what came before, as it does to pdf.Interpret.
-	data, _ := io.ReadAll(io.LimitReader(io.MultiReader(parts...), pdfMaxImageScan+1))
+// pdfWithoutImages returns a page's instructions without their inline images.
+func pdfWithoutImages(rd io.Reader) io.Reader {
+	data, _ := io.ReadAll(io.LimitReader(rd, pdfMaxImageScan+1))
 	if len(data) > pdfMaxImageScan {
-		return strm
+		return io.MultiReader(bytes.NewReader(data), rd)
 	}
-	cut, found := cutInlineImages(data)
-	if !found {
-		return strm
-	}
-	// The library takes instructions only from a stream of a PDF, so they are put into one.
-	var b bytes.Buffer
-	b.WriteString("%PDF-1.4\n")
-	at := b.Len()
-	fmt.Fprintf(&b, "1 0 obj\n<< /Length %d >>\nstream\n", len(cut))
-	b.Write(cut)
-	b.WriteString("\nendstream\nendobj\n")
-	xref := b.Len()
-	fmt.Fprintf(&b, "xref\n0 2\n0000000000 65535 f \n%010d 00000 n \ntrailer\n<< /Size 2 /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n", at, xref)
-	r, err := pdf.NewReader(bytes.NewReader(b.Bytes()), int64(b.Len()))
-	if err != nil {
-		return strm
-	}
-	if v := r.Trailer().Key("Root"); v.Kind() == pdf.Stream {
-		return v
-	}
-	return strm
+	cut, _ := cutInlineImages(data)
+	return bytes.NewReader(cut)
 }
 
 func pdfSpace(c byte) bool {

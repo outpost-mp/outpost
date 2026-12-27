@@ -4,8 +4,8 @@ package main
 // are Compound File Binary containers (MS-CFB) holding streams; each reader takes only the text: Word's piece
 // table, Excel's cell records, PowerPoint's text atoms. The files come from users and from links, so every
 // offset, length and sector chain is checked, chains are bounded by the file's sector count, and the work is
-// capped like the zip-based readers (maxDocText of text, maxOLEStream bytes per stream). Encrypted files and
-// files older than Office 97 are refused with a message.
+// capped like the zip-based readers (maxDocText of text, maxOLEStream bytes per stream). Encrypted files are
+// refused with a message. Word 6 and 95 documents are read in docextract_ole95.go, Excel 5 and 95 workbooks here.
 
 import (
 	"bytes"
@@ -14,7 +14,6 @@ import (
 	"fmt"
 	"math"
 	"sort"
-	"strconv"
 	"strings"
 	"unicode/utf16"
 )
@@ -36,6 +35,7 @@ type oleFile struct {
 	miniStream []byte
 	cutoff     uint64
 	entries    []oleEntry
+	root       map[string]int // the file's own streams, by name in small letters (inRoot)
 }
 
 type oleEntry struct {
@@ -59,7 +59,7 @@ func openOLE(data []byte) (*oleFile, error) {
 	if f.cutoff == 0 || f.cutoff > 1<<20 {
 		f.cutoff = 4096
 	}
-	nSect := (len(data) - f.sectSize) / f.sectSize
+	nSect := (len(data) - 1) / f.sectSize
 	if nSect <= 0 {
 		return nil, errors.New("the compound file is empty")
 	}
@@ -134,8 +134,13 @@ func openOLE(data []byte) (*oleFile, error) {
 // sector returns sector n's bytes.
 func (f *oleFile) sector(n uint32) ([]byte, error) {
 	off := (int64(n) + 1) * int64(f.sectSize)
-	if n >= oleEndOfChain || off+int64(f.sectSize) > int64(len(f.data)) {
+	if n >= oleEndOfChain || off >= int64(len(f.data)) {
 		return nil, fmt.Errorf("sector %d is outside the file", n)
+	}
+	if off+int64(f.sectSize) > int64(len(f.data)) { // some programs do not fill up the last one
+		sec := make([]byte, f.sectSize)
+		copy(sec, f.data[off:])
+		return sec, nil
 	}
 	return f.data[off : off+int64(f.sectSize)], nil
 }
@@ -166,8 +171,39 @@ func (f *oleFile) chain(start uint32, limit int) ([]byte, error) {
 	return out, nil
 }
 
-// stream returns the named stream (directory names compare without case), or nil.
+// inRoot returns the entry of the named stream among those that belong to the file itself, or -1: a document that is put
+// into another one brings its own streams of the same names, in a storage below.
+func (f *oleFile) inRoot(name string) int {
+	if f.root == nil {
+		f.rootAt(0)
+	}
+	if i, ok := f.root[strings.ToLower(name)]; ok {
+		return i
+	}
+	return -1
+}
+
+// rootAt makes the streams in storage i those that inRoot finds.
+func (f *oleFile) rootAt(i int) {
+	f.root = map[string]int{}
+	for _, i := range f.children(i) {
+		if k := strings.ToLower(f.entries[i].name); f.entries[i].typ == 2 {
+			if _, ok := f.root[k]; !ok {
+				f.root[k] = i
+			}
+		}
+	}
+}
+
+// stream returns the named stream (directory names compare without case), or nil. In a file whose directory is damaged
+// so that the root holds nothing, the first of that name is taken.
 func (f *oleFile) stream(name string) []byte {
+	if i := f.inRoot(name); i >= 0 {
+		return f.streamAt(i)
+	}
+	if len(f.root) > 0 {
+		return nil
+	}
 	for i, e := range f.entries {
 		if e.typ == 2 && strings.EqualFold(e.name, name) {
 			return f.streamAt(i)
@@ -265,15 +301,15 @@ func docText(data []byte) (string, error) {
 	}
 	wd := f.stream("WordDocument")
 	le := binary.LittleEndian
-	if len(wd) < 0x200 || le.Uint16(wd) != 0xA5EC {
-		return "", errors.New("not a Word 97-2003 document (no WordDocument stream)")
+	if len(wd) < 0x168 || le.Uint16(wd) != 0xA5EC && le.Uint16(wd) != 0xA5DC {
+		return "", errors.New("not a Word document (no WordDocument stream)")
 	}
 	flags := le.Uint16(wd[0x0A:])
 	if flags&0x0100 != 0 {
 		return "", errors.New("the Word document is password protected: save a copy without the password and attach that")
 	}
 	if le.Uint16(wd[2:]) < 0xC0 { // nFib: Word 97 is 0xC1; Word 6 (101) and 95 (104) files have a different layout
-		return "", errors.New("Word documents older than Word 97 are not read; save it as .docx")
+		return word95Text(wd)
 	}
 	table := f.stream("0Table")
 	if flags&0x0200 != 0 {
@@ -304,24 +340,9 @@ func docText(data []byte) (string, error) {
 	}
 	clx := table[fcClx : fcClx+lcbClx]
 	rowEnds := wordRowEnds(f, wd, table, wd[p-20*8:]) // pair 13 of the same list
-	// Clx: any number of Prc (0x01, int16 size, data), then one Pcdt (0x02, uint32 size, PlcPcd).
-	i := 0
-	for i < len(clx) && clx[i] == 0x01 {
-		if i+3 > len(clx) {
-			return "", errors.New("the Word document is damaged: open it, save it as .docx and attach that")
-		}
-		size := int(int16(le.Uint16(clx[i+1:])))
-		if size < 0 { // the format allows 0 to 0x3FA2; a negative size would walk backwards, or in place, forever
-			return "", errors.New("the Word document is damaged: open it, save it as .docx and attach that")
-		}
-		i += 3 + size
-	}
-	if i+5 > len(clx) || clx[i] != 0x02 {
+	plc, ok := wordPieces(clx)
+	if !ok {
 		return "", errors.New("the Word document is damaged: open it, save it as .docx and attach that")
-	}
-	plc := clx[i+5:]
-	if n := int(le.Uint32(clx[i+1:])); n < len(plc) {
-		plc = plc[:n]
 	}
 	n := (len(plc) - 4) / 12
 	if n <= 0 {
@@ -355,6 +376,31 @@ func docText(data []byte) (string, error) {
 		text += docStopped
 	}
 	return text, nil
+}
+
+// wordPieces finds the table of the pieces of the text in a Clx: any number of Prc (0x01, int16 size, data), then one Pcdt
+// (0x02, uint32 size, PlcPcd).
+func wordPieces(clx []byte) ([]byte, bool) {
+	le := binary.LittleEndian
+	i := 0
+	for i < len(clx) && clx[i] == 0x01 {
+		if i+3 > len(clx) {
+			return nil, false
+		}
+		size := int(int16(le.Uint16(clx[i+1:])))
+		if size < 0 { // the format allows 0 to 0x3FA2; a negative size would walk backwards, or in place, forever
+			return nil, false
+		}
+		i += 3 + size
+	}
+	if i+5 > len(clx) || clx[i] != 0x02 {
+		return nil, false
+	}
+	plc := clx[i+5:]
+	if n := int(le.Uint32(clx[i+1:])); n < len(plc) {
+		plc = plc[:n]
+	}
+	return plc, true
 }
 
 // wordRowEnd stands for the mark that ends a table row, once markRowEnds has told it from the one that ends a cell.
@@ -685,10 +731,9 @@ func xlsText(data []byte) (string, int, error) {
 	}
 	wb := f.stream("Workbook")
 	if wb == nil {
-		if f.stream("Book") != nil {
-			return "", 0, errors.New("Excel files older than Excel 97 are not read; save it as .xlsx")
+		if wb = f.stream("Book"); wb == nil { // Excel 5 and 95, and programs that still write as they did
+			return "", 0, errors.New("not an Excel workbook (no Workbook stream)")
 		}
-		return "", 0, errors.New("not an Excel 97-2003 workbook (no Workbook stream)")
 	}
 	le := binary.LittleEndian
 	type sheet struct {
@@ -700,26 +745,62 @@ func xlsText(data []byte) (string, int, error) {
 	var bad error
 	var dates xlsxDates
 	formats := map[int]byte{}
-	biffRecords(wb, 0, func(_ int, r biffRec) bool {
+	old := false // Excel 5 or 95: letters of one byte, in page
+	page := encNames["cp1252"]
+	// str reads a string after a count of one byte or two.
+	str := func(r biffRec, pos int, wide16 bool) (string, bool) {
+		if !old {
+			s, _, ok := biffString(r, pos, wide16, false)
+			return s, ok
+		}
+		d, n := r.data, 0
+		switch {
+		case wide16 && pos+2 <= len(d):
+			n, pos = int(le.Uint16(d[pos:])), pos+2
+		case !wide16 && pos < len(d):
+			n, pos = int(d[pos]), pos+1
+		default:
+			return "", false
+		}
+		if pos+n > len(d) {
+			return "", false
+		}
+		s, _ := page.NewDecoder().Bytes(d[pos : pos+n])
+		return string(s), true
+	}
+	open := false // decrypted
+	var globals func(_ int, r biffRec) bool
+	globals = func(_ int, r biffRec) bool {
 		switch r.typ {
 		case 0x002F: // FILEPASS
+			if open {
+				return true
+			}
+			if s := biffDecrypt(wb, r.data); s != nil {
+				wb, open = s, true
+				biffRecords(wb, 0, globals)
+				return false
+			}
 			bad = errors.New("the Excel workbook is password protected: save a copy without the password and attach that")
 			return false
+		case 0x0042: // CODEPAGE
+			if len(r.data) >= 2 {
+				page = biffPage(le.Uint16(r.data))
+			}
 		case 0x0809: // BOF
-			if len(r.data) >= 2 && le.Uint16(r.data) != 0x0600 {
-				bad = errors.New("Excel files older than Excel 97 are not read; save it as .xlsx")
-				return false
+			if len(r.data) >= 2 {
+				old = le.Uint16(r.data) < 0x0600
 			}
 		case 0x0085: // BOUNDSHEET: stream position, flags, name
 			if len(r.data) >= 8 && r.data[5] == 0 { // worksheets only (not charts or macro sheets)
-				name, _, _ := biffString(r, 6, false, false)
+				name, _ := str(r, 6, false)
 				sheets = append(sheets, sheet{name, int(le.Uint32(r.data))})
 			}
 		case 0x0022: // DATEMODE
 			dates.from0 = len(r.data) >= 2 && le.Uint16(r.data) == 1
 		case 0x041E: // FORMAT: a number format of this file's own
 			if len(r.data) >= 5 {
-				code, _, _ := biffString(r, 2, true, false)
+				code, _ := str(r, 2, !old)
 				formats[int(le.Uint16(r.data))] = dateFormat(code)
 			}
 		case 0x00E0: // XF: a cell style; the formats come before them
@@ -743,19 +824,15 @@ func xlsText(data []byte) (string, int, error) {
 			return false
 		}
 		return true
-	})
+	}
+	biffRecords(wb, 0, globals)
 	if bad != nil {
 		return "", 0, bad
 	}
 	if len(sheets) == 0 {
 		return "", 0, errors.New("the workbook has no sheets to read")
 	}
-	num := func(v float64) string {
-		if v == math.Trunc(v) && math.Abs(v) < 1e15 {
-			return strconv.FormatInt(int64(v), 10)
-		}
-		return strconv.FormatFloat(v, 'f', -1, 64)
-	}
+	num := cellNumber
 	shown := func(d []byte, v string) string { return dates.at(int(le.Uint16(d)), v) } // d begins with the cell's style
 	rk := func(v uint32) string {
 		var x float64
@@ -786,7 +863,7 @@ func xlsText(data []byte) (string, int, error) {
 		seenPos[sh.pos] = true
 		cells := map[[2]int]string{}
 		set := func(row, col int, v string) {
-			if col >= 200 || row >= 1<<16 || cellBytes > 2*maxDocText {
+			if v == "" || col >= 256 || row >= 1<<16 || cellBytes > 2*maxDocText {
 				return
 			}
 			if len(v) > maxDocText/4 {
@@ -822,9 +899,9 @@ func xlsText(data []byte) (string, int, error) {
 						set(row, col, sst[i])
 					}
 				}
-			case 0x0204: // LABEL
+			case 0x0204, 0x00D6: // LABEL, RSTRING
 				if len(d) >= 8 {
-					if s, _, ok := biffString(r, 6, true, false); ok {
+					if s, ok := str(r, 6, true); ok {
 						set(row, col, cellClean.Replace(s))
 					}
 				}
@@ -843,6 +920,8 @@ func xlsText(data []byte) (string, int, error) {
 			case 0x0205: // BOOLERR
 				if len(d) >= 8 && d[7] == 0 {
 					set(row, col, map[bool]string{true: "TRUE", false: "FALSE"}[d[6] != 0])
+				} else if len(d) >= 8 {
+					set(row, col, cellError(d[6]))
 				}
 			case 0x0006: // FORMULA: the last computed value
 				if len(d) >= 14 {
@@ -852,6 +931,8 @@ func xlsText(data []byte) (string, int, error) {
 							formulaAt = [2]int{row, col}
 						case 1:
 							set(row, col, map[bool]string{true: "TRUE", false: "FALSE"}[d[8] != 0])
+						case 2:
+							set(row, col, cellError(d[8]))
 						}
 					} else {
 						set(row, col, shown(d[4:], num(math.Float64frombits(le.Uint64(d[6:])))))
@@ -859,7 +940,7 @@ func xlsText(data []byte) (string, int, error) {
 				}
 			case 0x0207: // STRING: the value of the string formula before it
 				if formulaAt[0] >= 0 {
-					if s, _, ok := biffString(r, 0, true, false); ok {
+					if s, ok := str(r, 0, true); ok {
 						set(formulaAt[0], formulaAt[1], cellClean.Replace(s))
 					}
 					formulaAt = [2]int{-1, -1}
@@ -907,6 +988,8 @@ func xlsText(data []byte) (string, int, error) {
 const (
 	pptSlide = 0x03EE // the container of a slide, with its drawing
 	pptNotes = 0x03F0 // and of a notes page
+
+	pptDocument = 0x03E8 // the container with the list of slides
 )
 
 // pptAtomText is the text of a TextCharsAtom (0x0FA0, UTF-16) or TextBytesAtom (8-bit), "" for the "*" that stands for
@@ -930,13 +1013,15 @@ func pptAtomText(typ uint16, b []byte) string {
 type pptDrawings struct {
 	s        []byte
 	at       map[uint32]uint32 // the persist directory, nil without one
+	doc      int               // the newest version of the document, or -1
 	unlisted []int             // without one: the slides the list has not named yet
 	notes    []int             // and the notes pages
 	budget   int               // bytes of containers still to be walked: the list can name one many times
 }
 
 func newPPTDrawings(f *oleFile, s []byte) *pptDrawings {
-	d := &pptDrawings{s: s, at: pptPersist(f, s), budget: 4 * len(s)}
+	d := &pptDrawings{s: s, budget: 4 * len(s)}
+	d.at, d.doc = pptPersist(f, s)
 	if d.at != nil {
 		return d
 	}
@@ -1028,18 +1113,25 @@ func (d *pptDrawings) texts(off int, each func(t string) bool) {
 // pptPersist reads the persist directory: where the newest version of each part is. A presentation that was saved many
 // times still holds the old versions, which nothing in the parts themselves tells apart. It is nil when the file has no
 // directory that leads to a slide.
-func pptPersist(f *oleFile, s []byte) map[uint32]uint32 {
+//
+// doc is where the newest version of the document itself is, with its list of slides, or -1.
+func pptPersist(f *oleFile, s []byte) (at map[uint32]uint32, doc int) {
 	le := binary.LittleEndian
 	cu := f.stream("Current User")
 	if len(cu) < 20 {
-		return nil
+		return nil, -1
 	}
-	at := map[uint32]uint32{}
+	at = map[uint32]uint32{}
+	doc = -1
+	docID, newest := uint32(0), true
 	slide, entries := false, 0
 	// One UserEditAtom (0x0FF5) for each save, the newest first; each names the one before it, which is stored before it.
 	for off, last := int64(le.Uint32(cu[16:])), int64(len(s)); off < last && off+32 <= int64(len(s)); {
 		if le.Uint16(s[off+2:]) != 0x0FF5 {
 			break
+		}
+		if newest {
+			docID, newest = le.Uint32(s[off+24:]), false
 		}
 		last = off
 		dir := int64(le.Uint32(s[off+20:]))
@@ -1053,11 +1145,11 @@ func pptPersist(f *oleFile, s []byte) map[uint32]uint32 {
 			head := le.Uint32(list)
 			list = list[4:]
 			if entries++; entries > 1<<20 { // a head without places counts too: many saves can name one large list
-				return nil
+				return nil, -1
 			}
 			for id, n := head&0xFFFFF, head>>20; n > 0 && len(list) >= 4; id, n = id+1, n-1 {
 				if entries++; entries > 1<<20 {
-					return nil
+					return nil, -1
 				}
 				place := le.Uint32(list)
 				list = list[4:]
@@ -1070,9 +1162,21 @@ func pptPersist(f *oleFile, s []byte) map[uint32]uint32 {
 		}
 	}
 	if !slide {
-		return nil
+		return nil, -1
 	}
-	return at
+	if place, ok := at[docID]; ok && int64(place)+8 <= int64(len(s)) && le.Uint16(s[place+2:]) == pptDocument {
+		doc = int(place)
+	}
+	return at, doc
+}
+
+var errOldPPT = errors.New("PowerPoint files older than PowerPoint 97 are not read; save it as .pptx and attach that")
+
+// drawnBefore97: the stream of PowerPoint 95 has the same name and holds something else. That of 97 starts with the
+// document or another container.
+func drawnBefore97(s []byte) bool {
+	typ := binary.LittleEndian.Uint16(s[2:])
+	return typ < 0x03E8 || typ > 0x2000
 }
 
 func pptText(data []byte) (string, int, error) {
@@ -1080,12 +1184,23 @@ func pptText(data []byte) (string, int, error) {
 	if err != nil {
 		return "", 0, err
 	}
+	for _, i := range f.children(0) { // saved for PowerPoint 95 and 97 at once: the newer one is in a folder of its own
+		if strings.EqualFold(f.entries[i].name, "PP97_DUALSTORAGE") {
+			f.rootAt(i)
+		}
+	}
 	s := f.stream("PowerPoint Document")
 	if s == nil {
+		if f.stream("PP40") != nil {
+			return "", 0, errOldPPT
+		}
 		return "", 0, errors.New("not a PowerPoint 97-2003 file (no PowerPoint Document stream)")
 	}
-	if f.stream("EncryptedSummary") != nil {
+	if cu := f.stream("Current User"); f.stream("EncryptedSummary") != nil || len(cu) >= 16 && binary.LittleEndian.Uint32(cu[12:]) == 0xF3D1C4DF {
 		return "", 0, errors.New("the PowerPoint file is password protected: save a copy without the password and attach that")
+	}
+	if len(s) >= 8 && drawnBefore97(s) {
+		return "", 0, errOldPPT
 	}
 	le := binary.LittleEndian
 	var b strings.Builder
@@ -1155,7 +1270,11 @@ func pptText(data []byte) (string, int, error) {
 			p = body + n
 		}
 	}
-	walk(0, len(s), 0, 0)
+	if n := drawings.size(drawings.doc, pptDocument); n >= 0 { // a file saved many times still holds the lists of before
+		walk(drawings.doc, drawings.doc+8+n, 0, 0)
+	} else {
+		walk(0, len(s), 0, 0)
+	}
 	for _, off := range drawings.unlisted { // only when the file does not say which slide is which
 		mark := fmt.Sprintf("\n[slide %d]\n", slides+1)
 		drawings.texts(off, func(t string) bool {
@@ -1168,7 +1287,7 @@ func pptText(data []byte) (string, int, error) {
 		})
 	}
 	text := b.String()
-	if !listed {
+	if !listed && drawings.doc < 0 {
 		// The slide list holds no text (LibreOffice and others keep it in each slide's drawing): one "[slide N]"
 		// per Slide container (0x03EE) and "[notes]" per Notes container (0x03F0), with the text atoms inside.
 		b.Reset()

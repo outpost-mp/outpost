@@ -19,6 +19,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"golang.org/x/text/encoding"
 )
 
 const (
@@ -223,12 +225,37 @@ func emlTextDepth(data []byte, depth int) (string, error) {
 // streams, where IIII is the property id and TTTT its type (001F UTF-16, 001E 8-bit text, 0102 binary). It maps
 // "IIIITTTT" to the stream's directory entry, which is read only when asked for.
 type msgPropSet struct {
-	f   *oleFile
-	idx map[string]int
+	f    *oleFile
+	idx  map[string]int
+	page encoding.Encoding // of the 8-bit texts
 }
 
-func msgProps(f *oleFile, kids []int) msgPropSet {
-	p := msgPropSet{f, map[string]int{}}
+// msgPage is what the 8-bit texts of a message are encoded in: the code page it names, or that of its language.
+func msgPage(f *oleFile, kids []int) encoding.Encoding {
+	for _, c := range kids {
+		if !strings.EqualFold(f.entries[c].name, "__properties_version1.0") {
+			continue
+		}
+		s := f.streamAtMax(c, 1<<20)
+		value := func(id uint32) uint16 {
+			for off := 32; off+16 <= len(s); off += 16 {
+				if binary.LittleEndian.Uint32(s[off:]) == id<<16|3 {
+					return uint16(binary.LittleEndian.Uint32(s[off+8:]))
+				}
+			}
+			return 0
+		}
+		for _, e := range []encoding.Encoding{biffPage(value(0x3FFD)), wordLanguage(value(0x3FF1)), biffPage(value(0x3FDE))} {
+			if e != encNames["cp1252"] {
+				return e
+			}
+		}
+	}
+	return encNames["cp1252"]
+}
+
+func msgProps(f *oleFile, kids []int, page encoding.Encoding) msgPropSet {
+	p := msgPropSet{f, map[string]int{}, page}
 	for _, c := range kids {
 		e := f.entries[c]
 		if e.typ == 2 && len(e.name) == 20 && strings.HasPrefix(strings.ToUpper(e.name), "__SUBSTG1.0_") {
@@ -264,7 +291,11 @@ func msgString(p msgPropSet, id string, limit int) string {
 		return strings.TrimRight(decodeUTF16LE(b), "\x00")
 	}
 	if b, ok := p.raw(id+"001E", limit); ok {
-		return strings.TrimRight(decode1252(bytes.TrimRight(b, "\x00")), "\x00")
+		b = bytes.TrimRight(b, "\x00")
+		if !utf8.Valid(b) { // newer programs write UTF-8 here
+			b, _ = p.page.NewDecoder().Bytes(b)
+		}
+		return string(b)
 	}
 	return ""
 }
@@ -304,7 +335,8 @@ func msgText(data []byte) (string, error) {
 		return "", errors.New(strings.Replace(err.Error(), "an Office 97-2003 file", "an Outlook message", 1))
 	}
 	top := f.children(0)
-	root := msgProps(f, top)
+	page := msgPage(f, top)
+	root := msgProps(f, top, page)
 	if len(root.idx) == 0 {
 		return "", errors.New("not an Outlook message (no message properties)")
 	}
@@ -330,7 +362,7 @@ func msgText(data []byte) (string, error) {
 		if walked += len(kids); walked > len(f.entries)+64 || len(attach) >= 500 || named > msgMaxNames {
 			break
 		}
-		p := msgProps(f, kids)
+		p := msgProps(f, kids, page)
 		name := msgString(p, "3707", msgMaxName) // long file name, then short, then display name
 		if name == "" {
 			name = msgString(p, "3704", msgMaxName)
@@ -355,11 +387,63 @@ func msgText(data []byte) (string, error) {
 		}
 		body = htmlToText(pageText([]byte(h), ""))
 	}
-	if _, rtf := root.idx["10090102"]; strings.TrimSpace(body) == "" && rtf {
-		body = "(The message text is stored only as compressed RTF, which is not read.)"
+	if rtf, ok := root.raw("10090102", msgMaxBody); strings.TrimSpace(body) == "" && ok {
+		plain := rtfUnpack(rtf)
+		if body, err = rtfText(plain); err != nil || len(plain) == 0 {
+			body = "(The message text could not be read.)"
+		}
 	}
 	b.WriteString("\n" + strings.TrimSpace(strings.ReplaceAll(body, "\r\n", "\n")) + "\n")
 	return b.String(), nil
+}
+
+// rtfPrimer is what the dictionary of a compressed RTF text starts with.
+const rtfPrimer = `{\rtf1\ansi\mac\deff0\deftab720{\fonttbl;}{\f0\fnil \froman \fswiss \fmodern \fscript \fdecor MS Sans SerifSymbolArialTimes New RomanCourier{\colortbl\red0\green0\blue0` +
+	"\r\n" + `\par \pard\plain\f0\fs20\b\i\u\tab\tx`
+
+// rtfUnpack undoes Outlook's compression of RTF (MS-OXRTFCP): letters, and references to text in the last 4096 bytes. A
+// damaged text gives what came before the damage.
+func rtfUnpack(b []byte) []byte {
+	if len(b) < 16 {
+		return nil
+	}
+	size, kind := binary.LittleEndian.Uint32(b[4:]), binary.LittleEndian.Uint32(b[8:])
+	b = b[16:]
+	if kind == 0x414C454D { // "MELA": not compressed
+		return b[:min(uint64(len(b)), uint64(size))]
+	}
+	var dict [4096]byte
+	at := copy(dict[:], rtfPrimer)
+	var out []byte
+	put := func(c byte) {
+		out = append(out, c)
+		dict[at] = c
+		at = (at + 1) % len(dict)
+	}
+	for len(b) > 0 && len(out) < msgMaxBody {
+		flags := b[0]
+		b = b[1:]
+		for i := 0; i < 8 && len(b) > 0; i++ {
+			if flags>>i&1 == 0 {
+				put(b[0])
+				b = b[1:]
+				continue
+			}
+			if len(b) < 2 {
+				return out
+			}
+			from, n := int(b[0])<<4|int(b[1]>>4), int(b[1]&0x0F)+2
+			b = b[2:]
+			if from == at {
+				return out
+			}
+			for range n {
+				put(dict[from])
+				from = (from + 1) % len(dict)
+			}
+		}
+	}
+	return out
 }
 
 // ---- .mbox ----

@@ -67,18 +67,18 @@ func TestExcel97Cells(t *testing.T) {
 		rec(0x0203, le(at(1, 0), 1234567.25)), rec(0x0203, le(at(1, 1), -3.0)),
 		rec(0x027E, le(at(2, 0), rkInt(-7, 0))), rec(0x027E, le(at(2, 1), rkInt(1999, 1))), rec(0x027E, le(at(2, 2), rkFloat(0.5))),
 		rec(0x00BD, le(uint16(3), uint16(1), uint16(0), rkInt(10, 0), uint16(0), rkInt(11, 0), uint16(0), rkInt(12, 0), uint16(3))),
-		rec(0x0205, le(at(4, 0), uint8(1), uint8(0))), rec(0x0205, le(at(4, 1), uint8(0), uint8(0))), rec(0x0205, le(at(4, 2), uint8(7), uint8(1))), // the last is an error, not a value
+		rec(0x0205, le(at(4, 0), uint8(1), uint8(0))), rec(0x0205, le(at(4, 1), uint8(0), uint8(0))), rec(0x0205, le(at(4, 2), uint8(7), uint8(1))), // the last is an error
 		rec(0x0006, le(at(5, 0), 42.5, uint16(0))),
 		rec(0x0006, le(at(5, 1), uint8(0), uint8(0), uint8(0), uint8(0), uint8(0), uint8(0), uint16(0xFFFF), uint16(0))), rec(0x0207, le(uint16(5), uint8(0), "Total")),
 		rec(0x0006, le(at(5, 2), uint8(1), uint8(0), uint8(1), uint8(0), uint8(0), uint8(0), uint16(0xFFFF), uint16(0))),
 		text(6, 0, "old"), text(6, 0, "new"),
 	)
 	wantDoc(t, "every kind of cell", "a.xls", testXLS(nil, sheet), strings.Join([]string{
-		"[sheet Data]", "Name and note\t\tafter a gap", "1234567.25\t-3", "-7\t19.99\t0.5", "\t10\t11\t12", "TRUE\tFALSE", "42.5\tTotal\tTRUE", "new"}, "\n"))
+		"[sheet Data]", "Name and note\t\tafter a gap", "1234567.25\t-3", "-7\t19.99\t0.5", "\t10\t11\t12", "TRUE\tFALSE\t#DIV/0!", "42.5\tTotal\tTRUE", "new"}, "\n"))
 
 	wantNoDoc(t, "password", "a.xls", testXLS(rec(0x002F, make([]byte, 6)), sheet), "password protected")
-	wantNoDoc(t, "Excel 5", "a.xls", mkCFB("Workbook", rec(0x0809, le(uint16(0x0500), uint16(5)))), "older than Excel 97")
-	wantNoDoc(t, "Excel 5 stream", "a.xls", mkCFB("Book", nil), "older than Excel 97")
+	wantNoDoc(t, "Excel 5", "a.xls", mkCFB("Workbook", rec(0x0809, le(uint16(0x0500), uint16(5)))), "no sheets")
+	wantNoDoc(t, "Excel 5 stream", "a.xls", mkCFB("Book", nil), "no sheets")
 	wantNoDoc(t, "no sheets", "a.xls", mkCFB("Workbook", le(rec(0x0809, le(uint16(0x0600), uint16(5))), rec(0x000A, nil))), "no sheets")
 	wantNoDoc(t, "another Office file", "a.xls", mkCFB("WordDocument", nil), "not an Excel")
 }
@@ -148,8 +148,7 @@ func TestWord97Pieces(t *testing.T) {
 	wantDoc(t, "8-bit and 16-bit pieces, a field in a field, a table", "a.doc", doc, strings.Join([]string{
 		"First “piece”.", "Второй — кусок.", "Last", "line", "new page", "See the site now", "Ann\t41", "Bo\t39", "picture"}, "\n"))
 	wantNoDoc(t, "password", "a.doc", testDOC(0x0100, 0xC1, "x"), "password protected")
-	wantNoDoc(t, "Word 95", "a.doc", testDOC(0, 104, "x"), "older than Word 97")
-	wantNoDoc(t, "another Office file", "a.doc", mkCFB("Workbook", nil), "not a Word 97-2003")
+	wantNoDoc(t, "another Office file", "a.doc", mkCFB("Workbook", nil), "not a Word document")
 }
 
 // pptAtom and pptBox build a PowerPoint 97-2003 stream: a record, and one that holds others.
@@ -392,7 +391,7 @@ func TestOutlookFallbacks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"From: Ann <ann@example.local>", "Subject: Café\n", "Date: 2026-03-04 05:06 UTC", "SHORT~1.DOC, Picture, unnamed attachment", "stored only as compressed RTF"} {
+	for _, want := range []string{"From: Ann <ann@example.local>", "Subject: Café\n", "Date: 2026-03-04 05:06 UTC", "SHORT~1.DOC, Picture, unnamed attachment", "could not be read"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("no %q in\n%s", want, text)
 		}
