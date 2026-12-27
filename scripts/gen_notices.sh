@@ -37,6 +37,17 @@ cat internal/pdf/LICENSE
 echo
 cat <<'H'
 -------------------------------------------------------------------------------
+Adobe character collection tables (BSD-3-Clause; internal/pdf/cidtables, compiled into the binary)
+-------------------------------------------------------------------------------
+
+Made by scripts/gen_cid_tables.go from the CMaps Adobe-CNS1-UCS2, Adobe-GB1-UCS2, Adobe-Japan1-UCS2 and
+Adobe-Korea1-UCS2 (https://github.com/adobe-type-tools/mapping-resources-pdf).
+
+H
+cat internal/pdf/cidtables/LICENSE
+echo
+cat <<'H'
+-------------------------------------------------------------------------------
 libgomp.so.1 (GCC OpenMP runtime; bundled in Linux x86-64 builds, unmodified)
 libatomic.so.1 (GCC atomic operations; bundled in Linux x86-64 and arm64 builds, unmodified)
 -------------------------------------------------------------------------------
