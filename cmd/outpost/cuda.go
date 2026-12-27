@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -235,6 +236,24 @@ func (n *Node) recordGPUTrial(gpus []GPUInfo, t GPUTrial) {
 	b, err := json.Marshal(gpuTrialFile{Key: gpuTrialKey(gpus), Trials: out})
 	if err == nil {
 		_ = os.WriteFile(filepath.Join(n.llamaDir(), gpuTrialsFile), b, 0o644)
+	}
+}
+
+// dropGPUTrial forgets one build's timing. That of the other build stays: without it a node that runs CUDA would fetch the
+// Vulkan build again to compare.
+func (n *Node) dropGPUTrial(variant string) {
+	p := filepath.Join(n.llamaDir(), gpuTrialsFile)
+	b, err := os.ReadFile(p)
+	if err != nil {
+		return
+	}
+	var f gpuTrialFile
+	if json.Unmarshal(b, &f) != nil {
+		return
+	}
+	f.Trials = slices.DeleteFunc(f.Trials, func(t GPUTrial) bool { return t.Variant == variant })
+	if b, err = json.Marshal(f); err == nil {
+		_ = os.WriteFile(p, b, 0o644)
 	}
 }
 

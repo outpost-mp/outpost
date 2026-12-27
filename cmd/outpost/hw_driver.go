@@ -22,7 +22,8 @@ func icdFileNames() []string {
 }
 
 // vendorHasICD says whether one of the driver files belongs to the GPU maker (Mesa's RADV is
-// radeon_icd*.json, AMDVLK amd_icd*.json, Mesa's Intel driver intel_icd*.json, NVIDIA nvidia_icd.json).
+// radeon_icd*.json, AMDVLK amd_icd*.json, Mesa's Intel driver intel_icd*.json, NVIDIA nvidia_icd.json, and Mesa's own driver
+// for NVIDIA cards nouveau_icd*.json).
 func vendorHasICD(vendor string, icds []string) bool {
 	var keys []string
 	switch vendor {
@@ -31,7 +32,7 @@ func vendorHasICD(vendor string, icds []string) bool {
 	case "intel":
 		keys = []string{"intel"}
 	case "nvidia":
-		keys = []string{"nvidia"}
+		keys = []string{"nvidia", "nouveau"}
 	default:
 		return true // unknown maker: say nothing
 	}
