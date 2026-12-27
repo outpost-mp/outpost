@@ -474,7 +474,8 @@ as a daemon. On Linux 6.12 or newer it cannot stop programs outside its own (the
 job). The network stays open. *Strict*: the same, with the network off except for steps that download
 packages (`go mod download`, `npm install`, `pip install`, `git clone`, …) and commands you type under
 **Run…**, plus a deny list for dangerous system calls. A failing command whose output looks like a
-blocked file or network access gets a note so the fixer does not rewrite working code. The sandbox setting of the node
+blocked file or network access gets a note so the fixer does not rewrite working code. Java finds its folders
+through `JAVA_TOOL_OPTIONS`, so it starts with a line "Picked up JAVA_TOOL_OPTIONS", which is no fault. The sandbox setting of the node
 shows *Sandboxed*, *Partly* or *Off*, and what is enforced when you hover. Needs Linux 5.13 or newer
 for file confinement; *strict* is refused on kernels that cannot do it, *basic* quietly does less.
 Tools installed in your home folder (`~/.cargo`, `nvm`) are hidden from commands: install them under `/usr/local`
