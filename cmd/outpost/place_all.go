@@ -68,7 +68,7 @@ func (c *Controller) bestAllSkipLocked(id string, n *NodeRec, helpers map[string
 		return "part of a memory pool"
 	case !n.Hours.open(now):
 		return "outside its working hours"
-	case c.pipelines[id] != nil || c.claimedLocked(id):
+	case c.pipelines[id] != nil || c.claimedLocked(id) || c.stillLoadingLocked(id):
 		return "already setting up a model"
 	case c.peekLiveLocked(id).reserved > 0 || hb.InferenceBusy != 0:
 		return "busy with a job"

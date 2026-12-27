@@ -650,7 +650,7 @@ func (c *Controller) checkPoolLocked(main string, pool []string) error {
 			return fmt.Errorf("%s is serving a vLLM model, which takes its whole graphics card; unload it first", displayName(n))
 		case len(n.Pool) > 0:
 			return fmt.Errorf("%s runs its own pool; unload it first", displayName(n))
-		case c.pipelines[h] != nil && !c.pipelines[h].release || n.Benching: // its memory is about to be used, or being measured
+		case c.pipelines[h] != nil && !c.pipelines[h].release || c.stillLoadingLocked(h) || n.Benching: // its memory is about to be used, or being measured
 			return fmt.Errorf("%s is setting up or measuring a model; try again when it has finished", displayName(n))
 		}
 		if other := c.lendingToLocked(h); other != "" && other != main {
