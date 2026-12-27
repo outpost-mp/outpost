@@ -363,5 +363,9 @@ func (h *sealedApp) nightly(now time.Time) {
 	if skip || !h.begin("Updating "+h.kind.Name) {
 		return
 	}
+	if h.c.restartSoon() { // it began while this looked; from here on it waits for the update
+		h.end(nil)
+		return
+	}
 	go func() { h.end(h.install(context.Background())) }()
 }
