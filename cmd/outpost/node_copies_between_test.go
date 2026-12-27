@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -81,5 +82,28 @@ func TestAdoptOutlastsACut(t *testing.T) {
 	waitChan(t, done, "the end of the wait")
 	if c.models["m"] == nil {
 		t.Error("the model is not in the library")
+	}
+}
+
+// Pause does not wait until what an earlier run left has been read through, and that part shows how far it is.
+func TestResumedDownloadStopsWhileItReadsWhatIsThere(t *testing.T) {
+	for _, name := range []string{"m.gguf", "m.gguf.part"} { // a finished part of a split model, and an unfinished one
+		dst := filepath.Join(t.TempDir(), "m.gguf")
+		p := filepath.Join(filepath.Dir(dst), name)
+		os.WriteFile(p, nil, 0o644)
+		if err := os.Truncate(p, 100<<20); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		var at int64
+		_, err := downloadResumable(ctx, nil, "", "", dst, 100<<20, func(d int64) {
+			if at == 0 {
+				at = d
+			}
+			cancel() // Pause, at the first sign of life
+		})
+		if err != context.Canceled || at == 0 || at > 50<<20 {
+			t.Errorf("%s: %v, first heard of at %s", name, err, humanBytes(at))
+		}
 	}
 }

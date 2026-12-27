@@ -883,16 +883,18 @@ var errDownloadStalled = errors.New("no data received: the connection may be blo
 // (gated, missing) is returned at once: asking again does not change it.
 func downloadResumable(ctx context.Context, client *http.Client, u, token, dst string, size int64, progress func(int64)) (string, error) {
 	if st, err := os.Stat(dst); err == nil && st.Size() == size {
-		sum, _, err := fileSHA256(dst)
-		return sum, err
+		h := sha256.New()
+		if _, err := hashKept(ctx, h, dst, progress); err != nil {
+			return "", err
+		}
+		return hex.EncodeToString(h.Sum(nil)), nil
 	}
 	part := dst + ".part"
 	trimPart(part)
 	h := sha256.New()
-	var have int64
-	if f, err := os.Open(part); err == nil {
-		have, _ = io.Copy(h, f)
-		f.Close()
+	have, err := hashKept(ctx, h, part, progress)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", err
 	}
 	if size > 0 && have > size { // a leftover from a different file: start again
 		dropPart(part)
@@ -939,6 +941,34 @@ func downloadResumable(ctx context.Context, client *http.Client, u, token, dst s
 		case <-ctx.Done():
 			return "", ctx.Err()
 		case <-time.After(time.Duration(2<<attempt) * time.Second):
+		}
+	}
+}
+
+// hashKept adds what an earlier run left at path to h. For a big model that takes minutes, so it tells progress how far it
+// is and ends with ctx: a pause must not wait for it.
+func hashKept(ctx context.Context, h hash.Hash, path string, progress func(int64)) (have int64, err error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return 0, err
+	}
+	defer f.Close()
+	var last time.Time
+	for {
+		if err := ctx.Err(); err != nil {
+			return have, err
+		}
+		n, err := io.CopyN(h, f, 8<<20)
+		have += n
+		if err == io.EOF {
+			return have, nil
+		}
+		if err != nil {
+			return have, err
+		}
+		if time.Since(last) > time.Second {
+			progress(have)
+			last = time.Now()
 		}
 	}
 }
