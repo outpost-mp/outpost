@@ -86,6 +86,9 @@ func fakeInferNode(t *testing.T, c *Controller, id string, specs *[]InferenceSpe
 			send("tokens", reply[:len(reply)/2])
 			send("tokens", reply[len(reply)/2:])
 			out := InferenceOutput{Text: reply, FinishReason: "stop", PromptTokens: 10, OutputTokens: 3, Model: "m", TokensPerSec: 12}
+			if strings.TrimSpace(reply) == "" {
+				out.Reasoning = "thinking…" // the node fills this; an answer that is only thinking
+			}
 			if spec.Tools != nil {
 				var tc WireToolCall
 				tc.ID, tc.Type, tc.Function.Name, tc.Function.Arguments = "call_1", "function", "lookup", `{"q":"x"}`
