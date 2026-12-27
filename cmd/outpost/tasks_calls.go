@@ -568,9 +568,11 @@ func (c *Controller) tryReserve(id string) bool {
 	if c.peekLiveLocked(id).reserved >= c.slotsLocked(id) {
 		return false
 	}
-	// Not while a model is being set up there. A call looks for ready nodes first and takes its slot afterwards, and a
-	// load that claimed the node in between (it had found no slot held) stopped the model under the call.
-	if p := c.pipelines[id]; p != nil && !p.release {
+	// Not while a load that nobody pressed sets a model up there (loadWithPrefs). A call looks for ready nodes first
+	// and takes its slot afterwards, and such a load, which had waited until no slot was held and claimed the node in
+	// between, stopped the model under the call. Other setups are as before: a person's Load may stop a model that
+	// answers, and a task's planner is not kept waiting for a download that leaves the model alone.
+	if p := c.pipelines[id]; p != nil && p.gives {
 		return false
 	}
 	c.liveLocked(id).reserved++

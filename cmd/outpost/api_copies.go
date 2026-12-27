@@ -22,7 +22,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"sort"
 	"time"
 )
@@ -105,7 +104,7 @@ func (c *Controller) startCopy(ctx context.Context, model string, waited time.Du
 			c.copies.loading = false
 			c.copies.settle = time.Now().Add(copyWait)
 			// A node that was taken by something else in the meantime says nothing about the model.
-			if err != nil && !errors.Is(err, errNodeSettingUp) && !errors.Is(err, errNodeStayedBusy) {
+			if err != nil && !noTurn(err) {
 				if c.copies.failed == nil {
 					c.copies.failed = map[string]time.Time{}
 				}
@@ -227,7 +226,7 @@ func betterCopy(a, b *chatLoadPlan, oa, ob LoadOption) bool {
 // for idleness and another node has it too. A node that is loading its model back is not empty. c.mu must be held.
 func (c *Controller) idleForCopyLocked(id string, n *NodeRec, now time.Time) bool {
 	l := c.nodeLookLocked(id, nil, now) // the rules are in place_rules.go; the caller has asked apiMayLoadOnLocked
-	if !l.known || l.wait() != "" {
+	if !l.known || l.wait() != "" || l.soft() {
 		return false
 	}
 	ok, _ := l.mayLose(placeCopy, l.loaded != "" && c.servedElsewhereLocked(id, l.loaded, now))

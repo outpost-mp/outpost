@@ -858,7 +858,7 @@ func (c *Controller) planNamedLoad(id string, pk *loadPick) (*chatLoadPlan, stri
 		for _, sm := range n.Hello.Models {
 			on = on || sm.Name == pk.name
 		}
-		return &chatLoadPlan{Node: id, NodeName: c.nodeLabelLocked(id), Model: pk.name, Label: pk.label, Bytes: pk.bytes, Download: !on, Prev: hb.LoadedModel}, ""
+		return &chatLoadPlan{Node: id, NodeName: c.nodeLabelLocked(id), Model: pk.name, Label: pk.label, Bytes: pk.bytes, Download: !on, Prev: hb.LoadedModel, byPerson: true}, ""
 	}
 	p, why := c.planOnNodeFilter(id, n, hb, needGeneral, pk.name, true, true)
 	if p == nil {

@@ -629,6 +629,12 @@ func (c *Controller) loanVerdictLocked(id string, ln *TaskLoan, due, keep bool, 
 	if hb.Paused || hb.GPUYielding || c.pipelines[id] != nil || placing {
 		return loanWait, "", ""
 	}
+	if ln.Prev != nil && hb.LoadedModel == ln.Prev.Name && !ln.Sent {
+		// It runs what it ran before, and no load of the borrowed model was ever sent to it (its download failed, say):
+		// nothing can still arrive, and nobody is using a borrowed model. Not held up by the quiet time below, which a
+		// busy node may never have, while its saved settings name a model it does not run.
+		return loanIsBack, "", ""
+	}
 	quiet := ln.quiet() // longer for a model that a chat or a request borrowed the node for (place_rules.go)
 	if now.Sub(c.loanStart) < quiet {
 		return loanWait, "", "" // the controller has just started: who used the node before that is not known any more
@@ -645,9 +651,6 @@ func (c *Controller) loanVerdictLocked(id string, ln *TaskLoan, due, keep bool, 
 		return loanWait, "", "" // just borrowed: whoever asked for it has not had the time to use it
 	}
 	switch {
-	case ln.Prev != nil && cur == ln.Prev.Name && !ln.Sent:
-		// It runs what it ran before, and no load of a task's model was ever sent to it: nothing can still arrive.
-		return loanIsBack, "", ""
 	case ln.runs(cur) || cur == "" || ln.Prev != nil && cur == ln.Prev.Name:
 		// The last case: a task's load was sent, and the node reports its previous model. The load may have failed,
 		// or the node has not got to it yet (it checks the file first), and after a put-back that failed the same

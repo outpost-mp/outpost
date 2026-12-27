@@ -170,7 +170,7 @@ func (w *placeWorld) message(n *orderNode, env Envelope) {
 
 // ask runs a request on its own goroutine: get runs on the controller and gives the node that will answer.
 func (w *placeWorld) ask(what, uid string, get func(ctx context.Context, c *Controller) (node string, release func(), err error)) {
-	c, gen := w.c, w.gen
+	c := w.c
 	w.say("%s by %s", what, uid)
 	w.reqs.Add(1)
 	go func() {
@@ -201,7 +201,6 @@ func (w *placeWorld) ask(what, uid string, get func(ctx context.Context, c *Cont
 		default:
 			w.story = append(w.story, fmt.Sprintf("    %s by %s: %v", what, uid, err))
 		}
-		_ = gen
 	}()
 }
 
@@ -393,13 +392,17 @@ func (w *placeWorld) pass(d time.Duration) {
 			break
 		}
 	}
+	fill := func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		w.c.fillLineup(ctx)
+		cancel()
+		w.quiet()
+	}
+	fill() // before the loan check too: a ready role must not take a node that waits for its own model
 	w.c.loanPass(time.Now().Add(w.ahead))
 	w.moves.Add(1)
 	w.quiet()
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	w.c.fillLineup(ctx)
-	cancel()
-	w.quiet()
+	fill()
 }
 
 // quiet waits until no request runs, no model is being put back and the cluster rests.
@@ -496,7 +499,7 @@ func (w *placeWorld) check() {
 		if r := c.peekLiveLocked(id).reserved; r != 0 {
 			bad = append(bad, fmt.Sprintf("%d slots of %s are still held, and no request runs", r, id))
 		}
-		if n.LoadPrefs != nil && n.LoadPrefs.Loan != nil && n.LoadPrefs.Loan.Task == loanRequest && len(n.LoadPrefs.Loan.Was) == 0 && online {
+		if n.LoadPrefs != nil && n.LoadPrefs.Loan != nil && n.LoadPrefs.Loan.onlyRequests() && online {
 			w.mu.Lock()
 			held := w.paused[id]
 			w.mu.Unlock()
@@ -679,7 +682,14 @@ func (w *placeWorld) opening(kind int64) {
 		w.check()
 		w.long.Store(int64(900 * time.Millisecond)) // longer than a load waits (prepareFreeWait)
 		w.pinned("a")
-		time.Sleep(60 * time.Millisecond)
+		for began := time.Now(); time.Since(began) < 5*time.Second; time.Sleep(5 * time.Millisecond) {
+			w.mu.Lock()
+			with := len(w.jobs["a"]) > 0
+			w.mu.Unlock()
+			if with {
+				break // the question is with the node, and takes long
+			}
+		}
 		w.long.Store(0)
 		w.task("a", "x")
 		w.quiet()

@@ -52,6 +52,7 @@ type nodeLook struct {
 
 	loaded   string // the model it reports
 	idled    bool   // that model was stopped for idleness
+	lent     bool   // what it was last told to load is borrowed (LoadPrefs.Loan): its own model comes back
 	coming   string // it reports none, and this one is on its way back (it has just connected, or restarts)
 	switched bool   // its model was changed for a request less than chatSwitchCool ago
 }
@@ -82,6 +83,7 @@ func (c *Controller) nodeLookLocked(id string, helpers map[string]bool, now time
 		warmed:   now.Sub(c.peekLiveLocked(id).warmed) < warmCooldown,
 		loaded:   hb.LoadedModel,
 		idled:    hb.IdleUnloaded,
+		lent:     n.LoadPrefs != nil && n.LoadPrefs.Loan != nil,
 	}
 	if l.loaded == "" {
 		l.coming = c.modelComingBackLocked(id, now)
@@ -129,7 +131,10 @@ func (l nodeLook) never() string {
 // order of the rules:
 //  1. a node that takes no work (paused, its card given away, outside its hours) gets no model either;
 //  2. one change at a time: not while a model is set up there, a load is planned or its own model is on the way back;
-//  3. nothing takes a model that is answering, or the memory of a node that is busy with something else;
+//  3. nothing takes a model that is answering, or the memory of a node that is busy with something else. What counts
+//     is the slots that calls hold (inUse), which is exact. The node's own word (answers) can be 10 seconds old, and
+//     warmed is set by a person who types, often the one whose message needs the change: only a second copy, which
+//     nobody waits for by name, stays away for those (soft);
 //  4. a node that has only just come back says first what it loads by itself.
 func (l nodeLook) wait() string {
 	switch {
@@ -141,7 +146,7 @@ func (l nodeLook) wait() string {
 		return lookClosed
 	case l.setup || l.claimed || l.back:
 		return lookSetup
-	case l.inUse || l.answers || l.warmed:
+	case l.inUse:
 		return lookInUse
 	case l.picture:
 		return lookPicture
@@ -156,6 +161,10 @@ func (l nodeLook) wait() string {
 	}
 	return ""
 }
+
+// soft says that the node may be about to answer, or has only just stopped: no reason to refuse a request that needs
+// the node, but one to put a second copy elsewhere.
+func (l nodeLook) soft() bool { return l.answers || l.warmed }
 
 // long says whether what wait names can last for hours (a pause, a game, working hours), so that asking again in a
 // few seconds is no use.
@@ -190,23 +199,41 @@ var borrowQuiet = 30 * time.Minute
 
 // quiet is how long the node must have been left alone before its model goes back.
 func (ln *TaskLoan) quiet() time.Duration {
-	if ln.Task == loanRequest && len(ln.Was) == 0 {
+	if ln.onlyRequests() {
 		return borrowQuiet
 	}
 	return loanQuiet
 }
 
-// borrowLocked is the note for a request's load that is about to start on a node, or nil when the node has no model
-// of its own to give back: then the loaded model simply stays, as a model on an empty node always did. c.mu must be held.
-func (c *Controller) borrowLocked(id, model string) *TaskLoan {
-	ln := c.newLoanLocked(id, loanRequest, model)
+// onlyRequests: no task is among those the node was borrowed for.
+func (ln *TaskLoan) onlyRequests() bool {
+	for _, w := range ln.all() {
+		if w.Task != loanRequest {
+			return false
+		}
+	}
+	return true
+}
+
+// borrowLocked is the note for a request's load that is about to start on a node. Without a note (nil) the loaded
+// model simply stays, as a model on an empty node always did: the node has no model of its own to give back, or the
+// request names the node's own model. In the second case home is how the node ran it before it was borrowed (its own
+// context and settings), when only requests borrowed it since: the load uses that, and the node is as it was.
+// c.mu must be held.
+func (c *Controller) borrowLocked(id, model string) (ln *TaskLoan, home *ModelLoad) {
+	ln = c.newLoanLocked(id, loanRequest, model)
 	if ln.Prev == nil && len(ln.Was) == 0 {
-		return nil
+		return nil, nil
 	}
-	if ln.Prev != nil && ln.Prev.Name == model && len(ln.Was) == 0 {
-		return nil // the same model again (with another context, say): nothing was borrowed
+	if ln.Prev != nil && ln.Prev.Name == model && ln.onlyRequests() {
+		if len(ln.Was) == 0 {
+			return nil, nil // the same model again (with another context, say): nothing was borrowed
+		}
+		back := *ln.Prev
+		back.Loan = nil
+		return nil, &back
 	}
-	return ln
+	return ln, nil
 }
 
 // ---- a person's choice wins ----

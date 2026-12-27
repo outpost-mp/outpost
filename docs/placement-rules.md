@@ -33,7 +33,8 @@ instead of its own list.
 | `nodeLook` says | Meaning | From |
 | --- | --- | --- |
 | `never()` | Outpost does not change this node's model by itself as it is set up: offline, Model control on Manual, a model server of its owner's or vLLM, part of a memory pool | the node's settings |
-| `wait()` | Not at this moment: paused (by a person, or a laptop on battery or too hot), its card with a game, outside its working hours, a model being set up, a load planned, its own model on the way back, answering, a picture, a speed test, a call just failed, restarting, just connected and still loading its own model | the node's reports, the controller's notes |
+| `wait()` | Not at this moment: paused (by a person, or a laptop on battery or too hot), its card with a game, outside its working hours, a model being set up, a load planned, its own model on the way back, a call that holds a slot there, a picture, a speed test, a call just failed, restarting, just connected and still loading its own model | the node's reports, the controller's notes |
+| `soft()` | It may be about to answer, or has only just stopped (the node's own word, up to 10 seconds old; a person is typing in a chat). Only a second copy stays away for that |  the node's reports |
 | `mayLose(use, elsewhere)` | Whether this use may take the model the node runs | the table above |
 
 What is kept:
@@ -65,13 +66,15 @@ What is kept:
 | The connection to a node drops for a moment | Its questions go on. Nothing is loaded |
 | The controller restarts | Slots, the line and planned loads are gone with the requests that held them. Loans are on disk and are seen to again after the quiet time. A person's load that was cut off is reported, not done again |
 | A model does not fit a node's memory | The node is never chosen for it. When it fits on none, the request is told so at once |
+| A person's Load ends a load that a request started | The request is told that the node was changed by hand. Nothing is noted against the model, so the next request may load it on another node at once |
 | A load fails | The request is told. A node that was borrowed for it gets its own model back from the loan check. The same model is not tried on that node first next time |
 
 ## What must always hold
 
 1. **A person's choice wins.** A Load or Unload is never refused because of a load that no person started, and such a
    load does not replace what a person chose after it was planned. A node on Manual model control is only ever changed
-   by a person.
+   by a person. Pick best for the whole cluster, Undo and "load X" in a chat count as a person's Load. (One gap is
+   left: a pooled Load is still refused while a load nobody pressed runs on one of its helpers.)
 2. **Nothing takes a model that is answering**, except a person. An automatic load waits in line for the node's calls
    to end, and gives up when they do not.
 3. **A node's own model comes back after borrowed use.** What a chat, a request or a task loaded over it is on loan.
@@ -108,8 +111,9 @@ OUTPOST_PLACE_SEED=2003 go test ./cmd/outpost -run TestPlaceOrders  # one order 
 ```
 
 Three cases need two things to meet within microseconds, which random orders do about once in 200, so
-`place_rules_test.go` holds them directly: no slot on a node while its model is being set up, a planned load that
-gives way to a person's Load or Unload, and a request's load that is a loan.
+`place_rules_test.go` holds them directly: no slot on a node while a load nobody pressed sets its model up, a planned
+load that gives way to a person's Load or Unload, a request's load that is a loan, requests that borrow in turn, and a
+node that is paused while a load waits for it.
 
 The orders do not cover pictures, embeddings, sleeping nodes, working hours, games, downloads and removals from a
 disk, the second copy of a busy model, turns between people (`fairline_test.go` does) or anything a real llama-server

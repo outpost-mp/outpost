@@ -516,8 +516,10 @@ func (c *Controller) planEmptyNode(need, only string, anyKind bool) (best *chatL
 	now := time.Now()
 	helpers := c.helperNodesLocked()
 	for id, n := range c.nodes {
-		// A role is only ever put on a node that runs nothing and is not about to (place_rules.go).
-		if l := c.nodeLookLocked(id, helpers, now); l.never() != "" || l.wait() != "" || l.loaded != "" {
+		// A role is only ever put on a node that runs nothing and is not about to (place_rules.go). A node on loan
+		// that runs nothing (the borrowed model failed to start) is about to get its own model back: a role's model
+		// there would end the loan, and the node's own model would be gone for good.
+		if l := c.nodeLookLocked(id, helpers, now); l.never() != "" || l.wait() != "" || l.loaded != "" || l.lent {
 			continue
 		}
 		hb := c.peekLiveLocked(id).hb
@@ -737,6 +739,9 @@ func (c *Controller) handlePlacementUndo(w http.ResponseWriter, r *http.Request)
 	defer cancel()
 	c.mu.Lock()
 	err := c.undoRefusedLocked(ev)
+	if err == nil {
+		c.handLocked(ev.Node) // a person's choice for the node: loads planned before it give up
+	}
 	c.mu.Unlock()
 	if ev.Action != "load" && ev.Action != "download" && ev.Action != "unload" {
 		err = errors.New("removed models can't be undone here; load it again from the Models page")

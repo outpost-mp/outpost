@@ -330,6 +330,8 @@ func orNothing(s string) string {
 // added with direct storage: the node downloads them) and loads it.
 // task is the task the model is for ("" for a chat or a placement): the node is then on loan to it (task_loans.go).
 func (c *Controller) loadForTask(ctx context.Context, id, name, task string) error {
+	// What a person loads on the node from here on stays, also while the model is still fetched for the library.
+	ctx = context.WithValue(ctx, sinceHandKey{}, planNote{hand: c.handSeq(id), auto: task != ""})
 	if err := c.ensureInLibrary(ctx, name); err != nil {
 		return err
 	}
@@ -355,20 +357,38 @@ var (
 // errChangedByHand: a person loaded or unloaded a model on the node after this load was planned. Theirs stays.
 var errChangedByHand = errors.New("somebody loaded or unloaded a model on the node meanwhile")
 
-// sinceHandKey carries the node's count of a person's changes (handSeq) at the time a load was planned.
+// sinceHandKey carries a planNote: the node's count of a person's changes (handSeq) at the time a load was planned.
 type sinceHandKey struct{}
+
+// planNote is what a load was planned with. auto: no person chose the node, so the load is given up when the node
+// stops taking work while the load waits for it.
+type planNote struct {
+	hand int
+	auto bool
+}
+
+// errNodeRests: the node was paused, or gave its card away, while a load nobody pressed waited for it.
+var errNodeRests = errors.New("the node was paused meanwhile")
+
+// noTurn reports whether a load ended without saying anything about the model: the node was taken by something
+// else, or a person changed its model.
+func noTurn(err error) bool {
+	return errors.Is(err, errNodeSettingUp) || errors.Is(err, errNodeStayedBusy) || errors.Is(err, errChangedByHand) || errors.Is(err, errNodeRests)
+}
 
 // loadWithPrefs runs a load the way the Load button does and waits for it. With ml.Loan set it is a task's load, a
 // request's that borrows the node (Task loanRequest), or the put-back after one (task_loans.go); any other load ends
 // a loan the node was on, because it replaces the node's saved load settings, which is where the loan is written.
 //
-// It is never a person's own Load: a person who loads or unloads a model on the node while this one waits or runs
-// wins (errChangedByHand, pipeline.gives).
+// It is never the Load button itself: a person who loads or unloads a model on the node while this one waits or runs
+// wins (errChangedByHand, pipeline.gives). That holds for Undo and Pick best for the whole cluster too, which come
+// through here: the later choice of a person is the one that stays.
 func (c *Controller) loadWithPrefs(ctx context.Context, id string, ml ModelLoad, freeWait time.Duration) error {
-	hand, planned := ctx.Value(sinceHandKey{}).(int)
+	note, planned := ctx.Value(sinceHandKey{}).(planNote)
 	if !planned {
-		hand = c.handSeq(id)
+		note = planNote{hand: c.handSeq(id), auto: ml.Loan != nil && !ml.Loan.Back}
 	}
+	hand := note.hand
 	// Wait for calls running on the node (other tasks) to end; once the
 	// pipeline is set the node takes no new work until the load is done.
 	// It stands in line for that (fairline.go), or on a busy cluster the node would never be found free: nobody behind it
@@ -414,6 +434,10 @@ func (c *Controller) loadWithPrefs(ctx context.Context, id string, ml ModelLoad,
 		c.mu.Unlock()
 		cancel()
 		return errChangedByHand
+	case note.auto && c.peekLiveLocked(id).hb != nil && (c.peekLiveLocked(id).hb.Paused || c.peekLiveLocked(id).hb.GPUYielding):
+		c.mu.Unlock()
+		cancel()
+		return errNodeRests // it takes no work now: no model either (the wait above can be minutes)
 	case c.pipelines[id] != nil:
 		c.mu.Unlock()
 		cancel()
@@ -443,7 +467,10 @@ func (c *Controller) loadWithPrefs(ctx context.Context, id string, ml ModelLoad,
 				return errLoanGone
 			}
 		} else if ml.Loan.Task == loanRequest {
-			ml.Loan = c.borrowLocked(id, ml.Name) // nil: the node has nothing of its own to give back
+			var home *ModelLoad
+			if ml.Loan, home = c.borrowLocked(id, ml.Name); home != nil {
+				ml = *home // its own model again, as it ran it before it was borrowed
+			}
 		} else {
 			ml.Loan = c.newLoanLocked(id, ml.Loan.Task, ml.Name)
 		}
@@ -463,6 +490,11 @@ func (c *Controller) loadWithPrefs(ctx context.Context, id string, ml ModelLoad,
 		run = c.pipelineStub
 	}
 	err := run(pctx, id, ml)
+	if err != nil && ctx.Err() == nil && c.handSeq(id) != hand {
+		// A person's Load or Unload ended it (pipeline.gives). That says nothing about the model, and the node's
+		// progress on the page is the person's load now.
+		return fmt.Errorf("%w: %s was not loaded there", errChangedByHand, ml.Name)
+	}
 	if err != nil && pctx.Err() == nil {
 		c.setNodeOp(id, OpStatus{Op: "model.load", Target: ml.Name, State: "failed", Error: explainErr(err)})
 	}

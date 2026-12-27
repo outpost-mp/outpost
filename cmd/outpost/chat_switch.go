@@ -292,6 +292,8 @@ type chatLoadPlan struct {
 	class    int         // 0 on disk, 1 download, 2 download with removals
 	failed   time.Time   // when the model last failed to load there; zero: it did not (failedThereLocked)
 	borrow   bool        // no person chose this node: a model it runs comes back when this one is left alone (place_rules.go)
+	byPerson bool        // a person chose this node and model (Pick best, "load X" in a chat): it counts as their Load
+	since    int         // the node's count of a person's changes when this was planned, plus one; 0: taken when the load starts
 	replaces bool        // the node has another file under the model's name, which goes first (only for a load by hand)
 }
 
@@ -356,6 +358,7 @@ func (c *Controller) planChatLoadFor(need, only string, anyKind, ignoreOptIn boo
 			continue
 		}
 		p.borrow = true // no person chose this node: what it runs comes back afterwards
+		p.since = c.peekLiveLocked(p.Node).hand + 1
 		if best == nil || p.class < best.class || (p.class == best.class && p.Bytes < best.Bytes) {
 			best = p
 		}
@@ -846,7 +849,14 @@ func (c *Controller) runChatLoad(ctx context.Context, plan *chatLoadPlan) error 
 	c.liveLocked(plan.Node).placing = pl
 	// From here on a person's Load or Unload on the node ends this load: the removals and the wait for running calls
 	// below can take minutes, and what the person chose meanwhile is not replaced.
-	ctx = context.WithValue(ctx, sinceHandKey{}, c.peekLiveLocked(plan.Node).hand)
+	if plan.byPerson {
+		c.handLocked(plan.Node) // loads planned before it give up, as for the Load button
+	}
+	note := planNote{hand: c.peekLiveLocked(plan.Node).hand, auto: !plan.byPerson}
+	if plan.since > 0 {
+		note.hand = plan.since - 1 // planned earlier: a card may have been open in between
+	}
+	ctx = context.WithValue(ctx, sinceHandKey{}, note)
 	c.mu.Unlock()
 	defer func() {
 		if p := recover(); p != nil { // running after a fault (crash.go)

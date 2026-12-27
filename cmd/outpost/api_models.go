@@ -251,7 +251,7 @@ func (c *Controller) ensureModelReady(ctx context.Context, model string, mayRemo
 		plan.Why = "asked for through the API"
 		l := c.startAPILoadLocked(plan, func(err error) {
 			delete(c.apiFails, model)
-			if err != nil {
+			if err != nil && !noTurn(err) { // a node that was taken away says nothing about the model: the next request plans anew
 				if c.apiFails == nil {
 					c.apiFails = map[string]apiFail{}
 				}
@@ -366,6 +366,7 @@ func (c *Controller) planNamedModelLocked(model string, mayRemove bool) (*chatLo
 		if p != nil {
 			p.failed = c.failedThereLocked(id, model)
 			p.borrow = true // no person chose this node: what it runs comes back afterwards
+			p.since = c.peekLiveLocked(p.Node).hand + 1
 		}
 		switch {
 		case p == nil && code == 404:

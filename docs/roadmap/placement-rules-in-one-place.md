@@ -32,12 +32,19 @@ own list of "may this node's model be changed now". This item does for them what
 - An automatic load that was planned, and then waited for the node's calls to end, replaced a model a person loaded
   there meanwhile. It now gives up (`errChangedByHand`, counted per node in `nodeLive.hand`).
 - A call could take a slot on a node in the moment a load claimed it, and the load then stopped the model under the
-  call (found by the test, about once in 200 orders). `tryReserve` now gives no slot while a model is being set up.
+  call (found by the test, about once in 200 orders). `tryReserve` now gives no slot while such a load sets a model up.
+- A role that is kept ready could take a node whose borrowed model had failed to start, which ended the loan: the
+  node's own model was gone for good. (Possible with a task's loan before; found by the review of this change.)
+- A node that was paused while a load nobody pressed waited for its calls to end got the model all the same.
+- A borrowed model whose download failed left the node's saved settings on that model until the node had 10 idle
+  minutes, and a node set to several slots answered one call at a time meanwhile.
 - A node could be put to sleep between a load being planned for it and the load starting.
 
 **Untested:** the real cluster, real llama-server, nodes on older versions (nothing on the wire changed: the loan is
 kept by the controller only), Windows and macOS controllers.
 
 **Left as it is:** the test does not play pictures, embeddings, sleeping nodes, working hours, games, downloads or
-turns between people; a tray Unload still looks like a crash to the controller; with two loans on one node only the
-later one's quiet time counts.
+turns between people; a tray Unload still looks like a crash to the controller. A pooled Load is still refused while
+a load nobody pressed runs on one of its helpers. An app that uses a borrowed model at least every 30 minutes for 7
+days keeps it on that node for good (the limit of every loan). A load that waits for a node does not look at its
+working hours again.
