@@ -391,7 +391,7 @@ plans, answers questions and resumes interrupted tasks. Every so often and at th
 | `loaded` | what the controller says a node runs is what the node's model server process is |
 | `stuck` | no chat stays busy, no task stays planning or running, no node operation stays under way |
 | `deleted` | a deleted chat, task or project is gone and nothing runs for it |
-| `own-model` | a model a person loaded on a node is still loaded there, unless the node's History says why the load failed |
+| `own-model` | a model a person loaded on a node is still loaded there, unless the node's History says why the load failed or a later API request named a model that no node had loaded |
 | `answer` | every chat ends with an answer or an error, every API request ended, no reply was a 500 or an error without words |
 | `leftover` | no slot held, nobody in line, no model setup, no job and no loan to a task is left behind |
 | `crash` | no fault that ended a program, no data race (`--race`) |
