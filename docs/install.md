@@ -344,7 +344,7 @@ Desktop nodes get a tent icon in the system tray (notification area): **green** 
 
 A node stopped in another way (Ctrl+C in its terminal, a closed terminal, `kill`, or by the service manager) also stops
 its running work, its model servers and the picture server before it ends, so none of them keeps graphics memory. That
-usually takes a second or two; saving chat caches or a stuck server can take up to a minute (15 seconds on a Mac). Press
+usually takes a second or two; saving chat caches or a stuck server can take up to a minute (15 seconds on a Mac, 4 on Windows, 12 for the controller's built-in node). Press
 Ctrl+C again to end everything at once. Only a node that is killed outright (`kill -9`, or **End task** in Windows when it does
 not run as the service) can leave a model server behind: end `llama-server`, `sd-server` or `vllm` by hand then. A service on
 Linux clears up in that case too. Untested on real Windows and Macs.

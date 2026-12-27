@@ -45,7 +45,7 @@ func (n *Node) stopEverything(forgetLending bool) {
 	n.mu.Lock()
 	n.updating, n.restarting = true, true // no new jobs, and those that are cut off can go to another node
 	n.mu.Unlock()
-	n.leaving.Store(true) // now, not only in stopServers: Ctrl+C reaches the model servers too, and they must not be started again
+	n.leaving.Store(true) // now, not only in stopServers: a server that ends meanwhile must not be started again
 	n.cancelAll()
 	n.waitJobsEnd()
 	n.stopServers(forgetLending)
@@ -62,9 +62,10 @@ func (n *Node) stopEverything(forgetLending bool) {
 
 // stopSignals is the watch for signals that ask this process to end.
 type stopSignals struct {
-	mu   sync.Mutex
-	ch   chan os.Signal
-	idle chan struct{} // closed when the watch ended without a signal
+	mu    sync.Mutex
+	ch    chan os.Signal
+	idle  chan struct{} // closed when the watch ended without a signal
+	taken bool          // a signal came: the node is ending
 }
 
 // impatience is how long after a stop signal another one means "now". `timeout` sends its signal twice at once.
@@ -93,6 +94,10 @@ func (n *Node) watchStopSignals() {
 			return
 		}
 		first := time.Now()
+		n.leaving.Store(true) // before all else: Ctrl+C and systemd stop the model servers too, which is no crash
+		n.sigs.mu.Lock()
+		n.sigs.taken = true
+		n.sigs.mu.Unlock()
 		log.Printf("received %s: stopping this node's work and its model servers", sig)
 		trialStopped(n.agentDir()) // a stop is no failed start (update_trial.go)
 		limit := signalEndLimit
@@ -114,9 +119,11 @@ func (n *Node) watchStopSignals() {
 // in already, it does not return: the node is ending.
 func (n *Node) dropStopSignals() {
 	n.sigs.mu.Lock()
-	ch, idle := n.sigs.ch, n.sigs.idle
-	n.sigs.ch, n.sigs.idle = nil, nil
+	ch, idle, taken := n.sigs.ch, n.sigs.idle, n.sigs.taken
 	n.sigs.mu.Unlock()
+	if taken {
+		select {} // the watch goes on, for a second signal
+	}
 	if ch == nil {
 		return
 	}
@@ -139,20 +146,33 @@ func (n *Node) replaceProcess(start func()) {
 
 // childSet is every server program of the node that has not ended, also one its manager has let go of.
 type childSet struct {
-	mu     sync.Mutex
-	m      map[*child]bool
-	closed bool // killAll was there: nothing is started any more
+	mu       sync.Mutex
+	m        map[*child]bool
+	starting int  // programs being started right now, not in m yet
+	closed   bool // killAll was there: nothing is started any more
 }
 
-// start starts c's program and remembers it until it has ended. Both are one locked step, so killAll misses none.
+// start starts c's program and remembers it until it has ended. One that was being started when killAll came is killed
+// here, and killAll waits for that.
 func (s *childSet) start(c *child) error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if s.closed {
+		s.mu.Unlock()
 		return errLeaving
 	}
-	if err := c.cmd.Start(); err != nil {
+	s.starting++
+	s.mu.Unlock()
+	err := c.cmd.Start() // without the lock: it hangs when the program is on a disk that does not answer
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.starting--
+	if err != nil {
 		return err
+	}
+	if s.closed {
+		killProgram(c.cmd, c.how.group)
+		go func() { _ = c.cmd.Wait() }() // the only Wait: the caller gets no child
+		return errLeaving
 	}
 	if s.m == nil {
 		s.m = map[*child]bool{}
@@ -174,20 +194,17 @@ const killWait = 2 * time.Second
 func (s *childSet) killAll() {
 	s.mu.Lock()
 	s.closed = true
-	var left []*child
 	for c := range s.m {
-		if c.ended() {
-			continue
+		if !c.ended() {
+			killProgram(c.cmd, c.how.group)
 		}
-		left = append(left, c)
-		killProgram(c.cmd, c.how.group)
 	}
 	s.mu.Unlock()
-	end := time.After(killWait)
-	for _, c := range left {
-		select {
-		case <-c.exited:
-		case <-end:
+	for end := time.Now().Add(killWait); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		s.mu.Lock()
+		left := len(s.m) + s.starting
+		s.mu.Unlock()
+		if left == 0 {
 			return
 		}
 	}

@@ -152,9 +152,19 @@ func TestNodeEndKillsWhatDoesNotStop(t *testing.T) {
 
 	e = startEndingNode(t, "deaf", "ready", "deaf") // the person asks twice
 	_ = e.cmd.Process.Signal(syscall.SIGTERM)
-	time.Sleep(impatience + 200*time.Millisecond)
-	_ = e.cmd.Process.Signal(syscall.SIGTERM)
+	stop := make(chan struct{})
+	go func() { // again and again: when the node counts from is not known here
+		for {
+			select {
+			case <-stop:
+				return
+			case <-time.After(impatience / 2):
+				_ = e.cmd.Process.Signal(syscall.SIGTERM)
+			}
+		}
+	}()
 	e.ended(t)
+	close(stop)
 
 	e = startEndingNode(t, "stopping", "ready") // no manager knows it any more
 	_ = e.cmd.Process.Signal(syscall.SIGTERM)
