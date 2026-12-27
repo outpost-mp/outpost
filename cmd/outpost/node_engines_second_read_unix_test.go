@@ -3,6 +3,7 @@
 package main
 
 import (
+	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -28,6 +29,14 @@ func TestHungPictureServerIsReplaced(t *testing.T) {
 	if err := first.cmd.Process.Signal(syscall.SIGSTOP); err != nil {
 		t.Fatal(err)
 	}
+	client := &http.Client{Timeout: 500 * time.Millisecond}
+	waitFor(t, func() bool { // the signal takes a moment: a server that still answers one question is not replaced
+		resp, err := client.Get(n.sd.baseURL())
+		if err == nil {
+			resp.Body.Close()
+		}
+		return err != nil
+	})
 	if res, _ := runGenJob(t, n, fluxSpec()); res.Status != "succeeded" {
 		t.Errorf("the picture after it hung: %+v %v", res.Status, res.Error)
 	}
