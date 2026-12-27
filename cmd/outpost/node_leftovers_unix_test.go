@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"syscall"
 	"testing"
+	"time"
 
 	"outpost/internal/platform"
 )
@@ -128,8 +129,12 @@ func TestLeftServerThatNobodyCollects(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer cmd.Wait()
-	tieServer(notes, cmd.Process.Pid, false)
+	tieServer(notes, cmd.Process.Pid, true)
+	from := time.Now()
 	endLeftServers(notes)
+	if d := time.Since(from); d > leftoverWait*3/4 {
+		t.Errorf("the start was held up for %s", d)
+	}
 	if platform.ProcessBirth(cmd.Process.Pid) != "" || len(noteNames(t, notes)) != 0 {
 		t.Error("not ended, or its note is still there")
 	}

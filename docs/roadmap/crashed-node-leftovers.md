@@ -5,7 +5,7 @@ size: S
 manual: Unit tests kill a real process that has real child programs (node_leftovers_unix_test.go; node_leftovers_windows_test.go has to be run on Windows). On a Mac, load a model on a node started by hand, kill -9 the node, start it again and see one llama-server; on Windows, end outpost.exe in Task Manager for a node that is not a service and see that llama-server.exe goes with it
 ---
 The gap that [stop-servers-with-node](stop-servers-with-node.md) left: a node that crashed or was killed outright (`kill -9`, out of
-memory) outside a service left its server programs running, with their memory and the graphics card's. Seen on Linux on the
+memory) outside a systemd or Windows service left its server programs running, with their memory and the graphics card's. Seen on Linux on the
 rig: after `kill -9` and a new start, the old `llama-server` ran beside the new one, and nothing would ever have ended it. A
 starting node did nothing about leftovers.
 
@@ -25,7 +25,8 @@ the number later never match. Looking for programs by name or path was not done 
 
 Left:
 
-- On Linux and macOS the servers of a crashed node stay until the node is started again.
+- On Linux and macOS the servers of a crashed node stay until the node is started again. systemd ends them by itself, and launchd starts
+  the node again by itself.
 - A node killed in the moment between the start of a server and its note (well under a millisecond) leaves that server.
 - vLLM's workers are ended with vLLM. If vLLM itself was killed separately before the node came back, workers that
   outlived it are left alone, because nothing proves any more whose they are.

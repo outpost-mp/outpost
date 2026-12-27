@@ -90,7 +90,12 @@ func endLeftServers(dir string) {
 			log.Printf("the model server with pid %d could not be ended; it still uses memory. End it by hand, or restart this machine", l.pid)
 			continue
 		}
-		for l.group && syscall.Kill(-l.pid, 0) == nil && time.Now().Before(end) { // its workers hold memory too
+		for l.group && time.Now().Before(end) { // its workers hold memory too
+			// After an update in place it is this process's own child. Uncollected, it would count as a member for good.
+			_, _ = syscall.Wait4(l.pid, nil, syscall.WNOHANG, nil)
+			if syscall.Kill(-l.pid, 0) != nil {
+				break
+			}
 			time.Sleep(20 * time.Millisecond)
 		}
 		_ = os.Remove(l.note)
@@ -111,7 +116,7 @@ func parseServerNote(name string) (pid int, birth string, group bool) {
 
 // killBorn kills the program with this number if it is the one with this birth. False: that one no longer runs.
 func killBorn(pid int, birth string, group bool) bool {
-	p, err := os.FindProcess(pid) // on Linux a hold on this very program: from here on the number cannot come to mean another
+	p, err := os.FindProcess(pid) // on Linux a hold on one program: the Kill below ends the one that is looked at next, or none
 	if err != nil {
 		return false
 	}

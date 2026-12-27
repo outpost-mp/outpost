@@ -346,7 +346,7 @@ A node stopped in another way (Ctrl+C in its terminal, a closed terminal, `kill`
 its running work, its model servers and the picture server before it ends, so none of them keeps graphics memory. That
 usually takes a second or two; saving chat caches or a stuck server can take up to a minute (15 seconds on a Mac, 4 on Windows, 12 for the controller's built-in node). Press
 Ctrl+C again to end everything at once. A node that crashes or is killed outright (`kill -9`)
-can leave its model servers running on Linux and Macs when it does not run as a service: start the node again, and it ends them before it
+can leave its model servers running on Linux and Macs when it does not run as a systemd service: start the node again, and it ends them before it
 loads anything. It ends only programs it started itself, never a `llama-server` of your own or another node's. On Windows they end
 together with the node. Untested on real Windows and Macs.
 
