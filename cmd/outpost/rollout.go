@@ -838,9 +838,11 @@ func (c *Controller) rollBackCanary(id, version string) string {
 			c.mu.Unlock()
 			return "It is on v" + now + " now."
 		}
-		c.liveLocked(id).update = &UpdateStatus{Version: to, State: "sent", Updated: time.Now()}
+		before, sent := c.peekLiveLocked(id).update, &UpdateStatus{Version: to, State: "sent", Updated: time.Now()}
+		c.liveLocked(id).update = sent
 		c.mu.Unlock()
 		if err := nc.send("node.rollback", NodeRollback{Version: to}); err != nil {
+			c.updateNotSent(id, sent, before)
 			c.endNoWork(id)
 			return "Rolling it back failed (" + err.Error() + "); use Roll back on the Updates page."
 		}

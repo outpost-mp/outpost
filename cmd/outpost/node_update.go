@@ -102,7 +102,7 @@ func (n *Node) applyUpdate(u NodeUpdate) {
 	}
 	n.connMu.Unlock()
 	relaunch(n.agentDir(), n.args)
-	n.leaving.Store(false)                                                                                  // it stays after all: models may be loaded again
+	n.stays()
 	fail("the new version is in place but the restart did not happen: restart Outpost on the node by hand") // only reached if exec failed
 }
 
@@ -118,6 +118,19 @@ func (n *Node) updateDownload(sum string) string {
 		}
 	}
 	return tmp
+}
+
+// stays takes back stopServers when the restart did not happen: models may be loaded again.
+func (n *Node) stays() {
+	n.leaving.Store(false)
+	if n.vllm != nil {
+		go func() { // an install that was stopped for the restart: once it has ended
+			for i := 0; i < 300 && n.vllm.installing.Load(); i++ {
+				time.Sleep(200 * time.Millisecond)
+			}
+			n.vllm.clearUnfinished()
+		}()
+	}
 }
 
 // applyRollback restarts into an older installed version.
@@ -165,7 +178,7 @@ func (n *Node) applyRollback(version string) {
 	}
 	n.connMu.Unlock()
 	restartInto(target.path, n.args)
-	n.leaving.Store(false) // it stays after all
+	n.stays()
 	n.mu.Lock()
 	n.updating = false
 	n.mu.Unlock()

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -85,6 +86,63 @@ func TestRunCodeBringsBackBigFiles(t *testing.T) {
 	}
 }
 
+// The files of a run when the node's file server cannot be reached: the answer goes on at once and says so. A list of the
+// node's that names one file many times is taken once, and a file that is here already is not fetched.
+func TestRunFilesThatCannotBeFetched(t *testing.T) {
+	c, ch := runCtl(t)
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := l.Addr().(*net.TCPAddr).Port
+	l.Close() // nothing listens there now
+	c.mu.Lock()
+	c.nodes["lin"].Hello.Peer = &PeerInfo{Port: port, Fingerprint: "ab"}
+	c.liveLocked("lin").conn = &nodeConn{addr: "127.0.0.1:1"}
+	c.mu.Unlock()
+	r := c.newCodeRunner(ch, nil)
+	same := bytes.Repeat([]byte("s"), 2<<20)
+	r.keep("same.png", same)
+	res := &JobResult{JobID: "j", Files: []FileEntry{{Path: "out/same.png", Blob: true, Bytes: 2 << 20, SHA256: sha256Hex(same)}}}
+	for range 50 {
+		res.Files = append(res.Files, FileEntry{Path: "out/same.png", Blob: true, Bytes: 2 << 20, SHA256: sha256Hex(same)})
+	}
+	res.Files = append(res.Files, FileEntry{Path: "out/new.png", Blob: true, Bytes: 2 << 20, SHA256: strings.Repeat("0", 64)})
+	began := time.Now()
+	r.fetchRunFiles(t.Context(), "lin", res)
+	if d := time.Since(began); d > 10*time.Second {
+		t.Errorf("the answer waited %s", d)
+	}
+	got := 0
+	for _, f := range res.Files {
+		if !f.Blob {
+			got++
+		}
+	}
+	if got != 1 || res.Files[0].Blob || !res.Files[51].Blob {
+		t.Errorf("%d files filled in, want the first alone", got)
+	}
+}
+
+// Java's own line about the sandbox's settings is not something the app printed: a quiet Maven that compiles for long
+// was called a broken program.
+func TestJavaNoteIsNotTheAppsOutput(t *testing.T) {
+	note := "Picked up JAVA_TOOL_OPTIONS: -Duser.home=/x -Djava.io.tmpdir=/x\n"
+	if got := javaNote.ReplaceAllString(note+note+"nothing answers at http://127.0.0.1:8080", ""); got != "nothing answers at http://127.0.0.1:8080" {
+		t.Errorf("%q", got)
+	}
+}
+
+func TestToolsThatNeverAnswerAreAskedLessOften(t *testing.T) {
+	n := &Node{}
+	for late, want := range map[int]time.Duration{0: time.Hour, 1: time.Minute, 3: 4 * time.Minute, 7: time.Hour, 900: time.Hour} {
+		n.tools.late = late
+		if got := n.toolsAgainIn(); got != want {
+			t.Errorf("%d looks without an answer: %s, want %s", late, got, want)
+		}
+	}
+}
+
 func rawJSON(v any) json.RawMessage { b, _ := json.Marshal(v); return b }
 
 // What a command printed before its time ran out was thrown away: a model that has to mend a hanging test could not see
@@ -152,7 +210,8 @@ func TestAppLogEnd(t *testing.T) {
 
 func TestPythonPrintsUTF8OnWindows(t *testing.T) {
 	t.Setenv("PYTHONIOENCODING", "")
-	if got := pythonOutputEnv("windows"); len(got) != 1 || got[0] != "PYTHONIOENCODING=utf-8" {
+	t.Setenv("PYTHONUTF8", "")
+	if got := pythonOutputEnv("windows"); len(got) != 1 || got[0] != "PYTHONUTF8=1" {
 		t.Errorf("Windows: %v", got)
 	}
 	if got := pythonOutputEnv("linux"); got != nil {

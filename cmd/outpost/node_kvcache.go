@@ -353,12 +353,15 @@ type kvState struct {
 	model  string
 	sig    string
 	slots  []kvSlot
-	active bool         // a chat cache has been used: from then on the node chooses the slot of every request
-	loose  int          // requests running on a slot llama-server chose itself (before active)
-	perTok atomic.Int64 // bytes per token seen in the last save
-	saveNs atomic.Int64 // nanoseconds per token the last save took, without the waits for room and for other saves
-	slow   int          // caches in a row that were not kept only because the last save was slow (keepNow)
-	speed  float64      // prompt tokens per second seen while reading
+	active bool // a chat cache has been used: from then on the node chooses the slot of every request
+	loose  int  // requests running on a slot llama-server chose itself (before active)
+	// looseOn are the slots that the loose requests run on, once llama-server was asked (askLoose); nil until then.
+	looseOn  []bool
+	looseAsk time.Time
+	perTok   atomic.Int64 // bytes per token seen in the last save
+	saveNs   atomic.Int64 // nanoseconds per token the last save took, without the waits for room and for other saves
+	slow     int          // caches in a row that were not kept only because the last save was slow (keepNow)
+	speed    float64      // prompt tokens per second seen while reading
 }
 
 // kvSaveFactor: a cache is kept only when reading the chat again would take
@@ -565,21 +568,22 @@ func (l *llamaMgr) kvAcquire(ctx context.Context, ref *KVRef) (*kvState, int) {
 			l.mu.Unlock()
 			return nil, -1
 		}
-		// A long request on a slot nobody here knows would hold every other one up beside a free slot: after a moment
-		// this one goes that way too, and the node begins to choose the slots at a quieter time.
-		held := st.loose > 0 && st.loose < len(st.slots) && time.Since(began) > kvLooseWait
-		if held {
-			st.active = false
-		}
-		if held || ref == nil && !st.active {
+		if ref == nil && !st.active {
 			st.loose++
 			l.mu.Unlock()
 			return st, -1
 		}
 		st.active = true
 		slot = -1
-		if st.loose == 0 {
+		if st.loose == 0 || st.looseOn != nil {
 			slot = st.pick(ref)
+		} else if st.loose < len(st.slots) && time.Since(began) > kvLooseWait && time.Since(st.looseAsk) > kvLooseWait {
+			// A long request on a slot nobody here knows would hold every other one up beside a free slot.
+			st.looseAsk = time.Now()
+			srv = l.kvServerLocked()
+			l.mu.Unlock()
+			l.askLoose(ctx, st, srv)
+			continue
 		}
 		if slot >= 0 {
 			prev = st.slots[slot]
@@ -638,12 +642,51 @@ func (l *llamaMgr) kvAcquire(ctx context.Context, ref *KVRef) (*kvState, int) {
 	return st, slot
 }
 
+// askLoose asks llama-server which slots the loose requests run on, so that others can use the rest. New requests wait
+// or take a slot of the node's choice since the first chat came, so the loose ones only become fewer. l.mu is not held.
+func (l *llamaMgr) askLoose(ctx context.Context, st *kvState, srv kvServer) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second) // it answers between two batches of its work
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, "GET", srv.base+"/slots", nil)
+	if err != nil {
+		return
+	}
+	if srv.key != "" {
+		req.Header.Set("Authorization", "Bearer "+srv.key)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return
+	}
+	defer resp.Body.Close()
+	var slots []struct {
+		ID   int  `json:"id"`
+		Busy bool `json:"is_processing"`
+	}
+	if resp.StatusCode != 200 || json.NewDecoder(io.LimitReader(resp.Body, 64<<20)).Decode(&slots) != nil {
+		return
+	}
+	on, n := make([]bool, len(st.slots)), 0
+	for _, s := range slots {
+		if s.Busy && s.ID >= 0 && s.ID < len(on) && !on[s.ID] {
+			on[s.ID] = true
+			n++
+		}
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	// Fewer than there are: one has not reached its slot yet.
+	if l.kv == st && st.loose > 0 && st.looseOn == nil && n >= st.loose && n < len(on) {
+		st.looseOn = on
+	}
+}
+
 // pick chooses an idle slot: the one this chat's cache is on, else one nobody
 // owns, else one whose cache is already saved, else the least recently used.
 func (st *kvState) pick(ref *KVRef) int {
 	best, bestRank := -1, 0
 	for i, s := range st.slots {
-		if s.busy {
+		if s.busy || st.looseOn != nil && st.looseOn[i] {
 			continue
 		}
 		rank := 1
@@ -676,7 +719,9 @@ func (l *llamaMgr) kvRelease(st *kvState, slot int, out *InferenceOutput, prog p
 		st.speed = float64(d) * 1000 / float64(prog.TimeMs)
 	}
 	if slot < 0 {
-		st.loose--
+		if st.loose--; st.loose <= 0 {
+			st.looseOn = nil
+		}
 		return
 	}
 	s := &st.slots[slot]

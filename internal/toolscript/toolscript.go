@@ -707,8 +707,8 @@ func helpers() starlark.StringDict {
 				want = tup
 			}
 			is := []string{x.Type()}
-			if r, ok := x.(*toolResult); ok { // it answers like its data and like its text
-				is = []string{r.data.Type(), "string"}
+			if r, ok := x.(*toolResult); ok { // what its data is; "is it text?" is asked to tell the two apart
+				is = []string{r.data.Type()}
 			}
 			for _, w := range want {
 				if b, ok := w.(*starlark.Builtin); ok && slices.Contains(is, typeNames[b.Name()]) {

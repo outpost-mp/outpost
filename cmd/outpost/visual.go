@@ -182,6 +182,9 @@ func browserFailed(out *ExecOutput) error {
 // appNoStart is the preview's error when nothing answers at the app's address, with the end of what the app printed.
 type appNoStart struct{ tail string }
 
+// javaNote is what every Java program prints in the sandbox (policy.go). An app that printed nothing else is still compiling.
+var javaNote = regexp.MustCompile(`(?m)^Picked up JAVA_TOOL_OPTIONS: .*\n?`)
+
 func (e appNoStart) Error() string {
 	return "the app did not start, so there is no screenshot: " + firstLine(strings.ReplaceAll(e.tail, "\n", " "), 400)
 }
@@ -278,7 +281,7 @@ func (c *Controller) renderShots(ctx context.Context, t *Task, targets []shotTar
 			}
 			out, files, err = c.runCollectJob(ctx, node, []string{"sh", "-c", appShotScript, "sh", bin, tg.Cmd, tg.URL, shotProxyArg()}, inputs, srcs, []string{"shot-desktop.png", "shot-phone.png"}, t.Title+" · screenshots")
 			if err == nil && out.ExitCode == 97 {
-				err = appNoStart{strings.TrimSpace(out.StderrTail)}
+				err = appNoStart{strings.TrimSpace(javaNote.ReplaceAllString(out.StderrTail, ""))}
 			} else if err == nil && out.ExitCode != 0 {
 				err = browserFailed(out)
 			}

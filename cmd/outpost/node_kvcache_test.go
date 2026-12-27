@@ -29,10 +29,21 @@ type fakeSlots struct {
 	mem   []*os.File
 	slots map[int]string
 	calls []string
+	busy  map[int]bool  // what GET /slots calls busy
 	gate  chan struct{} // when set, a save waits here after writing its file
 }
 
 func (f *fakeSlots) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == "/slots" {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		var list []map[string]any
+		for i := range f.mem {
+			list = append(list, map[string]any{"id": i, "is_processing": f.busy[i]})
+		}
+		json.NewEncoder(w).Encode(list)
+		return
+	}
 	slot, _ := strconv.Atoi(strings.TrimPrefix(r.URL.Path, "/slots/"))
 	var body struct {
 		Filename string `json:"filename"`

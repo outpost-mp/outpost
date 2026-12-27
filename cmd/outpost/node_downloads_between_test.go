@@ -90,32 +90,40 @@ func TestStopAlsoStopsTheWaitingDownload(t *testing.T) {
 	}
 }
 
-// A chat does not wait for a long request that runs on a slot of llama-server's own choice while other slots are free.
+// A chat does not wait for a long request that runs on a slot of llama-server's own choice while other slots are free. It
+// gets one of those for its own, and so do the calls after it: a task whose calls overlap must not keep it away for good.
 func TestChatDoesNotWaitBesideFreeSlots(t *testing.T) {
 	defer func(d time.Duration) { kvLooseWait = d }(kvLooseWait)
 	kvLooseWait = 200 * time.Millisecond
-	n, _ := kvNode(t, 2)
+	n, f := kvNode(t, 3)
+	f.mu.Lock()
+	f.busy = map[int]bool{0: true}
+	f.mu.Unlock()
 	task, slot := n.llama.kvAcquire(context.Background(), nil)
 	if slot != -1 {
 		t.Fatalf("slot %d", slot)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	st, slot := n.llama.kvAcquire(ctx, kvRef(1))
+	st, chat := n.llama.kvAcquire(ctx, kvRef(1))
 	if ctx.Err() != nil {
 		t.Fatal("the chat waited for the other request with a slot free")
 	}
-	if st == nil || slot != -1 {
-		t.Fatalf("state %v, slot %d", st, slot)
+	if st == nil || chat < 1 {
+		t.Fatalf("state %v, slot %d: want one of its own that is free", st, chat)
 	}
-	if _, s := n.llama.kvAcquire(ctx, nil); s != -1 || ctx.Err() != nil { // nor does the next task
-		t.Fatalf("the next request: slot %d, %v", s, ctx.Err())
+	_, next := n.llama.kvAcquire(ctx, nil)
+	if next < 1 || next == chat || ctx.Err() != nil {
+		t.Fatalf("the task's next call: slot %d, %v", next, ctx.Err())
 	}
-	n.llama.kvRelease(st, -1, nil, promptProgress{})
-	n.llama.kvRelease(st, -1, nil, promptProgress{})
+	n.llama.kvRelease(st, chat, nil, promptProgress{})
+	began := time.Now()
+	if _, s := n.llama.kvAcquire(ctx, kvRef(1)); s != chat || time.Since(began) > kvLooseWait {
+		t.Errorf("the chat's next message: slot %d after %s, want slot %d at once", s, time.Since(began), chat)
+	}
 	n.llama.kvRelease(task, -1, nil, promptProgress{})
-	if _, s := n.llama.kvAcquire(ctx, kvRef(1)); s < 0 {
-		t.Error("in a quiet moment the chat got no slot of its own")
+	if _, s := n.llama.kvAcquire(ctx, kvRef(2)); s != 0 {
+		t.Errorf("slot %d, want the one the long call gave back", s)
 	}
 }
 
@@ -125,8 +133,7 @@ func TestShareAutoAddWaitsForTheCopy(t *testing.T) {
 	c.mu.Lock()
 	c.settings.ModelShares[0].AutoAdd = true
 	c.mu.Unlock()
-	c.scanAllShares()
-	file := filepath.Join(root, "Big-Q4_K_M.gguf")
+	file := filepath.Join(root, "Big-Q4_K_M.gguf") // half there already at the first look after a start
 	name := modelNameFromFile(filepath.Base(file))
 	rec := func() (status string) {
 		c.mu.Lock()

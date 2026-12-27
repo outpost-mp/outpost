@@ -45,6 +45,8 @@ type nodeLive struct {
 	turnedDown map[string]turnedDown // by model: what the lineup does not load there for now (placement_skip.go)
 	adopts     map[string]bool       // models found there that it was asked to take into the library, until it reports them done (model_found.go)
 
+	engineAsk bool // an engine install is being prepared for it here (handleInstallEngine)
+
 	clockSkew time.Duration // its clock minus the controller's, from its heartbeats
 	hasSkew   bool          // a heartbeat with a time has come
 }

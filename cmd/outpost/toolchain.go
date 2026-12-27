@@ -206,7 +206,7 @@ type toolCache struct {
 	mu   sync.Mutex
 	list []ToolInfo
 	at   time.Time
-	late bool                   // a tool gave no answer in time: looked for again soon
+	late int                    // looks in a row in which a tool gave no answer in time: looked for again soon
 	sent atomic.Pointer[string] // the list of the last hello, as JSON; not under mu, which is held while the tools are looked for
 }
 
@@ -233,7 +233,11 @@ func (n *Node) toolInventory(force bool) []ToolInfo {
 	if !force && n.tools.list != nil && time.Since(n.tools.at) < time.Minute {
 		return n.tools.list
 	}
-	n.tools.list, n.tools.late = detectTools(n.managedToolDirs(), n.toolchainDir(), n.tools.list)
+	list, late := detectTools(n.managedToolDirs(), n.toolchainDir(), n.tools.list)
+	n.tools.list = list
+	if n.tools.late++; !late {
+		n.tools.late = 0
+	}
 	if t := n.pyLibsTool(n.tools.list); t != nil {
 		n.tools.list = append(n.tools.list, *t)
 	} else if hasTool(n.tools.list, "python") && hasTool(n.tools.list, "uv") && n.pyLibsConfined() {
@@ -372,23 +376,24 @@ func (n *Node) execEnv() []string {
 	return append(env, pythonOutputEnv(runtime.GOOS)...)
 }
 
-// pythonOutputEnv makes Python on Windows print UTF-8. Into a pipe it uses the system's old code page there, and a
-// program that prints a check mark, an arrow or an emoji ends with a UnicodeEncodeError.
+// pythonOutputEnv makes Python on Windows use UTF-8 as it does elsewhere. Into a pipe it prints in the system's old code
+// page there, and a program that prints a check mark or an emoji ends with a UnicodeEncodeError. PYTHONUTF8 and not
+// PYTHONIOENCODING, which would leave a program that reads what another one prints with the old code page.
 func pythonOutputEnv(goos string) []string {
-	if goos != "windows" || os.Getenv("PYTHONIOENCODING") != "" {
+	if goos != "windows" || os.Getenv("PYTHONIOENCODING") != "" || os.Getenv("PYTHONUTF8") != "" {
 		return nil
 	}
-	return []string{"PYTHONIOENCODING=utf-8"}
+	return []string{"PYTHONUTF8=1"}
 }
 
 // toolsAgainIn is the time until the next look for the tools.
 func (n *Node) toolsAgainIn() time.Duration {
 	n.tools.mu.Lock()
 	defer n.tools.mu.Unlock()
-	if n.tools.late {
-		return time.Minute
+	if n.tools.late == 0 {
+		return time.Hour
 	}
-	return time.Hour
+	return min(time.Hour, time.Minute<<min(n.tools.late-1, 6)) // one that never answers must not keep the node busy
 }
 
 // toolsLoop rescans the tools every hour and tells the controller about changes.

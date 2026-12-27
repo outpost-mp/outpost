@@ -463,7 +463,7 @@ func commas(s string) string {
 		neg, s = "-", s[1:]
 	}
 	frac := ""
-	if i := strings.IndexByte(s, '.'); i >= 0 {
+	if i := strings.IndexFunc(s, func(r rune) bool { return r < '0' || r > '9' }); i >= 0 { // .5, e+06, %
 		s, frac = s[:i], s[i:]
 	}
 	var b strings.Builder

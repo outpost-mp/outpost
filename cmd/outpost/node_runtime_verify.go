@@ -65,10 +65,12 @@ func (n *Node) runtimeAfterFailure(rt *runtimeRecord) error {
 		buildChecked.Store(time.Now().Unix())
 		return nil
 	}
-	n.stopSmallServers() // they run from the same folder, and Windows does not replace a running program
 	cur := filepath.Join(n.llamaDir(), "current.json")
 	os.Remove(cur + ".bak") // first, or it would be taken for the copy of a missing file
 	os.Remove(cur)
+	// They run from the same folder, and Windows does not replace a running program. After the removal: a request that is
+	// cut off here would start its server again at once.
+	n.stopSmallServers()
 	n.resendHello()
 	return fmt.Errorf("llama.cpp %s on this node is damaged (%s is not as it was installed). Load the model again: that installs it afresh; if it happens again, check the disk", rt.Build, f)
 }

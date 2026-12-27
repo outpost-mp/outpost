@@ -421,10 +421,7 @@ func (c *Controller) backupLoop() {
 // a password reset). Elsewhere than Linux with systemd, or without such a service, it does nothing. The caller starts
 // it again when this returned true.
 func stopControllerService() bool {
-	if runtime.GOOS != "linux" {
-		return false
-	}
-	if exec.Command("systemctl", "is-active", "--quiet", "outpost-controller").Run() != nil {
+	if !controllerServiceRuns() {
 		return false // not running (or no such service): nothing to stop, nothing to start again
 	}
 	if out, err := exec.Command("systemctl", "stop", "outpost-controller").CombinedOutput(); err != nil {
@@ -500,4 +497,8 @@ func backupDirWritable(dir string) error {
 	}
 	f.Close()
 	return os.Remove(f.Name())
+}
+
+func controllerServiceRuns() bool {
+	return runtime.GOOS == "linux" && exec.Command("systemctl", "is-active", "--quiet", "outpost-controller").Run() == nil
 }

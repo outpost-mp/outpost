@@ -115,7 +115,7 @@ The interface is in English; what people type, upload and search can be in any l
 - The size of a prompt is estimated at three bytes a token. Some models take more tokens for some languages (Hebrew, Bengali, Burmese, Amharic and emoji with Llama 3; Arabic, Korean and Hindi with models of 2023). A chat then notices that the model refused the prompt and sends a shorter one, and says so; tasks, research reports and the API do not try again.
 - The encoding of a short text file that names none can be guessed wrong, above all Hungarian and Russian in capitals. Save it as UTF-8 if letters look wrong.
 - A PDF whose Hebrew or Arabic has vowel signs can show them one letter off.
-- On a Windows node, a command that prints in the old console encoding instead of UTF-8 shows wrong letters. Python prints UTF-8.
+- On a Windows node, a command that prints in the old console encoding instead of UTF-8 shows wrong letters. Python uses UTF-8 there, also for the files it opens (set `PYTHONUTF8=0` for the node to change that).
 
 ## Browsers
 

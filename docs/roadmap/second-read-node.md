@@ -15,7 +15,7 @@ second try, the restart in the middle, the answer that comes late. The part abou
 - **Pause** left a second request for the same model running, and did nothing while a resumed download read what it already had.
 - A stopped download could be offered as a found model, and the clean-up did not delete it.
 - Unload during a copy from another node was reported as a failed model.
-- The first chat on a model waited for a long task although a slot was free. A chat whose answer was stopped lost its saved cache.
+- The first chat on a model waited for a long task although a slot was free. The node now asks llama-server which slots the task has and takes another. A chat whose answer was stopped lost its saved cache.
 
 **Fixed: servers and the graphics card**
 
@@ -41,7 +41,7 @@ second try, the restart in the middle, the answer that comes late. The part abou
 - Loading (work in progress elsewhere): a server started again while the card is still away runs on the processor, and nothing loads it on the card again.
 - The speed check of a graphics card keeps the result of an older llama.cpp build of the same kind. Measuring each new build costs about a minute.
 - The re-ranking model is paused for 10 minutes after one slow search but stops after 5 idle minutes, so a slow node may never re-rank.
-- A controller restart while a node reads a found model still leaves that model in no list.
+- An update of the controller waits until a node has read a found model. A crash of the controller at that moment still leaves the model in no list.
 - A file over 1 MB collected with Run command downloads empty from the dialog (`web/dialogs.js`).
 - A build cut off by a node's restart is not tried on another node.
 - Windows: more than 64 processor threads show as one group. Intel Macs ask `system_profiler` at every hardware look.

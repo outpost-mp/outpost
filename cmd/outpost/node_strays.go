@@ -221,10 +221,6 @@ func (n *Node) adoptModel(name string) {
 		return
 	}
 	defer n.oneCopy("adopt " + name)() // asked twice: the second waits for the first, and has nothing left to do
-	if _, err := n.modelManifest(name); err == nil {
-		n.opStatus(op, name, "done", 0, 0, "")
-		return
-	}
 	var stray *StrayModel
 	for _, s := range n.listStrays() {
 		if s.Name == name {
@@ -233,6 +229,10 @@ func (n *Node) adoptModel(name string) {
 		}
 	}
 	if stray == nil {
+		if _, err := n.modelManifest(name); err == nil { // the first request did it
+			n.opStatus(op, name, "done", 0, 0, "")
+			return
+		}
 		fail("%s is not a loose model in this node's models folder", name)
 		return
 	}

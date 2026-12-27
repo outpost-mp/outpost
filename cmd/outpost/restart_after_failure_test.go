@@ -128,3 +128,26 @@ func TestResetPasswordOnAFullDiskSaysSo(t *testing.T) {
 		}
 	}
 }
+
+// Clearing the password is refused with several accounts, and the controller is not stopped for that.
+func TestRefusedPasswordResetStopsNothing(t *testing.T) {
+	data := t.TempDir()
+	c := &Controller{dataDir: data}
+	if err := c.setAdminPassword("the old password"); err != nil {
+		t.Fatal(err)
+	}
+	c.users = append(c.users, &User{ID: "u1", Name: "Ann", Role: roleUser})
+	if err := c.setUserPassword("Ann", "the old password"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(data, "tls.crt"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	asked := fakeSystemctl(t, ":")
+	if err := runResetPassword([]string{"--data", data, "--clear"}); err != errOtherUsers {
+		t.Fatalf("%v", err)
+	}
+	if strings.Contains(asked(), "stop") {
+		t.Errorf("the controller was stopped: %s", asked())
+	}
+}

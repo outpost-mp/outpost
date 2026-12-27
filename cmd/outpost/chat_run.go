@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"log"
 	"mime"
+	"net"
 	"net/http"
 	"os"
 	"path"
@@ -379,43 +380,85 @@ func (r *codeRunner) exec(ctx context.Context, run *CodeRun, tool, file string) 
 		}
 		return "Error: the program did not finish on " + run.Node + ": " + run.Error + printedBefore(out, runOutCap)
 	}
-	r.c.fetchRunFiles(ctx, node, res)
+	r.fetchRunFiles(ctx, node, res)
 	return r.report(run, out, res, node)
 }
 
+var (
+	runFetchDial = 5 * time.Second // to reach the node's file server at all
+	runFetchMax  = time.Minute     // for all of a run's files: somebody waits for the answer
+)
+
 // fetchRunFiles gets the files that are too big for the job's own message (over 1 MiB), up to the size a chat keeps.
-// One that cannot be fetched stays marked as it was, and report says so.
-func (c *Controller) fetchRunFiles(ctx context.Context, node string, res *JobResult) {
+// One that is here already is not fetched again. One that cannot be fetched stays marked as it was, and report says so.
+func (r *codeRunner) fetchRunFiles(ctx context.Context, node string, res *JobResult) {
 	var big []FileEntry
-	for _, f := range res.Files {
-		if f.Blob && f.Bytes <= maxRunFile && len(big) < maxRunFiles {
-			big = append(big, f)
+	at := map[string]int{} // path: its place in res.Files. The node chose that list, so nothing in it is taken twice.
+	for i, f := range res.Files {
+		if !f.Blob || f.Bytes > maxRunFile || len(at) >= maxRunFiles {
+			continue
 		}
+		if _, twice := at[f.Path]; twice {
+			continue
+		}
+		at[f.Path] = i
+		if data := r.held(runFileName(path.Base(f.Path)), f); data != nil {
+			res.Files[i].Blob, res.Files[i].InlineB64 = false, base64.StdEncoding.EncodeToString(data)
+			continue
+		}
+		big = append(big, f)
 	}
 	if len(big) == 0 {
 		return
 	}
-	tmp, err := os.MkdirTemp(c.dataDir, ".inputs-run-") // dropOldPacks removes it after a crash
+	failed := func(err error) { log.Printf("chat: the files of a program were not fetched: %v", explainErr(err)) }
+	peer, _, err := r.c.peerFor(node)
 	if err != nil {
-		log.Printf("chat: the files of a program were not fetched: %v", explainErr(err))
+		failed(err)
+		return
+	}
+	conn, err := net.DialTimeout("tcp", peer.Addr, runFetchDial) // a fetch tries a closed port for a minute and a half
+	if err != nil {
+		failed(err)
+		return
+	}
+	conn.Close()
+	tmp, err := os.MkdirTemp(r.c.dataDir, ".inputs-run-") // dropOldPacks removes it after a crash
+	if err != nil {
+		failed(err)
 		return
 	}
 	defer os.RemoveAll(tmp)
-	if _, err := c.fetchJobFiles(ctx, node, res.JobID, big, tmp, nil); err != nil {
-		log.Printf("chat: the files of a program were not fetched: %v", explainErr(err))
+	ctx, cancel := context.WithTimeout(ctx, runFetchMax)
+	defer cancel()
+	if _, err := r.c.fetchJobFiles(ctx, node, res.JobID, big, tmp, nil); err != nil {
+		failed(err)
 	}
-	for i, f := range res.Files {
-		if !f.Blob || f.Bytes > maxRunFile {
-			continue
-		}
+	for _, f := range big {
 		p, err := safeJoin(tmp, f.Path)
 		if err != nil {
 			continue
 		}
-		if data, err := os.ReadFile(p); err == nil {
-			res.Files[i].Blob, res.Files[i].InlineB64 = false, base64.StdEncoding.EncodeToString(data)
+		data, err := os.ReadFile(p)
+		if err != nil {
+			continue // not fetched: it stays marked
+		}
+		i := at[f.Path]
+		res.Files[i].Blob, res.Files[i].InlineB64 = false, base64.StdEncoding.EncodeToString(data)
+	}
+}
+
+// held is a file of an earlier run when the one the node has is the same, nil otherwise.
+func (r *codeRunner) held(name string, f FileEntry) []byte {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.loadMade()
+	for _, data := range [][]byte{r.carry[name], r.made[name]} {
+		if data != nil && int64(len(data)) == f.Bytes && strings.EqualFold(sha256Hex(data), f.SHA256) {
+			return data
 		}
 	}
+	return nil
 }
 
 // report keeps the run's output and files and writes what the model sees.

@@ -240,8 +240,8 @@ func Build(in Input) *Policy {
 }
 
 func javaProperty(name, path string) string {
-	if strings.ContainsAny(path, " \t") {
-		return "'-D" + name + "=" + path + "'"
+	if strings.ContainsAny(path, " \t'") {
+		return `"-D` + name + "=" + path + `"`
 	}
 	return "-D" + name + "=" + path
 }

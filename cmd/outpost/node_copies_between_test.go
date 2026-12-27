@@ -148,3 +148,26 @@ func TestGivenUpPeerCopyIsNoFailure(t *testing.T) {
 		t.Errorf("a later copy that fails: %d, shown: %v", n, shown)
 	}
 }
+
+// A loose file with the name of a model folder that the controller does not know (from another cluster): "done" would put
+// the folder's model in the library in its place.
+func TestAdoptIsNotDoneForAnotherModel(t *testing.T) {
+	n, got := listeningNode(t)
+	dir := filepath.Join(n.modelsDir(), "solo")
+	os.MkdirAll(dir, 0o755)
+	os.WriteFile(filepath.Join(dir, "manifest.json"), []byte(`{"name":"solo","files":[{"path":"old.gguf","bytes":5}]}`), 0o644)
+	os.WriteFile(filepath.Join(n.modelsDir(), "solo.gguf"), ggufBytes(500, 'b'), 0o644)
+	n.adoptModel("solo")
+	_ = n.send("end", nil)
+	for env := range got {
+		if env.Type == "end" {
+			break
+		}
+		if strings.Contains(string(env.Body), `"done"`) {
+			t.Fatalf("said to be done: %s", env.Body)
+		}
+	}
+	if !exists(filepath.Join(n.modelsDir(), "solo.gguf")) {
+		t.Error("the loose file is gone")
+	}
+}

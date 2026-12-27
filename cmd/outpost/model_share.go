@@ -398,7 +398,7 @@ func (c *Controller) scanShare(sh ModelShare) {
 			for i := range finds {
 				f := &finds[i]
 				k := path.Join(f.Dir, f.Name)
-				marks[k], f.moving = f.mark, st.marks != nil && st.marks[k] != f.mark
+				marks[k], f.moving = f.mark, st.marks[k] != f.mark
 			}
 			st.marks = marks
 			st.State, st.finds, st.sizes, st.unread, st.Free, st.Models, st.scanned = "ok", finds, sizes, unread, free, len(finds), began

@@ -8,7 +8,7 @@ The sandbox, tool scripts, tools on a node and what tests and Run code get back 
 
 **Fixed**
 
-- **Run code lost files between 1 and 8 MB**: a photo or a workbook a program made was called too big to return.
+- **Run code lost files between 1 and 8 MB**: a photo or a workbook a program made was called too big to return. The controller fetches them from the node's port 8444, for a minute at most, and says so when that port is closed.
 - **Output of a command that ran out of time was thrown away**, so a model could not see which test hangs.
 - **Java, Maven and Gradle** failed in the sandbox: they looked for their folders in the account's home folder and `/tmp`.
 - **`tar`** ended with an error on a node that runs as root, although it had unpacked everything.
@@ -18,7 +18,7 @@ The sandbox, tool scripts, tools on a node and what tests and Run code get back 
 - The browse tool says what an app printed that does not answer.
 - With the sandbox off, a previewed app that starts other programs kept running and held its port.
 - Tool scripts: `f"{'1234.50':.2f}"` gave 12, `{:,}` gave 1.2e+06 for fractions, `isinstance(result, list)` was False.
-- Windows: Python ended with an error when it printed a check mark or an emoji.
+- Windows: Python ended with an error when it printed a check mark or an emoji. It runs with `PYTHONUTF8=1` now.
 
 **Found and left**
 

@@ -548,8 +548,8 @@ func TestFstringThousandsOfAFraction(t *testing.T) {
 
 // A price that a tool gives as text ("1234.50") came out of f"{price:.2f}" as "12".
 func TestFstringNumberFormatOnText(t *testing.T) {
-	res, _ := runT(t, `print(f"{'1234.50':.2f}|{'hello':.2s}|{1234567:,.2f}")`)
-	if want := "1234.50|he|1,234,567.00\n"; res.Err != "" || res.Output != want {
+	res, _ := runT(t, `print(f"{'1234.50':.2f}|{'hello':.2s}|{1234567:,.2f}|{5:,.0%}|{1000000:,.0e}|{1234.5:,.1%}")`)
+	if want := "1234.50|he|1,234,567.00|500%|1e+06|123,450.0%\n"; res.Err != "" || res.Output != want {
 		t.Errorf("got %q %s, want %q", res.Output, res.Err, want)
 	}
 }
@@ -557,7 +557,7 @@ func TestFstringNumberFormatOnText(t *testing.T) {
 // A tool's JSON result works like the list or dict it holds, but isinstance said it was neither, so scripts skipped it.
 func TestIsinstanceOnAResult(t *testing.T) {
 	res, _ := runT(t, "r = list_tasks()\nprint(isinstance(r, list), isinstance(r, str), isinstance(r, dict), isinstance(r, (dict, list)))")
-	if want := "True True False True\n"; res.Err != "" || res.Output != want {
+	if want := "True False False True\n"; res.Err != "" || res.Output != want {
 		t.Errorf("got %q %s, want %q", res.Output, res.Err, want)
 	}
 }

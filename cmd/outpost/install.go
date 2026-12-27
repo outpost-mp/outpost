@@ -15,6 +15,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"os/signal"
 	"os/user"
 	"path/filepath"
 	"runtime"
@@ -339,7 +340,7 @@ func checkControllerFlags(listen, advertise string, allowWrite []string) error {
 	return nil
 }
 
-func installController(args []string) error {
+func installController(args []string) (err error) {
 	fsf := flag.NewFlagSet("install controller", flag.ExitOnError)
 	listen := fsf.String("listen", ":8443", "address to listen on")
 	dataDefault := "/var/lib/outpost/controller"
@@ -387,8 +388,16 @@ func installController(args []string) error {
 		return err
 	}
 	if *restore != "" {
+		running := *force && controllerServiceRuns()
 		if err := runRestore(*restore, *data, *force, false, *partial); err != nil {
 			return err
+		}
+		if running {
+			defer func() { // the service was stopped for the restore, and only the last step below starts it
+				if err != nil && !controllerServiceRuns() {
+					startAfterRestore()
+				}
+			}()
 		}
 	}
 	for _, n := range healKeyFiles(*data) { // the start would do the same: do not refuse the install for it
@@ -613,6 +622,9 @@ func runResetPassword(args []string) error {
 	}
 	// Stopped first: a controller that is told to stop still answers for some seconds, and when it saved an account in
 	// them (somebody signed in), the old password was back.
+	signal.Ignore(os.Interrupt) // Ctrl+C now would leave the controller stopped
+	defer signal.Reset(os.Interrupt)
+	fmt.Println("Restarting the controller if it runs; this can take some seconds...")
 	stopped := stopControllerService()
 	err = save()
 	if stopped {
@@ -637,11 +649,16 @@ func runResetPassword(args []string) error {
 // resetAdmin asks for the first admin's new password and returns what stores it.
 func resetAdmin(c *Controller, clear bool) (save func() error, err error) {
 	pw := ""
+	if err := c.loadUsers(); err != nil {
+		return nil, err
+	}
+	c.mu.Lock()
+	others := len(c.users) > 1 // then the password cannot be cleared: the next visitor would be the admin
+	c.mu.Unlock()
+	if clear && others {
+		return nil, errOtherUsers // now, and not once the controller was stopped for it
+	}
 	if !clear {
-		if err := c.loadUsers(); err != nil {
-			return nil, err
-		}
-		others := len(c.users) > 1 // then the password cannot be cleared: the next visitor would be the admin
 		ask := "New admin password (leave blank to choose it in the web UI instead): "
 		if others {
 			ask = "New admin password: "
@@ -710,7 +727,10 @@ func resetUser(c *Controller, name string, clear bool) (save func() error, err e
 	if err := c.loadAdmin(false); err != nil {
 		return nil, err
 	}
-	if c.userByNameLocked(name) == nil {
+	c.mu.Lock()
+	known := c.userByNameLocked(name) != nil
+	c.mu.Unlock()
+	if !known {
 		return nil, fmt.Errorf("there is no user called %q", name)
 	}
 	pw := ""
