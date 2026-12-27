@@ -5,7 +5,7 @@
 // Tasks and chats both live in it. Move an item into a group by dragging its row onto
 // a group, or from the row's menu: Move to group ▸.
 
-let groups = [], sideChats = [], sideArchived = [], groupsAt = 0, sideSeq = 0, groupsPushed = false, sideGot = 0; // sideGot: how often either list was pushed; groupsPushed: the state stream carries groups and chats
+let groups = [], sideChats = [], sideArchived = [], groupsAt = 0, sideSeq = 0, groupsPushed = false, groupsGot = 0, chatsGot = 0; // groupsGot, chatsGot: how often each list was pushed; groupsPushed: the state stream carries groups and chats
 const lsGet = (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } };
 const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
 let groupClosed = (() => { try { return JSON.parse(lsGet('outpost.groupclosed') || '{}') || {}; } catch (e) { return {}; } })();
@@ -23,12 +23,12 @@ const chatById = (id) => sideChats.find((c) => c.id === id) || sideArchived.find
 async function refreshGroups(force) {
   if (!force && Date.now() - groupsAt < 2500) return;
   groupsAt = Date.now();
-  const seq = sideSeq, got = sideGot;
+  const seq = sideSeq, gGot = groupsGot, cGot = chatsGot;
   const showArch = $('sf-show') && $('sf-show').value === 'archived';
   const [g, c, a] = await Promise.all([api('/api/groups').catch(() => null), api('/api/chats').catch(() => null), showArch ? api('/api/chats?archived=1').catch(() => null) : null]);
   if (seq !== sideSeq) return; // an edit happened meanwhile; the next poll has it
-  if (g && got === sideGot) groups = g; // else newer ones were pushed while this was on its way
-  if (c && got === sideGot) sideChats = c;
+  if (g && gGot === groupsGot) groups = g; // else newer ones were pushed while this was on its way
+  if (c && cGot === chatsGot) sideChats = c;
   if (a) sideArchived = a;
   renderSideTasks();
 }
@@ -301,7 +301,7 @@ function wireNewGroupInput() {
         if (move) await moveItem(move.kind, move.id, g.id); else toast(`Group “${g.name}” created`);
       } catch (e) {
         toast(e.message);
-        if (enter) { renderSideTasks(true); startNewGroup(move); if ($('group-new')) $('group-new').value = name; return; } // a name that is taken: what was typed can be changed
+        if (enter) { renderSideTasks(true); startNewGroup(move); if ($('group-new')) { $('group-new').value = name; $('group-new').dataset.refused = name; } return; } // a name that is taken: what was typed can be changed
       }
     }
     renderSideTasks(true);
@@ -311,7 +311,13 @@ function wireNewGroupInput() {
     if (e.key === 'Enter') { e.preventDefault(); finish(true, true); }
     else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(false); }
   });
-  inp.addEventListener('blur', () => finish(true));
+  inp.addEventListener('blur', () => {
+    if (inp.value.trim() !== inp.dataset.refused) { finish(true); return; }
+    // Refused and left as it was: not asked again. The list moves up only after the press that took the focus, which can be the start of a drag.
+    if (done) return; done = true;
+    addingGroup = false; pendingMove = null;
+    setTimeout(() => renderSideTasks(true), 300);
+  });
 }
 function startNewGroup(move) {
   addingGroup = true; pendingMove = move || null; renderSideTasks(true);

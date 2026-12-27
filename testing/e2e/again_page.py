@@ -64,6 +64,10 @@ async def pushed_lists(pg):
         await pg.wait_for_timeout(1800)
         got = await pg.evaluate(f"[projects.some((x) => x.id === '{p}'), groups.some((x) => x.id === '{g}')]")
         assert got == [True, True], f"project and group still listed: {got}"
+        # Only the chats were pushed meanwhile: the groups that were asked for are still the newest.
+        got = await pg.evaluate("""async (id) => { groups = groups.filter((g) => g.id !== id); const p = refreshGroups(true); await new Promise((r) => setTimeout(r, 300));
+          await applyPushed({ state, chats: sideChats }); await p; return !!groupById(id); }""", g)
+        assert got, "the groups were thrown away because chats were pushed"
     finally:
         for path in ("projects", "tasks", "groups", "chats"): await pg.unroute("**/api/" + path)
         for kind, i in made: await pg.evaluate(f"api('/api/{kind}/{i}', {{ method: 'DELETE' }})")

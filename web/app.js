@@ -824,8 +824,8 @@ async function applyPushed(d) {
     else { const seq = tasksPushSeq = tasksSeq; api('/api/tasks').then((t) => { if (seq === tasksSeq) { tasks = t; renderAll(); } }).catch(() => { tasksPushSeq = -1; }); }
   }
   if ('groups' in d || 'chats' in d) {
-    sideGot++;
-    if ('groups' in d) groupsPushed = true;
+    if ('chats' in d) chatsGot++;
+    if ('groups' in d) { groupsGot++; groupsPushed = true; }
     if (sidePushSeq === sideSeq) { if ('groups' in d) groups = d.groups; if ('chats' in d) sideChats = d.chats; }
     else { sidePushSeq = sideSeq; refreshGroups(true); }
   }

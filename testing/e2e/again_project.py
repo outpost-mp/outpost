@@ -200,6 +200,10 @@ async def groups(pg, a, b):
     # A name that is taken: the box was gone with what was typed.
     await pg.click("#sf-add"); await pg.fill("#group-new", "again"); await pg.keyboard.press("Enter"); await pg.wait_for_timeout(600)
     try: assert await pg.locator("#group-new").count() and await pg.input_value("#group-new") == "again", "the typed name is gone"
+        # Left as it was: it is not asked for again (the answer redrew the list in the middle of dragging a row).
+        asked = []; pg.on("request", lambda r: asked.append(r.url) if r.method == "POST" and r.url.endswith("/api/groups") else None)
+        await pg.click("#chat-text"); await until(pg, "!$('group-new')", 2000)
+        assert not asked, f"the refused name was sent again {len(asked)} times"
     finally:
         await pg.evaluate("() => { const i = $('group-new'); if (i) i.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true})); }")
         await pg.evaluate(wipe)
