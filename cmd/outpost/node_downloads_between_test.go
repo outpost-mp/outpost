@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -115,5 +116,39 @@ func TestChatDoesNotWaitBesideFreeSlots(t *testing.T) {
 	n.llama.kvRelease(task, -1, nil, promptProgress{})
 	if _, s := n.llama.kvAcquire(ctx, kvRef(1)); s < 0 {
 		t.Error("in a quiet moment the chat got no slot of its own")
+	}
+}
+
+// Add new models takes a file only once it no longer grows.
+func TestShareAutoAddWaitsForTheCopy(t *testing.T) {
+	c, root, _ := shareController(t)
+	c.mu.Lock()
+	c.settings.ModelShares[0].AutoAdd = true
+	c.mu.Unlock()
+	c.scanAllShares()
+	file := filepath.Join(root, "Big-Q4_K_M.gguf")
+	name := modelNameFromFile(filepath.Base(file))
+	rec := func() (status string) {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if m := c.models[name]; m != nil {
+			b, _ := json.Marshal(m)
+			t.Logf("%s", b)
+			return m.Status
+		}
+		return "none"
+	}
+	for _, size := range []int{400, 900} {
+		os.WriteFile(file, ggufBytes(size, 'b'), 0o644)
+		c.scanAllShares()
+		if s := rec(); s != "none" {
+			t.Fatalf("added while it was being copied (%d bytes so far): %s", size, s)
+		}
+	}
+	c.scanAllShares()
+	waitFor(t, func() bool { return rec() == "ready" })
+	c.scanAllShares()
+	if s := rec(); s != "ready" {
+		t.Errorf("then %s", s)
 	}
 }

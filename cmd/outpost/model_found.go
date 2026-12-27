@@ -28,6 +28,8 @@ type foundModel struct {
 	Share     string `json:"share,omitempty"`
 	ShareName string `json:"share_name,omitempty"`
 	Dir       string `json:"dir,omitempty"`
+
+	moving bool // shareFind.moving
 }
 
 // controllerStrays lists .gguf folders and loose files in the controller's models folder that are not
