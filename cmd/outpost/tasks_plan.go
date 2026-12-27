@@ -312,10 +312,10 @@ func (c *Controller) planTask(ctx context.Context, t *Task) {
 		return
 	}
 	t.Plan = plan
+	renamed := "" // for the Usage page: saved once t.mu is free, and before this run counts as ended or the next one starts
 	if t.Title == "" && plan.Title != "" {
 		t.Title = plan.Title
-		// The Spending page shows the same name as the sidebar. Saved once t.mu is free, and before this run counts as ended.
-		defer c.spendRename(t.ID, plan.Title)
+		renamed = plan.Title
 	}
 	t.Subtasks = make([]*SubtaskState, len(plan.Subtasks))
 	for i, s := range plan.Subtasks {
@@ -347,6 +347,7 @@ func (c *Controller) planTask(ctx context.Context, t *Task) {
 		t.addMsgLocked(TaskMessage{Role: "event", Kind: "event", Text: "Approved on its own: this task was started by a schedule."})
 		t.mu.Unlock()
 		t.logf("info", "Plan ready: %d subtasks; approved on its own (scheduled).", len(plan.Subtasks))
+		c.spendRename(t.ID, renamed) // does nothing without a new name
 		c.startTask(t, c.execTask)
 		return
 	}
@@ -358,6 +359,7 @@ func (c *Controller) planTask(ctx context.Context, t *Task) {
 			t.addMsgLocked(TaskMessage{Role: "event", Kind: "event", Text: "Started on its own: the project conversation asked for this work. Stop it any time."})
 			t.mu.Unlock()
 			t.logf("info", "Plan ready: %d subtasks; started on its own (from the project conversation).", len(plan.Subtasks))
+			c.spendRename(t.ID, renamed) // does nothing without a new name
 			c.startTask(t, c.execTask)
 			return
 		} else {
@@ -365,6 +367,7 @@ func (c *Controller) planTask(ctx context.Context, t *Task) {
 		}
 	}
 	t.mu.Unlock()
+	c.spendRename(t.ID, renamed)
 	c.notifyTask(t, "plan", fmt.Sprintf("Plan ready with %d subtasks. Review it and approve to start.", len(plan.Subtasks)))
 	t.logf("info", "Plan ready: %d subtasks. Review it and approve to start.", len(plan.Subtasks))
 }

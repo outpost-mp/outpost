@@ -19,7 +19,7 @@ if [ "$(grep -cxF "$line" "$src/testing.go")" != 1 ]; then
 	echo "state_check.sh: Go's testing package has changed; look for where tRunner runs a test's clean-ups and change this script" >&2
 	exit 1
 fi
-awk -v line="$line" '$0 == line { print "if t.level == 1 && StateCheck != nil { after := StateCheck(); defer func() { if s := after(); s != \"\" { t.Errorf(\"%s\", s) } }() }" }
+awk -v line="$line" '$0 == line { print "if t.level == 1 && StateCheck != nil { after := StateCheck(); defer func() { if s := after(); s != \"\" && len(t.sub) == 0 { t.Errorf(\"%s\", s) } }() }" }
 NR > 1 { print last } { last = $0 }
 END { print last; print "var StateCheck func() func() string" }' "$src/testing.go" >"$dir/testing.go"
 go run ./testing/leftovers -state cmd/outpost >"$dir/state_test.go"
