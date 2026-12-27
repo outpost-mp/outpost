@@ -389,7 +389,7 @@ func (c *Controller) workerNodes() []string {
 			continue
 		}
 		hb := c.peekLiveLocked(id).hb
-		if hb == nil || hb.Paused || !hb.InferenceRdy || hb.LoadedModel == "" || c.pipelines[id] != nil {
+		if hb == nil || hb.Paused || !hb.InferenceRdy || hb.LoadedModel == "" || c.setupTakesModelLocked(id) {
 			continue
 		}
 		if n := c.nodes[id]; n != nil && !n.Hours.open(now) {
