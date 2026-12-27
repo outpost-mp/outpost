@@ -291,6 +291,7 @@ type chatLoadPlan struct {
 	Ctx      int         `json:"-"` // context to load it with; 0 = the library's
 	class    int         // 0 on disk, 1 download, 2 download with removals
 	failed   time.Time   // when the model last failed to load there; zero: it did not (failedThereLocked)
+	borrow   bool        // no person chose this node: a model it runs comes back when this one is left alone (place_rules.go)
 	replaces bool        // the node has another file under the model's name, which goes first (only for a load by hand)
 }
 
@@ -337,15 +338,15 @@ func (c *Controller) planChatLoadFor(need, only string, anyKind, ignoreOptIn boo
 			continue
 		}
 		hb := c.peekLiveLocked(id).hb
-		busy := hb == nil || hb.Paused || hb.GPUYielding || c.pipelines[id] != nil || c.peekLiveLocked(id).reserved > 0 || c.claimedLocked(id) || len(n.Pool) > 0 || helpers[id] || !n.Hours.open(now)
-		if busy {
+		l := c.nodeLookLocked(id, helpers, now) // the rules are in place_rules.go
+		if !l.known || l.pooled || l.wait() != "" {
 			why = "the nodes that allow switching are busy"
 			continue
 		}
-		if c.engineLocked(id) {
+		if l.engine {
 			continue // its owner's model server answers there, or a vLLM model that was loaded by hand
 		}
-		if hb.LoadedModel != "" && now.Sub(c.chatSw.switchedAt(id)) < chatSwitchCool {
+		if ok, _ := l.mayLose(placeSwitch, false); !ok {
 			why = "chat switched a model on the node that allows it a moment ago"
 			continue
 		}
@@ -354,6 +355,7 @@ func (c *Controller) planChatLoadFor(need, only string, anyKind, ignoreOptIn boo
 			why = w
 			continue
 		}
+		p.borrow = true // no person chose this node: what it runs comes back afterwards
 		if best == nil || p.class < best.class || (p.class == best.class && p.Bytes < best.Bytes) {
 			best = p
 		}
@@ -842,6 +844,9 @@ func (c *Controller) runChatLoad(ctx context.Context, plan *chatLoadPlan) error 
 	}
 	pl := &placing{model: plan.Model, done: make(chan struct{})}
 	c.liveLocked(plan.Node).placing = pl
+	// From here on a person's Load or Unload on the node ends this load: the removals and the wait for running calls
+	// below can take minutes, and what the person chose meanwhile is not replaced.
+	ctx = context.WithValue(ctx, sinceHandKey{}, c.peekLiveLocked(plan.Node).hand)
 	c.mu.Unlock()
 	defer func() {
 		if p := recover(); p != nil { // running after a fault (crash.go)
@@ -865,11 +870,16 @@ func (c *Controller) runChatLoad(ctx context.Context, plan *chatLoadPlan) error 
 	}
 	lctx, cancel := context.WithTimeout(ctx, c.chatLoadLimit(plan.Model))
 	defer cancel()
-	if plan.Ctx > 0 {
-		if err := c.loadWithPrefs(lctx, plan.Node, ModelLoad{Name: plan.Model, Ctx: plan.Ctx}, prepareFreeWait); err != nil {
+	if plan.Ctx <= 0 { // a second copy comes with its context, of a model the nodes already run
+		if err := c.ensureInLibrary(lctx, plan.Model); err != nil {
 			return err
 		}
-	} else if err := c.loadForTask(lctx, plan.Node, plan.Model, ""); err != nil {
+	}
+	ml := ModelLoad{Name: plan.Model, Ctx: plan.Ctx}
+	if plan.borrow {
+		ml.Loan = &TaskLoan{Task: loanRequest}
+	}
+	if err := c.loadWithPrefs(lctx, plan.Node, ml, prepareFreeWait); err != nil {
 		return err
 	}
 	c.chatSw.noteSwitch(plan.Node)

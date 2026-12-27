@@ -377,6 +377,7 @@ func (c *Controller) handleLoadModel(w http.ResponseWriter, r *http.Request) {
 		retry.cancel()
 	}
 	c.pipelines[id] = p
+	c.handLocked(id) // a load that was planned for this node before, and has not begun, gives up (place_rules.go)
 	c.liftUndoLocked(id, req.Name)
 	oldPool := c.poolBeginsLocked(id, req.Pool) // this load starts the pool as its nodes are now (pool_rules.go)
 	n.LoadPrefs, n.LoadDue = &ml, ""
@@ -770,6 +771,7 @@ func (c *Controller) handleUnloadModel(w http.ResponseWriter, r *http.Request) {
 		p.cancel() // stop a setup still in progress
 	}
 	if n := c.nodes[id]; n != nil {
+		c.handLocked(id)
 		n.LoadPrefs, n.LoadDue = nil, ""
 		pool = c.poolEndsLocked(id)
 		c.saveNodesLocked()

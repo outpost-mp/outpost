@@ -31,10 +31,10 @@ const taskModelWait = 3 * time.Hour
 
 // How long a load waits for other tasks' calls on the node to end: before a
 // task starts (then the node keeps its model) and when putting a model back.
-const (
-	prepareFreeWait = 10 * time.Minute
-	restoreFreeWait = 30 * time.Minute
-)
+const restoreFreeWait = 30 * time.Minute
+
+// prepareFreeWait is a variable so that tests need not wait.
+var prepareFreeWait = 10 * time.Minute
 
 // ModelSwap is one model change a task made (or proposes) on one node.
 type ModelSwap struct {
@@ -352,10 +352,23 @@ var (
 	errNodeSettingUp  = errors.New("the node is already setting up a model")
 )
 
-// loadWithPrefs runs a load the way the Load button does and waits for it. With ml.Loan set it is a task's load,
-// or the put-back after one (task_loans.go); any other load ends a loan the node was on, because it replaces the
-// node's saved load settings, which is where the loan is written.
+// errChangedByHand: a person loaded or unloaded a model on the node after this load was planned. Theirs stays.
+var errChangedByHand = errors.New("somebody loaded or unloaded a model on the node meanwhile")
+
+// sinceHandKey carries the node's count of a person's changes (handSeq) at the time a load was planned.
+type sinceHandKey struct{}
+
+// loadWithPrefs runs a load the way the Load button does and waits for it. With ml.Loan set it is a task's load, a
+// request's that borrows the node (Task loanRequest), or the put-back after one (task_loans.go); any other load ends
+// a loan the node was on, because it replaces the node's saved load settings, which is where the loan is written.
+//
+// It is never a person's own Load: a person who loads or unloads a model on the node while this one waits or runs
+// wins (errChangedByHand, pipeline.gives).
 func (c *Controller) loadWithPrefs(ctx context.Context, id string, ml ModelLoad, freeWait time.Duration) error {
+	hand, planned := ctx.Value(sinceHandKey{}).(int)
+	if !planned {
+		hand = c.handSeq(id)
+	}
 	// Wait for calls running on the node (other tasks) to end; once the
 	// pipeline is set the node takes no new work until the load is done.
 	// It stands in line for that (fairline.go), or on a busy cluster the node would never be found free: nobody behind it
@@ -389,6 +402,7 @@ func (c *Controller) loadWithPrefs(ctx context.Context, id string, ml ModelLoad,
 	}
 	pctx, cancel := context.WithCancel(ctx)
 	p := newPipeline(cancel)
+	p.gives = true
 	n := c.nodes[id]
 	m := c.models[ml.Name]
 	switch {
@@ -396,6 +410,10 @@ func (c *Controller) loadWithPrefs(ctx context.Context, id string, ml ModelLoad,
 		c.mu.Unlock()
 		cancel()
 		return errors.New(msgNodeOffline)
+	case c.peekLiveLocked(id).hand != hand:
+		c.mu.Unlock()
+		cancel()
+		return errChangedByHand
 	case c.pipelines[id] != nil:
 		c.mu.Unlock()
 		cancel()
@@ -424,6 +442,8 @@ func (c *Controller) loadWithPrefs(ctx context.Context, id string, ml ModelLoad,
 				cancel()
 				return errLoanGone
 			}
+		} else if ml.Loan.Task == loanRequest {
+			ml.Loan = c.borrowLocked(id, ml.Name) // nil: the node has nothing of its own to give back
 		} else {
 			ml.Loan = c.newLoanLocked(id, ml.Loan.Task, ml.Name)
 		}

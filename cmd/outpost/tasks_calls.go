@@ -568,6 +568,11 @@ func (c *Controller) tryReserve(id string) bool {
 	if c.peekLiveLocked(id).reserved >= c.slotsLocked(id) {
 		return false
 	}
+	// Not while a model is being set up there. A call looks for ready nodes first and takes its slot afterwards, and a
+	// load that claimed the node in between (it had found no slot held) stopped the model under the call.
+	if p := c.pipelines[id]; p != nil && !p.release {
+		return false
+	}
 	c.liveLocked(id).reserved++
 	c.liveLocked(id).lastCall = time.Now()
 	return true

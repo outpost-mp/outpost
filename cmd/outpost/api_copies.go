@@ -198,7 +198,7 @@ func (c *Controller) planCopyLocked(name string, mayDownload bool) *chatLoadPlan
 			continue // too slow to be worth sending requests to
 		}
 		p := &chatLoadPlan{Node: id, NodeName: c.nodeLabelLocked(id), Model: name, Label: firstNonEmpty(m.Label, name), Bytes: m.BytesTotal,
-			Download: !o.OnNode, Prev: c.peekLiveLocked(id).hb.LoadedModel, Ctx: ctx, failed: c.failedThereLocked(id, name)}
+			Download: !o.OnNode, Prev: c.peekLiveLocked(id).hb.LoadedModel, Ctx: ctx, failed: c.failedThereLocked(id, name), borrow: true}
 		if best == nil || betterCopy(p, best, o, bestOpt) {
 			best, bestOpt = p, o
 		}
@@ -226,16 +226,12 @@ func betterCopy(a, b *chatLoadPlan, oa, ob LoadOption) bool {
 // idleForCopyLocked: nothing uses the node and nothing would miss its model. It has none, or its model was stopped
 // for idleness and another node has it too. A node that is loading its model back is not empty. c.mu must be held.
 func (c *Controller) idleForCopyLocked(id string, n *NodeRec, now time.Time) bool {
-	hb := c.peekLiveLocked(id).hb
-	if hb.Paused || hb.GPUYielding || hb.InferenceBusy != 0 || n.Benching || c.peekLiveLocked(id).reserved > 0 || c.pipelines[id] != nil || c.claimedLocked(id) ||
-		!n.Hours.open(now) || c.pictureComing(id) || now.Before(c.peekLiveLocked(id).cooldown) || c.restartingLocked(id, now) ||
-		now.Sub(c.peekLiveLocked(id).warmed) < warmCooldown { // someone is typing a chat message: its model is on the way back into memory
+	l := c.nodeLookLocked(id, nil, now) // the rules are in place_rules.go; the caller has asked apiMayLoadOnLocked
+	if !l.known || l.wait() != "" {
 		return false
 	}
-	if hb.LoadedModel == "" {
-		return c.modelComingBackLocked(id, now) == ""
-	}
-	return hb.IdleUnloaded && now.Sub(c.chatSw.switchedAt(id)) >= chatSwitchCool && c.servedElsewhereLocked(id, hb.LoadedModel, now)
+	ok, _ := l.mayLose(placeCopy, l.loaded != "" && c.servedElsewhereLocked(id, l.loaded, now))
+	return ok
 }
 
 // servedElsewhereLocked: another online node has the model and is not about to change it. c.mu must be held.

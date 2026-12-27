@@ -516,16 +516,11 @@ func (c *Controller) planEmptyNode(need, only string, anyKind bool) (best *chatL
 	now := time.Now()
 	helpers := c.helperNodesLocked()
 	for id, n := range c.nodes {
+		// A role is only ever put on a node that runs nothing and is not about to (place_rules.go).
+		if l := c.nodeLookLocked(id, helpers, now); l.never() != "" || l.wait() != "" || l.loaded != "" {
+			continue
+		}
 		hb := c.peekLiveLocked(id).hb
-		if !n.chatSwitchOn() || c.peekLiveLocked(id).conn == nil || n.Hello == nil || hb == nil || hb.LoadedModel != "" {
-			continue
-		}
-		if hb.Paused || hb.GPUYielding || c.pipelines[id] != nil || c.peekLiveLocked(id).reserved > 0 || c.claimedLocked(id) || len(n.Pool) > 0 || helpers[id] || !n.Hours.open(now) {
-			continue
-		}
-		if c.engineLocked(id) {
-			continue // served by its owner's model server, which may not be up yet, or by vLLM
-		}
 		p, _ := c.planOnNodeFilter(id, n, hb, need, only, anyKind && only != "", false)
 		if p == nil || p.class == 2 {
 			continue // an empty node never needs removals here

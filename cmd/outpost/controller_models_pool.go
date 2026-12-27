@@ -833,6 +833,7 @@ type pipeline struct {
 	release bool          // Release to a node: a copy to it, not a model being set up on it
 	byHand  bool          // a person's load, which a restart of the controller cuts off (load_due.go)
 	auto    bool          // the pool keeper started it by itself: it gives way to a person's load
+	gives   bool          // a load for a chat, a request, a task or a put-back (loadWithPrefs): it gives way to a person's load too
 	done    chan struct{} // closed when the setup goroutine is finished (nil in tests)
 	once    sync.Once
 }
