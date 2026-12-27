@@ -192,7 +192,7 @@ type Hello struct {
 	GPUTrials         []GPUTrial   `json:"gpu_trials,omitempty"`      // Vulkan and CUDA timings on these GPUs (cuda.go)
 	CUDABlocked       bool         `json:"-"`                         // controller only: a CUDA install failed here lately
 	MetalFailed       string       `json:"metal_failed,omitempty"`    // the Metal build did not start, so the CPU build is used
-	NoAVX2            bool         `json:"no_avx2,omitempty"`         // x86-64 CPU without AVX2: upstream macOS x64 llama.cpp crashes on it
+	NoAVX2            bool         `json:"no_avx2,omitempty"`         // x86-64 CPU without AVX2
 	Attach            *AttachInfo  `json:"attach,omitempty"`          // the model server attached to this node, if any (node_engine.go)
 	Engines           []EngineInfo `json:"engines,omitempty"`         // optional engines beside llama.cpp that this node could run or has installed (vLLM, node_vllm.go)
 	LoadedModel       string       `json:"loaded_model"`

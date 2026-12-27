@@ -178,8 +178,9 @@ A node on an older Outpost that does not report its glibc switches to it after t
 a node still needs Ubuntu 24.04 or newer. Linux x64 nodes with an old glibc step back to older upstream releases as before.
 If the workflow has not published a build yet, the node's details say so and the node keeps the llama.cpp it already had.
 
-**Intel Macs without AVX2 (Mac Pro 2013 and older):** the upstream macOS x64 llama.cpp crashes with "illegal instruction" on them.
-Nodes report whether the CPU has AVX2; without it the controller installs Outpost's compatible build (AVX only), made by the same workflow.
+**Intel Macs:** llama.cpp stopped publishing builds for Intel Macs after b13171, so the controller installs Outpost's compatible build, made
+by the same workflow, on all of them. It needs only AVX, so it also runs on a Mac Pro 2013 or older, and may be slower than an AVX2 build on newer
+Intel Macs. One that ran an upstream build moves over at the next model load. An Intel Mac can share a model only with other nodes on compatible builds.
 
 **An update never leaves a node worse off:** a new llama.cpp build is started once as a check before the running one is stopped. If it cannot
 be installed or does not run, the node keeps the llama.cpp it had and the load continues with it; the node's details say what failed and what was kept
