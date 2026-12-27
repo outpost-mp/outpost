@@ -587,6 +587,9 @@ func runResetPassword(args []string) error {
 	if err != nil {
 		return err
 	}
+	if err := c.canSave("a new password"); err != nil {
+		return err
+	}
 	// Stopped first: a controller that is told to stop still answers for some seconds, and when it saved an account in
 	// them (somebody signed in), the old password was back.
 	stopped := stopControllerService()

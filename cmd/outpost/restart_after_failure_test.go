@@ -98,3 +98,33 @@ func TestResetPasswordOutlivesTheControllersLastSave(t *testing.T) {
 		}
 	}
 }
+
+// With a full disk nothing is stored, and the command must say so instead of "Password changed".
+func TestResetPasswordOnAFullDiskSaysSo(t *testing.T) {
+	asked := fakeSystemctl(t, ":")
+	for _, name := range []string{"", "admin"} {
+		c := diskFullController(t)
+		if err := c.setAdminPassword("the old password"); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(c.dataDir, "tls.crt"), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		was, repair, before := askPassword, func() {}, len(asked())
+		askPassword = func(prompt string) string {
+			if prompt == "Repeat it: " {
+				repair = breakDisk(t, c)
+			}
+			return "the new password"
+		}
+		err := runResetPassword([]string{"--data", c.dataDir, "--user", name})
+		askPassword = was
+		repair()
+		if err == nil {
+			t.Errorf("user %q: said the password was changed, on a disk that takes nothing", name)
+		}
+		if strings.Contains(asked()[before:], "stop") {
+			t.Errorf("stopped the controller for nothing: %s", asked())
+		}
+	}
+}
