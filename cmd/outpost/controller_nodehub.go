@@ -174,6 +174,7 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 	seenBefore := !c.peekLiveLocked(n.ID).lastSeen.IsZero()
 	c.noteGPUsLocked(n.ID, n.Hello, &hello)
 	n.Hello = &hello
+	c.noteLoadingLocked(n, &hello)
 	c.turnedDownHelloLocked(n.ID, &hello, sameRun)
 	c.useStore().holds(n.ID, hello.Models) // copies it no longer has lose their use times (model_use.go)
 	c.peekLiveLocked(n.ID).restarts = time.Time{}
@@ -489,6 +490,9 @@ func (c *Controller) handleNodeMessageLocked(nodeID string, env *Envelope, res *
 			hb.recv = time.Now()
 			c.noteRestLocked(nodeID, c.peekLiveLocked(nodeID).hb, &hb)
 			c.liveLocked(nodeID).hb = &hb
+			if hb.InferenceRdy && hb.LoadedModel == c.peekLiveLocked(nodeID).loading {
+				c.loadingEndedLocked(nodeID)
+			}
 			c.nodeWake.fire() // the node may have become ready or free: chats waiting for one look again now
 			c.noteModelUseLocked(nodeID, &hb)
 			c.recordHistLocked(nodeID, &hb, time.Now())
@@ -584,6 +588,9 @@ func (c *Controller) handleNodeMessageLocked(nodeID string, env *Envelope, res *
 				h.Hostname = cleanHostname(h.Hostname) // as at connect: the name is shown and logged
 				c.noteGPUsLocked(nodeID, n.Hello, &h)
 				n.Hello = &h
+				if !slices.Contains(h.Ops, opKey("model.load", c.peekLiveLocked(nodeID).loading)) {
+					c.loadingEndedLocked(nodeID)
+				}
 				c.turnedDownHelloLocked(nodeID, &h, true)
 				c.useStore().holds(nodeID, h.Models)
 				c.saveNodesSoonLocked()

@@ -158,7 +158,7 @@ func (c *Controller) planTaskModels(t *Task, join bool) (swaps, kept []ModelSwap
 			continue
 		}
 		hb := c.peekLiveLocked(id).hb
-		pc := pickCand{Node: id, OptIn: n.taskModelsOn(), Busy: c.pipelines[id] != nil || len(n.Pool) > 0 || helpers[id]}
+		pc := pickCand{Node: id, OptIn: n.taskModelsOn(), Busy: c.pipelines[id] != nil || c.stillLoadingLocked(id) || len(n.Pool) > 0 || helpers[id]}
 		if hb != nil && (hb.Paused || hb.GPUYielding || hb.Engine != "") {
 			pc.Busy = true // a game has its GPU, or an attached server's model cannot be swapped, and a vLLM model is loaded by hand
 		}

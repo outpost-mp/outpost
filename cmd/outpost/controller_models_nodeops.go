@@ -48,6 +48,9 @@ func (c *Controller) setNodeOp(nodeID string, st OpStatus) {
 func (c *Controller) recordNodeOpLocked(nodeID string, st OpStatus) {
 	defer c.opWake.fire()
 	prev := c.peekLiveLocked(nodeID).op
+	if st.Op == "model.load" && st.Target == c.peekLiveLocked(nodeID).loading && (st.State == "ready" || st.State == "done" || st.State == "failed") {
+		c.loadingEndedLocked(nodeID)
+	}
 	if st.Op == "model.load" && st.State == "failed" && st.Error == opReplaced {
 		// The node says a newer request replaced this load. It ends this load's waiter (through opFinal) but is
 		// no failure to show, count or notify about, and it must not overwrite what another operation shows now.
