@@ -18,11 +18,13 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"path/filepath"
@@ -405,9 +407,14 @@ type capWriter struct {
 	buf  bytes.Buffer
 	max  int
 	lost int
+	more chan struct{} // if set (with room for one), told that something was written
 }
 
 func (w *capWriter) Write(p []byte) (int, error) {
+	select {
+	case w.more <- struct{}{}:
+	default:
+	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if room := w.max - w.buf.Len(); room > 0 {
@@ -437,6 +444,9 @@ type sshResult struct {
 	ExitCode  int    `json:"exit_code"` // -1: the command ended without one (killed by a signal, or the connection dropped)
 	Truncated bool   `json:"truncated,omitempty"`
 	TimedOut  bool   `json:"timed_out,omitempty"`
+	// Background: the command ended, but its output was still held open, so something it started runs on. What that
+	// prints later is in nobody's hands.
+	Background bool `json:"background,omitempty"`
 }
 
 // sshCheckCommand: one command, short enough to read in full on a card, with nothing in it that could hide part of
@@ -480,6 +490,94 @@ func sshFailOutcome(err error) string {
 	return "not run: " + clipText(err.Error(), 80)
 }
 
+// After a command has ended, its last output may still be on its way, or a program it left running may hold the output
+// open for days. Nothing tells the two apart, so what comes is read until it has been quiet for sshDrainQuiet, and for
+// sshDrainMax at most. A command that leaves nothing behind closes its output and waits for neither.
+var sshDrainQuiet, sshDrainMax = 2 * time.Second, 10 * time.Second // variables for the tests
+
+// sshProc is one command started on a server. ssh.Session is not used because its Wait returns only when all output is
+// closed, which a program left in the background puts off, and it does not pass on the exit code before that.
+type sshProc struct {
+	ch     ssh.Channel
+	ended  chan struct{} // closed when the server said how the command ended; code is set then
+	code   int           // the exit code, -1 when a signal ended it
+	closed chan struct{} // closed when the channel is closed and everything that came was read
+}
+
+func sshStart(client *ssh.Client, command string, stdout, stderr io.Writer) (*sshProc, error) {
+	ch, reqs, err := client.OpenChannel("session", nil)
+	if err != nil {
+		return nil, err
+	}
+	p := &sshProc{ch: ch, ended: make(chan struct{}), closed: make(chan struct{})}
+	var reading sync.WaitGroup
+	reading.Add(3)
+	go func() {
+		defer reading.Done()
+		said := false
+		end := func(code int) {
+			if !said {
+				said, p.code = true, code
+				close(p.ended)
+			}
+		}
+		for req := range reqs {
+			switch {
+			case req.Type == "exit-status" && len(req.Payload) >= 4:
+				end(int(binary.BigEndian.Uint32(req.Payload)))
+			case req.Type == "exit-signal":
+				end(-1)
+			}
+			if req.WantReply {
+				_ = req.Reply(false, nil) // keepalives; OpenSSH answers the same
+			}
+		}
+	}()
+	go func() { defer reading.Done(); _, _ = io.Copy(stdout, ch) }()
+	go func() { defer reading.Done(); _, _ = io.Copy(stderr, ch.Stderr()) }()
+	go func() { reading.Wait(); close(p.closed) }()
+	ok, err := ch.SendRequest("exec", true, ssh.Marshal(struct{ Command string }{command}))
+	if err == nil && !ok {
+		err = errors.New("the server refused to run the command")
+	}
+	if err != nil {
+		ch.Close()
+		return nil, err
+	}
+	_ = ch.CloseWrite() // no keyboard input
+	return p, nil
+}
+
+// kill asks the server to end the command.
+func (p *sshProc) kill() {
+	_, _ = p.ch.SendRequest("signal", false, ssh.Marshal(struct{ Signal string }{string(ssh.SIGKILL)}))
+}
+
+// drain reads what still comes after the command ended. It reports whether the output was still open at the end.
+func (p *sshProc) drain(ctx context.Context, more <-chan struct{}) bool {
+	quiet, most := time.NewTimer(sshDrainQuiet), time.NewTimer(sshDrainMax)
+	defer quiet.Stop()
+	defer most.Stop()
+	for {
+		select {
+		case <-p.closed:
+			return false
+		case <-more:
+			quiet.Reset(sshDrainQuiet)
+			continue
+		case <-quiet.C:
+		case <-most.C:
+		case <-ctx.Done():
+		}
+		select {
+		case <-p.closed: // at the same moment
+			return false
+		default:
+			return true
+		}
+	}
+}
+
 // sshRun runs one command on a server and waits for it. An error means it could not be run at all (or, for
 // errSSHStopped, not to its end); a command that ran and failed is a result with its exit code.
 func (c *Controller) sshRun(ctx context.Context, s *SSHServer, command string, timeout time.Duration) (*sshResult, error) {
@@ -507,87 +605,69 @@ func (c *Controller) sshRun(ctx context.Context, s *SSHServer, command string, t
 	// The time limit covers everything after sign-in: opening the session and starting the command too, so a
 	// server that stops answering cannot hold this call (and its slot) for ever. Closing the connection is what
 	// unblocks every step.
-	stdout, stderr := &capWriter{max: sshMaxOutput}, &capWriter{max: sshMaxOutput}
-	type outcome struct {
-		started bool
-		err     error
+	more := make(chan struct{}, 1)
+	stdout, stderr := &capWriter{max: sshMaxOutput, more: more}, &capWriter{max: sshMaxOutput, more: more}
+	result := func(res sshResult) *sshResult {
+		res.Stdout, res.Stderr, res.Truncated = stdout.String(), stderr.String(), stdout.cut() || stderr.cut()
+		return &res
 	}
-	var smu sync.Mutex
-	var sess *ssh.Session
-	done := make(chan outcome, 1)
+	limit, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	type start struct {
+		p   *sshProc
+		err error
+	}
+	starting := make(chan start, 1)
 	go func() {
-		se, err := client.NewSession()
-		if err != nil {
-			done <- outcome{false, err}
-			return
-		}
-		defer se.Close()
-		se.Stdout, se.Stderr = stdout, stderr
-		if err := se.Start(command); err != nil {
-			done <- outcome{false, err}
-			return
-		}
-		smu.Lock()
-		sess = se
-		smu.Unlock()
-		done <- outcome{true, se.Wait()}
+		p, err := sshStart(client, command, stdout, stderr)
+		starting <- start{p, err}
 	}()
-	t := time.NewTimer(timeout)
-	defer t.Stop()
-	res := &sshResult{}
-	var out outcome
-	finished := false
+	var p *sshProc
 	select {
-	case out = <-done:
-		finished = true
-	case <-t.C:
-		res.TimedOut = true
-	case <-ctx.Done():
-	}
-	if !finished {
-		// Without a terminal, closing the connection does not always stop the program, so ask the server to kill
-		// it first, but never wait on a server that has stopped listening.
-		smu.Lock()
-		se := sess
-		smu.Unlock()
-		if se != nil {
-			sig := make(chan struct{})
-			go func() { _ = se.Signal(ssh.SIGKILL); close(sig) }()
-			select {
-			case <-sig:
-			case <-time.After(2 * time.Second):
-			}
+	case st := <-starting:
+		if st.err != nil {
+			return nil, st.err
 		}
-		client.Close()
-		if !res.TimedOut {
-			if se != nil {
-				return nil, errSSHStopped // it ran for a while: nobody may say (or log) that it did not run
-			}
+		p = st.p
+	case <-limit.Done():
+		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		res.ExitCode = -1
-		res.Stdout, res.Stderr, res.Truncated = stdout.String(), stderr.String(), stdout.cut() || stderr.cut()
-		return res, nil
+		return result(sshResult{ExitCode: -1, TimedOut: true}), nil
 	}
-	if !out.started {
-		return nil, out.err
+	select {
+	case <-p.ended:
+	case <-p.closed:
+	case <-limit.Done():
 	}
-	res.Stdout, res.Stderr, res.Truncated = stdout.String(), stderr.String(), stdout.cut() || stderr.cut()
-	var ee *ssh.ExitError
-	switch err := out.err; {
-	case err == nil:
-	case errors.As(err, &ee):
-		res.ExitCode = ee.ExitStatus()
-		if ee.Signal() != "" {
-			res.ExitCode = -1
-		}
-	default: // the connection dropped or the server sent no exit status
-		res.ExitCode = -1
+	select {
+	case <-p.ended: // also when the time limit or the end of the request came at the same moment: it did finish
+		background := p.drain(ctx, more)
+		return result(sshResult{ExitCode: p.code, Background: background}), nil
+	default:
+	}
+	select {
+	case <-p.closed: // the connection dropped or the server sent no exit status
+		res := result(sshResult{ExitCode: -1})
 		if res.Stderr == "" {
-			res.Stderr = err.Error()
+			res.Stderr = (&ssh.ExitMissingError{}).Error()
 		}
+		return res, nil
+	default:
 	}
-	return res, nil
+	// Without a terminal, closing the connection does not always stop the program, so ask the server to kill it
+	// first, but never wait on a server that has stopped listening.
+	asked := make(chan struct{})
+	go func() { p.kill(); close(asked) }()
+	select {
+	case <-asked:
+	case <-time.After(2 * time.Second):
+	}
+	client.Close()
+	if ctx.Err() != nil {
+		return nil, errSSHStopped // it ran for a while: nobody may say (or log) that it did not run
+	}
+	return result(sshResult{ExitCode: -1, TimedOut: true}), nil
 }
 
 // sshAuditText is the audit line of one run. The log cuts long details, so the line carries the length and a

@@ -53,6 +53,9 @@ func sshResultText(name string, res *sshResult) string {
 	default:
 		fmt.Fprintf(&b, "Exit code: %d\n", res.ExitCode)
 	}
+	if res.Background {
+		b.WriteString("The command itself ended, but something it started still holds its output open, most likely a program left running in the background. What that prints from now on is not shown, and it may be ended when it prints. To start a program that keeps running, send its output to a file: nohup PROGRAM >FILE 2>&1 &\n")
+	}
 	if res.Truncated {
 		b.WriteString("The output was longer than is kept; the end is cut.\n")
 	}
