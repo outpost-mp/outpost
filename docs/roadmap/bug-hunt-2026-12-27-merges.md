@@ -1,10 +1,10 @@
 ---
-title: Bug hunt of the merges #1069 to #1094
+title: Bug hunt of the merges #1069 to #1095
 status: Built (this PR); untested on the real cluster
 size: S
 manual: Each fix has a unit test in `setup_counts_test.go` that failed before it. By hand, press Load on a node that is answering, restart the controller, keep asking questions for the model that ran before. The new model has to come up.
 ---
-A read of what merged to `dev` from #1069 to #1094, above all where two of the changes meet: loads that outlive a restart
+A read of what merged to `dev` from #1069 to #1095, above all where two of the changes meet: loads that outlive a restart
 of the controller, pools that keep a model available, the end of a node and of its model servers, SSH commands, the strict
 sandbox's network, files of Run command, llama.cpp builds and their timing, plans, links in threads, and the document readers.
 
