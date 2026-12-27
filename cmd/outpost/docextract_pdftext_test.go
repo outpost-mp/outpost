@@ -173,6 +173,28 @@ func TestPDFLettersOfGlyphNumbers(t *testing.T) {
 	if got := read("000100020003", "Identity", trueType+" /CIDToGIDMap 6 0 R", pdfStream("", program), pdfStream("", "\x00\x00\x00\x04\x00\x03")); got != "本日\uFFFD" {
 		t.Errorf("TrueType with CIDToGIDMap: %q", got)
 	}
+	// A CMap of the file's own says which number each code is. One that cannot be followed says nothing, and a huge number
+	// is not a glyph.
+	font := func(cmap string) string {
+		text, _, err := pdfText(pdfWith("BT /F 12 Tf 72 700 Td <0001> Tj ET",
+			"/Font << /F << /Type /Font /Subtype /Type0 /BaseFont /X /Encoding 7 0 R /DescendantFonts [<< /Type /Font "+trueType+" /CIDToGIDMap 6 0 R >>] >> >>",
+			pdfStream("", program), pdfStream("", "\x00\x00\x00\x04\x00\x03"), pdfStream("", cmap)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, text, _ = strings.Cut(text, "[page 1]\n")
+		return strings.TrimSpace(text)
+	}
+	const space = "1 begincodespacerange <0000> <FFFF> endcodespacerange "
+	for cmap, want := range map[string]string{
+		space + "1 begincidrange <0000> <0001> 1 endcidrange":                   "日",
+		"1 begincidrange <0000> <0001> 1 endcidrange":                           "\uFFFD",
+		space + "1 begincidrange <0000> <FFFF> 4611686018427387904 endcidrange": "\uFFFD",
+	} {
+		if got := font(cmap); got != want {
+			t.Errorf("%s: %q, want %q", cmap, got, want)
+		}
+	}
 	if got := read("0003", "Identity", "/Subtype /CIDFontType0"); got != "\uFFFD" {
 		t.Errorf("nothing to go by: %q", got)
 	}

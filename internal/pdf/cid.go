@@ -58,7 +58,13 @@ func readCIDTable(ordering string) []rune {
 // from the code itself (Identity) or from Charset.Next.
 func CIDLetters(font Value) func(cid int) rune {
 	enc := font.Key("Encoding")
-	if enc.Kind() != Stream && enc.Name() != "Identity-H" && enc.Name() != "Identity-V" {
+	identity := func(n string) bool { return n == "Identity-H" || n == "Identity-V" }
+	switch {
+	case enc.Kind() != Stream:
+		if !identity(enc.Name()) {
+			return nil
+		}
+	case !identity(enc.Key("CMapName").Name()) && readCodeMap(enc) == nil: // the codes are not the numbers, and which are is not known
 		return nil
 	}
 	d := font.Key("DescendantFonts").Index(0)
@@ -86,7 +92,7 @@ func CIDLetters(font Value) func(cid int) rune {
 	}
 	return func(cid int) rune {
 		if gids != nil {
-			if cid < 0 || 2*cid+1 >= len(gids) {
+			if cid < 0 || cid >= len(gids)/2 {
 				return 0
 			}
 			cid = int(binary.BigEndian.Uint16(gids[2*cid:]))
@@ -219,7 +225,7 @@ func letterRank(r rune) int {
 	switch {
 	case r >= 0xE000 && r < 0xF900 || r >= 0xF0000: // private use
 		rank = 2
-	case r >= 0x2E80 && r < 0x2FE0 || r >= 0xF900 && r < 0xFB00 || r >= 0x2F800 && r < 0x2FA20:
+	case r == 'µ' || r >= 0x2E80 && r < 0x2FE0 || r >= 0xF900 && r < 0xFB00 || r >= 0x2F800 && r < 0x2FA20:
 		rank = 1
 	}
 	return rank<<24 | int(r)

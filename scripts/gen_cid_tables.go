@@ -36,7 +36,8 @@ func text(s string) rune {
 		u = append(u, uint16(n))
 	}
 	r := utf16.Decode(u)
-	if len(r) == 0 || r[0] == 0xFFFD {
+	// Unknown, or nothing to show: a control character, or one of private use, which no other program can read.
+	if len(r) == 0 || r[0] == 0xFFFD || r[0] < ' ' || r[0] >= 0xE000 && r[0] < 0xF900 {
 		return 0
 	}
 	return r[0]

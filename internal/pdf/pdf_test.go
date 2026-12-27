@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"strconv"
 	"strings"
@@ -472,7 +473,9 @@ func FuzzReader(f *testing.F) {
 			fonts := p.Resources().Key("Font")
 			Letters(fonts.Key("F1"))
 			if letters := CIDLetters(fonts.Key("F1")); letters != nil {
-				letters(0x41)
+				for _, cid := range []int{-1, 0x41, 1 << 62, math.MaxInt} {
+					letters(cid)
+				}
 			}
 			if cs := CharsetOf(fonts.Key("F1")); cs != nil {
 				for s := "\x81\x40\x00A\xff"; s != ""; {
