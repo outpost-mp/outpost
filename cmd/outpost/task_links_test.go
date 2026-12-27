@@ -104,8 +104,13 @@ func TestLinkLimitHoldsThroughAnswersAndNewRounds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(tk.retire)
 	tk.mu.Lock()
+	stop, first := tk.cancel, tk.done // the first planning: retire ends only the newest
+	t.Cleanup(func() {
+		stop()
+		<-first
+		tk.retire()
+	})
 	tk.Status = "awaiting_answers"
 	tk.addMsgLocked(TaskMessage{Role: "assistant", Kind: "questions", Questions: []Question{{ID: "q1", Question: "Should I read http://192.0.2.7/admin?x=1 first?"}}})
 	tk.mu.Unlock()
