@@ -489,7 +489,9 @@ one whose node is paused, offline or outside its working hours can be loaded on 
   and Unload buttons there: it is cancelled, the request is told that the node's model was changed by hand, and it
   does not replace your model afterwards.
 - **Lists**: `GET /v1/models`, `/anthropic/v1/models` and `/ollama/api/tags` show the loaded models and the library models
-  a request could load. On `/v1/models` each has `loaded` (true or false), and only loaded ones have `context_length`.
+  a request could load. On `/v1/models` each has `loaded` (true or false) and `context_length`:
+  for a loaded model the context it is served with, for one that is not the context a request would get it loaded with
+  (so a tool that needs a large context can say so before it starts). `auto` has one only while a model is loaded.
   `/ollama/api/ps` shows only what is loaded. vLLM models are listed only while loaded, because they are loaded by hand.
 
 ### When the cluster is busy
@@ -520,7 +522,7 @@ prompt on a slow node can take longer. So Outpost sends signs of life that the c
   fails after all, an answer in one piece ends as a dropped connection instead of an error text. Most libraries then try again by
   themselves, and a model that could not be loaded gives its reason at once.
 
-An app's own total time limit still applies: 10 minutes in the OpenAI and Anthropic JavaScript libraries. One answer may take 15 minutes.
+An app's own total time limit still applies: 10 minutes in the OpenAI and Anthropic JavaScript libraries. One answer may take an hour, reading the prompt included (in the web UI's chats, 15 minutes).
 
 ### Errors
 
@@ -602,7 +604,7 @@ with `--jinja`; `tool_choice`, `top_p`, `seed`, penalties, `response_format` and
 cluster makes an agent wait until the line has not moved for 2 minutes (8 at most) and then answers 503 with a [time to ask again](#when-the-cluster-is-busy). Not offered yet:
 per-token rate or spend limits. The API is plain HTTPS
 with a self-signed certificate by default; keep it on your LAN, or put a trusted certificate in front
-before exposing it. Not tested against Hermes or the real cluster.
+before exposing it. For Hermes Agent, which needs a large context and the certificate, see [the recipe](integrations.md#hermes-agent). Not tested on the real cluster.
 
 ### Documents in API requests
 

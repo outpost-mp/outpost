@@ -89,6 +89,54 @@ By default the bridge starts the program again for every connection. A server th
 
 **Tried on 2026-12-22** with Supergateway 4.5.0 and a small test server on one Linux machine: Outpost listed its tool with the right key and was refused with a wrong one. Not tried: `--stateful`, a tool call from a chat, two machines, macOS, Windows, and any published MCP server.
 
+## Hermes Agent
+
+[Hermes Agent](https://github.com/NousResearch/hermes-agent) (Nous Research) can run on your cluster's models: it runs on your own machine, and the thinking happens on your nodes.
+
+**1. Load a model with at least 64K context.** Hermes refuses anything smaller, and most models in the library start with 4K to 32K. On the **Nodes** page choose **Load model…**, pick a model that is trained for tools, and set **Context size** to 65,536 or more. From a terminal:
+
+```sh
+outpost models load MODEL --node NODE --ctx 65536
+```
+
+A larger context needs more memory on the node; the Load dialog shows how much.
+
+**2. Make a token.** **Settings → Security and tokens**, name it `hermes`, choose **Chat only**, create, copy.
+
+**3. Get the controller's certificate** (skip this if you installed your own trusted one). On the machine that runs Hermes:
+
+```sh
+openssl s_client -connect controller.example.local:8443 </dev/null 2>/dev/null | openssl x509 > ~/.hermes/outpost.crt
+```
+
+This takes the certificate from whatever answers at that address, so compare it once with `openssl x509 -noout -fingerprint -sha256 -in ~/.hermes/outpost.crt` against the controller's own `tls.crt` if you do not trust the network in between.
+
+**4. Point Hermes at the cluster** in `~/.hermes/config.yaml`:
+
+```yaml
+model:
+  provider: custom:outpost
+  default: auto
+providers:
+  outpost:
+    api: https://controller.example.local:8443/v1
+    api_key: YOUR-TOKEN
+    ssl_ca_cert: /home/you/.hermes/outpost.crt
+    default_model: auto
+```
+
+Then run `hermes`. `auto` uses whatever is loaded; a model's name instead of `auto` picks that one.
+
+**What to expect**
+
+- **The first answer of a session is the slowest.** Hermes sends about 10,000 tokens of instructions and tool descriptions before your question. Later turns reuse what the model has read.
+- **A small model on a CPU is slow.** On the test machine (4 CPU cores, Qwen3.5 2B) the first answer took over 3 minutes and later tool steps 30 to 60 seconds. One answer may take up to an hour.
+- **Load the model before you start Hermes.** A request that names a model which is not loaded does load it, but with the library's context size. Hermes then refuses it as too small. With `auto` and nothing loaded, Hermes cannot know the size in advance, and the first request can fail.
+- **"Context window … below the minimum 64,000"** means step 1: load the model again with a larger context.
+- **Unused models may be changed.** If requests or chats load other models on the same node, check the context again after it comes back.
+
+**Tried on 2026-12-27** with Hermes Agent from its main branch (commit `95e707d`), one Linux machine, a real llama.cpp and Qwen3.5 2B: a plain question, a task of four tool steps (write a file, run a command, read it back), a long answer, and a model named while it was not loaded. Not tried: Windows, macOS, a GPU, the chat platforms Hermes connects to (Telegram and the rest), its interactive setup, or pictures.
+
 ## Other tools
 
 Anything that speaks the OpenAI, Anthropic or Ollama API works the same way; see [The Anthropic and Ollama APIs](chat-and-api.md#the-anthropic-and-ollama-apis) and [Connect an agent](chat-and-api.md#connect-an-agent-hermes-aider-open-webui-and-others). Browser-based tools need their origin listed under *Connect a tool* (CORS).
