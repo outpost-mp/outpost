@@ -482,6 +482,15 @@ func sshClampTimeout(d time.Duration) time.Duration {
 // caller went away), and it was killed.
 var errSSHStopped = errors.New("the command was started, then stopped because the request ended before it finished")
 
+// sshRanOutcome is the audit outcome of a command that ran.
+func sshRanOutcome(res *sshResult) string {
+	s := fmt.Sprintf("exit %d", res.ExitCode)
+	if res.Background {
+		s += ", something it started runs on"
+	}
+	return s
+}
+
 // sshFailOutcome is the audit outcome of a run that returned an error.
 func sshFailOutcome(err error) string {
 	if errors.Is(err, errSSHStopped) {
@@ -567,7 +576,11 @@ func (p *sshProc) drain(ctx context.Context, more <-chan struct{}) bool {
 			continue
 		case <-quiet.C:
 		case <-most.C:
-		case <-ctx.Done():
+		case <-ctx.Done(): // nobody waits any more: only what has arrived already is read
+			select {
+			case <-p.closed:
+			case <-time.After(200 * time.Millisecond):
+			}
 		}
 		select {
 		case <-p.closed: // at the same moment
@@ -971,7 +984,7 @@ func (c *Controller) handleRunSSH(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]string{"error": err.Error()})
 		return
 	}
-	c.audit(r, "ssh.run", sshAuditText(s.Name, fmt.Sprintf("exit %d", res.ExitCode), req.Command))
+	c.audit(r, "ssh.run", sshAuditText(s.Name, sshRanOutcome(res), req.Command))
 	writeJSON(w, 200, res)
 }
 

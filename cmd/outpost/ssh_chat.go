@@ -125,7 +125,7 @@ func (ct *clusterTools) sshRunTool(ctx context.Context, server, command string, 
 		ct.note("Could not run on " + s.Name + ": " + clipText(command, 80))
 		return "Could not run it on " + s.Name + ": " + err.Error(), false
 	}
-	c.auditAs(ct.uid, ct.user.Name, "", "ssh.run", sshAuditText(s.Name, fmt.Sprintf("exit %d, chat, %s", res.ExitCode, how), command))
+	c.auditAs(ct.uid, ct.user.Name, "", "ssh.run", sshAuditText(s.Name, fmt.Sprintf("%s, chat, %s", sshRanOutcome(res), how), command))
 	ct.note(fmt.Sprintf("Ran on %s: %s (exit %d, %s)", s.Name, clipText(command, 80), res.ExitCode, how))
 	return sshResultText(s.Name, res), res.ExitCode == 0 && !res.TimedOut
 }

@@ -39,6 +39,7 @@ func TestSSHCommandLeavesProgramRunning(t *testing.T) {
 	if res, took := run("bg prints on"); res.TimedOut || res.ExitCode != 0 || !res.Background || !strings.HasPrefix(res.Stdout, "started\ntick 0\n") || took > 10*time.Second {
 		t.Fatalf("a program that prints on: %+v after %v", res, took)
 	}
+	sshShortDrain(t, time.Second, 20*time.Second)
 	// Output that is still on its way when the exit code comes is waited for, and nothing is said to run on.
 	if res, _ := run("bg late output"); res.Background || res.ExitCode != 0 || !strings.HasSuffix(res.Stdout, "part 7\n") {
 		t.Fatalf("late output: %+v", res)
@@ -74,7 +75,11 @@ func TestSSHFinishedCommandIsNotStopped(t *testing.T) {
 	if err != nil || res.ExitCode != 0 || !res.Background || time.Since(start) > 20*time.Second {
 		t.Fatalf("request ended after the command: %+v %v after %v", res, err, time.Since(start))
 	}
-	if log, _ := os.ReadFile(c.dataDir + "/audit.log"); strings.Contains(string(log), "stopped") {
+	sshShortDrain(t, 100*time.Millisecond, time.Second)
+	if code, v := do("POST", "/api/ssh-servers/nas/run", `{"command":"bg"}`); code != 200 || v["background"] != true {
+		t.Fatalf("run route: %d %v", code, v)
+	}
+	if log, _ := os.ReadFile(c.dataDir + "/audit.log"); !strings.Contains(string(log), "exit 0, something it started runs on") {
 		t.Fatalf("audit log:\n%s", log)
 	}
 }

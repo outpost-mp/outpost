@@ -191,7 +191,7 @@ func (s *sshTestServer) serve(conn net.Conn) {
 					}
 				case "bg late output": // the command's own output, still on its way when the exit code came
 					for i := 0; i < 8; i++ {
-						time.Sleep(100 * time.Millisecond)
+						time.Sleep(200 * time.Millisecond)
 						fmt.Fprintf(ch, "part %d\n", i)
 					}
 				}
