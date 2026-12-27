@@ -389,7 +389,7 @@ sandbox that hides your home folder. Install the tool under `/usr/local` or `/op
 [install.md](install.md#letting-nodes-run-commands).
 
 **A download step fails with no network.** The node's sandbox is **strict**, which only opens the network for commands
-that name an installer (`pip install`, `npm install`, `go mod download`, `git clone` and the like). Put the installer
+that name an installer (`pip install`, `npm install`, `go mod download`, `git clone`, `curl`, `npx`, `mvn`, `./gradlew` and the like). Put the installer
 in the task's setup command itself, not inside a script it calls.
 
 **A test that needs the GPU fails.** The sandbox hides devices. List them in `OUTPOST_SANDBOX_EXTRA_RW` for the node
