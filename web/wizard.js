@@ -309,7 +309,7 @@ function wizBody() {
           <input type="file" id="wz-pem-file" accept=".pem,.crt,.cer,.key,text/plain" class="hidden">
           <div class="modal-foot"><button type="button" class="primary" data-wz="cert">Use this certificate</button></div>
         </details>
-        ${t && !(t.authority || {}).in_use ? `<details class="wz-cert" id="wz-ca"${w.caOpen ? ' open' : ''}><summary class="hint">Make a certificate other apps can trust</summary>
+        ${t && !(t.authority || {}).in_use && !(t.authority || {}).damaged ? `<details class="wz-cert" id="wz-ca"${w.caOpen ? ' open' : ''}><summary class="hint">Make a certificate other apps can trust</summary>
           <p class="hint u4">For apps such as Home Assistant, which refuse a self-signed certificate. Outpost makes a small certificate authority of its own and issues its certificate from it. You add the authority's file once to the other app, phone or browser, from Settings → Security and tokens later. Your browser asks you once more to accept the certificate when the page next loads.</p>
           <label for="wz-ca-names">Names and addresses in the certificate</label><textarea id="wz-ca-names" rows="2" spellcheck="false">${esc((t.suggested || []).join(', '))}</textarea>
           <p class="hint">Everything other apps and browsers type to reach this controller, without <code>https://</code> and without the port. The authority can only vouch for private network addresses, home network names such as <code>.local</code>, and what is listed here.</p>

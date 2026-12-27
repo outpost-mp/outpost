@@ -106,7 +106,7 @@ async def main():
 
         # Issued again: the first download is still right.
         await pg.close()
-        pg = await card(ctx, "2-issued-light.png")
+        pg = await card(ctx, "2-issued-light.png")  # also the picture for the docs: before the damage below
         await pg.click("#tls-ca-issue"); await pg.click("#ask-yes")
         for _ in range(80):
             if (await get("/api/tls"))["fingerprint"] != after["fingerprint"]: break
@@ -116,6 +116,26 @@ async def main():
         await pg.wait_for_timeout(3000)
         check(await online() == nodes, "a node dropped out at the second swap")
         await pg.close()
+
+        # The authority's files damaged beyond their copies: the controller serves as before, and the card's one
+        # button makes a new authority (it used to ask for one and offer no way to it).
+        if os.path.exists(E + "ctl/ca.key"):
+            now = (await get("/api/tls"))["fingerprint"]
+            for f in ("ca.crt", "ca.key", "ca.crt.bak", "ca.key.bak"):
+                open(E + "ctl/" + f, "w").write("junk")
+            pg = await card(ctx)
+            check("damaged" in await pg.inner_text("#tls-ca"), "damaged files are not mentioned")
+            check((await pg.inner_text("#tls-ca-issue")).strip() == "Make a new authority", "damaged files: the button says " + await pg.inner_text("#tls-ca-issue"))
+            await pg.click("#tls-ca-issue"); await pg.click("#ask-yes")
+            for _ in range(80):
+                if (await get("/api/tls"))["fingerprint"] != now: break
+                await asyncio.sleep(0.1)
+            t = await get("/api/tls")
+            check(t["fingerprint"] != now and t["authority"].get("in_use") is True and not t["authority"].get("damaged"), "no new authority after damage: %s" % t["authority"])
+            await pg.close()
+            await asyncio.sleep(3)
+            check(await online() == nodes, "a node dropped out at the new authority")
+            check(not connects(ca, "127.0.0.1"), "the old outpost-ca.crt is still accepted after a new authority")
 
         # The same card dark, at phone width, and the setup step.
         dark = await b.new_context(ignore_https_errors=True, viewport={"width": 1280, "height": 900}, color_scheme="dark", storage_state=await ctx.storage_state())

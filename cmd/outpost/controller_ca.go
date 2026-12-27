@@ -7,6 +7,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/json"
@@ -21,6 +22,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"outpost/transfer"
@@ -50,6 +52,7 @@ const (
 	issuedDays  = 825                 // the longest a certificate may last for Apple devices to accept it
 	renewBefore = 60 * 24 * time.Hour // before the 30-day notice (certWarnDays), which then only shows when renewing fails
 	renewPause  = 24 * time.Hour      // between two tries
+	renewGain   = 30 * 24 * time.Hour // how much later a new certificate must end to be worth a swap
 	caMaxNames  = 40
 )
 
@@ -58,6 +61,11 @@ var homeSuffixes = []string{"localhost", "local", "lan", "home.arpa", "internal"
 
 // privateRanges are the addresses an authority may always vouch for.
 var privateRanges = []string{"127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "100.64.0.0/10", "::1/128", "fc00::/7", "fe80::/10"}
+
+// caMu guards the authority's four files: reading them can put a damaged pair back from its copies, so a
+// reader and a writer must not meet halfway. Taken after tlsSwapMu when both are held, and never around
+// anything but these files.
+var caMu sync.Mutex
 
 type authority struct {
 	cert *x509.Certificate
@@ -108,14 +116,30 @@ func readAuthority(crt, key string) (*authority, error) {
 	return &authority{cert: x, key: signer}, nil
 }
 
-// loadAuthority returns the controller's authority, nil when none was made. A damaged pair is put back from
-// its second copy when that one is whole.
+// loadAuthority returns the controller's authority, nil when none was made. A damaged or half-missing pair
+// is put back from its second copy when that one is whole, and the copies are kept the same as a whole pair.
 func loadAuthority(dir string) (*authority, error) {
+	caMu.Lock()
+	defer caMu.Unlock()
+	return loadAuthorityHeld(dir)
+}
+
+func loadAuthorityHeld(dir string) (*authority, error) {
 	crt, key := filepath.Join(dir, caCertFile), filepath.Join(dir, caKeyFile)
 	a, err := readAuthority(crt, key)
-	if err == nil {
+	if err == nil && a != nil {
+		for _, p := range []string{key, crt} { // as keepCertCopy does for the certificate in use
+			b, rerr := os.ReadFile(p)
+			if rerr != nil {
+				break
+			}
+			if cp, cerr := os.ReadFile(p + ".bak"); cerr != nil || !bytes.Equal(b, cp) {
+				saveCopy(p, b)
+			}
+		}
 		return a, nil
 	}
+	// Damaged, or the certificate is gone (which reads as "none"): the copies decide.
 	cp, cpErr := readAuthority(crt+".bak", key+".bak")
 	if cpErr != nil || cp == nil {
 		return nil, err
@@ -132,6 +156,45 @@ func loadAuthority(dir string) (*authority, error) {
 		}
 	}
 	return readAuthority(crt, key)
+}
+
+// authorityFiles is what is on disk for the authority, to put back when a new one could not be put to use.
+type authorityFiles map[string][]byte
+
+func readAuthorityFiles(dir string) (authorityFiles, error) {
+	caMu.Lock()
+	defer caMu.Unlock()
+	out := authorityFiles{}
+	for _, f := range []string{caKeyFile, caCertFile, caKeyFile + ".bak", caCertFile + ".bak"} {
+		b, err := os.ReadFile(filepath.Join(dir, f))
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, err // there and unreadable is not the same as not there: putBack would delete it
+		}
+		if err == nil {
+			out[f] = b
+		}
+	}
+	return out, nil
+}
+
+func (old authorityFiles) putBack(dir string) {
+	caMu.Lock()
+	defer caMu.Unlock()
+	for _, f := range []string{caCertFile, caKeyFile, caCertFile + ".bak", caKeyFile + ".bak"} { // the certificate first: without it there is no authority
+		p := filepath.Join(dir, f)
+		b, had := old[f]
+		if !had {
+			_ = os.Remove(p)
+			continue
+		}
+		mode := os.FileMode(0o600)
+		if strings.HasPrefix(f, caCertFile) {
+			mode = 0o644
+		}
+		if err := writeFileAtomic(p, b, mode); err != nil {
+			log.Printf("certificate authority: %s could not be put back: %v", f, explainErr(err))
+		}
+	}
 }
 
 // certName reports whether s can be a DNS name in a certificate: letters, digits and hyphens in dotted parts.
@@ -190,6 +253,15 @@ func privateNets() []*net.IPNet {
 	return out
 }
 
+// cnHost is a machine name fit for a certificate's common name, which holds 64 characters in all.
+func cnHost(host string) string {
+	host = strings.ToValidUTF8(host, "?")
+	if r := []rune(host); len(r) > 40 {
+		host = string(r[:40])
+	}
+	return host
+}
+
 func randSerial() *big.Int {
 	n, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 120))
 	if err != nil {
@@ -205,13 +277,20 @@ func newAuthority(host string, dns []string, ips []net.IP, now time.Time) (*auth
 		return nil, err
 	}
 	// Both lists must be there: a certificate that limits only addresses leaves every name allowed.
+	// A name limit always covers every name under it too. That is wanted for "local", and for a listed
+	// "example.com" it is the person's own domain. But a machine called "dev" or "app" would open a whole public
+	// ending (accounts.example.dev), so for a one-word name everything under it is shut out again.
 	names := slices.Clone(homeSuffixes)
+	var under []string
 	for _, d := range append([]string{strings.ToLower(host)}, dns...) {
 		if !certName(d) {
 			continue // a machine name a certificate cannot hold
 		}
 		if !slices.Contains(names, d) {
 			names = append(names, d)
+			if !strings.Contains(d, ".") {
+				under = append(under, "."+d)
+			}
 		}
 	}
 	nets := privateNets()
@@ -227,7 +306,7 @@ func newAuthority(host string, dns []string, ips []net.IP, now time.Time) (*auth
 	from, to := transfer.CertDates(now)
 	tmpl := &x509.Certificate{
 		SerialNumber:                randSerial(),
-		Subject:                     pkix.Name{CommonName: "Outpost authority " + strings.ToValidUTF8(host, "?"), Organization: []string{"Outpost"}},
+		Subject:                     pkix.Name{CommonName: "Outpost authority " + cnHost(host), Organization: []string{"Outpost"}},
 		NotBefore:                   from,
 		NotAfter:                    to,
 		KeyUsage:                    x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
@@ -237,6 +316,7 @@ func newAuthority(host string, dns []string, ips []net.IP, now time.Time) (*auth
 		MaxPathLenZero:              true,
 		PermittedDNSDomainsCritical: true,
 		PermittedDNSDomains:         names,
+		ExcludedDNSDomains:          under,
 		PermittedIPRanges:           nets,
 	}
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
@@ -253,6 +333,8 @@ func newAuthority(host string, dns []string, ips []net.IP, now time.Time) (*auth
 // save writes the key first and the certificate last, then the second copies. Cut off in between, a first
 // authority is simply not there yet, and a replaced one is put back from its copies (loadAuthority).
 func (a *authority) save(dir string) error {
+	caMu.Lock()
+	defer caMu.Unlock()
 	kb, err := x509.MarshalPKCS8PrivateKey(a.key)
 	if err != nil {
 		return err
@@ -277,7 +359,7 @@ func issuedDates(a *authority, now time.Time) (from, to time.Time) {
 	if now.Before(transfer.ClockFloor) {
 		now = transfer.ClockFloor
 	}
-	from = now.Add(-time.Hour)
+	from = now.UTC().Add(-time.Hour) // UTC: a day is 24 hours there, whatever the season
 	to = from.AddDate(0, 0, issuedDays).Add(-time.Hour)
 	if to.After(a.cert.NotAfter) {
 		to = a.cert.NotAfter
@@ -294,7 +376,7 @@ func (a *authority) issue(pub crypto.PublicKey, host string, dns []string, ips [
 	}
 	tmpl := &x509.Certificate{
 		SerialNumber: randSerial(),
-		Subject:      pkix.Name{CommonName: "Outpost controller " + strings.ToValidUTF8(host, "?")},
+		Subject:      pkix.Name{CommonName: "Outpost controller " + cnHost(host)},
 		NotBefore:    from,
 		NotAfter:     to,
 		KeyUsage:     usage,
@@ -379,10 +461,24 @@ func (c *Controller) suggestedNames(reqHost string) []string {
 	return out
 }
 
+// renewalDue reports whether leaf, issued by a, should be issued again now: it ends within renewBefore, and a
+// new one would end clearly later. Without the second half an authority near its own end, which caps every
+// certificate it issues, would have the certificate swapped at every look.
+func renewalDue(a *authority, leaf *x509.Certificate, now time.Time) bool {
+	if leaf.NotAfter.Sub(now) > renewBefore {
+		return false
+	}
+	_, to := issuedDates(a, now)
+	return to.Sub(leaf.NotAfter) >= renewGain
+}
+
+const errNotDue = "not due" // issueFromAuthority's answer to a renewal that found nothing to renew
+
 // issueFromAuthority issues the controller's certificate from its authority and starts serving it. names
-// empty means the names of the certificate in use (a renewal). fresh makes a new authority first, as does
-// having none.
-func (c *Controller) issueFromAuthority(names []string, fresh bool, now time.Time) (int, string) {
+// empty means the names of the certificate in use. fresh makes a new authority first, as does having none.
+// renewal is the timer's call: it issues only if the certificate in use, looked at again once it is this
+// call's turn, still comes from the authority and is still due. A certificate pasted meanwhile is left alone.
+func (c *Controller) issueFromAuthority(names []string, fresh, renewal bool, now time.Time) (int, string) {
 	tlsSwapMu.Lock()
 	defer tlsSwapMu.Unlock()
 	c.mu.Lock()
@@ -392,6 +488,16 @@ func (c *Controller) issueFromAuthority(names []string, fresh bool, now time.Tim
 	if !ok || len(cur.Certificate) == 0 {
 		return 500, "the certificate in use has no key this controller can issue for"
 	}
+	a, err := loadAuthority(c.dataDir)
+	if renewal {
+		if err != nil || a == nil {
+			return 409, errNotDue
+		}
+		if leaf := issuedBy(a, cur.Certificate[0]); leaf == nil || !renewalDue(a, leaf, now) {
+			return 409, errNotDue
+		}
+		names, fresh = nil, false
+	}
 	if len(names) == 0 {
 		x, err := x509.ParseCertificate(cur.Certificate[0])
 		if err != nil {
@@ -399,12 +505,11 @@ func (c *Controller) issueFromAuthority(names []string, fresh bool, now time.Tim
 		}
 		names = certNames(x)
 	}
-	dns, ips, err := splitCertNames(names)
-	if err != nil {
-		return 400, err.Error()
+	dns, ips, nerr := splitCertNames(names)
+	if nerr != nil {
+		return 400, nerr.Error()
 	}
 	host, _ := os.Hostname()
-	a, err := loadAuthority(c.dataDir)
 	if err != nil && !fresh {
 		return 409, "the certificate authority's files are damaged (" + explainErr(err) + "). Make a new authority, and give its file to every app that had the old one"
 	}
@@ -422,18 +527,33 @@ func (c *Controller) issueFromAuthority(names []string, fresh bool, now time.Tim
 	if err != nil {
 		return 500, "reading the certificate's key: " + explainErr(err)
 	}
-	if made {
-		// Saved only now, when the certificate could be issued: a refused name leaves the old authority in place.
-		if err := a.save(c.dataDir); err != nil {
-			return 500, "saving the certificate authority: " + explainErr(err)
-		}
-	}
 	chain := append(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), a.pem()...)
-	return c.swapCertificateTurn(chain, keyPEM)
+	if _, err := tls.X509KeyPair(chain, keyPEM); err != nil {
+		return 500, "the key on disk is not the key of the certificate in use (" + err.Error() + "): nothing was changed"
+	}
+	if !made {
+		return c.swapCertificateTurn(chain, keyPEM)
+	}
+	// Saved only now, when the certificate could be issued: a refused name leaves the old authority in place.
+	// And put back if the certificate cannot be put to use, or the authority on disk would not be the one
+	// that issued what is served.
+	old, err := readAuthorityFiles(c.dataDir)
+	if err != nil {
+		return 500, "reading the certificate authority's files: " + explainErr(err)
+	}
+	if err := a.save(c.dataDir); err != nil {
+		old.putBack(c.dataDir)
+		return 500, "saving the certificate authority: " + explainErr(err)
+	}
+	code, msg := c.swapCertificateTurn(chain, keyPEM)
+	if code != 200 {
+		old.putBack(c.dataDir)
+	}
+	return code, msg
 }
 
-// renewIssued issues the next certificate when the one in use came from the authority and ends within
-// renewBefore, or is not valid yet (it was made while the clock was ahead). It reports whether it did.
+// renewIssued issues the next certificate when the one in use came from the authority and is due
+// (renewalDue). It reports whether it did.
 func (c *Controller) renewIssued(now time.Time) bool {
 	c.mu.Lock()
 	cur := c.cert
@@ -447,14 +567,16 @@ func (c *Controller) renewIssued(now time.Time) bool {
 		return false
 	}
 	leaf := issuedBy(a, cur.Certificate[0])
-	if leaf == nil || (leaf.NotAfter.Sub(now) > renewBefore && !now.Before(leaf.NotBefore)) {
+	if leaf == nil || !renewalDue(a, leaf, now) {
 		return false
 	}
 	c.mu.Lock()
 	c.caRenewTried = now
 	c.mu.Unlock()
-	if code, msg := c.issueFromAuthority(nil, false, now); code != 200 {
-		log.Printf("certificate: the one in use ends on %s and could not be renewed: %s", leaf.NotAfter.Format("2 January 2006"), msg)
+	if code, msg := c.issueFromAuthority(nil, false, true, now); code != 200 {
+		if msg != errNotDue { // the certificate was replaced while this waited its turn
+			log.Printf("certificate: the one in use ends on %s and could not be renewed: %s", leaf.NotAfter.Format("2 January 2006"), msg)
+		}
 		return false
 	}
 	log.Printf("certificate: renewed from the controller's own authority; nodes are handed over as after a replaced certificate")
@@ -489,6 +611,9 @@ func (c *Controller) authorityView() map[string]any {
 		limits = append(limits, n.String())
 	}
 	v["limits"] = limits
+	if time.Until(a.cert.NotAfter) < renewBefore+renewGain {
+		v["ending"] = true // too near its end to issue a certificate worth having: a new authority is due
+	}
 	c.mu.Lock()
 	cur := c.cert
 	c.mu.Unlock()
@@ -533,7 +658,7 @@ func (c *Controller) handleAuthority(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]string{"error": "give at least one name or address that other apps use to reach this controller"})
 		return
 	}
-	if code, msg := c.issueFromAuthority(req.Names, req.Fresh, time.Now()); code != 200 {
+	if code, msg := c.issueFromAuthority(req.Names, req.Fresh, false, time.Now()); code != 200 {
 		writeJSON(w, code, map[string]string{"error": msg})
 		return
 	}

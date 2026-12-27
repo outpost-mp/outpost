@@ -133,7 +133,7 @@ func TestOpenSSLEnforcesAuthorityLimits(t *testing.T) {
 
 func issueNow(t *testing.T, c *Controller, names ...string) {
 	t.Helper()
-	if code, msg := c.issueFromAuthority(names, false, time.Now()); code != 200 {
+	if code, msg := c.issueFromAuthority(names, false, false, time.Now()); code != 200 {
 		t.Fatalf("issue: %d %s", code, msg)
 	}
 }
@@ -209,7 +209,7 @@ func TestIssueRefusesANameOutsideTheLimitsAndKeepsEverything(t *testing.T) {
 	issueNow(t, c, "127.0.0.1", "outpost.local")
 	fp := c.fingerprintNow()
 	before, _ := os.ReadFile(filepath.Join(c.dataDir, caCertFile))
-	code, msg := c.issueFromAuthority([]string{"127.0.0.1", "outpost.example.com"}, false, time.Now())
+	code, msg := c.issueFromAuthority([]string{"127.0.0.1", "outpost.example.com"}, false, false, time.Now())
 	if code != 400 || !strings.Contains(msg, "make a new authority") {
 		t.Fatalf("%d %s", code, msg)
 	}
@@ -218,7 +218,7 @@ func TestIssueRefusesANameOutsideTheLimitsAndKeepsEverything(t *testing.T) {
 		t.Fatal("a refused name changed the certificate or the authority")
 	}
 	// A new authority takes the name.
-	if code, msg := c.issueFromAuthority([]string{"127.0.0.1", "outpost.example.com"}, true, time.Now()); code != 200 {
+	if code, msg := c.issueFromAuthority([]string{"127.0.0.1", "outpost.example.com"}, true, false, time.Now()); code != 200 {
 		t.Fatalf("%d %s", code, msg)
 	}
 	after, _ = os.ReadFile(filepath.Join(c.dataDir, caCertFile))
@@ -314,10 +314,10 @@ func TestAuthorityFilesCanBreak(t *testing.T) {
 	if c.renewIssued(time.Now().Add(800 * 24 * time.Hour)) {
 		t.Fatal("renewed without an authority")
 	}
-	if code, msg := c.issueFromAuthority([]string{"127.0.0.1"}, false, time.Now()); code != 409 || !strings.Contains(msg, "Make a new authority") {
+	if code, msg := c.issueFromAuthority([]string{"127.0.0.1"}, false, false, time.Now()); code != 409 || !strings.Contains(msg, "Make a new authority") {
 		t.Fatalf("%d %s", code, msg)
 	}
-	if code, msg := c.issueFromAuthority([]string{"127.0.0.1"}, true, time.Now()); code != 200 {
+	if code, msg := c.issueFromAuthority([]string{"127.0.0.1"}, true, false, time.Now()); code != 200 {
 		t.Fatalf("a new authority: %d %s", code, msg)
 	}
 	// A first authority cut off before its certificate was written is no authority.
@@ -348,12 +348,13 @@ func TestAuthorityRoutes(t *testing.T) {
 		Fingerprint string
 		Suggested   []string
 		Authority   struct {
-			Present, InUse bool `json:"-"`
-			Fingerprint    string
-			Limits         []string
+			Present     bool
+			InUse       bool `json:"in_use"`
+			Fingerprint string
+			Limits      []string
 		}
 	}
-	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &v) != nil || v.Fingerprint == oldFP || len(v.Authority.Limits) == 0 || v.Authority.Fingerprint == "" {
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &v) != nil || v.Fingerprint == oldFP || !v.Authority.Present || !v.Authority.InUse || len(v.Authority.Limits) == 0 || v.Authority.Fingerprint == "" {
 		t.Fatalf("%d %s", w.Code, w.Body.String())
 	}
 	if len(v.Suggested) == 0 || v.Suggested[0] != "outpost.local" {
@@ -408,5 +409,192 @@ func TestLaunchRoots(t *testing.T) {
 	fake.cert.RawSubject = chain[1].RawSubject
 	if got, _ := launchRoots([]*x509.Certificate{chain[0], fake.cert}); len(got) != 1 {
 		t.Fatal("a certificate that did not sign the controller's became a root")
+	}
+}
+
+// Findings of the review of this change (2026-12-27), each with the sequence that went wrong.
+
+// A machine called like a public ending ("dev", "app") must not open that whole ending.
+func TestOneWordNameCoversOnlyItself(t *testing.T) {
+	dns, ips, _ := splitCertNames([]string{"127.0.0.1", "nas", "example.org"})
+	a, err := newAuthority("dev", dns, ips, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := newTestCert(t).cert.PrivateKey.(crypto.Signer)
+	for _, ok := range []string{"dev", "nas", "example.org", "box.example.org", "dev.local"} {
+		if _, err := a.issue(key.Public(), "dev", []string{ok}, nil, time.Now()); err != nil {
+			t.Errorf("%s must be allowed: %v", ok, err)
+		}
+	}
+	for _, bad := range []string{"accounts.example.dev", "x.dev", "x.nas", "example.com"} {
+		if _, err := a.issue(key.Public(), "dev", []string{bad}, nil, time.Now()); err == nil {
+			t.Errorf("%s must be refused", bad)
+		}
+	}
+	if _, err := exec.LookPath("openssl"); err != nil {
+		t.Log("no openssl on this machine: its reading of the limits was not checked")
+		return
+	}
+	// What a thief with the key could make, as OpenSSL reads it.
+	evil := *a
+	evil.cert = func() *x509.Certificate {
+		c := *a.cert
+		c.PermittedDNSDomains, c.ExcludedDNSDomains, c.PermittedIPRanges = nil, nil, nil
+		return &c
+	}()
+	dir := t.TempDir()
+	write := func(name string, der []byte) string {
+		p := filepath.Join(dir, name)
+		os.WriteFile(p, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o644)
+		return p
+	}
+	ca := write("ca.crt", a.cert.Raw)
+	for name, want := range map[string]bool{"dev": true, "accounts.example.dev": false, "x.dev": false} {
+		der, err := evil.issue(key.Public(), "dev", []string{name}, nil, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := exec.Command("openssl", "verify", "-x509_strict", "-purpose", "sslserver", "-verify_hostname", name, "-CAfile", ca, write("c.crt", der)).CombinedOutput()
+		if (err == nil) != want {
+			t.Errorf("openssl on %s: accepted %v, want %v: %s", name, err == nil, want, out)
+		}
+	}
+}
+
+// A renewal that waited its turn behind a pasted certificate must leave that certificate alone.
+func TestRenewalDoesNotReplaceAPastedCertificate(t *testing.T) {
+	c, _, _ := tlsTestController(t)
+	issueNow(t, c, "127.0.0.1", "localhost")
+	leaf, _ := x509.ParseCertificate(c.cert.Certificate[0])
+	due := leaf.NotAfter.Add(-renewBefore + time.Hour)
+	pasted := newTestCert(t)
+	swapTo(t, c, pasted) // what happened while the renewal waited for tlsSwapMu
+	if code, msg := c.issueFromAuthority(nil, false, true, due); code == 200 || msg != errNotDue {
+		t.Fatalf("%d %s", code, msg)
+	}
+	if c.fingerprintNow() != pasted.fp {
+		t.Fatal("the pasted certificate was replaced")
+	}
+}
+
+// An authority near its own end caps what it issues: no swap a day for a certificate that ends no later.
+func TestNoRenewalWithoutGain(t *testing.T) {
+	c, _, _ := tlsTestController(t)
+	issueNow(t, c, "127.0.0.1")
+	a, _ := loadAuthority(c.dataDir)
+	n := 0
+	for day := 70; day > 0; day-- {
+		if c.renewIssued(a.cert.NotAfter.Add(-time.Duration(day) * 24 * time.Hour)) {
+			n++
+		}
+	}
+	if n > 1 {
+		t.Fatalf("%d swaps in the authority's last 70 days", n)
+	}
+	// A clock far behind makes no swap either.
+	if c.renewIssued(time.Unix(0, 0)) {
+		t.Fatal("renewed at a clock of 1970")
+	}
+}
+
+func TestAuthorityCertificateGoneComesBackFromItsCopy(t *testing.T) {
+	c, _, _ := tlsTestController(t)
+	issueNow(t, c, "127.0.0.1")
+	crt := filepath.Join(c.dataDir, caCertFile)
+	good, _ := os.ReadFile(crt)
+	os.Remove(crt)
+	if a, err := loadAuthority(c.dataDir); err != nil || a == nil || !bytes.Equal(a.pem(), good) {
+		t.Fatalf("not put back: %v", err)
+	}
+	// A copy that fell behind is made the same again.
+	os.WriteFile(crt+".bak", []byte("old"), 0o600)
+	loadAuthority(c.dataDir)
+	if cp, _ := os.ReadFile(crt + ".bak"); !bytes.Equal(cp, good) {
+		t.Fatal("the second copy was not refreshed")
+	}
+}
+
+// Reading must not undo a save that is under way: the files are read and repaired under one lock.
+func TestAuthorityReadersDoNotUndoANewAuthority(t *testing.T) {
+	c, _, _ := tlsTestController(t)
+	issueNow(t, c, "127.0.0.1")
+	for round := 0; round < 20; round++ {
+		stop := make(chan struct{})
+		done := make(chan struct{})
+		for i := 0; i < 4; i++ {
+			go func() {
+				for {
+					select {
+					case <-stop:
+						done <- struct{}{}
+						return
+					default:
+						c.authorityView()
+					}
+				}
+			}()
+		}
+		if code, msg := c.issueFromAuthority([]string{"127.0.0.1"}, true, false, time.Now()); code != 200 {
+			t.Fatalf("%d %s", code, msg)
+		}
+		close(stop)
+		for i := 0; i < 4; i++ {
+			<-done
+		}
+		a, err := loadAuthority(c.dataDir)
+		if err != nil || issuedBy(a, c.cert.Certificate[0]) == nil {
+			t.Fatalf("round %d: the authority on disk did not issue the certificate in use (%v)", round, err)
+		}
+		if left, _ := filepath.Glob(filepath.Join(c.dataDir, "ca.*damaged*")); len(left) > 0 {
+			t.Fatalf("round %d: a whole file was put aside as damaged: %v", round, left)
+		}
+	}
+}
+
+// A new authority whose certificate cannot be put to use must not stay: the old one issued what is served.
+func TestFailedSwapKeepsTheOldAuthority(t *testing.T) {
+	// The swap is made to fail with a key on disk that is not the one in use (an unwritable file stops nobody who runs as root).
+	c, _, _ := tlsTestController(t)
+	issueNow(t, c, "127.0.0.1")
+	fp := c.fingerprintNow()
+	before, _ := os.ReadFile(filepath.Join(c.dataDir, caCertFile))
+	other := newTestCert(t)
+	os.WriteFile(filepath.Join(c.dataDir, "tls.key"), other.key, 0o600)
+	if code, _ := c.issueFromAuthority([]string{"127.0.0.1"}, true, false, time.Now()); code == 200 {
+		t.Fatal("issued for a key that is not on disk")
+	}
+	after, _ := os.ReadFile(filepath.Join(c.dataDir, caCertFile))
+	if !bytes.Equal(before, after) || c.fingerprintNow() != fp {
+		t.Fatal("the old authority or certificate did not stay")
+	}
+	old, _ := readAuthorityFiles(c.dataDir)
+	fresh, _, _ := testAuthority(t)
+	fresh.save(c.dataDir)
+	old.putBack(c.dataDir)
+	if a, err := loadAuthority(c.dataDir); err != nil || !bytes.Equal(a.pem(), before) {
+		t.Fatalf("putBack did not bring the old authority back: %v", err)
+	}
+}
+
+// A changed bit in an issued certificate must not be copied over its good second copy at the next start.
+func TestIssuedCertificateIsCheckedToTheLastBit(t *testing.T) {
+	c, _, _ := tlsTestController(t)
+	issueNow(t, c, "127.0.0.1")
+	crt, key := filepath.Join(c.dataDir, "tls.crt"), filepath.Join(c.dataDir, "tls.key")
+	if !certPairOK(crt, key) {
+		t.Fatal("a whole issued certificate is refused")
+	}
+	b, _ := os.ReadFile(crt)
+	blk, _ := pem.Decode(b)
+	blk.Bytes[len(blk.Bytes)-40] ^= 1 // inside the signature
+	rest := b[bytes.Index(b, []byte("-----END CERTIFICATE-----"))+len("-----END CERTIFICATE-----\n"):]
+	os.WriteFile(crt, append(pem.EncodeToMemory(blk), rest...), 0o644)
+	if certPairOK(crt, key) {
+		t.Fatal("a damaged issued certificate passes")
+	}
+	healCert(c.dataDir)
+	if !certPairOK(crt, key) {
+		t.Fatal("not put back from its second copy")
 	}
 }

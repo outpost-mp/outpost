@@ -517,8 +517,9 @@ func (c *cliClient) launchCert() (string, error) {
 		return "", err
 	}
 	defer conn.Close()
-	// Only the certificate the controller serves now: the tool trusts this file for everything, so an older
-	// certificate sent along after a swap must not become one of its roots.
+	// Only the certificate the controller serves now, and the root that signed it if the controller sent it
+	// (launchRoots): the tool trusts this file for everything, so an older certificate sent along after a swap
+	// must not become one of its roots.
 	certs := conn.ConnectionState().PeerCertificates
 	if len(certs) == 0 {
 		return "", errors.New("the server showed no certificate: check that the address is an Outpost controller")
@@ -571,6 +572,14 @@ func launchRoots(certs []*x509.Certificate) (trust []*x509.Certificate, issuer s
 		if bytes.Equal(cur.RawIssuer, cur.RawSubject) {
 			return []*x509.Certificate{cur, leaf}, ""
 		}
+	}
+	// No root came along. One from a public authority needs none: the tool has those already.
+	inter := x509.NewCertPool()
+	for _, c := range certs[1:] {
+		inter.AddCert(c)
+	}
+	if _, err := leaf.Verify(x509.VerifyOptions{Intermediates: inter, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageAny}}); err == nil {
+		return []*x509.Certificate{leaf}, ""
 	}
 	return []*x509.Certificate{leaf}, leaf.Issuer.CommonName
 }

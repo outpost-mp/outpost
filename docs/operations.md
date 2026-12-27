@@ -303,10 +303,13 @@ controller. Nothing changes on a controller where the button is never pressed.
 - **What the authority may vouch for** is limited, and written into its certificate: private network addresses
   (`10.x`, `172.16` to `172.31`, `192.168.x`, `100.64.0.0/10`, link-local and loopback, and the IPv6 ranges `fc00::/7`
   and `fe80::/10`), names ending in `.local`, `.lan`, `.home.arpa` and `.internal`, the machine's own name, and the
-  names and addresses that were in the list when the authority was made. A device that has `outpost-ca.crt` refuses a
-  certificate from it for anything else, so a copy of the authority's key cannot be used to pose as a website. A name
+  names and addresses that were in the list when the authority was made. A listed name covers the names under it (`example.com` also allows `nas.example.com`); a one-word name, such as
+  the machine's, covers only itself. A device that has `outpost-ca.crt` refuses a server certificate from it for
+  anything else, so a copy of the authority's key is of little use for posing as a website. A name
   outside the limits needs **Make a new authority…**, and the new file on every device that had the old one. Use that
-  too if the key may have been copied.
+  too if the key may have been copied; whoever could copy it could copy the controller's own key (`tls.key`) as
+  well, which a new authority does not replace, so in that case also paste a certificate with a new key or set the
+  controller up anew.
 - **The files.** `ca.crt` and `ca.key` in the controller's data folder, each with a second copy (`.bak`), and in the
   encrypted backup. The key never leaves the controller: it needs it to renew. If both copies are damaged the controller
   runs as before and the card asks for a new authority.

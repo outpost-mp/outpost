@@ -335,6 +335,7 @@ function tlsAuthorityRender(tl) {
     h += `<p class="hint">Issued by this controller's own certificate authority and renewed by Outpost before it ends.</p>
       <div class="rowline"><span><b>outpost-ca.crt</b> <span class="muted">· add it once to each app, phone or browser that should trust this controller. In Home Assistant: the Additional CA add-on.</span></span><a class="btn" href="/api/tls/authority.crt" download="outpost-ca.crt">Download</a></div>
       <p class="hint">Its fingerprint, to compare where you add it: <code>${esc(a.fingerprint)}</code>. Valid until ${new Date(a.expires).toLocaleDateString()}.</p>`;
+    if (a.ending) h += `<p class="hint"><b>The authority itself ends on ${new Date(a.expires).toLocaleDateString()}</b>, and no certificate from it can last longer. Make a new authority below, and give its file to every app that has the old one.</p>`;
     if ((a.missing || []).length) h += `<p class="hint"><b>This machine also has the address ${a.missing.map(esc).join(', ')}, which the certificate does not name.</b> An app that uses that address is refused: add it below and issue again.</p>`;
   } else {
     h += `<p class="hint">Apps such as Home Assistant refuse the certificate Outpost made for itself. Outpost can issue one from a small certificate authority of its own, whose file you add once to the other app, phone or browser.</p>`;
@@ -343,8 +344,8 @@ function tlsAuthorityRender(tl) {
   }
   h += `<label for="tls-names">Names and addresses in the certificate</label><textarea id="tls-names" rows="2" spellcheck="false" placeholder="outpost.example.local, 192.0.2.10"></textarea>
     <p class="hint">What other apps and browsers type to reach this controller, without <code>https://</code> and the port. Nodes are not affected by this list.</p>
-    <p class="hint">${a.present && !a.damaged ? 'The authority' : 'The new authority'} can only vouch for private network addresses, names ending in <code>.local</code>, <code>.lan</code>, <code>.home.arpa</code> or <code>.internal</code>, this machine's name, and what is listed here when it is made. A copy of its key is then of little use to a thief.</p>
-    <div class="modal-foot">${a.present ? '<button class="link-btn" id="tls-ca-fresh">Make a new authority…</button>' : ''}<button class="${a.in_use ? '' : 'primary'}" id="tls-ca-issue">${a.in_use ? 'Issue again with these names' : a.present && !a.damaged ? 'Issue from the authority' : 'Make a certificate other apps can trust'}</button></div>`;
+    <p class="hint">${a.present && !a.damaged ? 'The authority' : 'The new authority'} can only vouch for private network addresses, names ending in <code>.local</code>, <code>.lan</code>, <code>.home.arpa</code> or <code>.internal</code>, this machine's name, and what is listed here when it is made (a listed name such as <code>example.com</code> covers the names under it too). A copy of its key is then of little use outside your network.</p>
+    <div class="modal-foot">${a.present ? '<button class="link-btn" id="tls-ca-fresh">Make a new authority…</button>' : ''}<button class="${a.in_use ? '' : 'primary'}" id="tls-ca-issue">${a.in_use ? 'Issue again with these names' : a.damaged ? 'Make a new authority' : a.present ? 'Issue from the authority' : 'Make a certificate other apps can trust'}</button></div>`;
   setHTML(box, h);
   $('tls-names').value = typed !== null && typed.trim() ? typed : names.join(', ');
   const issue = async (fresh) => {
@@ -356,7 +357,7 @@ function tlsAuthorityRender(tl) {
       : a.in_use ? 'Issue the certificate again with these names? Connected nodes are told the new fingerprint by themselves, and apps that have outpost-ca.crt notice nothing.' + again
         : 'Replace the HTTPS certificate with one from the controller\'s own authority? Connected nodes are told the new fingerprint by themselves.' + again;
     if (!await askConfirm(q, fresh ? { danger: true } : {})) return;
-    const b = $(fresh ? 'tls-ca-fresh' : 'tls-ca-issue'); b.disabled = true;
+    const b = (fresh && $('tls-ca-fresh')) || $('tls-ca-issue'); b.disabled = true;
     try {
       const r = await post('/api/tls/authority', { names: list, fresh: !!fresh });
       $('tls-names').value = '';
@@ -366,7 +367,7 @@ function tlsAuthorityRender(tl) {
       setTimeout(() => location.reload(), 1500);
     } catch (e) { toast(e.message, 9000); b.disabled = false; }
   };
-  $('tls-ca-issue').onclick = () => issue(false);
+  $('tls-ca-issue').onclick = () => issue(!!a.damaged); // damaged files cannot issue: the one button there makes a new authority
   if ($('tls-ca-fresh')) $('tls-ca-fresh').onclick = () => issue(true);
 }
 $('tls-save').onclick = async () => {
