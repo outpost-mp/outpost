@@ -743,8 +743,8 @@ func xlsText(data []byte) (string, int, error) {
 	var sheets []sheet
 	var sst []string
 	var bad error
-	var dates xlsxDates
-	formats := map[int]byte{}
+	var styled xlsxStyles
+	formats := map[int]cellFormat{}
 	old := false // Excel 5 or 95: letters of one byte, in page
 	page := encNames["cp1252"]
 	// str reads a string after a count of one byte or two.
@@ -797,15 +797,15 @@ func xlsText(data []byte) (string, int, error) {
 				sheets = append(sheets, sheet{name, int(le.Uint32(r.data))})
 			}
 		case 0x0022: // DATEMODE
-			dates.from0 = len(r.data) >= 2 && le.Uint16(r.data) == 1
+			styled.from0 = len(r.data) >= 2 && le.Uint16(r.data) == 1
 		case 0x041E: // FORMAT: a number format of this file's own
 			if len(r.data) >= 5 {
 				code, _ := str(r, 2, !old)
-				formats[int(le.Uint16(r.data))] = dateFormat(code)
+				formats[int(le.Uint16(r.data))] = numberFormat(code)
 			}
 		case 0x00E0: // XF: a cell style; the formats come before them
 			if len(r.data) >= 4 {
-				dates.add(int(le.Uint16(r.data[2:])), formats)
+				styled.add(int(le.Uint16(r.data[2:])), formats)
 			}
 		case 0x00FC: // SST
 			if len(r.data) < 8 {
@@ -833,7 +833,7 @@ func xlsText(data []byte) (string, int, error) {
 		return "", 0, errors.New("the workbook has no sheets to read")
 	}
 	num := cellNumber
-	shown := func(d []byte, v string) string { return dates.at(int(le.Uint16(d)), v) } // d begins with the cell's style
+	shown := func(d []byte, v string) string { return styled.at(int(le.Uint16(d)), v) } // d begins with the cell's style
 	rk := func(v uint32) string {
 		var x float64
 		if v&2 != 0 {

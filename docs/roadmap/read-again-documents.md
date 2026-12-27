@@ -16,6 +16,6 @@ About 2,100 real files (the test files of Apache POI, PDFBox and Tika, pypdf, pd
 - **Email:** Outlook messages in older code pages were garbled, and those with only a compressed RTF body had no text.
 - A locked file in a `.zip` and a password-protected `.docx` are said to be so.
 
-**Left:** percentages and currencies are shown as plain numbers; list numbers in OpenDocument files; Word comments; text drawn as WordArt in `.ppt`; PowerPoint 95; iWork tables saved before 2019; `.tar.xz` and `.tar.zst`.
+**Left:** list numbers in OpenDocument files; Word comments; text drawn as WordArt in `.ppt`; PowerPoint 95; iWork tables saved before 2019; `.tar.xz` and `.tar.zst`.
 
 **Untested:** the real cluster; Arabic and Hebrew PDFs from publishing programs.

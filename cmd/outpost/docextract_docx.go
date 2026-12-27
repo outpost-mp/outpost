@@ -573,11 +573,7 @@ func chartText(part []byte) string {
 					break
 				}
 				if in["numCache"] > 0 {
-					if dateFormat(format) != 0 {
-						s = xlsxDates{kind: []byte{dateFormat(format)}}.at(0, s)
-					} else {
-						s = savedNumber(s)
-					}
+					s = xlsxStyles{format: []cellFormat{numberFormat(format)}}.at(0, savedNumber(s))
 				}
 				switch {
 				case in["tx"] > 0:
