@@ -868,7 +868,8 @@ func (n *Node) sessionInner(welcomed *bool) error {
 		case "model.adopt":
 			var ma ModelAdopt
 			if json.Unmarshal(env.Body, &ma) == nil {
-				go n.adoptModel(ma.Name)
+				end := n.opBegin("model.adopt", ma.Name) // it reads the whole file, which can outlast the connection
+				go func() { defer end(); n.adoptModel(ma.Name) }()
 			}
 		case "model.fetch.stop":
 			var fs ModelFetchStop

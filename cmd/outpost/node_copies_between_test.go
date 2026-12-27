@@ -49,3 +49,37 @@ func TestAdoptLeavesAFileThatStillGrows(t *testing.T) {
 		t.Errorf("the complete file: %v", err)
 	}
 }
+
+// Taking in a big model on a node outlasts a short cut, as copies and loads do. The node goes on and writes the model's
+// manifest: with the wait given up, the model was neither in the library nor found on a disk any more.
+func TestAdoptOutlastsACut(t *testing.T) {
+	c := chatController(t)
+	clearOps(c)
+	conn := func(nc *nodeConn) {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		c.liveLocked("n").conn, c.liveLocked("n").mail = nc, &mailBox{run: "r"}
+		c.nodes["n"].Hello = &Hello{Ops: []string{opKey("model.adopt", "m")}}
+		c.opWake.fire()
+	}
+	conn(&nodeConn{})
+	c.setNodeOp("n", OpStatus{Op: "model.adopt", Target: "m", State: "checking"})
+	done := make(chan struct{})
+	go func() { defer close(done); c.finishNodeAdopt(foundModel{Node: "n", Name: "m"}) }()
+	time.Sleep(100 * time.Millisecond) // the wait has begun
+	conn(nil)
+	select {
+	case <-done:
+		t.Fatal("given up at once when the connection dropped")
+	case <-time.After(1500 * time.Millisecond):
+	}
+	conn(&nodeConn{})
+	c.mu.Lock()
+	c.nodes["n"].Hello.Models = []ModelInfo{{Name: "m", Bytes: 5, Files: []ModelFile{{Path: "m.gguf", Bytes: 5}}}}
+	c.mu.Unlock()
+	c.setNodeOp("n", OpStatus{Op: "model.adopt", Target: "m", State: "done"})
+	waitChan(t, done, "the end of the wait")
+	if c.models["m"] == nil {
+		t.Error("the model is not in the library")
+	}
+}
