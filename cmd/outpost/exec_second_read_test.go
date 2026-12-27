@@ -119,3 +119,17 @@ func TestCrashIsNamedWithoutASandbox(t *testing.T) {
 		t.Errorf("%+v", out)
 	}
 }
+
+// Office files whose parts are not plain UTF-8 text were called damaged, and the model was told to write them again.
+func TestOfficeFilesInOtherEncodings(t *testing.T) {
+	for name, head := range map[string]string{
+		"Python's ElementTree": `<?xml version='1.0' encoding='us-ascii'?>` + "\n",
+		".NET":                 "\ufeff" + `<?xml version="1.0" encoding="utf-8"?>`,
+		"Latin-1":              `<?xml version="1.0" encoding="iso-8859-1"?>`,
+	} {
+		data := officeZip("", map[string]string{"word/document.xml": head + `<w:document ` + wNS + `><w:body><w:p/></w:body></w:document>`})
+		if p := officeFileProblem("a.docx", data); p != "" {
+			t.Errorf("%s: %s", name, p)
+		}
+	}
+}
