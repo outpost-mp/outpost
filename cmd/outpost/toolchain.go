@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -205,6 +206,7 @@ type toolCache struct {
 	mu   sync.Mutex
 	list []ToolInfo
 	at   time.Time
+	late bool                   // a tool gave no answer in time: looked for again soon
 	sent atomic.Pointer[string] // the list of the last hello, as JSON; not under mu, which is held while the tools are looked for
 }
 
@@ -231,7 +233,7 @@ func (n *Node) toolInventory(force bool) []ToolInfo {
 	if !force && n.tools.list != nil && time.Since(n.tools.at) < time.Minute {
 		return n.tools.list
 	}
-	n.tools.list = detectTools(n.managedToolDirs(), n.toolchainDir())
+	n.tools.list, n.tools.late = detectTools(n.managedToolDirs(), n.toolchainDir(), n.tools.list)
 	if t := n.pyLibsTool(n.tools.list); t != nil {
 		n.tools.list = append(n.tools.list, *t)
 	} else if hasTool(n.tools.list, "python") && hasTool(n.tools.list, "uv") && n.pyLibsConfined() {
@@ -242,22 +244,29 @@ func (n *Node) toolInventory(force bool) []ToolInfo {
 }
 
 // detectTools looks for every known tool. extraDirs are searched before PATH;
-// a tool found under managedDir (the toolchains folder) is flagged as installed by Outpost.
-func detectTools(extraDirs []string, managedDir string) []ToolInfo {
-	out := []ToolInfo{}
+// a tool found under managedDir (the toolchains folder) is flagged as installed by Outpost. One that gives no answer in
+// time (late) stays as it was in the last look (was): a busy machine has not lost its Python.
+func detectTools(extraDirs []string, managedDir string, was []ToolInfo) (out []ToolInfo, late bool) {
+	out = []ToolInfo{}
 	for _, spec := range toolSpecs {
 		path, cmd := findTool(spec, extraDirs)
 		if path == "" {
 			continue
 		}
-		ver, ok := toolVersion(path, spec)
+		ver, ok, slow := toolVersionIn(toolVersionLimit, path, spec)
+		if slow {
+			late = true
+			if i := slices.IndexFunc(was, func(t ToolInfo) bool { return t.Name == spec.name && t.Path == path }); i >= 0 {
+				ver, ok = was[i].Version, true
+			}
+		}
 		if !ok && !spec.trust {
 			continue
 		}
 		out = append(out, ToolInfo{Name: spec.name, Cmd: cmd, Version: ver, Path: path,
 			Managed: managedDir != "" && strings.HasPrefix(path, filepath.Clean(managedDir)+string(filepath.Separator))})
 	}
-	return out
+	return out, late
 }
 
 func findTool(spec toolSpec, extraDirs []string) (path, cmd string) {
@@ -301,13 +310,24 @@ func findTool(spec toolSpec, extraDirs []string) (path, cmd string) {
 // Edge on Windows do not know --version (before Chromium 157): they start as a browser, with a window, and stay.
 func versionInFile(goos, tool string) bool { return goos == "windows" && tool == "chromium" }
 
-// toolVersion runs the tool's version command. Python on Windows can be the
-// Microsoft Store stub, which exits non-zero, so a failing run means "not usable".
+// toolVersionLimit is how long a tool may take to say its version when the node looks for all of them, which holds up
+// its start. A variable for the tests.
+var toolVersionLimit = 4 * time.Second
+
+// toolVersion checks a tool that was just unpacked. Its first start can take long: a slow disk, a virus scanner.
 func toolVersion(path string, spec toolSpec) (string, bool) {
+	ver, ok, _ := toolVersionIn(quickTool, path, spec)
+	return ver, ok
+}
+
+// toolVersionIn runs the tool's version command. Python on Windows can be the
+// Microsoft Store stub, which exits non-zero, so a failing run means "not usable". late: no answer within limit.
+func toolVersionIn(limit time.Duration, path string, spec toolSpec) (ver string, ok, late bool) {
 	if versionInFile(runtime.GOOS, spec.name) {
-		return programFileVersion(path)
+		ver, ok = programFileVersion(path)
+		return ver, ok, false
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()
 	probe := exec.CommandContext(ctx, path, spec.versionArg...)
 	probe.Env = envNoSecrets(os.Environ())
@@ -317,15 +337,15 @@ func toolVersion(path string, spec toolSpec) (string, bool) {
 		err = nil // the command itself ended well; only a child of it still held the output
 	}
 	if err != nil {
-		return "", false
+		return "", false, ctx.Err() != nil
 	}
 	line := strings.SplitN(strings.TrimSpace(string(b)), "\n", 2)[0]
 	if spec.name == "zip" { // `zip -v` starts with a copyright line
 		if m := regexp.MustCompile(`(?i)this is zip (\d+(\.\d+)*)`).FindStringSubmatch(string(b)); m != nil {
-			return m[1], true
+			return m[1], true, false
 		}
 	}
-	return versionRe.FindString(line), true
+	return versionRe.FindString(line), true, false
 }
 
 // execEnv is the environment for exec jobs: the process environment plus the Go
@@ -352,15 +372,23 @@ func (n *Node) execEnv() []string {
 	return env
 }
 
+// toolsAgainIn is the time until the next look for the tools.
+func (n *Node) toolsAgainIn() time.Duration {
+	n.tools.mu.Lock()
+	defer n.tools.mu.Unlock()
+	if n.tools.late {
+		return time.Minute
+	}
+	return time.Hour
+}
+
 // toolsLoop rescans the tools every hour and tells the controller about changes.
 func (n *Node) toolsLoop(ctx context.Context) {
-	t := time.NewTicker(time.Hour)
-	defer t.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-t.C:
+		case <-time.After(n.toolsAgainIn()):
 			if n.toolsNews() {
 				n.resendHello()
 			}
