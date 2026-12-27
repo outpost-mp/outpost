@@ -114,6 +114,7 @@ var programStartsDecided = map[string]string{
 	"share_mount.go:readSecret":              "stty around a password prompt in a terminal",
 	"backup.go:startAfterRestore":            "outpost restore, run by a person: systemctl",
 	"backup.go:stopControllerService":        "outpost restore, run by a person: systemctl",
+	"backup.go:controllerServiceRuns":        "outpost install, restore and reset-password, run by a person: systemctl",
 	"install.go:runUninstall":                "outpost uninstall, run by a person: systemctl",
 	"install.go:writeUnitText":               "outpost install, run by a person: systemctl",
 	"install.go:runResetPassword":            "outpost reset-password, run by a person: systemctl",

@@ -202,8 +202,13 @@ func (c *Controller) handleInstallEngine(w http.ResponseWriter, r *http.Request)
 	c.mu.Unlock()
 	go func() {
 		defer func() {
+			if p := recover(); p != nil { // running after a fault (crash.go)
+				defer crashAfterCleanup("handleInstallEngine", p)()
+			}
 			c.mu.Lock()
-			c.peekLiveLocked(id).engineAsk = false
+			if c.nodes[id] != nil { // it can have been removed meanwhile
+				c.liveLocked(id).engineAsk = false
+			}
 			c.mu.Unlock()
 		}()
 		if err := c.installEngineOn(context.Background(), id, version); err != nil {
