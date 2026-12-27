@@ -197,6 +197,9 @@ func TestUndoneModelIsNotKeptReadyAgain(t *testing.T) {
 	if c.isTurnedDown("n", model7b) {
 		t.Error("still turned down after the undo was undone")
 	}
+	c.mu.Lock()
+	c.liveLocked("n").hb = &Heartbeat{recv: time.Now().Add(time.Second)} // its next report: the stand-in load started nothing
+	c.mu.Unlock()
 	c.fillLineup(context.Background())
 	if loads != 1 {
 		t.Errorf("%d loads after that, want 1", loads)

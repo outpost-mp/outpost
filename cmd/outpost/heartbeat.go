@@ -67,6 +67,12 @@ func (c *Controller) heartbeatOnce(u string) {
 	}
 }
 
+// due says whether u is to be requested now. h.mu held. The loop looks once a minute and h.at is a moment after such a
+// look, so half a minute less than heartbeatEvery is enough: else every request came a minute late.
+func (h *heartbeatState) due(u string, now time.Time) bool {
+	return u != "" && (u != h.url || now.Sub(h.at) >= heartbeatEvery-30*time.Second)
+}
+
 // heartbeatLoop pings on a timer; saving a new address wakes it to ping at once.
 func (c *Controller) heartbeatLoop() {
 	h := &c.hb
@@ -83,7 +89,7 @@ func (c *Controller) heartbeatLoop() {
 		u := strings.TrimSpace(c.settings.Notify.HeartbeatURL)
 		c.mu.Unlock()
 		h.mu.Lock()
-		due := u != "" && (u != h.url || time.Since(h.at) >= heartbeatEvery)
+		due := h.due(u, time.Now())
 		h.mu.Unlock()
 		if due {
 			c.heartbeatOnce(u)

@@ -784,7 +784,9 @@ func (c *Controller) handleCancelJob(w http.ResponseWriter, r *http.Request) {
 	j, ok := c.jobs[r.PathValue("id")]
 	var nc *nodeConn
 	if ok {
-		nc = c.peekLiveLocked(j.NodeID).conn
+		if nc = c.peekLiveLocked(j.NodeID).conn; nc != nil {
+			j.stop = true
+		}
 	}
 	c.mu.Unlock()
 	if !ok || nc == nil {

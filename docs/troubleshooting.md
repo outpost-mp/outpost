@@ -318,6 +318,7 @@ until it is restarted or updated, or for a day, and other nodes make them. You s
 can. After installing what was missing, press **Retry**.
 The same goes for "sd-server crashed", for the model it crashed with. If it keeps crashing after a new build, use another
 picture model on that node.
+A picture server that hangs is replaced by the next picture after 30 seconds without an answer.
 
 **The model runs on the processor although the node has a graphics card.** A node that misses its card, for example right
 after an update, looks for it again by itself, and Outpost loads the model again on the card once nothing uses the node.

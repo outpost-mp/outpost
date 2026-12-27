@@ -96,6 +96,11 @@ func (c *Controller) copyFromPeers(ctx context.Context, id string, m *ModelRec) 
 		if p := recover(); p != nil { // running after a fault (crash.go)
 			defer crashAfterCleanup("copyFromPeers", p)()
 		}
+		if ctx.Err() != nil && len(granted) > 0 { // an Unload, or another load: without its token the copy fails on the node
+			c.mu.Lock()
+			c.liveLocked(id).gaveUp = m.Name
+			c.mu.Unlock()
+		}
 		// the token is good for this transfer only
 		for _, pid := range granted {
 			c.mu.Lock()

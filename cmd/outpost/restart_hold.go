@@ -66,6 +66,7 @@ var nodeTransferOps = map[string]string{
 	"runtime":     "sending llama.cpp %s to %s",
 	"runtime.sd":  "sending %s to %s",
 	"toolchain":   "sending %s to %s",
+	"model.adopt": "adding %s, found on %s, to the library", // its end is only recorded by the controller that asked
 }
 
 // transfersLocked lists the transfers a controller restart would cut off, one readable line each. c.mu must be held.
@@ -102,7 +103,7 @@ func (c *Controller) transfersLocked() []string {
 			continue
 		}
 		format, ok := nodeTransferOps[op.Op]
-		if !ok || c.peekLiveLocked(id).conn == nil || now.Sub(op.Updated) > nodeOpFresh || (op.State != "downloading" && op.State != "preparing") {
+		if !ok || c.peekLiveLocked(id).conn == nil || now.Sub(op.Updated) > nodeOpFresh || (op.State != "downloading" && op.State != "preparing" && (op.Op != "model.adopt" || op.State != "checking")) {
 			continue
 		}
 		out = append(out, fmt.Sprintf(format, op.Target, c.nodeLabelLocked(id)))

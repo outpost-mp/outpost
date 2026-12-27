@@ -701,6 +701,7 @@ func TestShareAutoAddLeavesRemovedModelsOut(t *testing.T) {
 	comes := func(what string) {
 		t.Helper()
 		c.scanAllShares()
+		c.scanAllShares() // a file that is new is added once a second scan finds it unchanged
 		if !have() {
 			t.Fatalf("%s: the model was not added", what)
 		}

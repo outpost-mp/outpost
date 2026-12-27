@@ -1551,7 +1551,8 @@ func (l *llamaMgr) chatT(ctx context.Context, spec InferenceSpec, emit func(reas
 	defer ended() // before the turn is given back
 	st, slot := l.kvAcquire(ctx, spec.KV)
 	if st == nil {
-		return l.chatSlot(ctx, spec, emit, prog, tool, nil, -1)
+		out, e := l.chatSlot(ctx, spec, emit, prog, tool, nil, -1)
+		return out, l.afterComputeError(e, nil, -1)
 	}
 	var last promptProgress
 	out, e := l.chatSlot(ctx, spec, emit, func(p promptProgress) {
@@ -1560,6 +1561,7 @@ func (l *llamaMgr) chatT(ctx context.Context, spec InferenceSpec, emit func(reas
 			prog(p)
 		}
 	}, tool, st, slot)
+	e = l.afterComputeError(e, st, slot) // while the slot is still this request's
 	l.kvRelease(st, slot, out, last)
 	return out, e
 }
@@ -2100,7 +2102,7 @@ func (n *Node) runInference(ctx context.Context, jd JobDispatch, res *JobResult)
 	}
 }
 
-// restartingNow reports whether this node is restarting (restartSelf).
+// restartingNow reports whether this node is restarting (restartSelf) or ending (quit).
 func (n *Node) restartingNow() bool {
 	n.mu.Lock()
 	defer n.mu.Unlock()

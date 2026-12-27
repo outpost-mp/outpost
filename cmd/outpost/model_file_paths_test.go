@@ -44,8 +44,8 @@ func TestHelloKeepsOnlyModelsWithPlainFiles(t *testing.T) {
 func TestNodeAdoptRecordsOnlyPlainFiles(t *testing.T) {
 	c := chatController(t)
 	c.nodes["n"].Hello = &Hello{Models: []ModelInfo{{Name: "odd", Bytes: 11, Files: oddModelFiles()}, {Name: "good", Bytes: 5, Files: []ModelFile{{Path: "a.gguf", Bytes: 5}}}}}
-	c.recordNodeAdopt(foundModel{Where: "node", Node: "n", Name: "odd"})
-	c.recordNodeAdopt(foundModel{Where: "node", Node: "n", Name: "good"})
+	c.recordNodeAdoptLocked(foundModel{Where: "node", Node: "n", Name: "odd"})
+	c.recordNodeAdoptLocked(foundModel{Where: "node", Node: "n", Name: "good"})
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.models["odd"] != nil {
