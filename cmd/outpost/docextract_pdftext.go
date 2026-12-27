@@ -120,11 +120,9 @@ func newPDFFont(v pdf.Value) *pdfFont {
 	}
 	widths := standardWidths(v.Key("BaseFont").Name())
 	for code, s := range f.letters {
-		for _, r := range norm.NFD.String(s) { // the first: an é is as wide as an e
-			if r >= ' ' && r <= '~' {
-				f.widths[code] = float64(widths[r-' ']) / 1000
-			}
-			break
+		r, _ := utf8.DecodeRuneInString(norm.NFD.String(s)) // the first: an é is as wide as an e
+		if r >= ' ' && r <= '~' {
+			f.widths[code] = float64(widths[r-' ']) / 1000
 		}
 	}
 	return f

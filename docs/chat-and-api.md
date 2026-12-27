@@ -145,12 +145,12 @@ With **Placement: Automatic** (the default, see [Model placement](cluster.md#mod
 
 Removals keep one model of each type (coding, vision, general) and take from the type with the most
 models first; copies the controller also holds go first, then the least recently used. At most 2 models are
-removed for one message and 3 per node per day. A model used or loaded in the last 24 hours, the loaded model,
-models of unknown type (custom uploads) and models the controller does not know are never removed. If that is
+removed for one message and 3 per node per day. A pinned model, a model used or loaded in the last 24 hours, the loaded model,
+the model a node loads after a restart or goes back to when a task or request that borrowed it is done, models of unknown type (custom uploads) and models the controller does not know are never removed. If that is
 not enough room, chat removes nothing, answers with what is loaded and says what to do (raise the node's
 storage limit or remove models on the Models page). Pinning a node or a model never switches. The prompt has
-**Download now**, **Use loaded model instead** and **Cancel**. What chat remembers of recent use and removals for these rules is
-kept in the controller's memory only, so it starts empty after a restart.
+**Download now**, **Use loaded model instead** and **Cancel**. When a node last had a model loaded is
+remembered across a restart of the controller; how many models were removed today is not.
 
 **Screenshots in chats.** Paste a screenshot into the message box (Ctrl+V), drop image files on it, or
 use **Attach** in the ＋ menu: up to 5 PNG, JPEG, WebP, GIF, BMP or TIFF images per message (WebP, BMP and TIFF are turned into PNG first; a multi-page TIFF gives its first page; browsers other than Safari cannot shrink or preview a TIFF, so one over 5 MB is refused; an iPhone HEIC photo is refused with a note to send it as JPEG), 5 MB each (bigger photos are scaled
