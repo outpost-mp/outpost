@@ -11,3 +11,4 @@ After the 147 fixes of [web-read-again.md](web-read-again.md) all browser script
 - **A question about a group or a memory with a question mark in its name broke off inside the name**, such as Delete the group “Done? Not yet”?. The same was fixed before for names in straight quotes only.
 - **A file over 1 MB collected with Run command was downloaded as an empty file.** Such a file waits on the node and nothing fetched it. A click now fetches it through the controller (`GET /api/jobs/{id}/file?path=`, admins only), as often as wanted while the node keeps it (30 minutes); after that the dialog says it is gone. Found by the second read of the node code.
 - The dictation check of `again_chat.py` is left out in WebKit, which has no test microphone.
+- `manytabs.py` lost a note now and then: its two tabs shared a draft, so the one that sent first emptied the box of the other while its button was held. It uses two devices now.
