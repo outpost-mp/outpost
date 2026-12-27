@@ -132,8 +132,9 @@ from the desktop login and the app menu.
 **What a node keeps.** Task results, project files, build artifacts, screenshots and generated pictures
 are stored on the controller only. A node runs each job in its own folder under `work/` in its data
 folder and deletes it when the job ends. When a job collected a file over 1 MB, the folder stays only
-until the controller has fetched that file (after **Run command** on the Nodes page, for 30 minutes, so that you
-can download it from the dialog); a cancelled, timed-out or failed-build job's folder is
+until the controller has fetched that file, which starts as soon as the job ends. The files of **Run command** on
+the Nodes page are fetched the same way: the controller keeps those over 1 MB for a day, until it restarts, or until
+newer ones need the room (8 GB for all commands together), and you download them from the command's dialog. A cancelled, timed-out or failed-build job's folder is
 deleted straight away, and anything left behind (for example after a controller restart) is deleted
 after 30 minutes, at node start, or after a minute without the controller. The folder of a command that
 is still running is never deleted, however long it runs. What stays on a node is
@@ -178,8 +179,9 @@ A node on an older Outpost that does not report its glibc switches to it after t
 a node still needs Ubuntu 24.04 or newer. Linux x64 nodes with an old glibc step back to older upstream releases as before.
 If the workflow has not published a build yet, the node's details say so and the node keeps the llama.cpp it already had.
 
-**Intel Macs without AVX2 (Mac Pro 2013 and older):** the upstream macOS x64 llama.cpp crashes with "illegal instruction" on them.
-Nodes report whether the CPU has AVX2; without it the controller installs Outpost's compatible build (AVX only), made by the same workflow.
+**Intel Macs:** llama.cpp stopped publishing builds for Intel Macs after b13171, so the controller installs Outpost's compatible build, made
+by the same workflow, on all of them. It needs only AVX, so it also runs on a Mac Pro 2013 or older, and may be slower than an AVX2 build on newer
+Intel Macs. One that ran an upstream build moves over at the next model load. An Intel Mac can share a model only with other nodes on compatible builds.
 
 **An update never leaves a node worse off:** a new llama.cpp build is started once as a check before the running one is stopped. If it cannot
 be installed or does not run, the node keeps the llama.cpp it had and the load continues with it; the node's details say what failed and what was kept
@@ -473,7 +475,7 @@ looking up names; see [known limits](known-limits.md) for the systems where this
 ends, is cancelled or runs out of time, every program it started ends with it, also one started in the background or
 as a daemon. On Linux 6.12 or newer it cannot stop programs outside its own (the node, a model server, another
 job). The network stays open. *Strict*: the same, with the network off except for steps that download
-packages (`go mod download`, `npm install`, `pip install`, `git clone`, …) and commands you type under
+packages (`go mod download`, `npm install`, `pip install`, `git clone`, `curl`, `npx`, `mvn`, `./gradlew`, …) and commands you type under
 **Run…**, plus a deny list for dangerous system calls. A failing command whose output looks like a
 blocked file or network access gets a note so the fixer does not rewrite working code. Java finds its folders
 through `JAVA_TOOL_OPTIONS`, so it starts with a line "Picked up JAVA_TOOL_OPTIONS", which is no fault. The sandbox setting of the node

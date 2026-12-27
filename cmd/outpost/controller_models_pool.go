@@ -435,7 +435,7 @@ func (c *Controller) compatPoolBuild(ctx context.Context, rels []ghRelease, vari
 	b := commonBuild(usable, variants)
 	if mixed {
 		if b == "" {
-			return "", fmt.Errorf("these nodes cannot share a model: every node in a pool must run the same llama.cpp build, and no build has files for all of: %s. A node that needs Outpost's compatible build (an Intel Mac without AVX2, or Linux arm64 with a glibc below %s) can only pool with others that need it", strings.Join(variants, ", "), upstreamGlibcArm64)
+			return "", fmt.Errorf("these nodes cannot share a model: every node in a pool must run the same llama.cpp build, and no build has files for all of: %s. A node that needs Outpost's compatible build (an Intel Mac, or Linux arm64 with a glibc below %s) can only pool with others that need it", strings.Join(variants, ", "), upstreamGlibcArm64)
 		}
 		return b, nil
 	}

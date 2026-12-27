@@ -290,8 +290,8 @@ func SignalText(signal string) string {
 }
 
 // networkCommandRe finds commands that need to download something. Used by the
-// controller to turn the network on for those steps only.
-var networkCommandRe = regexp.MustCompile(`(?i)\b(go (get|mod download|mod tidy|install|work sync)|npm (i|install|ci|add|update)|npx |pnpm (i|install|add)|yarn( install| add)?|pip3? (install|download)|uv (pip|sync|add|venv|run|python)|python3? -m pip|poetry install|cargo (fetch|build|install|add)|apt(-get)? |git (clone|fetch|pull|ls-remote)|curl |wget |bundle install|composer install|mvn |gradle|dotnet restore)\b`)
+// controller to turn the network on for those steps only. npx, curl, mvn and gradlew count with any option after them (curl -s).
+var networkCommandRe = regexp.MustCompile(`(?i)\b(go (get|mod download|mod tidy|install|work sync)|npm (i|install|ci|add|update)|pnpm (i|install|add)|yarn( install| add)?|pip3? (install|download)|uv (pip|sync|add|venv|run|python)|python3? -m pip|poetry install|cargo (fetch|build|install|add)|apt(-get)? |git (clone|fetch|pull|ls-remote)|wget |bundle install|composer install|gradle|dotnet restore)\b|\b(npx|curl|mvn)\s|\bgradlew(\s|$)`)
 
 func NeedsNetwork(argv []string) bool {
 	return networkCommandRe.MatchString(strings.Join(argv, " "))

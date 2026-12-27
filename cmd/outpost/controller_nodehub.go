@@ -554,6 +554,9 @@ func (c *Controller) handleNodeMessageLocked(nodeID string, env *Envelope, res *
 			return
 		}
 		j := c.jobs[res.JobID]
+		if j == nil || j.NodeID == nodeID && (j.Status == "lost" || j.Status == "cancelled") {
+			go c.releaseJobFiles(nodeID, &res.JobResult) // nobody will fetch its big files: the node deletes them now
+		}
 		if j == nil || j.NodeID != nodeID {
 			return // only the node a job was sent to may report on it
 		}
@@ -574,6 +577,7 @@ func (c *Controller) handleNodeMessageLocked(nodeID string, env *Envelope, res *
 		if res.infer != nil {
 			j.Inference = res.infer
 		}
+		c.bringJobFilesLocked(j)
 		c.finishJobLocked(j, res.Status, nil)
 	case "node.hello_update":
 		var h Hello
@@ -732,6 +736,7 @@ func (c *Controller) sweepOnce(now time.Time) {
 		}
 	}
 	tell := c.sweepOverdueJobsLocked()
+	c.sweepJobFilesLocked()
 	c.sweepSleepLocked(now)
 	c.sweepOfflineNodes(now)
 	maps.DeleteFunc(c.joinCodes, func(_ string, j joinCode) bool { return j.over(now) })

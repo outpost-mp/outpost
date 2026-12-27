@@ -22,8 +22,9 @@ The sandbox, tool scripts, tools on a node and what tests and Run code get back 
 
 **Found and left**
 
-- The strict sandbox opens the network for `curl https://…` and `mvn test`, but not when an option follows the name (`curl -s`,
-  `npx --yes`, `mvn -q`) nor for `./gradlew` and `./mvnw`. Changing it opens the network for more commands, so it is the owner's choice.
+- The strict sandbox opens the network for `wget https://…` and `apt install`, but not when an option follows the name (`wget -q`,
+  `apt -y`), nor for `./mvnw`. The same for `curl -s`, `npx --yes`, `mvn -q` and `./gradlew` is fixed, see
+  [strict-sandbox-curl-npx](strict-sandbox-curl-npx.md).
 - `/tmp` itself stays read-only in the sandbox. A program that ignores `TMPDIR` (.NET) fails there.
 - macOS: a node started by the system does not find Homebrew's or Go's own folder. Whether a root service should run programs
   from folders a user owns is the owner's choice.

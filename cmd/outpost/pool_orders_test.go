@@ -351,8 +351,8 @@ func (n *orderNode) handle(env Envelope, run int) {
 		if len(tokens) > 0 {
 			n.saved = "" // a pool's tokens stay off the disk: the controller starts pooled models
 		}
+		n.heartbeatLocked() // before the "ready", as a real node does (node_llama.go): a request that waited for the load finds the model
 		n.statusLocked("model.load", ml.Name, "ready", "")
-		n.heartbeatLocked()
 	case "model.unload":
 		n.takeDownLocked()
 		n.saved = ""
@@ -361,8 +361,8 @@ func (n *orderNode) handle(env Envelope, run int) {
 	case "model.back":
 		if !n.old() && (n.loaded == "" || n.err != "") && n.saved != "" && n.disk[n.saved] {
 			n.loaded, n.peers, n.err = n.saved, nil, ""
-			n.statusLocked("model.load", n.loaded, "ready", "")
 			n.heartbeatLocked()
+			n.statusLocked("model.load", n.loaded, "ready", "")
 		}
 	case "rpc.start":
 		var rs RPCStart
