@@ -340,6 +340,9 @@ func (c *Controller) applyConfigImport(e *configExport, importer string) (settin
 		if t.Request.Project != "" && c.getProject(t.Request.Project) == nil {
 			t.Request.Project = "" // a project of the other cluster
 		}
+		if c.plannerGone(t.Request.Planner) {
+			t.Request.Planner = "auto" // and a node of it: a node here plans instead, never a paid default
+		}
 		c.mu.Lock()
 		owner := importer
 		if old := c.templateLocked(t.ID); old != nil {
@@ -364,7 +367,7 @@ func (c *Controller) applyConfigImport(e *configExport, importer string) (settin
 		c.mu.Unlock()
 		return
 	}
-	settings = len(e.Settings)
+	settings = len(taken) // the others are this controller's own and stay as they were
 	for _, pr := range prep {
 		t := pr.t
 		if t.Schedule != nil {
@@ -382,9 +385,12 @@ func (c *Controller) applyConfigImport(e *configExport, importer string) (settin
 			// What the file may change is the task itself; who owns it, when it ran and its history stay.
 			old.Name, old.Request, old.Schedule, old.NextRun = t.Name, t.Request, t.Schedule, t.NextRun
 			old.Headless = t.Headless
+			if t.Paused != nil && old.Paused == nil {
+				old.Paused = t.Paused
+			}
 		} else {
 			c.templates = append(c.templates, &Template{ID: t.ID, Owner: importer, Name: t.Name, Request: t.Request, Created: time.Now(),
-				Schedule: t.Schedule, NextRun: t.NextRun, Headless: t.Headless}) // no history, no chain: those ids belong to the other cluster
+				Schedule: t.Schedule, NextRun: t.NextRun, Headless: t.Headless, Paused: t.Paused}) // no history, no chain: those ids belong to the other cluster
 		}
 		templates++
 	}

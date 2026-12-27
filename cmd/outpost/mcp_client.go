@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -236,7 +237,9 @@ func (m *mcpClient) postOnce(ctx context.Context, method string, params any, wan
 	} else {
 		raw, err = io.ReadAll(io.LimitReader(resp.Body, mcpClientMaxReply+1))
 		if err == nil && len(raw) > mcpClientMaxReply {
-			err = errors.New("the server's reply is larger than 2 MB: ask for less at a time")
+			err = errMCPTooLarge
+		} else if err != nil {
+			err = mcpCutOff(err)
 		}
 	}
 	if err != nil {
@@ -278,9 +281,24 @@ func mcpLostSession(body []byte) bool {
 
 var errMCPSessionGone = errors.New("the server forgot the session: try again")
 
+var errMCPTooLarge = errors.New("the server's reply is larger than 2 MB: ask for less at a time")
+
+// mcpCutOff says why a reply that had begun did not come to its end.
+func mcpCutOff(err error) error {
+	var ne net.Error
+	switch {
+	case errors.Is(err, context.Canceled):
+		return err
+	case errors.Is(err, context.DeadlineExceeded), errors.As(err, &ne) && ne.Timeout():
+		return errors.New("the server did not finish its reply in time")
+	}
+	return errors.New("the connection was cut before the server's reply was complete: try again")
+}
+
 // readSSEReply returns the data of the event that answers request id.
 func readSSEReply(r io.Reader, id int) ([]byte, error) {
-	sc := bufio.NewScanner(io.LimitReader(r, mcpClientMaxReply+1))
+	lr := &io.LimitedReader{R: r, N: mcpClientMaxReply + 1}
+	sc := bufio.NewScanner(lr)
 	sc.Buffer(make([]byte, 64<<10), mcpClientMaxReply+1)
 	var data []string
 	flush := func() []byte {
@@ -290,9 +308,12 @@ func readSSEReply(r io.Reader, id int) ([]byte, error) {
 		d := strings.Join(data, "\n")
 		data = nil
 		var probe struct {
-			ID json.RawMessage `json:"id"`
+			ID     json.RawMessage `json:"id"`
+			Method string          `json:"method"`
 		}
-		if json.Unmarshal([]byte(d), &probe) == nil && string(probe.ID) == fmt.Sprint(id) {
+		// A message with a method is a request of the server's own, such as a ping: it counts its ids by itself, from the
+		// same small numbers.
+		if json.Unmarshal([]byte(d), &probe) == nil && probe.Method == "" && string(probe.ID) == fmt.Sprint(id) {
 			return []byte(d)
 		}
 		return nil
@@ -311,8 +332,11 @@ func readSSEReply(r io.Reader, id int) ([]byte, error) {
 	if d := flush(); d != nil {
 		return d, nil
 	}
+	if lr.N <= 0 || errors.Is(sc.Err(), bufio.ErrTooLong) {
+		return nil, errMCPTooLarge
+	}
 	if sc.Err() != nil {
-		return nil, errors.New("the server's reply is larger than 2 MB or was cut off")
+		return nil, mcpCutOff(sc.Err())
 	}
 	return nil, errors.New("the server's event stream ended without an answer: try again")
 }
