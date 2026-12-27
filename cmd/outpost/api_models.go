@@ -235,7 +235,8 @@ func (c *Controller) ensureModelReady(ctx context.Context, model string, mayRemo
 			c.mu.Unlock()
 			return nil
 		}
-		if c.modelExpectedLocked(model, time.Now()) { // for nodesBackWait at most; then it is loaded elsewhere
+		// The first for nodesBackWait at most, then it is loaded elsewhere; the second as for any load under way (loadingLocked).
+		if c.modelExpectedLocked(model, time.Now()) || c.modelStillLoadingLocked(model) {
 			c.mu.Unlock()
 			select {
 			case <-time.After(500 * time.Millisecond):
@@ -332,7 +333,7 @@ func (c *Controller) loadingLocked(model string) <-chan struct{} {
 		}
 	}
 	for id, p := range c.pipelines {
-		if n := c.nodes[id]; p != nil && p.done != nil && n != nil && n.LoadPrefs != nil && n.LoadPrefs.Name == model {
+		if n := c.nodes[id]; p != nil && !p.release && p.done != nil && n != nil && n.LoadPrefs != nil && n.LoadPrefs.Name == model {
 			return p.done
 		}
 	}

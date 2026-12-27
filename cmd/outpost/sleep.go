@@ -84,7 +84,7 @@ func (c *Controller) sleepRefusalLocked(n *NodeRec, now time.Time) string {
 		return "a speed test is running"
 	case len(n.Pool) > 0 || c.lendingToLocked(id) != "" || (hb != nil && hb.RPCEndpoint != ""):
 		return "it is part of a memory pool"
-	case c.pipelines[id] != nil || c.claimedLocked(id) || c.peekLiveLocked(id).loanBack != nil:
+	case c.setupOnLocked(id) || c.claimedLocked(id) || c.peekLiveLocked(id).loanBack != nil:
 		return "a model is being set up on it"
 	case c.onlyExecNodeLocked(id):
 		return "it is the only node that runs commands"

@@ -113,6 +113,17 @@ func (c *Controller) copyJobFiles(id, node string, files []FileEntry, total int6
 	return nil
 }
 
+// jobFilesComingLocked: the files of a command are being copied from the node. A restart of the node would delete them
+// there. c.mu held.
+func (c *Controller) jobFilesComingLocked(node string) bool {
+	for _, j := range c.jobs {
+		if j.NodeID == node && j.Files == jobFilesComing {
+			return true
+		}
+	}
+	return false
+}
+
 // dropJobFilesLocked deletes the files kept for a job, or leaves that to the copy that is still running when the job
 // itself goes. c.mu held.
 func (c *Controller) dropJobFilesLocked(j *JobRec, why string) {
