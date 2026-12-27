@@ -117,8 +117,11 @@ func (n *Node) markVerified(name string, set bool) {
 	_ = writeFileAtomic(n.stampPath(), b, 0o644)
 }
 
+var errFileGrew = errors.New("is longer than when it was added to the library, so it was added before its copy was complete. The file was kept: " +
+	"move it out of the models folder, remove the model from the library, then put it back and add it again")
+
 // verifyModel hashes the files of one model unless this version already did.
-// A mismatch removes the model and returns an error naming the file.
+// A mismatch removes the model and returns an error naming the file; a file that only grew is kept.
 func (n *Node) verifyModel(name string) error {
 	if n.verifiedFresh(name) { // before the lock: a load must not wait behind the background pass hashing another model
 		return nil
@@ -151,6 +154,14 @@ func (n *Node) verifyModel(name string) error {
 		}
 		sum, size, err := fileSHA256(filepath.Join(dir, f.Path))
 		damaged := false
+		if err == nil && f.Bytes > 0 && size > f.Bytes {
+			// Damage does not make a file longer: it was added to the library while it was being copied in, and can be the only copy.
+			n.markVerified(name, false)
+			err = fmt.Errorf("%s %w", f.Path, errFileGrew)
+			log.Printf("model %s: %v", name, err)
+			n.opStatus("model.verify", name, "failed", 0, 0, err.Error())
+			return err
+		}
 		if err == nil && (!strings.EqualFold(sum, f.SHA256) || (f.Bytes > 0 && size != f.Bytes)) {
 			damaged = true
 			err = fmt.Errorf("%s does not match its recorded SHA-256: the file on disk is damaged, and if it happens again check the disk", f.Path)

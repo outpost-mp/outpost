@@ -617,6 +617,10 @@ func (l *llamaMgr) loadWith(ml ModelLoad, want int, waiting bool) bool {
 		note = "This node's llama.cpp build cannot run the 8-bit float cache, so the model runs with the 8-bit one instead."
 	}
 	if err := l.n.verifyModel(ml.Name); err != nil {
+		if errors.Is(err, errFileGrew) { // it says what to do
+			fail("model %s cannot be loaded: %v", ml.Name, err)
+			return true
+		}
 		fail("model %s failed its integrity check: %v. Load it again to copy a good one", ml.Name, err)
 		return true
 	}

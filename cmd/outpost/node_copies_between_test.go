@@ -53,6 +53,84 @@ func TestAdoptLeavesAFileThatStillGrows(t *testing.T) {
 	}
 }
 
+// A copy that pauses, for a second at a time, looks finished to anyone who looks in the pause.
+func TestAdoptWaitsOutAPauseInTheCopy(t *testing.T) {
+	quiet := strayQuiet
+	strayQuiet = 1500 * time.Millisecond
+	t.Cleanup(func() { strayQuiet = quiet })
+	n := testNode(t)
+	p := filepath.Join(n.modelsDir(), "solo.gguf") // loose: it must not be moved either
+	os.MkdirAll(n.modelsDir(), 0o755)
+	os.WriteFile(p, ggufBytes(500, 's'), 0o644)
+	f, err := os.OpenFile(p, os.O_WRONLY|os.O_APPEND, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for range 3 {
+			time.Sleep(700 * time.Millisecond)
+			f.Write([]byte("more"))
+		}
+	}()
+	n.adoptModel("solo")
+	if m, err := n.modelManifest("solo"); err == nil {
+		t.Errorf("taken in at %d bytes, in a pause of the copy", m.Files[0].Bytes)
+	}
+	if !exists(p) {
+		t.Error("moved while it was being copied")
+	}
+	<-done
+	n.adoptModel("solo")
+	if m, err := n.modelManifest("solo"); err != nil || m.Files[0].Bytes != 512 {
+		t.Errorf("the complete file is not taken in: %+v, %v", m, err)
+	}
+}
+
+// However long the pause: a file shorter than its own header says is not complete.
+func TestAdoptRefusesAFileShorterThanItsHeaderSays(t *testing.T) {
+	n := testNode(t)
+	dir := filepath.Join(n.modelsDir(), "big")
+	os.MkdirAll(dir, 0o755)
+	p := filepath.Join(dir, "big.gguf")
+	head := ggufPart(true, map[string]uint64{"output.weight": 256 * 1000}) // 144,000 bytes of weights
+	os.WriteFile(p, head, 0o644)
+	os.Truncate(p, 100_000)
+	n.adoptModel("big")
+	if _, err := n.modelManifest("big"); err == nil {
+		t.Error("a file that lacks a third of its weights is taken in")
+	}
+	os.Truncate(p, int64(len(head))+144_000+32)
+	n.adoptModel("big")
+	if _, err := n.modelManifest("big"); err != nil {
+		t.Errorf("the complete file is refused: %v", err)
+	}
+}
+
+// A model that was taken in half copied, by an older version for example: the copy went on, so the file is longer than what
+// was recorded. Damage does not make a file longer, and it can be the only copy.
+func TestAFileThatGrewIsNotDeleted(t *testing.T) {
+	n := testNode(t)
+	dir := filepath.Join(n.modelsDir(), "big")
+	os.MkdirAll(dir, 0o755)
+	p := filepath.Join(dir, "big.gguf")
+	os.WriteFile(p, ggufBytes(500, 'b'), 0o644)
+	n.adoptModel("big")
+	os.WriteFile(p, ggufBytes(900, 'b'), 0o644)
+	if err := n.verifyModel("big"); err == nil || !strings.Contains(err.Error(), "kept") {
+		t.Errorf("checked: %v", err)
+	}
+	if !exists(p) {
+		t.Fatal("the complete model is deleted")
+	}
+	os.WriteFile(p, ggufBytes(500, 'x'), 0o644) // damaged: as before
+	if err := n.verifyModel("big"); err == nil || exists(p) {
+		t.Errorf("a damaged file is kept: %v", err)
+	}
+}
+
 // Taking in a big model on a node outlasts a short cut, as copies and loads do. The node goes on and writes the model's
 // manifest: with the wait given up, the model was neither in the library nor found on a disk any more.
 func TestAdoptOutlastsACut(t *testing.T) {
