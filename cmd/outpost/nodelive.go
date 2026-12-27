@@ -36,6 +36,7 @@ type nodeLive struct {
 	poolFails  int        // how often its pool failed to load in a row (pool_retry.go)
 	gpuTries   int        // how often that was tried in a row
 	reserved   int        // calls holding it (see slotsLocked); `exclusive` while it is measured or tuned
+	gaveUp     string     // a model whose copy from other nodes was given up here: it fails there now, which is no news
 	peerCopies []string   // while it copies a model from other nodes: those nodes (sleep.go)
 	placing    *placing   // an automatic load under way on it (chat_switch.go)
 	lastCall   time.Time  // when a call last took a slot on it, or was seen holding one by the loan check (task_loans.go)

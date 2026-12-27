@@ -162,7 +162,7 @@ func interruptedDownload(dir string) bool {
 	parts := map[string]int{} // number of parts and split model -> parts here
 	for _, e := range entries {
 		name := e.Name()
-		if strings.HasSuffix(name, ".part") || strings.HasSuffix(name, ".part.done") {
+		if strings.HasSuffix(name, ".part") || strings.HasSuffix(name, ".part.done") || strings.HasSuffix(name, ".part.ok") { // .ok: store.MarkPart
 			part = true
 			continue
 		}
@@ -270,9 +270,16 @@ func (n *Node) adoptModel(name string) {
 	n.opStatus(op, name, "checking", 0, total, "")
 	files := make([]ModelFile, 0, len(stray.Files))
 	for _, f := range stray.Files {
-		sum, size, err := fileSHA256(filepath.Join(dir, f.Path))
+		p := filepath.Join(dir, f.Path)
+		before, _ := os.Stat(p)
+		sum, size, err := fileSHA256(p)
 		if err != nil {
 			fail("reading %s: %v", f.Path, err)
+			return
+		}
+		// Half a file in the manifest would make the whole one look damaged at its first load, and that deletes it.
+		if after, err := os.Stat(p); before == nil || err != nil || after.Size() != size || !after.ModTime().Equal(before.ModTime()) {
+			fail("%s is still being copied to this node: add it when the copy is complete", f.Path)
 			return
 		}
 		done += size

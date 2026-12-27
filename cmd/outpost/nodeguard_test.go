@@ -884,6 +884,7 @@ var readerQuick = map[string]string{
 	"n.opBegin":         "counts an operation under n.mu",
 	"n.peerGrant":       "notes a token",
 	"n.stopFetch":       "calls a cancel",
+	"n.fetchAsked":      "notes the download; it runs beside the reader",
 	"n.ext.attached":    "reads a field under the engine's lock",
 	"n.vllm.active":     "reads fields under the manager's lock",
 	"n.vllm.forget":     "sets two fields under the manager's lock",
