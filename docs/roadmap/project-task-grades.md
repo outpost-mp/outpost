@@ -100,3 +100,7 @@ The second part's two runs after the second tuning passed 88% of the checks, aga
 - Not even: two of the ten (py-config-merge and data-schema-report) had their own test command fail in the first row because the machine had no `.venv`, which was repaired for the other rows. In js-event-queue no usable file was ever written. An eleventh task, py-intervals, ran out of time and was left out.
 
 **Untested:** Windows and macOS nodes as workers or for grading.
+
+## Why the wrong tasks were wrong (2026-12-26)
+
+All 20 tasks that were wrong in runs 388, 392, 395, 495 and 500 were read again. In about 14 the plan itself carried the fault: the planner had written the logic into the instructions with one wrong detail, and workers and tests copied it (own tests passed in 18 of 20). The rest: weak tests in tests-for-code, a fix round that broke working code, a plan over the length limit. The change made from it, and its first measurement (no gain shown in one cloud run each way), is in [plans-leave-logic-to-request.md](plans-leave-logic-to-request.md).

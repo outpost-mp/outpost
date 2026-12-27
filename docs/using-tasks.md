@@ -257,6 +257,14 @@ shown as "deleted" in **Changes**; **Undo** brings them back. The nodes that wri
 deleted file had, so its parts can move into new files. A plan cannot delete or rename a file
 that one of its own subtasks writes. A folder can be named too (up to 500 files in all); a file in it that a subtask writes stays. A folder with files that `.outpostignore` hides cannot be deleted or renamed as a whole, a hidden file cannot be renamed to a path that is not hidden, and `.git` and `.outpostignore` itself are out of a plan's reach.
 
+**What a plan says, and what it leaves to your words.** A subtask's instructions say what its files are for and which names
+they share with the other files (functions, classes, formats). They do not retell the rules of your request or spell out the
+logic step by step: every node that writes, reviews or fixes a file gets your request word for word and goes by that, and where
+a plan's instructions and your words differ on what the program must do, your words win. Choices the plan made where your
+request left something open (the plan card's assumptions) go to the nodes too. So put the exact rules, formats and examples
+in the request itself; a plan with long step-by-step instructions (older tasks, or a planner that ignores the rule) still works,
+but its details are not what the code is held to.
+
 **When a local planner's answer cannot be used** (not valid JSON, a plan that fails the checks, questions
 asked a second time), the next try asks llama-server to keep its answer to the plan's shape (a JSON
 schema), and only to the answers still allowed: no questions once it has asked or nobody is watching, a
@@ -278,8 +286,8 @@ the check is the first part of the command). It passes when it exits 0, so a com
 round, and nothing runs when a file is written.
 
 **When the tests fail**, the planner gets its fix rounds (3 unless changed). Each round sees the test output and
-which files earlier rounds changed, and your request in your own words, and works as an agent (below). It treats the tests as the
-specification and only edits a test that is clearly wrong or expects something you did not ask for. When it changes a test, the task's log says so.
+which files earlier rounds changed, and your request in your own words, and works as an agent (below). It goes by what
+you asked for: where a test and the code disagree, the one that matches your request stays, and a test is only edited when your request shows that it is wrong. When it changes a test, the task's log says so.
 A round that changes no file is reminded once to make the change. When the plan makes a web app and it does not start, that gets
 fix rounds too, even if the tests pass (unless the node lacks a package it needs, or the port is taken).
 

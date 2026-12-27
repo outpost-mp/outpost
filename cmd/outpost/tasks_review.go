@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-const reviewSystem = `You are a careful senior engineer reviewing a teammate's code for one subtask of a larger project. Check it against the subtask instructions and the project's interfaces: names, signatures, imports, file paths, data formats, and obvious bugs.
+const reviewSystem = `You are a careful senior engineer reviewing a teammate's code for one subtask of a larger project. Check it against what the user asked for and the project's interfaces: names, signatures, imports, file paths, data formats, and obvious bugs. The planner's notes say which part of the work this subtask is; where they differ from the user's words on what the program must do, the user's words are right.
 
 If the files are correct, answer with exactly:
 <<<OK>>>
