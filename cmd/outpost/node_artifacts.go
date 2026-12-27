@@ -21,6 +21,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // maxJobFiles caps the blob bytes moved in either direction for one job.
@@ -207,7 +208,8 @@ func (n *Node) dropArtifacts(jobID string) {
 	}
 }
 
-// resolveArtifact maps "art/<job>/<path>" to a collected file.
+// resolveArtifact maps "art/<job>/<path>" to a collected file. It is asked for each piece the controller fetches, so the
+// job's folder counts as in use: a big file over a slow link takes longer than an unused folder is kept (workspaceTTL).
 func (n *Node) resolveArtifact(id string) (string, bool) {
 	key, ok := strings.CutPrefix(id, "art/")
 	if !ok {
@@ -216,5 +218,9 @@ func (n *Node) resolveArtifact(id string) (string, bool) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	p, ok := n.artifacts[key]
+	job, _, _ := strings.Cut(key, "/")
+	if _, kept := n.wsLastUsed["ws_"+job]; ok && kept {
+		n.wsLastUsed["ws_"+job] = time.Now()
+	}
 	return p, ok
 }

@@ -23,7 +23,7 @@ Two things hold your work: **chats** and **projects**. Any chat has an **Ask | T
 - **On a phone:** add the page to the home screen (Safari: Share → Add to Home Screen; Chrome: menu →
   Add to Home screen) and it opens full screen with the Outpost icon. With the controller's self-signed
   certificate some browsers only make a shortcut, not an installed app. There are no push notifications
-  from the app itself; use ntfy (see Notifications).
+  from the app itself; use Telegram, Discord or ntfy (see [Updating, security and operations](operations.md#telegram)).
 - **Live updates:** the page gets node and task changes pushed over one stream from the controller
   instead of asking every 2 seconds. If the stream does not get through (some proxies hold it back), the
   page goes back to asking every 2 seconds on its own.

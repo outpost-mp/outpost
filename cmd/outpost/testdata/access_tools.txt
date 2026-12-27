@@ -13,7 +13,7 @@
 #   admin     only when the owner of the chat is an admin
 #   task      a task's own tool: no person calls it, and it works on the task's files as the task's owner
 # Rules for mcp:
-#   admin     an admin (browser session, MCP only token or Full access token); the route's rule says the same
+#   account   any account (browser session, MCP only token or Full access token); the route's rule says the same
 # Rules for cli (the API token the command needs; a token that is not Full access is nobody on /api/ routes):
 #   none      no token
 #   chat      a Chat only token is enough (Chat and pictures and Full access work too)
@@ -77,18 +77,18 @@ admin   command  unload             # only in the typist's own chat
 admin   command  ssh                # only in the typist's own plain chat
 
 # MCP server tools
-admin   mcp      cluster_status
-admin   mcp      list_tasks         # every person's tasks
-admin   mcp      task_status
-admin   mcp      get_files
-admin   mcp      start_task         # in the caller's own projects; a paid planner only with "MCP may use paid planners"
-admin   mcp      answer_task
-admin   mcp      approve_plan       # only with "MCP may approve plans"; never a plan held for a click
-admin   mcp      list_models
-admin   mcp      start_chat
-admin   mcp      chat_reply         # the caller's own chats started through MCP
-admin   mcp      send_chat
-admin   mcp      ask_local_model
+account mcp      cluster_status
+account mcp      list_tasks         # the caller's own tasks, for this and the task tools below; an admin's reach every person's
+account mcp      task_status
+account mcp      get_files
+account mcp      start_task         # in the caller's own projects; a paid planner only with "MCP may use paid planners"
+account mcp      answer_task
+account mcp      approve_plan       # only with "MCP may approve plans"; never a plan held for a click
+account mcp      list_models
+account mcp      start_chat
+account mcp      chat_reply         # the caller's own chats started through MCP
+account mcp      send_chat
+account mcp      ask_local_model
 
 # CLI commands
 full    cli      status

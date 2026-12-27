@@ -19,8 +19,9 @@ does not defend against, see [the threat model](threat-model.md).
 | Admin | Role *admin*. Runs the cluster, and can open any item by its address |
 | API token | Acts as the person who made it. **Chat only**, **Chat and images**, **MCP only**, **Full access**, or a saved-task token |
 | Link | An invite link, a notification button link or a task's public link: whoever has the address |
+| Linked messaging account | A Telegram or Discord account a person linked: it can do a few things as that person (below) |
 | Node | A machine that joined with a join code and holds a node key |
-| MCP client | A tool connected to `/mcp` with an admin's MCP only or Full access token |
+| MCP client | A tool connected to `/mcp` with an MCP only or Full access token |
 
 ## The rules
 
@@ -32,6 +33,10 @@ when the account is switched off. A notification button link approves one plan o
 2 hours, and never a plan held for a click. A task's public link shows that task's conversation and files, read only,
 until it expires or is removed. A wrong, used, expired or removed link gets the same "not found" as an address that
 never existed.
+
+**A linked messaging account** chats, starts, lists and stops the person's own tasks, answers the planner, approves a plan that is not
+held for a click, and gets a finished task's zip, with that person's rights at that moment. An account that is not linked gets no answer.
+Everyone can link and unlink their own; an admin connects the bot and can end anyone's link.
 
 **An ordinary account** reads and changes its own things. Somebody else's item answers "not found", in exactly the
 words an address nobody has would get, so an answer never tells which items exist. The cluster (nodes, models,
@@ -62,7 +67,7 @@ never an API token: accounts, sign-ins, API tokens, certificates, backups, setti
 saved APIs, adding or changing saved SSH servers, and making or removing a task's public link.
 
 **API tokens.** *Chat only* reaches the model APIs (`/v1`, `/anthropic`, `/ollama`) and nothing else. *Chat and
-images* adds the picture API. *MCP only* reaches `/mcp`, for admins. A saved-task token starts headless saved tasks
+images* adds the picture API. *MCP only* reaches `/mcp`. A saved-task token starts headless saved tasks
 of its owner and reads their status. *Full access* does what its owner does in the web UI, except the session-only
 things above; it cannot approve a plan held for a click unless it was made with **May approve held plans**, and it
 can only answer *no* to a question card in a chat. On the web UI's own API (`/api/`) every token that is not Full
@@ -72,8 +77,8 @@ access is nobody (401), whoever owns it.
 and saved APIs are for admins; SSH and saved APIs also need the owner's own turn in a plain chat and show a card.
 Typed commands that change something (`/start`, `/load`, `/unload`, `/ssh`) run only in the typist's own chat.
 
-**The MCP server** is for admins. Its task tools see every person's tasks; its chat tools reach only chats the caller
-started through MCP. It cannot reach accounts, tokens, backups, certificates, settings, public links, SSH or saved
+**The MCP server** acts as the person the token belongs to. Its task tools reach that person's own tasks (an admin's reach
+every person's), under the same rules as in the web UI; its chat tools reach only chats the caller started through MCP. It cannot reach accounts, tokens, backups, certificates, settings, public links, SSH or saved
 APIs, and it never approves a plan held for a click.
 
 **A node** fetches model files, llama.cpp builds, tools and Outpost releases, the input files of jobs that were sent

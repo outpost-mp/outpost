@@ -16,6 +16,8 @@
     'Web search': 'searxng brave duckduckgo mojeek api key',
     'Appearance': 'theme dark light mode enter ctrl phone',
     'Notifications': 'alerts ntfy webhook push discord home assistant',
+    'Telegram': 'phone messaging bot chat app alerts notifications approve link account mobile',
+    'Discord': 'phone messaging bot chat app alerts notifications approve link account mobile server',
     'Backup': 'restore export passphrase nightly',
     'Admin password': 'login reset change password',
     'Idle unload': 'unload ram vram timeout memory',

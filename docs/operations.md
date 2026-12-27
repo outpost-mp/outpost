@@ -363,6 +363,8 @@ compressed files) and everything the app still serves; it runs nightly and fails
 - **Artifacts, memories, skills, saved tasks, groups, pictures, 3D models**: the item and its files.
 - **An SSH server, an HTTP API, a connector, an API token, a cloud key**: the record with its encrypted secret. Clearing a key in Settings
   also removes it from the second copy of the settings file.
+- **A messaging app**: disconnecting the bot removes its token and every link; unlinking removes that person's. What was already sent stays
+  in the app.
 - **An account**: everything it owns ([Users](users.md)).
 
 **What stays, on purpose.** The Usage page keeps the name of a revoked API token beside its counts until its owner's account is deleted. The audit log (`audit.log`, 5 MB and one older file) keeps its lines: who added or removed which server,
@@ -417,7 +419,7 @@ only the admin's own tasks. Every message links to the task (or the Nodes page).
 
 Links use the address an admin was last browsing (other people's browsers do not change it), or the *Address used in links* box if
 you fill it in (set it if you reach the controller by a name or IP different from the one nodes use).
-*Send test* checks the channels. An address that redirects (`http://` typed for a server that moved to `https://`) is reported instead of counted as sent; a long message is shortened (to 1,500 bytes, which is 1,500 plain letters), because Discord and ntfy refuse longer ones. Notifications are not stored: the controller keeps only the last 50 in memory for browsers.
+*Send test* checks the channels. An address that redirects (`http://` typed for a server that moved to `https://`) is reported instead of counted as sent; a long message is shortened (to 1,500 bytes, which is 1,500 plain letters), because Discord and ntfy refuse longer ones. To get alerts on a phone and answer them there, see [Telegram](#telegram) below. Notifications are not stored: the controller keeps only the last 50 in memory for browsers.
 
 ## Config file, store check and node health
 
@@ -455,11 +457,81 @@ It makes the folder if it is missing and restarts the service; your data, passwo
 
 Two minutes after an update has confined an older install, a check run by systemd looks at the service: if the controller is not running, or systemd had to restart it, the old unit is put back, the service restarted and a note left as `unit-confinement-failed` in the data folder (the controller then stays unconfined until you run the install command). To undo the confinement by hand on one machine, restore the unit kept as `/etc/systemd/system/outpost-controller.service.before-confinement` (only present where an update rewrote the unit) or add a drop-in with `sudo systemctl edit outpost-controller`. An NVIDIA GPU used by the built-in node: the unit runs `nvidia-modprobe` before the controller starts, because the confined controller may not load the driver's kernel modules itself.
 
+## Telegram
+
+**Settings → Display and alerts → Telegram** connects Outpost to a Telegram bot of your own, so your phone gets the alerts and can answer
+them, also away from home. The controller only connects out to `api.telegram.org`; nothing connects in, so it needs no VPN, open port or
+public address.
+
+**Setting it up.** An admin makes a bot (in Telegram, open **@BotFather**, send `/newbot`, copy the token) and pastes the token. Then each
+person selects **Link my account**, sends the code to the bot (the **Open Telegram** button does it), and confirms in Outpost that the name
+shown is theirs. A code works once, for 10 minutes. Ordinary accounts can link too. One bot serves one controller: a second program using
+the same bot takes its messages away, and Outpost then says so.
+
+**What the phone gets.** The events selected under Notifications, about the person's own tasks; linked admins also get the ones about nodes,
+models, backups and updates. There is no separate list.
+
+- **A plan** comes with its steps, files, commands, deletions and spending cap, and **Approve** and **Change it**. Approving works for exactly
+  the plan that was shown and keeps the task's cap and models. A plan **held for a click** is announced but can only be approved in Outpost;
+  so is one too long to show.
+- **The planner's questions** come one at a time with a button for each option, **Write my own answer** and **Let the planner decide**. The
+  plan that follows always waits for approval.
+- **A finished task** has a **Send the zip** button. Files are sent only when asked for, up to Telegram's 50 MB for bots.
+
+**What the phone can send.** A plain message is a chat with your models, in one chat that is also in Outpost, until `/new`. A reply to a plan
+or a question goes to the planner. `/task` and a request starts a task with your defaults; `/tasks` lists the newest and shows again what
+waits for you; `/status` shows the nodes; `/stop` stops the answer or a task; `/unlink` ends the link. Pictures and files are not read. A chat that asks for
+a decision (loading a model, a change to the cluster) says so; the decision is made in Outpost, as are settings, model loads and SSH.
+
+**If Outpost was off.** Telegram keeps messages for a day. A request older than 10 minutes is not started: the bot asks first. A button pressed while
+Outpost was off does nothing either; the bot asks you to press it again. Alerts that
+could not be sent go out when the connection is back, for up to a day, unless the controller restarted in between. A message that was being handled when the controller crashed is not run again.
+
+**Know before you connect it.** Task titles, plans, questions, messages, answers and requested files pass through Telegram's servers and stay
+in that chat; bot chats are not end-to-end encrypted, and deleting something in Outpost does not delete them there. Whoever holds the
+unlocked phone can do what is listed above as that person: if a phone is lost, select **Unlink…** (an admin can, for anyone) or switch the account off.
+Changing your password, **Sign out everywhere** and a reset link from an admin end the link too, and so does blocking the bot in Telegram.
+Whoever has the bot's token can read and write as the bot, so revoke it at @BotFather if it leaks. Link previews are switched off, so Telegram does not open
+addresses in an answer. The **Open in Outpost** button appears only when *Address used in links* is filled in, because the button gives that address to Telegram.
+Local-only mode stops the bot. Links, codes and their use are in the audit log (`messaging.link`, `task.approve` "from Telegram: …").
+
+**Untested:** the real Telegram servers and apps; everything was tried against a stand-in.
+
+## Discord
+
+**Settings → Display and alerts → Discord** does the same with a Discord bot of your own. What the phone gets, what it can send, who may link and
+what ends a link are as under [Telegram](#telegram); both can be connected at once. The controller connects out to `discord.com` and
+`gateway.discord.gg` and keeps that connection open.
+
+**Setting it up.**
+
+1. An admin opens the [Discord developer portal](https://discord.com/developers/applications), selects **New Application**, opens its **Bot** page,
+   selects **Reset Token**, copies the token and pastes it into Outpost. No "privileged intent" is needed.
+2. Discord lets people write to a bot only when they share a server with it. Select **Add the bot to a server** in Outpost; a private server
+   of your own is enough. The bot asks for no rights there and reads nothing but its direct messages.
+3. Each person selects **Link my account**, opens the bot with **Open the bot in Discord**, sends it the code alone, and confirms in Outpost.
+
+**What differs from Telegram.**
+
+- Outpost's commands (`/task`, `/tasks` and the rest) are in Discord's own `/` menu, in the chat with the bot. They replace any other commands the
+  application had, so use an application made for Outpost.
+- Messages hold 2,000 characters, so long plans and answers come in more parts. Files are sent up to the size Discord names for that chat, 10 MB until it has named one.
+- After a break in the connection Outpost reads what linked people wrote in the last 24 hours, and tries again if it cannot; requests older than 10
+  minutes ask first, as with Telegram. Buttons and `/` commands used while Outpost was off are lost, and Discord says so at once.
+- Blocking the bot, or leaving the last server shared with it, stops what it sends but does not end the link. Select **Unlink…** for that.
+- If the bot's token leaks, select **Reset Token** in the developer portal and connect the bot again. Discord allows a bot 1,000 sign-ins a day;
+  if another program uses them up, Outpost waits instead of losing the token, and says so.
+
+**Know before you connect it.** The same text passes through Discord's servers and stays in that chat, and messages to bots are not end-to-end
+encrypted.
+
+**Untested:** the real Discord servers and apps; everything was tried against a stand-in.
+
 ## Where things live
 
 | | Controller (`/var/lib/outpost/controller`) | Node (`~/.outpost/node`) |
 | --- | --- | --- |
-| Config | `tls.crt/key`, `tls_handoff.pem` (only after a certificate swap, until every node has the new fingerprint), `admin.json`, `api_tokens.json`, `settings.json` (secrets encrypted with `secret.key`), `nodes.json`, `spend.json` (cloud spending ledger) | `node.json` (node key) |
+| Config | `tls.crt/key`, `tls_handoff.pem` (only after a certificate swap, until every node has the new fingerprint), `admin.json`, `api_tokens.json`, `settings.json` (secrets encrypted with `secret.key`), `nodes.json`, `spend.json` (cloud spending ledger), `messaging.json` (the Telegram and Discord bots, their tokens encrypted, and who is linked) | `node.json` (node key) |
 | Models | `models/<name>/` (only for models stored on the controller) | `models/<name>/` (from Hugging Face or the controller) |
 | llama.cpp | `runtime/<variant>/` (from GitHub releases) | `llama/<build>-<variant>/` |
 | Work | `tasks/<id>/` (conversation, `result.zip`, `artifacts/`, attachments; `repo/` unless the task is in a project), `projects/<id>/` (`project.json`, `repo/`) | `work/` — deleted after every job |

@@ -271,6 +271,7 @@ func (c *Controller) authAdmin(h http.HandlerFunc) http.HandlerFunc {
 // revokeUserLocked signs a user out everywhere and removes their API tokens.
 func (c *Controller) revokeUserLocked(id string) {
 	c.endSessionsLocked(func(_ sessKey, s savedSession) bool { return s.owner() == id })
+	c.msgForgetUser(id, "your access to Outpost was ended or reset")
 	keep := c.apiTokens[:0]
 	for _, t := range c.apiTokens {
 		o := t.Owner

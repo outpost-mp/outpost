@@ -529,7 +529,7 @@ func (ct *clusterTools) exec(ctx context.Context, name string, a map[string]any)
 			ct.setTainted()
 		}
 		ct.note("Read files of task " + id)
-		out, isErr := c.mcpTool(ctx, "get_files", a)
+		out, isErr := c.mcpTool(context.WithValue(ctx, userKey{}, ct.user), "get_files", a)
 		return out, !isErr
 	case "estimate_speed":
 		ct.note("Calculated a speed estimate")

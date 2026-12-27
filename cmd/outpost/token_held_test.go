@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -96,7 +97,7 @@ func TestMCPDoesNotApproveHeldPlan(t *testing.T) {
 	c := chatController(t)
 	c.tasks = map[string]*Task{"t1": {ID: "t1", Status: "awaiting_approval", HoldReason: "read a web page", Created: time.Now()}}
 	c.settings.MCPAllowApprove = true
-	txt, isErr := c.mcpTool(t.Context(), "approve_plan", map[string]any{"task_id": "t1"})
+	txt, isErr := c.mcpTool(context.WithValue(t.Context(), userKey{}, &User{ID: adminID, Role: roleAdmin}), "approve_plan", map[string]any{"task_id": "t1"})
 	if !isErr || !strings.Contains(txt, "held") {
 		t.Fatalf("MCP approved a held plan: %q", txt)
 	}

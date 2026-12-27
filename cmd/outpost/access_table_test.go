@@ -201,8 +201,6 @@ func (ru accessRule) wants(c accessCaller, api bool) string {
 			return getsDeny
 		case limited && c.token != "mcp":
 			return gets401
-		case !c.admin:
-			return gets403
 		}
 		return getsIn
 	}

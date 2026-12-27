@@ -4,15 +4,17 @@ package main
 // (Streamable HTTP transport, JSON responses, no server-sent stream), so
 // Claude Code, Claude Desktop and other MCP clients can hand work to the
 // cluster: start a task, answer its questions, approve its plan, read its
-// files, ask a local model, see the cluster. Auth is an admin's API token with
-// full access or the "mcp" scope (Settings → Security and tokens), or an
-// admin's signed-in browser session.
+// files, ask a local model, see the cluster. Auth is an API token with full
+// access or the "mcp" scope (Settings → Security and tokens), or a signed-in
+// browser session, of any account. An ordinary account reaches only its own
+// tasks and chats; an admin's task tools reach everybody's.
 //
 // Safety defaults: tasks started this way use local planners only unless
 // Settings allow paid planners (mcp_allow_paid), and plans wait for approval
 // in the web UI unless Settings let the tool approve (mcp_allow_approve).
 // The tools call the same handlers the web UI uses, through an in-process
-// mux, so validation and side effects stay in one place.
+// mux and behind the same gate (gateRoute), so validation, side effects and who
+// may reach what stay in one place.
 
 import (
 	"bytes"
@@ -62,8 +64,8 @@ func (c *Controller) authMCP(h http.HandlerFunc) http.HandlerFunc {
 			// Fail closed: a session or token whose account is gone or disabled
 			// (identify returns nil) is refused too, not treated as the admin.
 			u := c.identify(r)
-			if u == nil || !u.isAdmin() {
-				writeJSON(w, 403, map[string]string{"error": "the MCP server works with the whole cluster's tasks, so only admins can use it"})
+			if u == nil {
+				writeJSON(w, 403, map[string]string{"error": "the account this token belongs to is switched off or gone"})
 				return
 			}
 			c.withUser(r, u) // the tools act as this person (handleMCP)
@@ -101,7 +103,7 @@ type rpcErr struct {
 
 func (c *Controller) handleMCP(w http.ResponseWriter, r *http.Request) {
 	// The tools act as the caller: chats and tasks they start are theirs, and the chat tools reach only
-	// their own chats. authMCP has already refused anyone who is not an admin.
+	// their own chats, and unless they are an admin only their own tasks (mcpTask, mcpLocal).
 	ctx := r.Context()
 	if u, _ := ctx.Value(userKey{}).(*User); u == nil { // fail closed: authMCP always sets it
 		writeJSON(w, 403, map[string]string{"error": "the account this token belonged to is gone: make a new token"})
@@ -242,9 +244,26 @@ type mcpCallKey struct{}
 // viaMCP: mcpLocal made this request for an MCP client.
 func viaMCP(ctx context.Context) bool { return ctx.Value(mcpCallKey{}) != nil }
 
-// mcpLocal calls one of the controller's own handlers in process (no sign-in check).
-// ctx carries the caller (mcpUser); its cancellation is dropped, since a handler may start work that outlives the call.
+// mcpTask is the task with that id if the caller may reach it, else nil, which the tools answer as for an id
+// nobody has. What may be done with it is up to the gate that mcpLocal goes through.
+func (c *Controller) mcpTask(ctx context.Context, id string) *Task {
+	t := c.getTask(id)
+	if t == nil {
+		return nil
+	}
+	if u := mcpUser(ctx); !u.isAdmin() && !owns(u.ID, t.Owner) {
+		return nil
+	}
+	return t
+}
+
+// mcpLocal calls one of the controller's own handlers in process, as the caller and through the gate that a request
+// of theirs from the web UI goes through (scopeGate). ctx must carry the caller: without one the handlers would act as the admin (Controller.me), so nothing is called. Its cancellation is dropped, since a handler may start work that outlives the call.
 func (c *Controller) mcpLocal(ctx context.Context, method, path string, body any) (int, []byte) {
+	u, _ := ctx.Value(userKey{}).(*User)
+	if u == nil {
+		return 403, []byte(`{"error":"this call has no account"}`)
+	}
 	var rd *bytes.Reader
 	if body != nil {
 		b, _ := json.Marshal(body)
@@ -255,7 +274,9 @@ func (c *Controller) mcpLocal(ctx context.Context, method, path string, body any
 	req := httptest.NewRequest(method, path, rd).WithContext(context.WithValue(context.WithoutCancel(ctx), mcpCallKey{}, true))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
-	c.mcpMux().ServeHTTP(rec, req)
+	mux := c.mcpMux()
+	_, pat := mux.Handler(req)
+	c.gateRoute(rec, req, mux, u, pat)
 	return rec.Code, rec.Body.Bytes()
 }
 
@@ -306,13 +327,13 @@ func (c *Controller) mcpTool(ctx context.Context, name string, a map[string]any)
 	c.mu.Unlock()
 	switch name {
 	case "cluster_status":
-		return c.mcpClusterStatus(), false
+		return c.clusterStatusFor(mcpCaller(ctx), mcpUser(ctx).isAdmin()), false
 	case "list_tasks":
 		n := 10
 		if f, ok := a["limit"].(float64); ok && f > 0 {
 			n = min(int(f), 50)
 		}
-		return c.mcpListTasks(n), false
+		return c.listTasksFor(n, mcpCaller(ctx), mcpUser(ctx).isAdmin()), false
 	case "start_task":
 		prompt := argStr(a, "prompt")
 		if prompt == "" {
@@ -350,10 +371,10 @@ func (c *Controller) mcpTool(ctx context.Context, name string, a map[string]any)
 		json.Unmarshal(b, &r)
 		return fmt.Sprintf("Started task %s. Poll task_status with this id; the planner may ask questions first. Web UI: %s", r.ID, c.mcpLink("/tasks/"+r.ID)), false
 	case "task_status":
-		return c.mcpTaskStatus(argStr(a, "task_id"))
+		return c.taskStatusFor(argStr(a, "task_id"), mcpCaller(ctx), mcpUser(ctx).isAdmin())
 	case "answer_task":
 		id := argStr(a, "task_id")
-		t := c.getTask(id)
+		t := c.mcpTask(ctx, id)
 		if t == nil {
 			return "no such task", true
 		}
@@ -394,7 +415,7 @@ func (c *Controller) mcpTool(ctx context.Context, name string, a map[string]any)
 		if !allowApprove {
 			return "Plans started from MCP wait for the owner's approval in the web UI: " + c.mcpLink("/tasks/"+id) + " (Settings can let MCP approve). Poll task_status.", true
 		}
-		if t := c.getTask(id); t != nil {
+		if t := c.mcpTask(ctx, id); t != nil {
 			t.mu.Lock()
 			held, planner := t.HoldReason, t.Planner
 			t.mu.Unlock()
@@ -413,9 +434,12 @@ func (c *Controller) mcpTool(ctx context.Context, name string, a map[string]any)
 		return "Plan approved; the nodes are writing. Poll task_status.", false
 	case "get_files":
 		id, path := argStr(a, "task_id"), argStr(a, "path")
-		t := c.getTask(id)
+		t := c.mcpTask(ctx, id)
 		if t == nil {
 			return "no such task", true
+		}
+		if !mcpUser(ctx).isAdmin() && c.taskProjectLost(t) { // the task's files are the project's (projectlost.go)
+			return msgProjectLost, true
 		}
 		if path == "" {
 			files := listRepo(t.repoDir())
@@ -498,8 +522,6 @@ func (c *Controller) projectIDByName(p, uid string) string {
 	return best
 }
 
-func (c *Controller) mcpClusterStatus() string { return c.clusterStatusFor("", true) }
-
 // statusNodes lists every node that is connected, those that can take work first and strongest first, then the others
 // (no model, loading, paused) by name; and the names of the nodes that are offline.
 func (c *Controller) statusNodes() (online, offline []string) {
@@ -570,8 +592,6 @@ func (c *Controller) clusterStatusFor(uid string, all bool) string {
 	return sb.String()
 }
 
-func (c *Controller) mcpListTasks(n int) string { return c.listTasksFor(n, "", true) }
-
 // listTasksFor is list_tasks; with all false only the person's own tasks.
 func (c *Controller) listTasksFor(n int, uid string, all bool) string {
 	type row struct {
@@ -633,8 +653,6 @@ func mcpAnswers(v any, qs []Question) (map[string][]string, string) {
 	}
 	return ans, ""
 }
-
-func (c *Controller) mcpTaskStatus(id string) (string, bool) { return c.taskStatusFor(id, "", true) }
 
 // taskStatusFor is task_status; with all false another person's task answers "no such task".
 func (c *Controller) taskStatusFor(id, uid string, all bool) (string, bool) {

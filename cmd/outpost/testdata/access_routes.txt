@@ -12,7 +12,7 @@
 #   node              a joined node's key
 #   api               the model APIs: a browser session, or a Chat only, Chat and pictures or Full access token
 #   api-images        a browser session, or a Chat and pictures or Full access token while the image API is on
-#   mcp               an admin: browser session, MCP only token or Full access token
+#   mcp               any signed-in account: browser session, MCP only token or Full access token
 #   account           any signed-in account: browser session or Full access token
 #   admin             an admin: browser session or Full access token
 #   own:KIND          the item's owner (an admin too, by its address); anyone else gets the same 404 as for an id nobody has
@@ -108,6 +108,12 @@ admin                    GET /api/nodes/{id}/events
 admin                    GET /api/nodes/{id}/load-options
 admin                    GET /api/nodes/{id}/logs
 admin                    GET /api/nodes/{id}/tune
+account/session          GET /api/messaging  # a person's own link; the list of everyone's for admins only
+account/session          POST /api/messaging/{app}/confirm  # own link only
+account/session          POST /api/messaging/{app}/link  # own link only
+account/session          POST /api/messaging/{app}/test  # to the person's own app account
+account/session          POST /api/messaging/{app}/unlink  # own link; an admin may end anyone's, checked by the handler
+admin/session            POST /api/messaging/{app}/bot  # the bot's token
 account                  GET /api/notifications
 account                  GET /api/openrouter/models
 account                  GET /api/placement

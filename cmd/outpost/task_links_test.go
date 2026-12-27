@@ -133,7 +133,7 @@ func TestLinkLimitHoldsThroughAnswersAndNewRounds(t *testing.T) {
 func TestRequestsOverMCPHaveNoLinksRead(t *testing.T) {
 	d := newMCPDoor(t)
 	d.nodes = map[string]*NodeRec{"n1": {ID: "n1", Name: "n1"}}
-	code, b := d.mcpLocal(context.Background(), "POST", "/api/tasks", map[string]any{"prompt": "summarise http://192.0.2.7/admin", "planner": "node:n1"})
+	code, b := d.mcpLocal(context.WithValue(t.Context(), userKey{}, d.users[0]), "POST", "/api/tasks", map[string]any{"prompt": "summarise http://192.0.2.7/admin", "planner": "node:n1"})
 	if code != 200 {
 		t.Fatalf("%d %s", code, b)
 	}

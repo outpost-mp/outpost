@@ -181,7 +181,7 @@ After some seconds it prints a link: open it on the same computer, and OpenClaw'
 
 ### Give it the cluster's tools
 
-With Outpost's [MCP server](chat-and-api.md#outpost-as-an-mcp-server-claude-code-claude-desktop) OpenClaw can also start chats on other models and whole tasks, and fetch their files. The controller picks the node. It needs an admin's **MCP only** token. For your own OpenClaw:
+With Outpost's [MCP server](chat-and-api.md#outpost-as-an-mcp-server-claude-code-claude-desktop) OpenClaw can also start chats on other models and whole tasks, and fetch their files. The controller picks the node. It needs an **MCP only** token; tasks and chats started with it are its owner's. For your own OpenClaw:
 
 ```sh
 export CLUSTER_MCP_KEY=YOUR-MCP-TOKEN      # must also be set whenever OpenClaw starts

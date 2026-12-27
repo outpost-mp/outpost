@@ -43,7 +43,23 @@ func (c *Controller) loadingEndedLocked(id string) {
 // held.
 func (c *Controller) stillLoadingLocked(id string) bool {
 	n, name := c.nodes[id], c.peekLiveLocked(id).loading
-	return name != "" && n != nil && n.LoadPrefs != nil && n.LoadPrefs.Name == name
+	return name != "" && c.peekLiveLocked(id).conn != nil && n != nil && n.LoadPrefs != nil && n.LoadPrefs.Name == name
+}
+
+// modelStillLoadingLocked: some node is still loading this model, from before its connection. c.mu must be held.
+func (c *Controller) modelStillLoadingLocked(model string) bool {
+	for id := range c.nodes {
+		if c.stillLoadingLocked(id) && c.nodes[id].LoadPrefs.Name == model {
+			return true
+		}
+	}
+	return false
+}
+
+// setupOnLocked: something is being set up on the node: a model by this controller or from before it started, or a copy
+// to the node. c.mu must be held.
+func (c *Controller) setupOnLocked(id string) bool {
+	return c.pipelines[id] != nil || c.stillLoadingLocked(id)
 }
 
 // dropLoadDueLocked: the node's load ended, or the node was told of it. c.mu must be held.

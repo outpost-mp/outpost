@@ -28,6 +28,9 @@ func owns(uid, owner string) bool { return ownerID(owner) == ownerID(uid) }
 func (c *Controller) identify(r *http.Request) *User {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if u := c.inAppUserLocked(r); u != nil {
+		return u
+	}
 	if k, found := c.liveSessionLocked(r); found {
 		// As authWith does: a session whose account is gone or disabled counts for nothing, and the
 		// token (if any) is what the handler will go by. The gate must judge the same caller.
@@ -54,6 +57,9 @@ var runTokenRoutes = map[string]bool{
 func (c *Controller) identifyAPI(r *http.Request, pat string) *User {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if u := c.inAppUserLocked(r); u != nil { // messaging_acts.go
+		return u
+	}
 	if k, found := c.liveSessionLocked(r); found {
 		if u := c.sessionUserLocked(k); u != nil {
 			return u
@@ -87,6 +93,8 @@ var userAny = map[string]bool{
 	// Open to people who are not signed in, so also to a browser that still is, as somebody else: one person signing
 	// in, or opening their invite link, where another did before.
 	"POST /api/login": true, "GET /api/setup": true, "POST /api/setup": true, "GET /api/invite/{token}": true, "POST /api/invite/{token}": true,
+	// Messaging apps: a person's own link; connecting a bot and ending someone else's link are checked in the handlers.
+	"GET /api/messaging": true, "POST /api/messaging/{app}/link": true, "POST /api/messaging/{app}/confirm": true, "POST /api/messaging/{app}/unlink": true, "POST /api/messaging/{app}/test": true,
 	"GET /api/me": true, "POST /api/setting-offer": true, "GET /api/me/connectors": true, "POST /api/me/prefs": true, "GET /api/users/names": true, "GET /api/state": true, "GET /api/state/events": true, "POST /api/logout": true,
 	"GET /api/sessions": true, "DELETE /api/sessions/{id}": true, "POST /api/sessions/logout-all": true,
 	"GET /api/apitokens": true, "POST /api/apitokens": true, "DELETE /api/apitokens/{id}": true,
@@ -255,52 +263,58 @@ func (c *Controller) scopeGate(mux *http.ServeMux) http.Handler {
 		if u != nil && r.Method == http.MethodPost {
 			c.noteChatSender(mux, r, u) // recall.go: whose turn the next answer is
 		}
-		if u != nil && u.isAdmin() && !c.lostTaskForAdmin(w, r, pat) {
-			return
-		}
-		if u == nil || u.isAdmin() {
+		c.gateRoute(w, r, mux, u, pat)
+	})
+}
+
+// gateRoute applies the rule of the route pattern pat to a request of u (nil: nobody, whom the handler itself turns
+// away) and serves it from mux if they may. A call from an MCP tool comes through here too (mcpLocal).
+func (c *Controller) gateRoute(w http.ResponseWriter, r *http.Request, mux *http.ServeMux, u *User, pat string) {
+	if u != nil && u.isAdmin() && !c.lostTaskForAdmin(w, r, pat) {
+		return
+	}
+	if u == nil || u.isAdmin() {
+		mux.ServeHTTP(w, r)
+		return
+	}
+	if !strings.Contains(pat, " /api/") { // no such API route (the router answers 404 or serves the page)
+		mux.ServeHTTP(w, r)
+		return
+	}
+	switch s := scopeRule(pat); s.kind {
+	case scopeAdmin:
+		writeJSON(w, 403, map[string]string{"error": msgAdminOnly})
+		return
+	case scopeOwned:
+		if s.owned == "project" { // owners and the people it is shared with, by role (projectshare.go)
+			if !c.projectGate(w, u, pat, pathParam(pat, r.URL.EscapedPath(), "id")) {
+				return
+			}
 			mux.ServeHTTP(w, r)
 			return
 		}
-		if !strings.Contains(pat, " /api/") { // no such API route (the router answers 404 or serves the page)
-			mux.ServeHTTP(w, r)
-			return
-		}
-		switch s := scopeRule(pat); s.kind {
-		case scopeAdmin:
-			writeJSON(w, 403, map[string]string{"error": msgAdminOnly})
-			return
-		case scopeOwned:
-			if s.owned == "project" { // owners and the people it is shared with, by role (projectshare.go)
-				if !c.projectGate(w, u, pat, pathParam(pat, r.URL.EscapedPath(), "id")) {
-					return
-				}
+		id := pathParam(pat, r.URL.EscapedPath(), "id")
+		if s.owned == "stash" && pat == "GET /api/stash/{id}/passages/{n}" {
+			// Only by the number an answer gave: places in the list (0, 1, 2 ...) would read out the whole folder.
+			if n, _ := strconv.Atoi(pathParam(pat, r.URL.EscapedPath(), "n")); n >= minPassageRef && c.sharedStash(u.ID, id) {
 				mux.ServeHTTP(w, r)
 				return
 			}
-			id := pathParam(pat, r.URL.EscapedPath(), "id")
-			if s.owned == "stash" && pat == "GET /api/stash/{id}/passages/{n}" {
-				// Only by the number an answer gave: places in the list (0, 1, 2 ...) would read out the whole folder.
-				if n, _ := strconv.Atoi(pathParam(pat, r.URL.EscapedPath(), "n")); n >= minPassageRef && c.sharedStash(u.ID, id) {
-					mux.ServeHTTP(w, r)
-					return
-				}
-			}
-			owner, ok := c.ownerOfItem(s.owned, id)
-			// An id that is nobody's gets the same answer as somebody else's item, word for word: each handler
-			// has its own text for "no such item", and the difference told a person which ids exist.
-			if (!ok && !gateLeavesMissing(s.owned, id)) || (ok && !owns(u.ID, owner)) {
-				writeJSON(w, 404, map[string]string{"error": msgNotFound})
-				return
-			}
-			// A task or conversation in a project stays the person's own, but the project's files, instructions
-			// and searchable files are only theirs to reach while the project is: see projectLost.
-			if ok && !c.lostProjectGate(w, u, pat, s.owned, id) {
-				return
-			}
 		}
-		mux.ServeHTTP(w, r)
-	})
+		owner, ok := c.ownerOfItem(s.owned, id)
+		// An id that is nobody's gets the same answer as somebody else's item, word for word: each handler
+		// has its own text for "no such item", and the difference told a person which ids exist.
+		if (!ok && !gateLeavesMissing(s.owned, id)) || (ok && !owns(u.ID, owner)) {
+			writeJSON(w, 404, map[string]string{"error": msgNotFound})
+			return
+		}
+		// A task or conversation in a project stays the person's own, but the project's files, instructions
+		// and searchable files are only theirs to reach while the project is: see projectLost.
+		if ok && !c.lostProjectGate(w, u, pat, s.owned, id) {
+			return
+		}
+	}
+	mux.ServeHTTP(w, r)
 }
 
 // userStateKeys are the parts of /api/state a plain user is not sent: releases, update and rollout details, raw jobs,

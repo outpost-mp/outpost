@@ -18,11 +18,16 @@ import (
 // c.mu must be held.
 func (c *Controller) setupTakesModelLocked(id string) bool {
 	p, hb := c.pipelines[id], c.peekLiveLocked(id).hb
+	if p != nil && p.release {
+		p = nil // a file is copied to the node, which can take hours: what it runs goes on answering
+	}
 	switch {
-	case p == nil:
+	case p == nil && !c.stillLoadingLocked(id):
 		return false
 	case hb == nil || !hb.InferenceRdy:
 		return true
+	case p == nil: // a load from before this controller started: questions sent there could keep it from starting
+		return !c.ownModelAnswersLocked(id)
 	case p.auto:
 		return !c.poolRestsLocked(id)
 	case p.byHand:

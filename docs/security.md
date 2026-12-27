@@ -11,7 +11,7 @@ a few people you invited.
 | --- | --- | --- |
 | Admin (browser) | Session cookie (7 days; the controller stores only its SHA-256, `sessions.go`) | Every `/api/` route |
 | User (browser) | Same cookie; the session carries the user id | Only the routes in `userAny` and items they own (`userdata.go`) |
-| API token | `Authorization: Bearer opt_…`, stored hashed, owned by the person who made it | By scope: *chat*/*pictures* (the `/v1`, `/anthropic`, `/ollama` APIs), *mcp* (`/mcp`, admins only), *run* (headless saved tasks), *full* (acts as its owner on `/api/`) |
+| API token | `Authorization: Bearer opt_…`, stored hashed, owned by the person who made it | By scope: *chat*/*pictures* (the `/v1`, `/anthropic`, `/ollama` APIs), *mcp* (`/mcp`), *run* (headless saved tasks), *full* (acts as its owner on `/api/`) |
 | Node | Join code once, then a node id and secret over a pinned TLS connection | The node protocol only |
 
 ## What the multi-user gate rests on
@@ -25,7 +25,8 @@ a few people you invited.
 4. **Tokens act as their owner** and are removed when the owner is disabled. A *full* token cannot manage tokens, sessions,
    certificates or backups.
 5. **The `/v1`, `/anthropic`, `/ollama` and `/mcp` APIs** are outside the `/api/` gate and use their own check (`authAPI`, the MCP
-   handler). The MCP server sees the whole cluster's tasks, so it refuses non-admins. The `/v1` APIs only run models; chats
+   handler). The MCP server's calls on tasks and chats go
+   through the same gate as the web UI's (`gateRoute`), so an ordinary account reaches only its own. The `/v1` APIs only run models; chats
    continued with `previous_response_id` belong to the token's owner.
 6. **Paid cloud models** are refused for people without the permission, in the planner choice and in chat and web search.
 7. **Requests from other web pages.** The session cookie is `SameSite=Strict`, so pages of other sites cannot use it. Another
@@ -56,7 +57,7 @@ a few people you invited.
 Checked on 2026-12-24 with made-up secrets on a test rig (`testing/e2e/leaks.py`, nightly; rules for new code in `cmd/outpost/noleak.go` and `leaks_test.go`).
 
 - **Stored as a hash, never readable again:** account passwords, sessions, API tokens, node keys, invite, share and approve links.
-- **Stored encrypted on the controller** (with `secret.key`, which lies beside them, so the protection is against a copied file, not against someone who has the whole data folder): cloud keys, the Hugging Face and GitHub tokens, the notification token, connector headers and sign-ins, settings of programs used as connectors, SSH logins, HTTP API tokens, git tokens and deploy keys, the backup passphrase.
+- **Stored encrypted on the controller** (with `secret.key`, which lies beside them, so the protection is against a copied file, not against someone who has the whole data folder): cloud keys, the Hugging Face and GitHub tokens, the notification token, the messaging bot token, connector headers and sign-ins, settings of programs used as connectors, SSH logins, HTTP API tokens, git tokens and deploy keys, the backup passphrase.
 - **Stored as typed:** the notification topic address, the webhook address, the heartbeat address and a connector's address. Admins see them again in Settings so they can change them. Each of them can be a login in itself (a webhook address, a topic nobody else knows, an address with `?api_key=`), so they are kept out of logs, error messages, the settings export and what a connector's answers hand to a model. Put a connector's key in its header, not in its address, when the service lets you.
 - **Never sent to a node:** all of the above, with two exceptions: the settings of a program used as a connector go to the one node that runs it, and the Hugging Face token goes to a node that downloads a model itself, only when one of the files cannot be had without the token, and only in memory.
 - **What another service repeats:** a connector, a saved HTTP API or a cloud planner that answers "invalid key sk-..." has that key (as typed, and in the usual encodings) replaced by `(hidden)` or `[token removed]` before the answer reaches a model, a chat, a log or the saved error.
@@ -74,6 +75,7 @@ Known and left as they are (see `docs/roadmap/secret-leaks.md`): a command on a 
 
 - Passwords: PBKDF2; invite links expire in 24 hours; the last admin cannot be demoted or disabled; an audit log (`audit.log`).
 - SSH servers (optional, admins only): the controller can run commands on machines an admin saved. Logins are encrypted on the controller, the host key is pinned and must be trusted by an admin first, every command a chat model asks for needs a click (no Always allow), and each run is in the audit log. A command has the full rights of the user it signs in as on that server, so use a limited user. See [chat-and-api.md](chat-and-api.md#ssh-servers-running-commands-on-other-machines).
+- Telegram and Discord (optional, off until an admin connects a bot): the controller connects out, nothing connects in. An app account is tied to an Outpost account by a single-use 10-minute code plus a confirmation in the signed-in browser, by its permanent number, and only one-to-one chats are read; anyone else gets no answer. Every message is checked against the account as it is now and goes through the same access rules as the web UI. Plans held for a click, settings, model loads and SSH cannot be reached from it. The token (part of the address at Telegram, a header at Discord) is taken out of every error. See [operations.md](operations.md#telegram) and [Discord](operations.md#discord).
 - HTTP APIs (optional, admins only): chats can call web APIs (Gitea, Forgejo, GitHub, Proxmox, others) with a token an admin saved. The token is encrypted on the controller, added by the controller and scrubbed from replies, so the model never sees it; a request can only go below the saved address; a self-signed certificate is pinned and must be trusted first; every write a chat model asks for needs a click (no Always allow); each request is in the audit log. A request has the full rights of the token, so give it only the scopes you need. See [chat-and-api.md](chat-and-api.md#http-apis-gitea-forgejo-github-and-proxmox-from-chat).
 - Browser: strict Content-Security-Policy with no inline code, `X-Frame-Options` (same-origin only, for the project pane),
   `nosniff`, no referrer. The controller closes idle connections after 2 minutes.

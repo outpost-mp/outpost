@@ -362,6 +362,7 @@ func (c *Controller) applyConfigImport(e *configExport, importer string) (settin
 	c.settings = next
 	c.nt.dropActs()                // an import may change where notifications go: links already sent stop working
 	netguard.SetOn(next.LocalOnly) // an imported file can carry the switch; handleConfigImport pushes it to the nodes
+	c.msgLocalOnly()
 	c.healthLog().setThresholds(healthAmberOf(next), healthRedOf(next))
 	if err = c.saveSettingsLocked(); err != nil { // before the rest changes: a failed import changes nothing
 		c.mu.Unlock()
