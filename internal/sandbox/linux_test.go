@@ -470,3 +470,16 @@ print("allowed=" + tcp(%d), "other=" + tcp(%d), "mptcp=" + mptcp(%d), "udp=" + u
 		t.Fatalf("got  %s\nwant %s", got, want)
 	}
 }
+
+// tar gives files back to their owners when it runs as root, and in the sandbox root may not do that either.
+func TestTarUnpacksAsRoot(t *testing.T) {
+	if os.Getuid() != 0 {
+		t.Skip("needs root")
+	}
+	inEachSetup(t, func(t *testing.T) {
+		r, dir := runSandboxed(t, Basic, sh("mkdir a b && echo hi > a/f && tar --owner=1234 --group=1234 --mode=g+s -czf a.tgz a && tar xzf a.tgz -C b && tar tzf a.tgz"))
+		if b, _ := os.ReadFile(filepath.Join(dir, "b", "a", "f")); r.err != nil || r.exit != 0 || string(b) != "hi\n" {
+			t.Errorf("%+v, unpacked %q", r, b)
+		}
+	})
+}
