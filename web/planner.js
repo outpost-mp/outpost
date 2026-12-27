@@ -198,7 +198,10 @@ window.addEventListener('resize', pickPlace);
 
 // ---------- the plan card ----------
 let planAfter = { task: '', v: '' }; // the choice under "Adjust…" of the plan on the page; a redraw or closing that part keeps it
-const planAfterNow = (t) => (!planPaid(t) ? '' : planAfter.task === t.id && planAfter.v ? planAfter.v : t.after_plan || 'same');
+const planAfterNow = (t) => {
+  const v = !planPaid(t) ? '' : planAfter.task === t.id && planAfter.v ? planAfter.v : t.after_plan || 'same';
+  return v.startsWith('node:') && state && !nodeById(v.slice(5)) ? 'auto' : v; // that node was removed since
+};
 const planKeepsPaid = (t) => planAfterNow(t) === 'same';
 document.addEventListener('change', (e) => { if (e.target.id === 'ta-after' && taskDetail) { planAfter = { task: taskDetail.id, v: e.target.value }; renderTask(taskDetail); } });
 const planPaid = (t) => t.planner === 'claude' || t.planner === 'openrouter';

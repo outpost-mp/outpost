@@ -152,7 +152,9 @@ function renderThreadItems(items) {
       // keep each live pane's scroll position across the rebuild (bottom stays pinned)
       const pos = {};
       el.querySelectorAll('.live-text').forEach((p) => { const k = p.closest('.live')?.dataset.sub; if (k) pos[k] = { top: p.scrollTop, stick: p.scrollHeight - p.scrollTop - p.clientHeight < 24 }; });
+      const back = typedBox(el);
       el.className = 'item ' + it.cls; swapHTML(el, it.html); el._h = it.html; grew = true;
+      if (back) back(el);
       el.querySelectorAll('.live-text').forEach((p) => { const o = pos[p.closest('.live')?.dataset.sub]; if (o) p.scrollTop = o.stick ? p.scrollHeight : o.top; });
     }
     const want = prev ? prev.nextSibling : th.firstChild;
@@ -160,7 +162,22 @@ function renderThreadItems(items) {
     prev = el;
   }
   if (grew && (nearBottom || !th._scrolled)) { th.scrollTop = th.scrollHeight; th._scrolled = true; }
-  restoreAnswerDrafts(); restoreCap();
+  restoreAnswerDrafts(); restoreCap(); restoreMsgEdit();
+}
+// The box that is being typed in is another one after its card was drawn again: that one gets the text, the focus and the caret.
+function typedBox(el) {
+  const a = document.activeElement;
+  if (!a || !el.contains(a) || !a.matches(FOCUS_TEXT)) return null;
+  const sel = a.id ? '#' + CSS.escape(a.id) : a.dataset.pm ? `[data-pm="${a.dataset.pm}"]` : '';
+  if (!sel) return null;
+  const v = a.value, from = a.selectionStart, to = a.selectionEnd;
+  return (root) => {
+    const now = root.querySelector(sel);
+    if (!now) return;
+    now.focus({ preventScroll: true });
+    now.value = ''; now.value = v; // a number box tells no caret: writing the text puts it at the end
+    if (from !== null) now.setSelectionRange(from, to);
+  };
 }
 
 // A cap typed on the plan or the pause card stays when the card is drawn again or its box is hidden. The key names what
@@ -171,6 +188,14 @@ const capKept = (t, box) => (t && capTyped.key === capKey(t, box) ? capTyped.v :
 const capPlan = (t) => (t && planKeepsPaid(t) && parseFloat(capKept(t, 'ta-cap'))) || 0; // what approving sends; 0 leaves the task's cap
 function restoreCap() {
   ['ta-cap', 'ta-newcap'].forEach((id) => { const el = $(id), v = capKept(taskDetail, id); if (el && v !== null && el.value !== v) el.value = v; });
+  const el = $('ta-local');
+  if (el && taskDetail && localPick.task === taskDetail.id && [...el.options].some((o) => o.value === localPick.v)) el.value = localPick.v;
+}
+let localPick = { task: '', v: '' }; // the local planner chosen on a pause card: its list is drawn again when a node changes
+// The editor of a message goes away while the task works (started from another tab, say). What was typed in it comes back with it.
+function restoreMsgEdit() {
+  const ta = $('msg-edit-text');
+  if (ta && editing && editing.now !== undefined && ta.value !== editing.now) ta.value = editing.now;
 }
 
 // Answer boxes ("Something else…" and an agent's question) keep what was typed, per task and question.
@@ -186,9 +211,24 @@ function restoreAnswerDrafts() {
     const k = answerKey(el), d = k && Drafts.get(k);
     if (d) el.value = d;
   });
+  document.querySelectorAll('#thread fieldset.q:not([disabled])').forEach((f) => { // and which options were ticked
+    if (f._kept) return;
+    f._kept = true;
+    let on; try { on = JSON.parse(Drafts.get(answerKey(f) + ':on')); } catch (e) { return; }
+    if (Array.isArray(on)) f.querySelectorAll('.opt input').forEach((i) => { i.checked = on.includes(i.value); });
+  });
 }
 $('thread').addEventListener('input', (e) => {
   if (['ta-cap', 'ta-newcap'].includes(e.target.id) && taskDetail) { capTyped = { key: capKey(taskDetail, e.target.id), v: e.target.value }; return; }
+  if (e.target.id === 'ta-local') { localPick = { task: curTask(), v: e.target.value }; return; }
+  if (e.target.id === 'msg-edit-text' && editing) { editing.now = e.target.value; return; }
+  if (e.target.dataset.pm === 'cap') { pickModels.cap = e.target.value; return; }
+  if (e.target.closest('#plan-edit')) { readPlanEditor(); return; }
+  if (e.target.matches('fieldset.q .opt input')) {
+    const f = e.target.closest('fieldset.q'), k = answerKey(f);
+    if (k) Drafts.set(k + ':on', JSON.stringify([...f.querySelectorAll('.opt input:checked')].map((i) => i.value)));
+    return;
+  }
   if (!e.target.matches('.opt-other, input[id^="aq-"]')) return;
   const k = answerKey(e.target); if (k) Drafts.set(k, e.target.value);
 });
@@ -371,7 +411,8 @@ const canEditPlan = (t, m) => {
 function planEditor(t, m) {
   const wait = t.status === 'awaiting_approval';
   // News about the task draws the thread again: the editor stays as it is, with what was typed in it, until its rows change.
-  if (planEdit.html && planEdit.wait === wait) return planEdit.html;
+  // When the card was away for a while (the task worked), it is made again from what was typed (kept on every input).
+  if (planEdit.html && planEdit.wait === wait && $('plan-edit')) return planEdit.html;
   if (planEdit.html) readPlanEditor();
   planEdit.wait = wait;
   const p = planEdit.plan;
@@ -645,17 +686,21 @@ function openRedo(t, sid) {
   openModal('modal-redo'); $('redo-note').focus();
 }
 $('redo-go').onclick = async () => {
-  if (!redoSub) return;
-  try { await post(`/api/tasks/${redoSub.task}/subtasks/${encodeURIComponent(redoSub.sub)}/redo`, { node: $('redo-node').value, note: $('redo-note').value }); closeModal('modal-redo'); toast('Redoing'); pollTask(); }
+  const mine = redoSub;
+  if (!mine) return;
+  try { await post(`/api/tasks/${redoSub.task}/subtasks/${encodeURIComponent(redoSub.sub)}/redo`, { node: $('redo-node').value, note: $('redo-note').value }); if (redoSub === mine) closeModal('modal-redo'); toast('Redoing'); pollTask(); }
   catch (e) { toast(e.message); }
 };
 
 // Best-of-N comparison (bestofn_compare.go): every version side by side, the
 // judge's reason, and "Use this version" while the task is stopped.
 let bo = null; // { task, sub, data, file }
+let boAsk = 0;
 async function openBestOf(t, sid) {
+  const ask = ++boAsk;
   try {
     const data = await api(`/api/tasks/${t.id}/subtasks/${encodeURIComponent(sid)}/bestof`);
+    if (ask !== boAsk || curTask() !== t.id) return; // another comparison or page was opened meanwhile
     bo = { task: t.id, sub: sid, data, file: data.files[0] };
     renderBestOf();
     openModal('modal-bestof');
@@ -701,11 +746,12 @@ function renderBestOf() {
 $('bo-files').addEventListener('click', (e) => { const b = e.target.closest('[data-bo-file]'); if (b && bo) { bo.file = b.dataset.boFile; renderBestOf(); } });
 $('bo-cols').addEventListener('click', async (e) => {
   const b = e.target.closest('[data-bo-use]');
-  if (!b || !bo) return;
+  const mine = bo;
+  if (!b || !mine) return;
   b.disabled = true;
   try {
     const r = await post(`/api/tasks/${bo.task}/subtasks/${encodeURIComponent(bo.sub)}/bestof`, { label: b.dataset.boUse });
-    closeModal('modal-bestof');
+    if (bo === mine) closeModal('modal-bestof');
     toast(r.tests ? `Using version ${b.dataset.boUse}; running the tests again` : `Using version ${b.dataset.boUse}`);
     pollTask();
   } catch (err) { b.disabled = false; toast(err.message); }
@@ -765,7 +811,7 @@ function renderComposer(t) {
     interrupted: ['Ask for something new…', 'Resume first to finish the current request; a message starts a new one on these files.'],
   };
   if (resuming(t)) modes.interrupted = ['Ask for something new…', 'It resumes on its own; a message starts a new request on these files instead.'];
-  modes.testing = modes.fixing = modes.running;
+  modes.testing = modes.building = modes.fixing = modes.running;
   const [ph, hint] = modes[t.status] || ['Ask for a follow-up change…', 'Builds on this project\'s files: the planner plans only what changes.'];
   if (box.placeholder !== ph) box.placeholder = ph;
   setHTML('tm-hint', esc(hint));
@@ -789,8 +835,12 @@ let tmSending = false; // a second Enter before the first is accepted sends noth
 async function sendTaskMessage() {
   const box = $('tm-text'), text = box.value.trim();
   const id = curTask();
+  if (!text && id && tmImg.payload().length) { box.focus(); toast('Write what to do with the image first'); return; }
   if (!text || !id || tmSending) return;
   if (tmImg.busy()) { toast('An image is still being read. Wait for it, or remove it.', 4000); return; }
+  // A message makes the planner plan again, and the plan open in the editor is then an old one.
+  if (planEdit && $('plan-edit') && JSON.stringify(planFromEditor()) !== planEdit.orig
+    && !await askConfirm('Send this message? The planner makes a new plan, and your unsaved edits to this one are dropped.', { ok: 'Send', danger: true })) return;
   tmSending = true; $('tm-send').disabled = true;
   const typed = box.value, imgs = tmImg.mark(); // what is typed or added while this one is on its way stays
   try {
@@ -857,9 +907,11 @@ function renderFiles(t) {
   const arts = (t.artifacts || []).slice().sort((x, y) => x.path.localeCompare(y.path));
   setHTML('files-hint', `${files.length} file${files.length === 1 ? '' : 's'} in the project so far${arts.length ? ` and ${arts.length} build output${arts.length === 1 ? '' : 's'}` : ''}. Click one to read it.`);
   const idle = ['done', 'failed', 'cancelled', 'interrupted'].includes(t.status);
-  if (fbCtx.kind !== 'task' || fbTask !== t.id) { fbTask = t.id; fbClear(); } // the pane still held a file of another task or project
+  const same = fbCtx.kind === 'task' && fbTask === t.id, ticked = same ? [...document.querySelectorAll('#tv-files .fb-tick:checked')].map((c) => c.value) : [];
+  if (!same) { fbTask = t.id; fbClear(); } // the pane still held a file of another task or project
   fbCtx = { kind: 'task' }; fbModeTask(true);
   setHTML('tv-files', fbTree(files, { src: 'file' }) + (arts.length ? `<div class="fb-dir fb-sec">Build outputs</div>${fbTree(arts, { src: 'art', depth0: 1, del: idle })}` : ''));
+  if (ticked.length) document.querySelectorAll('#tv-files .fb-tick').forEach((c) => { c.checked = ticked.includes(c.value); }); // a new file in the list draws it again
   $('files-dl').href = `/api/tasks/${t.id}/download`;
 }
 // A card elsewhere (the project's Artifacts row) can ask for the file browser of a task
@@ -879,7 +931,10 @@ function filesPendingOpen(t) {
 function openTaskFiles(t) {
   renderFiles(t);
   openModal('modal-files');
-  if (fbPath || fbDirty()) return;
+  if (fbDirty()) return;
+  // Read again: the file may have changed since, and an edit made from the old text would undo that.
+  if (fbPath && ((fbArt ? t.artifacts : t.files) || []).some((f) => f.path === fbPath)) { viewFile(fbPath, fbArt); return; }
+  if (fbPath) fbClear();
   const all = (t.files || []).map((f) => f.path).sort((a, b) => a.localeCompare(b));
   const last = (t.messages || []).filter((m) => m.kind === 'result' && !m.superseded).pop();
   const pick = all.find((p) => /^readme(\.\w+)?$/i.test(p)) || ((last && last.files) || []).find((p) => all.includes(p)) || all[0];
@@ -995,7 +1050,7 @@ async function taskAction(act, el) {
       case 'task-adjust': planAdjust = planAdjust === id ? '' : id; renderTask(taskDetail); return;
       case 'task-replan-with': pickOpen(el, { mode: 'replan', task: id, seen: cardShown('plan'), pick: { planner: 'auto', model: '', after: '' } }); return;
       case 'task-approve': {
-        const pm = planAdjust === id && pickModels.task === id && pickModels.on;
+        const pm = pickModels.task === id && pickModels.on; // also with the adjustments folded away again
         await post(`/api/tasks/${id}/approve`, { seen: cardShown('plan'), after_plan: taskDetail && taskDetail.id === id ? planAfterNow(taskDetail) : '', cap_usd: taskDetail && taskDetail.id === id ? capPlan(taskDetail) : 0, auto_models: pm, keep_models: pm && pickModels.keep, model_cap_gb: pm ? parseFloat(pickModels.cap) || 0 : 0 });
         break;
       }
@@ -1041,8 +1096,9 @@ async function taskAction(act, el) {
         readPlanEditor();
         if (act === 'task-pe-run' && taskDetail.status !== 'awaiting_approval' && !await askConfirm('Put the files back as they were before the last run and run this plan from the start?')) return;
         if (!planEdit) return; // saved already, by a second press
+        const mine = planEdit;
         await post(`/api/tasks/${id}/plan/edit`, { plan: planEdit.plan, run: act === 'task-pe-run', seen: planEdit.id, after_plan: taskDetail && taskDetail.id === id ? planAfterNow(taskDetail) : '', cap_usd: taskDetail && taskDetail.id === id ? capPlan(taskDetail) : 0 });
-        planEdit = null;
+        if (planEdit === mine) planEdit = null; // not the editor of another task, opened meanwhile
         toast(act === 'task-pe-run' ? 'Running the edited plan' : 'Plan saved');
         break;
       }
@@ -1057,8 +1113,9 @@ async function taskAction(act, el) {
       case 'task-msg-save': {
         const text = (($('msg-edit-text') || {}).value || '').trim();
         if (!text) { toast('Write a message first'); return; }
+        const mine = editing;
         await post(`/api/tasks/${id}/messages/${encodeURIComponent(el.dataset.msg)}/edit`, { text });
-        editing = null;
+        if (editing === mine) editing = null;
         break;
       }
       case 'task-answer': {
@@ -1081,7 +1138,11 @@ async function taskAction(act, el) {
         return;
       }
       case 'task-cancel': if (!await askConfirm('Stop this task? Files written so far are kept, and you can send a message later to continue.')) return; await post(`/api/tasks/${id}/cancel`); break;
-      case 'task-raise': await post(`/api/tasks/${id}/resume`, { cap_usd: parseFloat($('ta-newcap').value) || 0 }); toast('Continuing'); break;
+      case 'task-raise': {
+        const cap = parseFloat($('ta-newcap').value), spent = (taskDetail && taskDetail.cost_usd) || 0;
+        if (!(cap > spent)) { toast(`Enter a cap above the ${usd(spent)} already spent`, 4000); return; } // it would stop again at once
+        await post(`/api/tasks/${id}/resume`, { cap_usd: cap }); toast('Continuing'); break;
+      }
       case 'task-local': await post(`/api/tasks/${id}/resume`, { planner: $('ta-local').value }); toast('Continuing with the local planner'); break;
       case 'task-resume': await post(`/api/tasks/${id}/resume`); toast('Trying again'); break;
       case 'task-delete': if (!await askConfirm('Delete this task, its conversation and its files?')) return; await api(`/api/tasks/${id}`, { method: 'DELETE' }); Drafts.clear('task:' + id); Drafts.clearPrefix('ans:' + id + ':'); fbTaskGone(id); location.hash = '#/chat'; refresh(); return;
@@ -1119,13 +1180,14 @@ async function viewFile(path, art) {
   if (!art && fbDirty() && fbEdit.path === path) return; // still being edited: its text is in the box
   const id = curTask();
   if (!await fbLeave() || curTask() !== id) return;
-  fbTask = id; fbEditing(false);
+  fbTask = id; fbArt = !!art; fbEditing(false);
   const base = `/api/tasks/${curTask()}/${art ? 'artifact' : 'file'}?path=${encodeURIComponent(path)}`;
   const idle = taskDetail && ['done', 'failed', 'cancelled'].includes(taskDetail.status);
   await fbShow(path, { base, dl: art ? base : base + '&download=1', title: (art ? 'Build output · ' : '') + path, edit: !art && idle, del: art && idle ? 'art' : '' });
 }
 // Hand edits (tasks_handedit.go): the viewer turns into a text box.
 let fbTask = null; // the task whose file the pane shows
+let fbArt = false; // that file is a build output
 let fbEdit = null; // the edit going on: {task, path, box: the text as the box held it when opened or last saved, crlf}
 const fbDirty = () => !!fbEdit && $('fb-editor').value !== fbEdit.box;
 // Before the box is used for something else. False: the person goes on editing.

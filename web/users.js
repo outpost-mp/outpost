@@ -50,12 +50,13 @@ async function usErr(fn) {
 
 $('us-form').onsubmit = (e) => {
   e.preventDefault();
+  const go = $('us-form').querySelector('[type=submit]'); go.disabled = true; // a second press would be told that the name is taken
   usErr(async () => {
     const r = await post('/api/users', { name: $('us-name').value, role: $('us-role').value });
     $('us-name').value = '';
     usShowInvite(r.user.name, r.invite, r.expires);
     await loadUsers();
-  });
+  }).finally(() => { go.disabled = false; });
 };
 
 document.addEventListener('change', (e) => {

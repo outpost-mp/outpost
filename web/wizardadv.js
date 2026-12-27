@@ -25,6 +25,13 @@ function wizAdvReset() {
   };
   wizAdvDir();
 }
+// Skip puts this step back; what was typed in the others and not saved yet stays.
+const WIZ_ADV_KEYS = [['idle', 'wake', 'pool'], ['exec', 'sandbox'], ['claude', 'openrouter', 'cap', 'capTouched', 'web'], ['ntfy', 'hook'], ['backup', 'dir', 'dirShare', 'pass']];
+function wizAdvSkip() {
+  const was = wiz.a;
+  wizAdvReset();
+  WIZ_ADV_KEYS.forEach((keys, i) => { if (i !== wiz.step) keys.forEach((k) => { wiz.a[k] = was[k]; }); });
+}
 // Offers the network folder set up in the first wizard for the backups, when no folder was chosen before.
 function wizAdvDir() {
   const ok = wiz.shares.filter((x) => x.state === 'ok'), share = ok.find((x) => x.downloads) || ok[0];
@@ -137,7 +144,8 @@ async function wizAdvSave(step) {
       if (wiz) wiz.s = r;
     }
     if (Object.keys(body).length) { const r = await post('/api/settings', body); if (wiz) wiz.s = r; }
-    if (wiz) Object.assign(a, { claude: '', openrouter: '', pass: '' });
+    if (step === 2) Object.assign(a, { claude: '', openrouter: '' });
+    if (step === 4) a.pass = ''; // saved, so out of the page; what is typed in a step not saved yet stays
     return !!wiz;
   } catch (e) { toast(e.message, 8000); return false; }
 }

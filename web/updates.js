@@ -193,7 +193,7 @@ function renderUpdates() {
   $('btn-upd-indiv').setAttribute('aria-pressed', updIndiv);
   $('btn-upd-indiv').textContent = updIndiv ? 'Hide per-machine buttons' : 'Choose individually…';
   if (hold && !hold.ended && hold.state === 'restarting' && !ueRunning && !ctlWaiting && holdWatched !== hold.started) { holdWatched = hold.started; ctlWaiting = true; waitControllerBack(hold.version, 'update', () => { ctlWaiting = false; }); }
-  if (ueRunning && ue.state === 'controller' && !ctlWaiting) { ctlWaiting = true; ctlUpdating = true; waitControllerBack(state.controller_update_to, 'update', () => { ctlWaiting = false; }); }
+  if (ueRunning && ue.state === 'controller' && !ctlWaiting) { ctlWaiting = true; waitControllerBack(state.controller_update_to, 'update', () => { ctlWaiting = false; }); }
   const rel = state.releases || [];
   $('upl-n').textContent = rel.length ? `· ${rel.length} uploaded` : '';
   setHTML('releases', rel.length ? `<div class="table-wrap"><table><thead><tr><th>Platform</th><th>Version</th><th>Size</th><th>SHA-256</th><th>Uploaded</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>${
@@ -283,7 +283,7 @@ $('btn-upd-indiv').onclick = () => { updIndiv = !updIndiv; renderUpdates(); };
 // Wait for the restarted controller to answer on the expected version. versionWatch (app.js) then reloads the page, at once
 // unless something not sent yet would be lost, such as a picture attached in Chat during the wait.
 async function waitControllerBack(version, word, done) {
-  const since = srvNow();
+  const last = state.restart_hold || {}, old = last.ended ? last.started : ''; // a wait that was over before this one began (by its name: the two clocks may differ)
   // "Restarting" is said once the restart begins, not while it still waits for transfers (the bar shows those).
   let said = false;
   const say = () => { if (!said) { said = true; ctlUpdating = true; renderUpdates(); toast('Controller restarting…'); } };
@@ -298,7 +298,7 @@ async function waitControllerBack(version, word, done) {
       // Still waiting for transfers (the bar shows them): the 90 seconds start once the restart begins.
       if (word === 'update' && h && !h.ended && h.state === 'waiting') { i = -1; continue; }
       // An update that was cancelled or failed after this wait began ends it; an older one says nothing here.
-      if (word === 'update' && h && h.ended && (h.state === 'cancelled' || h.state === 'failed') && new Date(h.ended) > since - 2000) { ctlUpdating = false; if (done) done(); renderUpdates(); if (h.state === 'failed') toast(h.text, 6000); return; }
+      if (word === 'update' && h && h.ended && (h.state === 'cancelled' || h.state === 'failed') && h.started !== old) { ctlUpdating = false; if (done) done(); renderUpdates(); if (h.state === 'failed') toast(h.text, 6000); return; }
       say();
     } catch (e) { say(); }
   }
@@ -352,30 +352,32 @@ function uploadRelease(f, onProgress) {
 }
 async function uploadFiles(files) {
   updPanel = true; $('upl').open = true; renderUpdates(); // show the list the new files land in
-  const n = files.length;
+  const n = files.length, bad = [];
   for (const [i, f] of files.entries()) {
     const tag = (n > 1 ? `[${i + 1}/${n}] ` : '') + f.name;
     toast(`Uploading ${tag}…`, 60000);
     try {
       const body = await uploadRelease(f, (p) => toast(`Uploading ${tag}… ${p}%`, 60000));
       toast(`${tag}: ${body.platform} v${body.version}`);
-    } catch (e) { toast(`${tag}: ${e.message}`, 4000); await new Promise((r) => setTimeout(r, 2500)); }
+    } catch (e) { bad.push(`${f.name}: ${e.message}`); toast(`${tag}: ${e.message}`, 4000); await new Promise((r) => setTimeout(r, 2500)); }
   }
+  if (n > 1 && bad.length) toast(`Not uploaded: ${bad.join('; ')}`, 10000); // the ones after it took its message away
   refresh();
 }
 (() => {
+  const mayUpload = () => page === 'nodes' && me.role === 'admin';
   const hasFiles = (e) => [...(e.dataTransfer?.types || [])].includes('Files');
   const ov = $('drop-overlay');
   let depth = 0;
   const hide = () => { depth = 0; ov.classList.add('hidden'); };
   // Whole page is the drop zone while Updates is showing; text drags are ignored.
-  window.addEventListener('dragenter', (e) => { if (page !== 'nodes' || !hasFiles(e)) return; e.preventDefault(); depth++; ov.classList.remove('hidden'); });
-  window.addEventListener('dragover', (e) => { if (page !== 'nodes' || !hasFiles(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; });
-  window.addEventListener('dragleave', (e) => { if (page !== 'nodes' || !hasFiles(e)) return; if (--depth <= 0) hide(); });
+  window.addEventListener('dragenter', (e) => { if (!mayUpload() || !hasFiles(e)) return; e.preventDefault(); depth++; ov.classList.remove('hidden'); });
+  window.addEventListener('dragover', (e) => { if (!mayUpload() || !hasFiles(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; });
+  window.addEventListener('dragleave', (e) => { if (!mayUpload() || !hasFiles(e)) return; if (--depth <= 0) hide(); });
   window.addEventListener('drop', (e) => {
     if (!hasFiles(e)) return;
     e.preventDefault(); // never let the browser navigate to a dropped file
-    const onUpdates = page === 'nodes';
+    const onUpdates = mayUpload();
     hide();
     if (onUpdates) uploadFiles([...e.dataTransfer.files]);
   });

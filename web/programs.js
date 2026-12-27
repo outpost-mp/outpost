@@ -70,7 +70,7 @@ function cpTab(which) {
 }
 function cpSiteEditor(sites, id = '') {
   return `${sites.map((s, i) => `<div class="cp-line"><code>${cpSite(s)}</code><span class="spacer"></span><button type="button" class="small" data-cp-act="site-del" data-i="${i}" aria-label="Remove ${esc(s.host)}">Remove</button></div>`).join('')}
-    <div class="cp-line"><input data-cp-site="${esc(id)}" placeholder="For example: api.example.com" aria-label="Site to allow" autocomplete="off" spellcheck="false"><button type="button" class="small" data-cp-act="site-add">Allow site</button></div>
+    <div class="cp-line"><input data-cp-site="${esc(id)}" value="${esc(id ? '' : cp.half || '')}" placeholder="For example: api.example.com" aria-label="Site to allow" autocomplete="off" spellcheck="false"><button type="button" class="small" data-cp-act="site-add">Allow site</button></div>
     <span class="cp-note">Nothing else, not even your own network. Its README should name the sites it needs. For another port than 443, write it behind a colon.</span>`;
 }
 function cpNodeRows(nodes, now) {
@@ -185,11 +185,11 @@ const CP_ACTS = {
     if (mine === cp) throw new Error(`${what} is not there yet. See the node on the Nodes page, then try again.`);
   },
   'site-add': (b) => {
-    const root = b.closest('#cp-pane') || b.closest('.cp-g'), s = cpReadSite(root), list = b.closest('#cp-pane') ? cp.sites : cpEdit.sites;
+    const form = b.closest('#cp-pane'), s = cpReadSite(form || b.closest('.cp-g')), list = form ? cp.sites : cpEdit.sites; // form is asked now: the button is gone once it is drawn again
     if (!s) return;
     if (!list.some((y) => y.host === s.host && (y.port || 443) === s.port)) list.push(s);
-    if (b.closest('#cp-pane')) cpDraw(); else cnRender();
-    const i = (b.closest('#cp-pane') ? $('cp-pane') : $('cn-list')).querySelector('[data-cp-site]'); if (i) { i.value = ''; i.focus(); }
+    if (form) cpDraw(); else cnRender();
+    const i = (form || $('cn-list')).querySelector('[data-cp-site]'); if (i) { i.value = cp.half = ''; i.focus(); }
   },
   'site-del': (b) => { const inForm = b.closest('#cp-pane'); (inForm ? cp.sites : cpEdit.sites).splice(Number(b.dataset.i), 1); if (inForm) cpDraw(); else cnRender(); },
   install: async () => {
@@ -218,7 +218,8 @@ const CP_ACTS = {
   allow: (b) => {
     const x = cnAdmin.find((y) => y.id === b.dataset.id);
     if (!x) return;
-    cpEdit = { id: x.id, sites: [...(x.local.sites || []).map((s) => ({ ...s })), { host: b.dataset.site, port: 443 }] };
+    if (!cpEdit || cpEdit.id !== x.id) cpEdit = { id: x.id, sites: (x.local.sites || []).map((s) => ({ ...s })) }; // else to what is being edited: another site may just have been allowed
+    if (!cpEdit.sites.some((s) => s.host === b.dataset.site)) cpEdit.sites.push({ host: b.dataset.site, port: 443 });
     cnRender();
   },
   edit: (b) => { const x = cnAdmin.find((y) => y.id === b.dataset.id); if (!x) return; cpEdit = { id: x.id, sites: (x.local.sites || []).map((s) => ({ ...s })) }; cnRender(); },
@@ -228,7 +229,8 @@ const CP_ACTS = {
     const list = half && !cpEdit.sites.some((y) => y.host === half.host && (y.port || 443) === half.port) ? [...cpEdit.sites, half] : cpEdit.sites;
     const r = await cpAsk(list, (sites) => post('/api/connectors/' + encodeURIComponent(b.dataset.id), { sites }));
     if (!r) return;
-    cpEdit = null; cnKeep(r.id, r); toast('Sites saved. The program starts again when it is used.', 4000);
+    if (cpEdit && cpEdit.id === b.dataset.id) cpEdit = null; // another program's sites may be open by now
+    cnKeep(r.id, r); toast('Sites saved. The program starts again when it is used.', 4000);
   },
   secret: async (b) => {
     const v = await askText(`New value for ${b.dataset.name}`, '', { body: 'It replaces the saved one, which cannot be shown.', secret: true });
@@ -250,6 +252,7 @@ if ($('cn-card')) {
   $('cn-card').addEventListener('input', (e) => {
     if (e.target.id === 'cp-text') cp.text = e.target.value;
     else if (e.target.id === 'cp-name') cp.name = e.target.value;
+    else if (e.target.dataset.cpSite === '') cp.half = e.target.value; // a site not allowed yet
     else if (e.target.dataset.cpEnv) cp.env[e.target.dataset.cpEnv] = e.target.value;
   });
   $('cn-card').addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.matches('[data-cp-site]')) { e.preventDefault(); e.target.parentElement.querySelector('[data-cp-act="site-add"]').click(); } });
@@ -261,6 +264,7 @@ if ($('cn-card')) {
       if (!on && cnAdmin.some((x) => x.local) && !(await askConfirm('Switch programs off? Every running one stops now. They stay installed, and chats do not get their tools until you switch this on again.', { ok: 'Switch off' }))) { e.target.checked = true; return; }
       const st = await post('/api/settings', { connector_programs: on });
       if (typeof settings !== 'undefined') settings = st;
+      Guard.settingsSaved(e.target); // as for the OAuth switch
       cpOn = !!st.connector_programs; if (!cpOn) cp = { step: 'paste', text: '' }; cnMine = null; cnRender();
       toast(cpOn ? 'Programs are allowed as connectors' : 'Programs as connectors are off', 4000);
     } catch (err) { toast(err.message, 5000); e.target.checked = cpOn; }

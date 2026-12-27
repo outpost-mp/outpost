@@ -242,15 +242,18 @@ $('hf-files').addEventListener('click', async (e) => {
     setHTML('hf-files', ''); models = await api('/api/models'); renderModels();
   } catch (err) { toast(err.message); }
 });
+let hfSeq = 0, urlSeq = 0; // which press of List files and of Check an answer belongs to: a slow one must not replace a newer one
 $('hf-list').onclick = async () => {
+  const seq = ++hfSeq;
   if (!$('hf-repo').value.trim()) { setHTML('hf-files', '<span class="error-msg">Type a Hugging Face repo first, like owner/name.</span>'); $('hf-repo').focus(); return; }
   setHTML('hf-files', '<span class="muted">Loading…</span>');
   try {
     const r = await api('/api/hf/files?repo=' + encodeURIComponent($('hf-repo').value.trim()));
+    if (seq !== hfSeq) return;
     hfRepo = r.repo; hfGroups = r.groups;
     setHTML('hf-files', !r.groups.length && r.folder ? hfFolderRow(r) : !r.groups.length ? '<span class="muted">No .gguf files in that repo.</span>' :
       `<div class="table-wrap"><table><tbody>${r.mmproj && r.mmproj.length ? `<tr><td colspan="3"><label class="muted">Vision projector (optional, makes the model read images) <select id="hf-mmproj"><option value="">none</option>${r.mmproj.map((f) => `<option value="${esc(f)}">${esc(f)}</option>`).join('')}</select></label></td></tr>` : ''}${r.groups.map((g, i) => `<tr><td class="mono">${esc(g.name)}${g.files.length > 1 ? ` <span class="muted">(${g.files.length} parts)</span>` : ''}${fitBadges(g.fits)}</td><td>${bytes(g.bytes)}</td><td class="r"><div class="btns u24"><button class="small primary" data-act="hf-add" data-i="${i}" data-storage="direct">Add · nodes download</button><button class="small" data-act="hf-add" data-i="${i}" data-storage="controller">Store on controller</button></div></td></tr>`).join('')}</tbody></table></div>`);
-  } catch (e) { setHTML('hf-files', `<span class="error-msg">${esc(e.message)}</span>`); }
+  } catch (e) { if (seq === hfSeq) setHTML('hf-files', `<span class="error-msg">${esc(e.message)}</span>`); }
 };
 $('hf-repo').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('hf-list').click(); });
 $('rt-check').onclick = async () => {
@@ -264,11 +267,17 @@ async function saveSampling(clear) {
   if (odd) { $('smp-err').textContent = 'That is not a number: write it like 0.7, or leave the box empty.'; $('smp-err').classList.remove('hidden'); odd.focus(); return; }
   const num = (id) => { const v = $('smp-' + id).value.trim(); return clear || v === '' ? undefined : Number(v); };
   const body = { temperature: num('temperature'), top_p: num('top-p'), top_k: num('top-k'), min_p: num('min-p') };
+  const name = $('smp-model').dataset.name;
+  const here = () => $('smp-model').dataset.name === name && !$('modal-sampling').classList.contains('hidden'); // not closed, or open for another model by now
   try {
-    await post(`/api/models/${encodeURIComponent($('smp-model').dataset.name)}/sampling`, body);
-    closeModal('modal-sampling'); toast(clear ? 'Sampler settings cleared' : 'Sampler settings saved');
-    models = await api('/api/models'); renderModels();
-  } catch (e) { $('smp-err').textContent = e.message; $('smp-err').classList.remove('hidden'); }
+    await post(`/api/models/${encodeURIComponent(name)}/sampling`, body);
+  } catch (e) {
+    if (here()) { $('smp-err').textContent = e.message; $('smp-err').classList.remove('hidden'); } else toast(`${name}: ${e.message}`, 6000);
+    return;
+  }
+  if (here()) closeModal('modal-sampling');
+  toast(clear ? 'Sampler settings cleared' : 'Sampler settings saved');
+  try { models = await api('/api/models'); renderModels(); } catch (e) { /* saved; the list follows at the next poll */ }
 }
 $('smp-save').onclick = () => saveSampling(false);
 $('smp-reset').onclick = () => saveSampling(true);
@@ -278,22 +287,27 @@ let urlProbe = null;
 $('url-check').onclick = async () => {
   const link = $('url-link').value.trim();
   if (!link) return;
+  const seq = ++urlSeq;
   setHTML('url-result', '<span class="muted">Checking…</span>'); urlProbe = null;
   try {
     const r = await post('/api/models/url-check', { url: link, allow_local: $('url-local').checked });
+    if (seq !== urlSeq) return;
     urlProbe = r;
     const fits = r.fits && r.fits.length ? fitBadges(r.fits) : '';
     setHTML('url-result', `<div class="table-wrap"><table><tbody>
       <tr><td class="mono">${esc(r.file)}${r.parts.length > 1 ? ` <span class="muted">(${r.parts.length} parts)</span>` : ''}<div class="sub u22">from ${esc(r.host)}</div>${fits}</td><td>${bytes(r.bytes)}</td><td class="muted">${bytes(r.disk_free)} free</td></tr>
       <tr><td colspan="3"><div class="btns u3"><input id="url-name" aria-label="Name in the library" value="${esc(r.name)}" autocomplete="off" spellcheck="false">${r.parts.length === 1 ? '<input id="url-sha" aria-label="SHA-256 (optional)" placeholder="SHA-256 (optional): the download is checked against it" autocomplete="off" spellcheck="false">' : ''}<button class="primary" id="url-go">Download to controller</button></div></td></tr>
       </tbody></table></div>`);
-    $('url-go').onclick = async () => {
+    $('url-go').onclick = async (ev) => {
+      const b = ev.currentTarget; b.disabled = true; // the controller asks the website again first, which takes a moment
       try {
         await post('/api/models', { url: link, name: $('url-name').value.trim(), sha256: ($('url-sha') || {}).value || '', allow_local: $('url-local').checked });
-        toast('Downloading to the controller'); setHTML('url-result', ''); $('url-link').value = '';
-      } catch (e) { toast(e.message, 6000); }
+        toast('Downloading to the controller'); refresh();
+        if (seq === urlSeq) setHTML('url-result', '');
+        if ($('url-link').value.trim() === link) $('url-link').value = ''; // else the next one is typed there already
+      } catch (e) { b.disabled = false; toast(e.message, 6000); }
     };
-  } catch (e) { setHTML('url-result', `<span class="error-msg">${esc(e.message)}</span>`); }
+  } catch (e) { if (seq === urlSeq) setHTML('url-result', `<span class="error-msg">${esc(e.message)}</span>`); }
 };
 $('url-link').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('url-check').click(); });
 
@@ -303,10 +317,11 @@ function upStatus(html) { setHTML('up-status', html); }
 async function uploadModel() {
   const files = [...$('up-files').files];
   if (!files.length) { upStatus('<span class="error-msg">Choose one or more .gguf files first.</span>'); return; }
+  const typed = $('up-name').value;
   uploadAbort = new AbortController();
   $('up-start').disabled = true; $('up-cancel').classList.remove('hidden');
   try {
-    const start = await post('/api/models/upload', { name: $('up-name').value.trim(), files: files.map((f) => ({ name: f.name, size: f.size })) });
+    const start = await post('/api/models/upload', { name: typed.trim(), files: files.map((f) => ({ name: f.name, size: f.size })) });
     uploadRunning = start.name;
     const byName = Object.fromEntries(files.map((f) => [f.name, f]));
     const total = files.reduce((a, f) => a + f.size, 0);
@@ -329,7 +344,9 @@ async function uploadModel() {
       }
     }
     upStatus(`<span class="muted">Uploaded ${esc(start.name)}. It is in the library above.</span>`);
-    $('up-files').value = ''; $('up-name').value = '';
+    // The next files may be chosen by now: those stay.
+    if ($('up-files').files.length === files.length && files.every((f, i) => $('up-files').files[i] === f)) $('up-files').value = '';
+    if ($('up-name').value === typed) $('up-name').value = '';
   } catch (e) {
     upStatus(e.name === 'AbortError' ? '<span class="muted">Stopped. Choose the same file again to continue.</span>' : `<span class="error-msg">${esc(e.message)}</span>`);
   } finally {

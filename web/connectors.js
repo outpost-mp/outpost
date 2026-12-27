@@ -32,14 +32,24 @@ function cnOAuthHTML(x) {
     </details></div>`;
 }
 const cnBoxes = (host, k) => [...host.querySelectorAll('input')].filter((i) => k in i.dataset);
+// cnSwap draws a list again (this one, the SSH servers, the web APIs). What was typed in its boxes (keys: their data
+// names) and not saved yet stays, and the box being typed in keeps the cursor: the answer to a slow test of one row
+// comes while a password is typed in another. The rows themselves stay open by data-keep.
+function cnSwap(host, html, keys) {
+  const typed = keys.flatMap((k) => cnBoxes(host, k).filter((i) => i.value !== i.defaultValue).map((i) => [k, i.dataset[k], i.value]));
+  const a = document.activeElement, k = a && host.contains(a) && keys.find((x) => x in a.dataset), at = k && [k, a.dataset[k], a.selectionStart, a.selectionEnd];
+  const find = (key, id) => cnBoxes(host, key).find((x) => x.dataset[key] === id);
+  swapHTML(host, html);
+  for (const [key, id, v] of typed) { const i = find(key, id); if (i) i.value = v; }
+  const box = at && find(at[0], at[1]);
+  if (box) { box.focus({ preventScroll: true }); box.setSelectionRange(at[2], at[3]); }
+}
 function cnRender() {
   const host = $('cn-list');
   if (!host) return;
   if (typeof cpHead === 'function') cpHead();
   if (!cnAdmin.length) { host.innerHTML = '<p class="sub">No connectors yet.</p>'; return; }
-  // What was typed in a connector and not saved yet stays; the rows themselves stay open by data-keep.
-  const typed = ['cnHval', 'cnCid', 'cnCsec', 'cpSite'].flatMap((k) => cnBoxes(host, k).filter((i) => i.value !== i.defaultValue).map((i) => [k, i.dataset[k], i.value]));
-  swapHTML(host, cnAdmin.map((x) => {
+  cnSwap(host, cnAdmin.map((x) => {
     const p = x.local;
     const tools = (x.tools || []).map((t) => `<div class="cn-tool"><span class="cn-tname" title="${esc(t.description || '')}">${esc(t.name)}${t.read_only ? ' <span class="muted">· read-only hint</span>' : ''}${(x.changed || []).includes(t.name) ? ' <span class="cn-bad">· changed</span>' : ''}</span>
       <select data-cn-policy="${esc(x.id)}" data-tool="${esc(t.name)}" aria-label="Policy for ${esc(t.name)}">${CN_POLICY.map(([v, l]) => `<option value="${v}"${(x.policies[t.name] || 'ask') === v ? ' selected' : ''}>${l}</option>`).join('')}</select></div>`).join('');
@@ -55,8 +65,7 @@ function cnRender() {
       <div class="cn-tools">${tools || (p && p.state === 'installing' ? '' : '<p class="sub">The server listed no tools.</p>')}</div>
       <div class="btns u3">${p && p.people ? `<button type="button" data-cp-act="stop" data-id="${esc(x.id)}">Stop now</button>` : ''}<button type="button" data-cn-act="refresh" data-id="${esc(x.id)}">Refresh tools</button><button type="button" class="danger" data-cn-act="remove" data-id="${esc(x.id)}" data-name="${esc(x.name)}">Remove</button></div>
     </details>`;
-  }).join(''));
-  for (const [k, id, v] of typed) { const i = cnBoxes(host, k).find((x) => x.dataset[k] === id); if (i) i.value = v; }
+  }).join(''), ['cnHval', 'cnCid', 'cnCsec', 'cpSite']);
 }
 async function cnLoadAdmin() {
   if (!$('cn-list') || !me.name || me.role !== 'admin') return;
@@ -66,7 +75,7 @@ async function cnLoadAdmin() {
     if ($('cn-oauth-on')) $('cn-oauth-on').checked = cnOAuthOn;
     cpWait();
     cnRender();
-  } catch (e) { /* not an admin, or none yet */ }
+  } catch (e) { if (e.message !== SIGNED_OUT) cpWait(); } // one failed look must not end the waiting for an install
 }
 function cnKeep(id, view) { const i = cnAdmin.findIndex((x) => x.id === id); if (i >= 0) cnAdmin[i] = view; else cnAdmin.push(view); cnMine = null; cnRender(); }
 if ($('cn-add')) {
@@ -103,11 +112,11 @@ if ($('cn-add')) {
     try {
       if (act === 'refresh') { const v = await post(`/api/connectors/${encodeURIComponent(id)}/refresh`, {}); cnKeep(id, v); toast(v.error ? v.error : `${v.tools.length} tools`, 4000); }
       else if (act === 'header') {
-        const inp = document.querySelector(`[data-cn-hval="${CSS.escape(id)}"]`);
+        const box = () => document.querySelector(`[data-cn-hval="${CSS.escape(id)}"]`), sent = box().value; // the list may be drawn again meanwhile
         const x = cnAdmin.find((y) => y.id === id) || {};
-        const v = await post('/api/connectors/' + encodeURIComponent(id), { header_name: x.header_name || 'Authorization', header_value: inp.value });
-        const set = !!inp.value; inp.value = '';
-        cnKeep(id, v); toast(set ? 'Header saved' : 'Header removed', 3000);
+        const v = await post('/api/connectors/' + encodeURIComponent(id), { header_name: x.header_name || 'Authorization', header_value: sent });
+        if (box() && box().value === sent) box().value = '';
+        cnKeep(id, v); toast(sent ? 'Header saved' : 'Header removed', 3000);
       } else if (act === 'oauth-in') {
         const r = await post(`/api/connectors/${encodeURIComponent(id)}/oauth/start`, {});
         if (!(await askConfirm(`Sign in to "${b.dataset.name}" at ${r.host}? Your browser opens that page and comes back here afterwards. Check that the address is the one you expect before you type a password there; Outpost never sees it.`, { ok: 'Continue' }))) return;
@@ -117,11 +126,11 @@ if ($('cn-add')) {
         const v = await post(`/api/connectors/${encodeURIComponent(id)}/oauth/signout`, {});
         cnKeep(id, v); toast('Signed out', 3000);
       } else if (act === 'oauth-client') {
-        const cidBox = document.querySelector(`[data-cn-cid="${CSS.escape(id)}"]`), secBox = document.querySelector(`[data-cn-csec="${CSS.escape(id)}"]`), cid = cidBox.value, sec = secBox.value;
+        const box = (k) => document.querySelector(`[data-cn-${k}="${CSS.escape(id)}"]`), cid = box('cid').value, sec = box('csec').value;
         const body = { oauth_client_id: cid };
         if (sec || !cid) body.oauth_client_secret = sec;
         const v = await post('/api/connectors/' + encodeURIComponent(id), body);
-        cidBox.value = cidBox.defaultValue; secBox.value = '';
+        for (const [k, sent] of [['cid', cid], ['csec', sec]]) if (box(k) && box(k).value === sent) box(k).value = box(k).defaultValue;
         cnKeep(id, v); toast(cid ? 'Client ID saved' : 'Client ID removed', 3000);
       } else if (act === 'remove') {
         if (!(await askConfirm(`Remove the connector "${b.dataset.name}"? Chats that used it stop seeing its tools.`, { ok: 'Remove', danger: true }))) return;
