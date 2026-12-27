@@ -474,7 +474,7 @@ looking up names; see [known limits](known-limits.md) for the systems where this
 ends, is cancelled or runs out of time, every program it started ends with it, also one started in the background or
 as a daemon. On Linux 6.12 or newer it cannot stop programs outside its own (the node, a model server, another
 job). The network stays open. *Strict*: the same, with the network off except for steps that download
-packages (`go mod download`, `npm install`, `pip install`, `git clone`, …) and commands you type under
+packages (`go mod download`, `npm install`, `pip install`, `git clone`, `curl`, `npx`, `mvn`, `./gradlew`, …) and commands you type under
 **Run…**, plus a deny list for dangerous system calls. A failing command whose output looks like a
 blocked file or network access gets a note so the fixer does not rewrite working code. Java finds its folders
 through `JAVA_TOOL_OPTIONS`, so it starts with a line "Picked up JAVA_TOOL_OPTIONS", which is no fault. The sandbox setting of the node
