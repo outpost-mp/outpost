@@ -354,13 +354,17 @@ func zipListedOften(name string, body []byte, n int) []byte {
 }
 
 func TestReadersOfRealFilesStaySmall(t *testing.T) {
+	limit := 10 * time.Second
+	if raceEnabled {
+		limit = time.Minute // the race detector makes these readers about seven times slower
+	}
 	quick := func(what string, f func()) {
 		t.Helper()
 		start := time.Now()
 		if mb := allocMB(f); mb > 900 {
 			t.Errorf("%s: %d MB", what, mb)
 		}
-		if d := time.Since(start); d > 10*time.Second {
+		if d := time.Since(start); d > limit {
 			t.Errorf("%s took %s", what, d)
 		}
 	}

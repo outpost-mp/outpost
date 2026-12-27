@@ -291,12 +291,12 @@ func TestOAuthTokenCall(t *testing.T) {
 		}
 	}
 	for secs, want := range map[int64]time.Duration{60: time.Minute, 366 * 24 * 3600: 366 * 24 * time.Hour, 1 << 60: 366 * 24 * time.Hour} {
-		if got := time.Until(oauthExpiry(&oauthTokens{ExpiresIn: secs})); got > want || got < want-time.Minute/2 {
+		if got := time.Until(oauthExpiry(&oauthTokens{ExpiresIn: oauthSecs(secs)})); got > want || got < want-time.Minute/2 {
 			t.Errorf("a token good for %d s runs out in %v", secs, got)
 		}
 	}
 	for _, secs := range []int64{0, -5} {
-		if !oauthExpiry(&oauthTokens{ExpiresIn: secs}).IsZero() {
+		if !oauthExpiry(&oauthTokens{ExpiresIn: oauthSecs(secs)}).IsZero() {
 			t.Errorf("expires_in %d is taken for a time", secs)
 		}
 	}

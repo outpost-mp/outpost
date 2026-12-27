@@ -28,11 +28,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net"
 	"net/http"
 	"net/url"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -53,7 +55,8 @@ const (
 	apiMaxTimeout     = 5 * time.Minute
 	apiMaxPath        = 2000      // characters of a path and query
 	apiMaxBody        = 32 << 10  // bytes of a request body before any base64 encoding: the card shows all of it
-	apiMaxReply       = 4 << 20   // bytes read of a reply
+	apiMaxReply       = 4 << 20   // bytes kept of a reply
+	apiMaxTail        = 128 << 20 // bytes read of a reply whose end is wanted
 	apiMaxParallel    = 4         // requests at once, over all APIs
 	apiMaxRedirects   = 3         // for reads only
 	apiMaxToken       = 4096      // characters of a saved token or header value
@@ -676,6 +679,7 @@ type apiRequest struct {
 	Base64  []string // top-level fields of Body to base64-encode before sending
 	Accept  string
 	Timeout time.Duration
+	Tail    bool // the end of a long reply is wanted: of one over apiMaxReply the last part is kept, not the first
 }
 
 func apiIsRead(m string) bool { return m == http.MethodGet || m == http.MethodHead }
@@ -763,6 +767,8 @@ type apiResult struct {
 	Location    string // a redirect that was not followed
 	FinalHost   string // set when a read was redirected to another host
 	Truncated   bool   // the reply was longer than apiMaxReply
+	FromEnd     bool   // and what was kept is its end
+	NoEnd       bool   // the end was wanted, but the reply is longer than apiMaxTail: what was kept is the last part read
 	CutShort    bool   // the connection ended before the reply did
 }
 
@@ -861,17 +867,26 @@ func (c *Controller) apiDo(ctx context.Context, a *HTTPAPI, ar *apiRequest) (*ap
 		return nil, &apiNoReply{errors.New(apiScrub(err.Error(), scrub))}
 	}
 	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, apiMaxReply+1))
+	tail := ar.Tail && !apiBinaryType(strings.ToLower(resp.Header.Get("Content-Type"))) // no need to fetch all of an image
+	body, over, err := readAPIReply(resp.Body, tail)
+	noEnd := errors.Is(err, errAPITail)
+	if noEnd {
+		err = nil
+	}
 	if err != nil && len(body) == 0 {
 		return nil, &apiNoReply{fmt.Errorf("the API answered HTTP %d, but its reply could not be read: %s", resp.StatusCode, apiScrub(err.Error(), scrub))}
 	}
 	res := &apiResult{Status: resp.StatusCode, StatusText: http.StatusText(resp.StatusCode), ContentType: clipText(apiScrub(resp.Header.Get("Content-Type"), scrub), 200), Bytes: len(body), CutShort: err != nil}
-	if len(body) > apiMaxReply {
-		body, res.Truncated, res.Bytes = body[:apiMaxReply], true, apiMaxReply
-	}
+	res.Truncated, res.FromEnd, res.NoEnd = over, over && tail, noEnd
 	if res.Truncated || res.CutShort {
-		for i := 0; i < utf8.UTFMax && len(body) > 0 && !utf8.Valid(body); i++ { // do not cut a character in half
-			body = body[:len(body)-1]
+		body = body[:len(body)-halfRune(body)] // do not cut a character in half
+	}
+	if res.FromEnd { // and begin with a whole line, or at least a whole character
+		if i := bytes.IndexByte(body[:min(len(body), 64<<10)], '\n'); i >= 0 {
+			body = body[i+1:]
+		}
+		for i := 0; i < utf8.UTFMax && len(body) > 0 && !utf8.RuneStart(body[0]); i++ {
+			body = body[1:]
 		}
 	}
 	hops.mu.Lock()
@@ -880,22 +895,69 @@ func (c *Controller) apiDo(ctx context.Context, a *HTTPAPI, ar *apiRequest) (*ap
 	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
 		res.Location = apiScrub(resp.Header.Get("Location"), scrub)
 	}
-	if apiLooksText(res.ContentType, body) {
-		res.Text = apiScrub(apiDecodeContent(res.ContentType, []byte(apiScrub(string(body), scrub))), scrub)
+	if text, ok := apiText(res.ContentType, body); ok {
+		res.Text = apiScrub(apiDecodeContent(res.ContentType, []byte(apiScrub(text, scrub))), scrub)
 	} else if len(body) > 0 {
 		res.Binary = true
 	}
 	return res, nil
 }
 
-func apiLooksText(ct string, b []byte) bool {
-	ct = strings.ToLower(ct)
-	for _, t := range []string{"zip", "octet-stream", "gzip", "x-tar", "image/", "audio/", "video/", "pdf", "x-msdownload"} {
-		if strings.Contains(ct, t) {
-			return false
+// errAPITail: the reply went on after apiMaxTail bytes, so its end was not reached.
+var errAPITail = errors.New("the reply is too long to read to its end")
+
+// readAPIReply keeps at most apiMaxReply bytes of a reply: its beginning, or with tail its end, for which all of it goes
+// by, up to apiMaxTail. over says that there was more.
+func readAPIReply(r io.Reader, tail bool) (body []byte, over bool, err error) {
+	if !tail {
+		body, err = io.ReadAll(io.LimitReader(r, apiMaxReply+1))
+		if len(body) > apiMaxReply {
+			return body[:apiMaxReply], true, err
+		}
+		return body, false, err
+	}
+	buf := make([]byte, 64<<10)
+	for read := 0; ; {
+		n, rerr := r.Read(buf)
+		body = append(body, buf[:n]...)
+		if read += n; read > apiMaxTail && rerr == nil {
+			rerr = errAPITail
+		}
+		if len(body) > 2*apiMaxReply {
+			body, over = append(body[:0], body[len(body)-apiMaxReply:]...), true
+		}
+		if rerr != nil {
+			if rerr != io.EOF {
+				err = rerr
+			}
+			break
 		}
 	}
-	return utf8.Valid(b) && !bytes.ContainsRune(b, 0)
+	if len(body) > apiMaxReply {
+		body, over = body[len(body)-apiMaxReply:], true
+	}
+	return body, over, err
+}
+
+// apiText is a reply as text, in whatever encoding it came; false for what is none. "octet-stream" says nothing: it is
+// what servers call a file whose kind they do not know, a log or a config file among them. One odd byte in a build log
+// does not make it a program either.
+func apiText(ct string, b []byte) (string, bool) {
+	ct = strings.ToLower(ct)
+	if apiBinaryType(ct) {
+		return "", false
+	}
+	_, params, _ := mime.ParseMediaType(ct)
+	s, _, ok := decodeText(b, params["charset"])
+	if ok && strings.Count(s, "\uFFFD")*10 > len(b) {
+		return "", false // called UTF-8 by the server, and it is not
+	}
+	return s, ok
+}
+
+// apiBinaryType: a content type (in small letters) that is never text.
+func apiBinaryType(ct string) bool {
+	return !strings.Contains(ct, "svg") && slices.ContainsFunc([]string{"zip", "x-tar", "image/", "audio/", "video/", "pdf", "x-msdownload"}, func(t string) bool { return strings.Contains(ct, t) })
 }
 
 // apiDecodeContent: Gitea's and GitHub's file contents come base64-encoded inside JSON. Small models cannot decode
@@ -917,9 +979,14 @@ func apiDecodeContent(ct string, b []byte) string {
 		case map[string]any:
 			if enc, _ := o["encoding"].(string); enc == "base64" {
 				if s, ok := o["content"].(string); ok {
-					if raw, err := base64.StdEncoding.DecodeString(strings.ReplaceAll(s, "\n", "")); err == nil && utf8.Valid(raw) && !bytes.ContainsRune(raw, 0) {
-						o["content"], o["encoding"] = string(raw), "text (decoded from base64 by Outpost)"
-						changed = true
+					if raw, err := base64.StdEncoding.DecodeString(strings.ReplaceAll(s, "\n", "")); err == nil {
+						if text, was, ok := decodeText(raw, ""); ok {
+							o["content"], o["encoding"] = text, "text (decoded from base64 by Outpost)"
+							if was != "" {
+								o["encoding"] = "text (decoded from base64 by Outpost; the file itself is in " + was + ")"
+							}
+							changed = true
+						}
 					}
 				}
 			}
@@ -1188,6 +1255,9 @@ func (c *Controller) handleTestAPI(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case err != nil:
 		msg = err.Error()
+	case p == "" && (res.Status == 400 || res.Status == 404 || res.Status == 405):
+		// Most APIs have nothing at their own address.
+		msg = fmt.Sprintf("the API answered, but has nothing at the address itself (HTTP %d), so the token could not be tried. Paths below it may still work", res.Status)
 	case res.Status == 401 || res.Status == 403:
 		msg = fmt.Sprintf("the API refused the token (HTTP %d)", res.Status)
 	case res.Status < 200 || res.Status >= 300:

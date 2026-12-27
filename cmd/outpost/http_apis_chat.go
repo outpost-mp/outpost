@@ -59,11 +59,19 @@ func apiResultText(name, method, path string, res *apiResult, start, tail int) s
 	if res.Location != "" {
 		fmt.Fprintf(&b, "Redirect not followed: Location %s\n", clipText(res.Location, 300))
 	}
-	if res.Truncated {
+	if res.NoEnd {
+		fmt.Fprintf(&b, "The reply is longer than %d MB and reading stopped there: what follows is the last part read, not the reply's end.\n", apiMaxTail>>20)
+	} else if res.FromEnd {
+		fmt.Fprintf(&b, "The reply is longer than %d MB: only its end was read.\n", apiMaxReply>>20)
+	} else if res.Truncated {
 		fmt.Fprintf(&b, "Only the first %d MB of the reply was read.\n", apiMaxReply>>20)
 	}
 	if res.CutShort {
-		b.WriteString("The connection ended before the whole reply arrived: what follows is only its beginning.\n")
+		b.WriteString("The connection ended before the whole reply arrived")
+		if !res.FromEnd {
+			b.WriteString(": what follows is only its beginning")
+		}
+		b.WriteString(".\n")
 	}
 	switch {
 	case res.Binary:
@@ -77,7 +85,13 @@ func apiResultText(name, method, path string, res *apiResult, start, tail int) s
 	if tail > 0 {
 		lines := strings.Split(strings.TrimRight(text, "\n"), "\n")
 		if len(lines) > tail {
-			fmt.Fprintf(&b, "Showing the last %d of %d lines.\n", tail, len(lines))
+			if res.NoEnd {
+				fmt.Fprintf(&b, "Showing the last %d lines of that part.\n", tail)
+			} else if res.FromEnd {
+				fmt.Fprintf(&b, "Showing the last %d lines.\n", tail)
+			} else {
+				fmt.Fprintf(&b, "Showing the last %d of %d lines.\n", tail, len(lines))
+			}
 			text = strings.Join(lines[len(lines)-tail:], "\n")
 		}
 	}
@@ -140,7 +154,7 @@ func (ct *clusterTools) apiRequestTool(ctx context.Context, a map[string]any) (s
 		return "There is no saved API called \"" + clipText(name, 60) + "\". Saved APIs: " + strings.Join(names, ", ") + ". Use one of these names exactly.", false
 	}
 	req := &apiRequest{Method: argStr(a, "method"), Path: strings.TrimSpace(argStr(a, "path")), Body: a["body"], Base64: argStrings(a, "encode_base64"),
-		Accept: strings.TrimSpace(argStr(a, "accept")), Timeout: time.Duration(intArg(a, "timeout_s")) * time.Second}
+		Accept: strings.TrimSpace(argStr(a, "accept")), Timeout: time.Duration(intArg(a, "timeout_s")) * time.Second, Tail: intArg(a, "tail_lines") > 0}
 	if m, ok := req.Body.(map[string]any); ok && len(m) == 0 {
 		req.Body = nil // an empty object is what small models send for "no body"
 	}
