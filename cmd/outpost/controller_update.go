@@ -250,12 +250,27 @@ func (c *Controller) startNodeUpdateTo(id, sum string) error {
 		c.mu.Unlock()
 		return errors.New("not updating: " + strings.Join(probs, "; "))
 	}
-	c.liveLocked(id).update = &UpdateStatus{Version: rel.Version, State: "sent", BytesTotal: rel.Bytes, Updated: time.Now()}
+	before, sent := c.peekLiveLocked(id).update, &UpdateStatus{Version: rel.Version, State: "sent", BytesTotal: rel.Bytes, Updated: time.Now()}
+	c.liveLocked(id).update = sent
 	c.recordNodeEvent(id, "update", "Update to "+rel.Version+" sent", "")
 	msg := NodeUpdate{Version: rel.Version, Platform: rel.Platform, SHA256: rel.SHA256, Bytes: rel.Bytes}
 	c.mu.Unlock()
 	log.Printf("node %s: update to %s requested", id, rel.Version)
-	return nc.send("node.update", msg)
+	err := nc.send("node.update", msg)
+	if err != nil {
+		c.updateNotSent(id, sent, before)
+	}
+	return err
+}
+
+// updateNotSent takes back the "requested" of an update or rollback that never left: it kept the node's buttons away
+// for ten minutes.
+func (c *Controller) updateNotSent(id string, sent, before *UpdateStatus) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if live := c.peekLiveLocked(id); live.update == sent {
+		live.update = before
+	}
 }
 
 // handleUpdateSelected is "Update" on ticked nodes: POST /api/nodes/update {"ids":["a","b"]}.
@@ -383,9 +398,10 @@ func (c *Controller) handleRollbackNode(w http.ResponseWriter, r *http.Request) 
 	}
 	running := c.runningLocked(id)
 	boxed := n != nil && n.Hello != nil && n.Hello.Container
+	before, sent := c.peekLiveLocked(id).update, &UpdateStatus{Version: to, State: "sent", Updated: time.Now()}
 	if to != "" && nc != nil && running == 0 {
 		c.holdAfterRollbackLocked(n.Hello.AgentVersion)
-		c.liveLocked(id).update = &UpdateStatus{Version: to, State: "sent", Updated: time.Now()}
+		c.liveLocked(id).update = sent
 		c.recordNodeEvent(id, "rollback", "Rollback to "+to+" sent", "")
 	}
 	c.mu.Unlock()
@@ -401,6 +417,7 @@ func (c *Controller) handleRollbackNode(w http.ResponseWriter, r *http.Request) 
 	default:
 		log.Printf("node %s: rollback to %s requested", id, to)
 		if err := nc.send("node.rollback", NodeRollback{Version: to}); err != nil {
+			c.updateNotSent(id, sent, before)
 			writeJSON(w, 502, map[string]string{"error": err.Error()})
 			return
 		}

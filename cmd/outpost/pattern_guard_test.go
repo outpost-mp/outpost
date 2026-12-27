@@ -116,6 +116,7 @@ var programStartsDecided = map[string]string{
 	"backup.go:stopControllerService":        "outpost restore, run by a person: systemctl",
 	"install.go:runUninstall":                "outpost uninstall, run by a person: systemctl",
 	"install.go:writeUnitText":               "outpost install, run by a person: systemctl",
+	"install.go:runResetPassword":            "outpost reset-password, run by a person: systemctl",
 	"install.go:restartControllerService":    "outpost reset-password, run by a person: systemctl",
 	"install.go:openPeerPort":                "outpost install, run by a person: ufw and firewall-cmd",
 	"install_launchd.go:installNodeDarwin":   "outpost install on a Mac, run by a person: launchctl",

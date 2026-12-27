@@ -315,6 +315,30 @@ func restoreOnly(args []string) bool {
 	return false
 }
 
+// checkControllerFlags refuses flags the service could not run with, before anything on this machine is changed. Written
+// into the unit, a --listen without its colon let the install say that the service runs while it ended at every start.
+func checkControllerFlags(listen, advertise string, allowWrite []string) error {
+	_, port, err := net.SplitHostPort(listen)
+	if err == nil {
+		_, err = net.LookupPort("tcp", port)
+	}
+	if err != nil {
+		return fmt.Errorf("--listen %s: give a port with a colon before it, e.g. :8443, or an address of this machine and a port, e.g. 192.0.2.10:8443", listen)
+	}
+	if advertise != "" && !webAddress(advertise) {
+		return fmt.Errorf("--advertise %s: give the whole address, e.g. https://192.0.2.10:8443", advertise)
+	}
+	for _, w := range allowWrite {
+		if !filepath.IsAbs(w) {
+			return fmt.Errorf("--allow-write %s: give the full path of a folder", w)
+		}
+		if !writableAllowed(w) {
+			return fmt.Errorf("--allow-write %s: that is a system folder or the whole of a shared one; name a folder of its own, e.g. /srv/backups", w)
+		}
+	}
+	return nil
+}
+
 func installController(args []string) error {
 	fsf := flag.NewFlagSet("install controller", flag.ExitOnError)
 	listen := fsf.String("listen", ":8443", "address to listen on")
@@ -352,6 +376,9 @@ func installController(args []string) error {
 	if err := unitFolderOK(*data, readUnit("controller")); err != nil {
 		return err
 	}
+	if err := checkControllerFlags(*listen, *advertise, allowWrite); err != nil {
+		return err
+	}
 	if err := copySelfToBin(); err != nil {
 		return err
 	}
@@ -382,12 +409,6 @@ func installController(args []string) error {
 		execArgs = append(execArgs, "--advertise", *advertise)
 	}
 	for _, w := range allowWrite {
-		if !filepath.IsAbs(w) {
-			return fmt.Errorf("--allow-write %s: give the full path of a folder", w)
-		}
-		if !writableAllowed(w) {
-			return fmt.Errorf("--allow-write %s: that is a system folder or the whole of a shared one; name a folder of its own, e.g. /srv/backups", w)
-		}
 		// The rule only applies to a folder that exists when the service starts, and the confined
 		// service could not make it afterwards.
 		if err := os.MkdirAll(w, 0o700); err != nil {
@@ -577,20 +598,48 @@ func runResetPassword(args []string) error {
 		return fmt.Errorf("no controller data in %s (use --data DIR, or run with sudo for /var/lib/outpost/controller)", *data)
 	}
 	c := &Controller{dataDir: *data}
+	var save func() error // what is written once the controller no longer runs
+	var err error
 	if *user != "" {
-		if err := c.loadAdmin(false); err != nil {
-			return err
-		}
-		if err := resetUser(c, *user, *clearPw); err != nil {
-			return err
-		}
-		_ = os.Remove(filepath.Join(*data, "sessions.json"))
-		return restartControllerService()
+		save, err = resetUser(c, *user, *clearPw)
+	} else {
+		save, err = resetAdmin(c, *clearPw)
 	}
+	if err != nil {
+		return err
+	}
+	if err := c.canSave("a new password"); err != nil {
+		return err
+	}
+	// Stopped first: a controller that is told to stop still answers for some seconds, and when it saved an account in
+	// them (somebody signed in), the old password was back.
+	stopped := stopControllerService()
+	err = save()
+	if stopped {
+		if out, serr := exec.Command("systemctl", "start", "outpost-controller").CombinedOutput(); serr != nil {
+			serr = fmt.Errorf("the outpost-controller service could not be started again (%v: %s): run sudo systemctl start outpost-controller", serr, strings.TrimSpace(string(out)))
+			if err == nil {
+				return fmt.Errorf("saved, but %w", serr)
+			}
+			return errors.Join(err, serr)
+		}
+		if err == nil {
+			fmt.Println("Restarted outpost-controller; sign in with the new password.")
+		}
+		return err
+	}
+	if err != nil {
+		return err
+	}
+	return restartControllerService()
+}
+
+// resetAdmin asks for the first admin's new password and returns what stores it.
+func resetAdmin(c *Controller, clear bool) (save func() error, err error) {
 	pw := ""
-	if !*clearPw {
-		if err := c.loadUsers(); err != nil { // also keeps the others: saving the new password writes the whole list
-			return err
+	if !clear {
+		if err := c.loadUsers(); err != nil {
+			return nil, err
 		}
 		others := len(c.users) > 1 // then the password cannot be cleared: the next visitor would be the admin
 		ask := "New admin password (leave blank to choose it in the web UI instead): "
@@ -599,31 +648,43 @@ func runResetPassword(args []string) error {
 		}
 		pw = askPassword(ask)
 		if pw == "" && others {
-			return errors.New("no password was typed; nothing changed")
+			return nil, errors.New("no password was typed; nothing changed")
 		}
 		if pw != "" {
-			if err := validNewPassword(pw); err != nil {
-				return err
-			}
-			if again := askPassword("Repeat it: "); again != pw {
-				return errors.New("the passwords do not match; nothing changed")
+			if err := checkTypedPassword(pw); err != nil {
+				return nil, err
 			}
 		}
 	}
-	if pw == "" {
-		// Back to first-run state: the next visitor to the web UI chooses the password.
-		if err := c.loadAdmin(true); err != nil {
+	return func() error {
+		if pw == "" {
+			// Back to first-run state: the next visitor to the web UI chooses the password.
+			if err := c.loadAdmin(true); err != nil {
+				return err
+			}
+			fmt.Println("Admin password removed. Open the web UI right away to choose a new one (first-run setup).")
+			return nil
+		}
+		if err := c.loadUsers(); err != nil { // as they are now: saving the new password writes the whole list
 			return err
 		}
-		fmt.Println("Admin password removed. Open the web UI right away to choose a new one (first-run setup).")
-	} else {
 		if err := c.setAdminPassword(pw); err != nil {
 			return err
 		}
-		_ = os.Remove(filepath.Join(*data, "sessions.json"))
+		_ = os.Remove(c.sessionsPath())
 		fmt.Println("Admin password changed.")
+		return nil
+	}, nil
+}
+
+func checkTypedPassword(pw string) error {
+	if err := validNewPassword(pw); err != nil {
+		return err
 	}
-	return restartControllerService()
+	if again := askPassword("Repeat it: "); again != pw {
+		return errors.New("the passwords do not match; nothing changed")
+	}
+	return nil
 }
 
 // restartControllerService restarts the systemd service when it is running, so a changed password takes effect.
@@ -643,35 +704,46 @@ func restartControllerService() error {
 	return nil
 }
 
-// resetUser sets one user's password from the terminal, or with clear prints a one-time sign-in link path (24 hours).
-func resetUser(c *Controller, name string, clear bool) error {
-	c.mu.Lock()
-	u := c.userByNameLocked(name)
-	c.mu.Unlock()
-	if u == nil {
-		return fmt.Errorf("there is no user called %q", name)
+// resetUser asks for one user's new password, or with clear makes a one-time sign-in link (24 hours), and returns what
+// stores it.
+func resetUser(c *Controller, name string, clear bool) (save func() error, err error) {
+	if err := c.loadAdmin(false); err != nil {
+		return nil, err
 	}
-	if clear {
-		tok, hash := newInvite()
-		c.mu.Lock()
-		u.InviteHash, u.InviteExp = hash, time.Now().Add(inviteLife)
-		c.saveUsersLocked()
-		c.mu.Unlock()
-		fmt.Printf("One-time link for %s (valid 24 hours): open  https://<controller address>/#/invite/%s\n", u.Name, tok)
+	if c.userByNameLocked(name) == nil {
+		return nil, fmt.Errorf("there is no user called %q", name)
+	}
+	pw := ""
+	if !clear {
+		pw = askPassword("New password for " + name + ": ")
+		if err := checkTypedPassword(pw); err != nil {
+			return nil, err
+		}
+	}
+	return func() error {
+		if err := c.loadAdmin(false); err != nil { // as they are now
+			return err
+		}
+		if clear {
+			tok, hash := newInvite()
+			c.mu.Lock()
+			defer c.mu.Unlock()
+			u := c.userByNameLocked(name)
+			if u == nil {
+				return fmt.Errorf("there is no user called %q", name)
+			}
+			u.InviteHash, u.InviteExp = hash, time.Now().Add(inviteLife)
+			c.saveUsersLocked()
+			fmt.Printf("One-time link for %s (valid 24 hours): open  https://<controller address>/#/invite/%s\n", u.Name, tok)
+		} else {
+			if err := c.setUserPassword(name, pw); err != nil {
+				return err
+			}
+			fmt.Println("Password changed for", name)
+		}
+		_ = os.Remove(c.sessionsPath())
 		return nil
-	}
-	pw := readPassword("New password for " + u.Name + ": ")
-	if err := validNewPassword(pw); err != nil {
-		return err
-	}
-	if again := askPassword("Repeat it: "); again != pw {
-		return errors.New("the passwords do not match; nothing changed")
-	}
-	if err := c.setUserPassword(u.Name, pw); err != nil {
-		return err
-	}
-	fmt.Println("Password changed for", u.Name)
-	return nil
+	}, nil
 }
 
 // hasDesktop reports whether this Linux machine has a graphical session type

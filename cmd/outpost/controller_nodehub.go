@@ -167,6 +167,10 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	sameRun := n.Hello != nil && hello.RunID != "" && n.Hello.RunID == hello.RunID
+	was, toldTrial := "", false
+	if n.Hello != nil {
+		was, toldTrial = n.Hello.AgentVersion, sameRun && n.Hello.TrialFailed == hello.TrialFailed
+	}
 	seenBefore := !c.peekLiveLocked(n.ID).lastSeen.IsZero()
 	c.noteGPUsLocked(n.ID, n.Hello, &hello)
 	n.Hello = &hello
@@ -190,13 +194,23 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 	// Only on the switch to "done": its time marks when the update finished
 	// (the card's "updated" tag and plannedRestartLocked go by it), so a later
 	// ordinary reconnect must not move it.
-	if u := c.peekLiveLocked(n.ID).update; u != nil && u.State != "done" && compareVersions(hello.AgentVersion, u.Version) >= 0 {
+	if u := c.peekLiveLocked(n.ID).update; u != nil && u.State != "done" && updateArrived(was, hello.AgentVersion, u.Version) {
 		c.liveLocked(n.ID).update = &UpdateStatus{Version: hello.AgentVersion, State: "done", Updated: time.Now()}
 		c.recordNodeEvent(n.ID, "update", "Now on version "+hello.AgentVersion, "")
 	}
-	trialNote := c.trialFailedLocked(n, hello.TrialFailed)
-	if trialNote != "" && !c.updateNoteDueLocked(n.ID, time.Now()) {
-		trialNote = ""
+	cutOff := c.updateCutOffLocked(n, &hello, sameRun)
+	trialNote := ""
+	if toldTrial {
+		// The node says it in every hello of its run. Counted again, it stopped a later update that was under way
+		// and put back a hold the owner had lifted. Only a restarted controller has to show it once more.
+		if c.peekLiveLocked(n.ID).update == nil {
+			c.showTrialFailedLocked(n.ID, hello.TrialFailed)
+		}
+	} else {
+		trialNote = c.trialFailedLocked(n, hello.TrialFailed)
+	}
+	if (trialNote != "" || cutOff != "") && !c.updateNoteDueLocked(n.ID, time.Now()) {
+		trialNote, cutOff = "", ""
 	}
 	mail := hello.RunID != "" && slices.Contains(hello.Features, linkFeature)
 	var got int64
@@ -264,6 +278,9 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 	c.clearRepin(n.ID)
 	if trialNote != "" {
 		go c.deliverNotification("update_failed", "Update rolled back", trialNote, "")
+	}
+	if cutOff != "" {
+		go c.deliverNotification("update_failed", "Update failed", cutOff, "")
 	}
 
 	var readErr error
@@ -733,13 +750,11 @@ func (c *Controller) updateNoteDueLocked(id string, now time.Time) bool {
 // and that version is held so an automatic install does not send it again.
 // report is "<failed version>\n<message>". Returns the line to notify with.
 func (c *Controller) trialFailedLocked(n *NodeRec, report string) string {
-	failedVer, msg, ok := strings.Cut(report, "\n")
-	if !ok || msg == "" || failedVer == "" {
+	sent := c.peekLiveLocked(n.ID).update // what the controller last sent this node, if this run of it sent anything
+	failedVer, msg := c.showTrialFailedLocked(n.ID, report)
+	if msg == "" {
 		return ""
 	}
-	msg = clipBytes(msg, 300)
-	sent := c.peekLiveLocked(n.ID).update // what the controller last sent this node, if this run of it sent anything
-	c.liveLocked(n.ID).update = &UpdateStatus{Version: failedVer, State: "failed", Error: msg, Updated: time.Now()}
 	// A node cannot hold back a version nobody has sent: only the controller's own or an older one, or the version this
 	// controller sent to this very node. Nodes update before the controller, so the version a first node tried and left
 	// is newer than the controller's, and without the second case it was sent again at every automatic check.
@@ -748,6 +763,42 @@ func (c *Controller) trialFailedLocked(n *NodeRec, report string) string {
 	}
 	log.Printf("node %s: %s", nodeInLog(displayName(n), n.ID), msg)
 	return displayName(n) + ": " + msg
+}
+
+// updateArrived reports whether a node that ran was and now runs is did what the switch to version asked of it. After a
+// rollback that did not happen the node is still higher than the version asked for, which is not "updated".
+func updateArrived(was, is, version string) bool {
+	if was != "" && compareVersions(version, was) < 0 {
+		return is != was
+	}
+	return compareVersions(is, version) >= 0
+}
+
+// updateCutOffLocked ends an update or rollback that a node was busy with when it was switched off or restarted: it is
+// back in a new run on another version than the one asked for, and nobody goes on with it. Without this the update just
+// vanished from the page after ten minutes, and an update of all nodes waited for the node in vain. A node that says
+// itself why it went back is left to trialFailedLocked. Returns the line to notify with.
+func (c *Controller) updateCutOffLocked(n *NodeRec, hello *Hello, sameRun bool) string {
+	u := c.peekLiveLocked(n.ID).update
+	if u == nil || u.State == "done" || u.State == "failed" || hello.RunID == "" || sameRun || hello.TrialFailed != "" {
+		return ""
+	}
+	msg := "The machine or its node restarted before this was finished. It still runs v" + hello.AgentVersion + "; start it again."
+	c.liveLocked(n.ID).update = &UpdateStatus{Version: u.Version, State: "failed", Error: msg, Updated: time.Now()}
+	c.recordNodeEvent(n.ID, "update_failed", "Update to "+u.Version+" failed", msg)
+	log.Printf("node %s: the switch to %s was cut off by a restart", nodeInLog(displayName(n), n.ID), u.Version)
+	return displayName(n) + " could not switch to v" + u.Version + ": " + msg
+}
+
+// showTrialFailedLocked puts such a report on the Updates page. Both results are empty when it is not a report.
+func (c *Controller) showTrialFailedLocked(id, report string) (version, msg string) {
+	version, msg, _ = strings.Cut(report, "\n")
+	if version == "" || msg == "" {
+		return "", ""
+	}
+	msg = clipBytes(msg, 300)
+	c.liveLocked(id).update = &UpdateStatus{Version: version, State: "failed", Error: msg, Updated: time.Now()}
+	return version, msg
 }
 
 // autoNodeName is the name Outpost gives a node whose machine is called host:
