@@ -254,6 +254,7 @@ type Controller struct {
 	admitHook     func(http.ResponseWriter, *http.Request) // nil outside the access table test: see admitted
 	nt            notifier
 	msgr          messenger // messaging.go
+	herm          hermes    // hermes.go
 	models        map[string]*ModelRec
 	runtimes      map[string]*RuntimeRec
 	rtCache       *runtimeCache
@@ -438,6 +439,7 @@ func runController(args []string) error {
 	}
 	c.decideSetupWizard()
 	c.loadMessaging()
+	c.loadHermes()
 
 	mux := c.controllerRoutes()
 	gated := c.scopeGate(mux)
@@ -462,6 +464,7 @@ func runController(args []string) error {
 	go c.heartbeatLoop()
 	go c.netRetryLoop()
 	c.startMessaging()
+	go c.hermesLoop()
 	go c.storageLoop()
 	go c.unsavedLoop()
 	// The address first: a second controller started by mistake must end before it takes the first one's files for leftovers.
@@ -596,6 +599,7 @@ func (c *Controller) controllerRoutes() *http.ServeMux {
 	mux.HandleFunc("GET /api/settings", c.auth(c.handleGetSettings))
 	mux.HandleFunc("POST /api/settings", c.auth(c.handleSaveSettings))
 	c.messagingRoutes(mux)
+	c.hermesRoutes(mux)
 	mux.HandleFunc("GET /api/notifications", c.auth(c.handleNotifications))
 	mux.HandleFunc("POST /api/notifications/test", c.auth(c.handleNotifyTest))
 	mux.HandleFunc("POST /api/claude/test", c.auth(c.handleTestClaude))

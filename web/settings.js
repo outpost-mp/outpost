@@ -96,6 +96,7 @@ async function loadSettings() {
   settings = got;
   loadPrefs();
   if (typeof mgLoad === 'function') mgLoad(); // messaging.js
+  if (typeof hzLoad === 'function') hzLoad(); // hermes.js
   if (typeof ssLoad === 'function') ssLoad(); // sshservers.js: also after a sign-in on this page
   if (settings.limited) { // a plain user: only their own memory, password, sessions and tokens
     loadMemory(); loadSecurity();

@@ -39,7 +39,7 @@ func doReq(m *http.ServeMux, method, path, body, cookie string) *httptest.Respon
 
 func cookieOf(w *httptest.ResponseRecorder) string {
 	for _, ck := range w.Result().Cookies() {
-		if ck.Name == "outpost_session" {
+		if ck.Name == sessionCookie {
 			return ck.Value
 		}
 	}

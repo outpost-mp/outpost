@@ -109,6 +109,7 @@
       <a class="side-row side-projects" href="#/artifacts" data-tab="stash"><svg class="ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 8l-9-5-9 5 9 5 9-5zM3 8v8l9 5 9-5V8"/></svg> Artifacts</a>
       <a class="side-row side-projects" href="#/skills" data-tab="skills"><svg class="ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l2.2 5.3L20 9l-4.4 3.8L17 19l-5-3-5 3 1.4-6.2L4 9l5.8-.7z"/></svg> Skills</a>
       <a class="side-row side-projects" href="#/scheduled" data-tab="scheduled"><svg class="ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg> Scheduled <span class="badge hidden side-badge" id="badge-sched" title="Active schedules"></span></a>
+      <a class="side-row side-projects hidden" id="side-hermes" target="_blank" rel="noopener"><svg class="ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="3.5" r="1.5"/><path d="M12 5v16M9 21h6M12 7c-3-3-6-3-9-2 1 3 4 4 9 4M12 7c3-3 6-3 9-2-1 3-4 4-9 4M9 13c0 2 6 2 6 4s-3 2-3 2"/></svg> Hermes<span class="side-out" aria-hidden="true">↗</span><span class="sr-only"> (opens in a new tab)</span></a>
       <div class="side-label">Cluster</div>
       <a class="side-row side-projects" href="#/nodes" data-tab="nodes"><svg class="ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></svg> Nodes <span class="badge hidden side-badge" id="badge-nodes"></span><span class="badge upd hidden side-badge" id="badge-updates"></span></a>
       <a class="side-row side-projects" href="#/models" data-tab="models"><svg class="ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></svg> Models</a>
@@ -533,6 +534,7 @@
           <a href="#set-defaults" data-sec="defaults">Defaults</a>
           <a href="#set-mem" data-sec="mem">Memory</a>
           <a href="#set-ui" data-sec="ui">Display and alerts</a>
+          <a href="#set-integrations" data-sec="integrations">Integrations</a>
           <a href="#set-sec" data-sec="sec">Security and tokens</a>
           <span class="set-nav-h" data-admin>Cluster (admins)</span>
           <a href="#set-chat" data-sec="chat" data-admin>Chat</a>
@@ -637,6 +639,28 @@
         <div class="card mg-card" id="mg-telegram" data-app="telegram" data-autosave="1"><p class="sub">Loading…</p></div>
         <div class="section-head"><h2>Discord</h2></div>
         <div class="card mg-card" id="mg-discord" data-app="discord" data-autosave="1"><p class="sub">Loading…</p></div>
+        </section>
+        <section class="set-sec" id="set-integrations">
+          <h2 class="set-sec-title">Integrations</h2>
+          <p class="hint">Other apps that work with Outpost. Each one is off until it is set up here.</p>
+          <details class="card ig-card" id="ig-hermes" data-autosave="1" open><summary><h3>Hermes</h3> <span class="pill" id="hz-state"></span></summary><div id="hz-body"><p class="sub">Loading…</p></div></details>
+          <details class="card ig-card" id="ig-ha"><summary><h3>Home Assistant</h3></summary>
+            <p class="hint">Connects both ways, and either one works alone. Outpost does not install Home Assistant: it runs wherever you already have it.</p>
+            <div class="lbl">Home Assistant thinks with your models</div>
+            <ol class="ig-steps">
+              <li>Load a model that is good with tools, with a context of 16,384 or more.</li>
+              <li>Give the controller a certificate that Home Assistant accepts (<a href="https://github.com/outpost-mp/outpost/blob/main/docs/integrations.md#home-assistant-uses-your-models" target="_blank" rel="noopener">how</a>). It refuses the one Outpost makes for itself.</li>
+              <li>Make a <b>Chat only</b> token under <a href="#set-sec" data-goto="sec">Security and tokens</a>.</li>
+              <li>In Home Assistant, add the <b>llama.cpp</b> integration: this page's address ending in <code>/v1</code>, the token, and <code>auto:no-think</code> as the model. Then pick it in your Assist pipeline.</li>
+            </ol>
+            <div class="lbl">A chat here controls your home</div>
+            <ol class="ig-steps">
+              <li>In Home Assistant, add the <b>Model Context Protocol Server</b> integration and make a long-lived access token.</li>
+              <li>An admin adds it here under <a href="#set-conn" data-goto="conn">Connections</a> → Connectors: Home Assistant's address ending in <code>/api/mcp/assist</code>, and the token as the <code>Authorization</code> header.</li>
+              <li>Switch the connector on in a chat and ask.</li>
+            </ol>
+            <div class="modal-foot"><a class="btn" href="https://github.com/outpost-mp/outpost/blob/main/docs/integrations.md#home-assistant" target="_blank" rel="noopener">Open the guide</a></div>
+          </details>
         </section>
         <section class="set-sec" id="set-sec">
           <h2 class="set-sec-title">Security and tokens</h2>
@@ -1767,6 +1791,7 @@
 <script src="sshservers.js"></script>
 <script src="httpapis.js"></script>
 <script src="messaging.js"></script>
+<script src="hermes.js"></script>
 <script src="skills.js"></script>
 <script src="planner.js"></script>
 <script src="boot.js"></script>

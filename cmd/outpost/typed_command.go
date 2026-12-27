@@ -43,7 +43,7 @@ const (
 
 var typedKinds = map[string]typedKind{
 	"controller": typedQuiet, "node": typedQuiet, "service": typedQuiet, "tray": typedQuiet, "unit-check": typedQuiet,
-	"sandbox-child": typedQuiet, "script-child": typedQuiet, "browse-driver": typedQuiet, "pdf-text": typedQuiet,
+	"sandbox-child": typedQuiet, "script-child": typedQuiet, "hermes-box": typedQuiet, "browse-driver": typedQuiet, "pdf-text": typedQuiet,
 	"install": typedStay, "uninstall": typedStay, "reset-password": typedStay, "share": typedStay,
 	"version": typedStay, "--version": typedStay, "-v": typedStay,
 

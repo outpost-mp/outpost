@@ -290,6 +290,15 @@ func (c *Controller) revokeUserLocked(id string) {
 
 func (c *Controller) handleMe(w http.ResponseWriter, r *http.Request) {
 	u := c.me(r)
+	if tok, old := sessionToken(r); old {
+		c.mu.Lock()
+		s, found := c.sessions[sessionKey(tok)]
+		c.mu.Unlock()
+		if left := time.Until(s.Expires); found && left > 0 {
+			setSessionCookie(w, tok, left)
+			http.SetCookie(w, &http.Cookie{Name: oldSessionCookie, Path: "/", MaxAge: -1})
+		}
+	}
 	writeJSON(w, 200, map[string]any{"id": u.ID, "name": u.Name, "role": u.Role, "paid": u.Paid || u.isAdmin(), "prefs": c.prefsView(u.ID), "brand": c.brandView(), "own_net": c.ownNetMode()})
 }
 
@@ -428,7 +437,7 @@ func (c *Controller) updateUserLocking(r *http.Request, req userChange) (code in
 	}
 	if stop {
 		// Nothing keeps writing files, running commands or pushing for an account that is off.
-		after = append(after, func() { c.stopWorkOf(id, "", "the account was switched off") })
+		after = append(after, func() { c.stopWorkOf(id, "", "the account was switched off"); c.herm.wake.fire() })
 	}
 	return 200, v, after
 }
@@ -555,7 +564,7 @@ func (c *Controller) handleInviteAccept(w http.ResponseWriter, r *http.Request) 
 	c.mu.Unlock()
 	c.signInsSavedNow()
 	c.auditAs(u.ID, name, ip, "user.password", "set through an invite link")
-	http.SetCookie(w, &http.Cookie{Name: "outpost_session", Value: tok, Path: "/", HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode, MaxAge: int(sessionTTL.Seconds())})
+	setSessionCookie(w, tok, sessionTTL)
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 

@@ -1,0 +1,157 @@
+# Hermes in the web UI: Settings, Integrations, and the button in the sidebar. The rig's controller is not a system
+# service, so it says that Hermes is not available here; after that the script answers /api/hermes itself and walks the
+# card through installing, running, updating, a failure and removal, for an admin and for an ordinary account.
+# What Hermes itself does is tested by hermes_test.go, and by hand on a machine with systemd.
+import asyncio, json, os, re
+from playwright.async_api import async_playwright
+from pwlaunch import launch, console_noise
+E = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
+U = "https://127.0.0.1:18460"
+V = {"id": "a1", "name": "1.1.1", "built": "2026-12-24T19:42:46Z"}
+
+
+def acct(i, name, state="", opened="", size=0, error=""):
+    a = {"id": i, "name": name, "state": state, "bytes": size}
+    if opened: a["opened"] = opened
+    if error: a["error"] = error
+    return a
+
+
+base = {"on": False, "auto": True, "port": 8446, "missing": "", "web_error": "", "free": 212 << 30, "version": None, "prev": None, "newer": False,
+        "checked": "0001-01-01T00:00:00Z", "check_error": "", "working": False, "job": None, "local_only": False, "accounts": [acct("admin", "admin"), acct("u1", "sam")]}
+now = {**base}
+side = {"v": None}
+calls = []
+
+
+async def main():
+    os.makedirs(E + "chat", exist_ok=True)
+    async with async_playwright() as p:
+        b = await launch(p, executable_path=os.environ.get("OUTPOST_CHROMIUM") or None, args=["--no-sandbox"])
+        cx = await b.new_context(ignore_https_errors=True, viewport={"width": 1360, "height": 1000}, color_scheme=os.environ.get("SCHEME", "light"))
+        pg = await cx.new_page()
+        await pg.add_init_script("delete window.EventSource")  # then the page asks for its state, and the answer can be changed below
+        errors = []
+        pg.on("pageerror", lambda e: None if console_noise(str(e)) else errors.append(str(e)))
+        await pg.goto(U + "/"); await pg.fill("#pw", open(E + "pw.txt").read().strip()); await pg.click("button[type=submit]")
+        await pg.wait_for_selector("#chat-text")
+        assert not await pg.is_visible("#side-hermes")
+
+        # 1. the real answer of this controller
+        await pg.goto(U + "/#/settings"); await pg.click("#set-nav [data-sec=integrations]")
+        card = pg.locator("#ig-hermes")
+        await card.get_by_text("Not available").wait_for()
+        await card.get_by_text("installed as a service").wait_for()
+        assert await card.get_by_role("button", name="Install Hermes").is_disabled()
+
+        async def hermes(route):
+            r = route.request
+            if r.method != "GET":
+                body = json.loads(r.post_data or "{}")
+                calls.append((r.method, r.url.split("/api/hermes")[1], body))
+                now.update(body)
+                if r.url.endswith("/install"): now.update(working=True, job={"step": "Downloading", "done": 500 << 20, "total": 1448 << 20})
+            await route.fulfill(json=now)
+
+        async def state(route):
+            r = await route.fetch()
+            if r.status != 200: return await route.fulfill(response=r)
+            v = await r.json()
+            if "nodes" in v: v["hermes"] = side["v"]
+            await route.fulfill(response=r, json=v)
+        await pg.route("**/api/hermes**", hermes)
+        await pg.route("**/api/state*", state)
+        shot = lambda n: pg.locator("#set-integrations").screenshot(path=E + f"chat/hermes-{n}.png")
+
+        async def again(**kw):
+            now.update(kw)
+            await pg.evaluate("hzLoad()")
+
+        # 2. install, with progress that moves by itself
+        await again(missing="")
+        await card.get_by_text("Not installed", exact=True).wait_for()
+        await shot("install")
+        await card.get_by_role("button", name="Install Hermes").click()
+        await card.get_by_text("Downloading…").wait_for()
+        assert calls.pop()[:2] == ("POST", "/install")
+        w = await card.locator(".hz-bar > i").evaluate("e => e.getBoundingClientRect().width / e.parentNode.getBoundingClientRect().width")
+        assert 0.3 < w < 0.4, w
+        await shot("downloading")
+        now.update(working=False, job=None, on=True, version=V, checked="2026-12-27T07:14:00Z",
+                   accounts=[acct("admin", "admin", "running", "2026-12-27T09:00:00Z", 310 << 20), acct("u1", "sam", "failed", "2026-12-26T09:00:00Z", 120 << 20, "Hermes stopped by itself."), acct("u2", "kim")])
+        side["v"] = {"port": 8446, "needs_ctx": 64000, "most_ctx": 131072}
+        await card.get_by_text("Version 1.1.1").wait_for()  # the card asked again without a click
+        await card.get_by_text("Up to date").wait_for()
+        await card.get_by_text("Did not start").wait_for()
+        await shot("on")
+
+        # 3. each switch and button sends what it says
+        await card.get_by_label("Update Hermes at night").uncheck()
+        await pg.get_by_text("Hermes updates only when you say so").wait_for()
+        assert calls.pop() == ("POST", "/settings", {"auto": False})
+        await card.locator("tr", has_text="sam").get_by_role("button", name="Restart").click()
+        await pg.get_by_text("Hermes restarts").wait_for()
+        assert calls.pop()[1] == "/accounts/u1/restart"
+        await card.locator("tr", has_text="sam").get_by_role("button", name="Delete data…").click()
+        await pg.get_by_text("Delete everything sam's Hermes keeps?").wait_for()
+        await pg.keyboard.press("Escape")
+        await pg.get_by_text("Delete everything sam's Hermes keeps?").wait_for(state="hidden")
+        assert not calls, calls
+        assert await card.locator("tr", has_text="kim").get_by_role("button").count() == 0
+        await again(newer=True)
+        await card.get_by_role("button", name="Update now").wait_for()
+        await again(newer=False, job={"error": "Hermes 1.2 did not start for everyone, so Outpost went back to 1.1.1."})
+        await card.get_by_text("went back to 1.1.1").wait_for()
+        await shot("went-back")
+        await card.get_by_role("button", name="Remove Hermes…").click()
+        await pg.get_by_role("button", name="Remove Hermes", exact=True).click()
+        await pg.get_by_text("Hermes is removed").wait_for()
+        assert calls.pop()[:2] == ("DELETE", "")
+
+        # 4. the sidebar button opens the other port in a tab of its own, and says so first when no model is big enough
+        link = pg.locator("#side-hermes")
+        await link.wait_for(state="visible")
+        assert await link.get_attribute("href") == "https://127.0.0.1:8446/" and await link.get_attribute("target") == "_blank"
+        side["v"] = {"port": 8446, "needs_ctx": 64000, "most_ctx": 32768}
+        while await pg.evaluate("state.hermes && state.hermes.most_ctx") != 32768: await asyncio.sleep(0.2)
+        n = len(cx.pages)
+        await link.click()
+        await pg.get_by_text("Hermes needs a model with more context").wait_for()
+        await pg.screenshot(path=E + "chat/hermes-context.png")
+        assert len(cx.pages) == n
+        await pg.keyboard.press("Escape")
+        side["v"] = None
+        await link.wait_for(state="hidden")
+
+        # Home Assistant's steps are beside it, folded
+        ha = pg.locator("#ig-ha"); await ha.locator("summary").click()
+        await ha.get_by_role("link", name="Open the guide").wait_for()
+        await ha.screenshot(path=E + "chat/hermes-ha.png")
+
+        # 5. found by the search in Settings
+        await pg.fill("#set-q", "hermes")
+        await pg.wait_for_timeout(300)
+        assert await card.is_visible()
+        await pg.fill("#set-q", "")
+
+        # 6. an ordinary account: its own Hermes, no switches
+        await pg.evaluate("me.role = 'user'")
+        await again(job=None, on=True, accounts=[acct("u1", "sam", "running", "2026-12-27T09:00:00Z")])
+        await card.get_by_role("link", name="Open").wait_for()
+        assert await card.locator("input, [data-hz=remove], [data-hz=install]").count() == 0
+        await shot("account")
+        await pg.evaluate("me.role = 'admin'")
+
+        # 7. on a phone nothing sticks out
+        await pg.set_viewport_size({"width": 390, "height": 844})
+        await again(accounts=[acct("admin", "admin", "running", "2026-12-27T09:00:00Z", 310 << 20), acct("u1", "a-rather-long-account-name", "failed", "2026-12-26T09:00:00Z", 120 << 20, "Hermes stopped by itself. Its last lines: something/very/long/without/any/space/in/it/at/all.py"), acct("u2", "kim")])
+        await pg.wait_for_timeout(200)
+        wide = await pg.evaluate("[...document.querySelectorAll('#ig-hermes *')].filter(e => e.getBoundingClientRect().right > innerWidth + 1).map(e => e.outerHTML.slice(0, 80))")
+        await shot("phone")
+        assert not wide, wide
+        assert not errors, errors
+        await b.close()
+    print("hermes: ok")
+
+
+asyncio.run(main())

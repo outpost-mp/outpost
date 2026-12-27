@@ -107,6 +107,8 @@ Most of Outpost is built and tested against stand-ins (a stub cloud model, a fak
 - The `/v1` API has had only a simple request against a real llama-server; no real editor plugin or coding tool
   has been tried with it. Streamed tool calls arrive whole at the end, not piece by piece.
 
+**Hermes in Outpost.** Needs a controller installed as a service on Linux with systemd. Tried with the real Hermes 1.1.1 on one Debian 13 virtual machine; not on the real cluster, other Linux versions or arm64. Hermes reaches web addresses only (http and https), not mail servers, SSH or anything on the home network. An update that changes a person's Hermes data cannot be undone by going back to the version before.
+
 ## Languages
 
 The interface is in English; what people type, upload and search can be in any language ([what was tried](roadmap/every-language.md)). Known gaps:

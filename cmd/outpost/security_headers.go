@@ -66,8 +66,8 @@ func crossSiteSessionWrite(r *http.Request) bool {
 	if strings.HasPrefix(r.URL.Path, "/api/") {
 		return true
 	}
-	_, err := r.Cookie("outpost_session")
-	return err == nil
+	tok, _ := sessionToken(r)
+	return tok != ""
 }
 
 // foreignOrigin reports a request whose Origin header names a page that is not this controller: another host or

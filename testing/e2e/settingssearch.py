@@ -59,7 +59,7 @@ async def main():
             assert await pg.input_value("#set-q") == ""
             # the pointer in API keys goes to Security
             await pg.locator("#set-nav a[data-sec=keys]").click(); await pg.wait_for_timeout(200)
-            await pg.locator("a[data-goto=sec]").click(); await pg.wait_for_timeout(200)
+            await pg.locator(".ss-pointer a[data-goto=sec]").click(); await pg.wait_for_timeout(200)
             assert await pg.locator("#set-sec").is_visible() and await pg.locator("#tok-name").is_visible()
             if vw < 800:
                 assert await pg.evaluate("document.documentElement.scrollWidth") <= vw, "no sideways scroll"

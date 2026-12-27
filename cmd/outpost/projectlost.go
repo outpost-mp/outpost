@@ -179,7 +179,7 @@ func (c *Controller) stopWorkOf(uid, projectID, why string) {
 // theirs to read. A request with no sign-in at all never came through the router (a call inside the
 // controller), so there is nothing to look up again.
 func (c *Controller) streamStillOK(r *http.Request, kind, id string) bool {
-	if _, err := r.Cookie("outpost_session"); err != nil && r.Header.Get("Authorization") == "" && r.Header.Get("X-Api-Key") == "" {
+	if tok, _ := sessionToken(r); tok == "" && r.Header.Get("Authorization") == "" && r.Header.Get("X-Api-Key") == "" {
 		return true
 	}
 	u := c.identify(r)

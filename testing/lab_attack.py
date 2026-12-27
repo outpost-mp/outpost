@@ -88,7 +88,7 @@ class Caller:
 
     def session_cookie(self):
         for c in self.jar or []:
-            if c.name == "outpost_session":
+            if c.name.endswith("outpost_session") and c.value:
                 return c.value
         return ""
 

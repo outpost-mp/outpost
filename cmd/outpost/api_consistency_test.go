@@ -52,6 +52,7 @@ func TestAPIErrorsAreConsistent(t *testing.T) {
 	c.loadTemplates()
 	c.loadSavedCatalog()
 	c.loadTasks()
+	c.loadHermes()
 	c.sessions[sessionKey("adm")] = savedSession{farFuture(), sessionMeta{User: adminID}}
 	mux := c.controllerRoutes()
 	h := c.scopeGate(mux)

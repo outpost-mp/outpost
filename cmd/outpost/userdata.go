@@ -31,6 +31,9 @@ func (c *Controller) identify(r *http.Request) *User {
 	if u := c.inAppUserLocked(r); u != nil {
 		return u
 	}
+	if u := c.hermesUserLocked(r); u != nil {
+		return u
+	}
 	if k, found := c.liveSessionLocked(r); found {
 		// As authWith does: a session whose account is gone or disabled counts for nothing, and the
 		// token (if any) is what the handler will go by. The gate must judge the same caller.
@@ -95,6 +98,7 @@ var userAny = map[string]bool{
 	"POST /api/login": true, "GET /api/setup": true, "POST /api/setup": true, "GET /api/invite/{token}": true, "POST /api/invite/{token}": true,
 	// Messaging apps: a person's own link; connecting a bot and ending someone else's link are checked in the handlers.
 	"GET /api/messaging": true, "POST /api/messaging/{app}/link": true, "POST /api/messaging/{app}/confirm": true, "POST /api/messaging/{app}/unlink": true, "POST /api/messaging/{app}/test": true,
+	"GET /api/hermes": true, "POST /api/hermes/restart": true, // their own Hermes only (hermesView)
 	"GET /api/me": true, "POST /api/setting-offer": true, "GET /api/me/connectors": true, "POST /api/me/prefs": true, "GET /api/users/names": true, "GET /api/state": true, "GET /api/state/events": true, "POST /api/logout": true,
 	"GET /api/sessions": true, "DELETE /api/sessions/{id}": true, "POST /api/sessions/logout-all": true,
 	"GET /api/apitokens": true, "POST /api/apitokens": true, "DELETE /api/apitokens/{id}": true,

@@ -2962,3 +2962,18 @@ button.upd-chip:hover { background: color-mix(in srgb, var(--accent) 24%, var(--
 .mg-code { font-size: 14px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; user-select: all; }
 .mg-wide { flex-basis: 100%; margin: 0; }
 .mg-tok input { flex: 1; min-width: 0; }
+
+/* Settings → Integrations: one folding card per app. */
+.ig-card > summary { cursor: pointer; }
+.ig-card > summary h3 { display: inline; margin: 0 6px 0 2px; font-size: 16px; }
+.ig-card[open] > summary { margin-bottom: 10px; }
+.ig-steps { margin: 4px 0 14px; padding-left: 20px; font-size: 13px; color: var(--muted); line-height: 1.6; }
+.hz-ver { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 12px 0; }
+.hz-table td:nth-child(4), .hz-table th:nth-child(4) { text-align: right; }
+.hz-table .us-act { text-align: right; }
+.hz-table .sub, .ig-card .note { overflow-wrap: anywhere; }
+.hz-bar { height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; margin: 8px 0; }
+.hz-bar > i { display: block; height: 100%; background: var(--accent); }
+.side-out { margin-left: auto; opacity: .55; }
+.hz-table { margin-bottom: 10px; }
+@media (max-width: 640px) { .hz-table td { max-width: 100%; white-space: normal; } .hz-table td:nth-child(3):empty, .hz-table td:nth-child(4):empty { display: none; } }
