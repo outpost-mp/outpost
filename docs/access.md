@@ -19,7 +19,7 @@ does not defend against, see [the threat model](threat-model.md).
 | Admin | Role *admin*. Runs the cluster, and can open any item by its address |
 | API token | Acts as the person who made it. **Chat only**, **Chat and images**, **MCP only**, **Full access**, or a saved-task token |
 | Link | An invite link, a notification button link or a task's public link: whoever has the address |
-| Linked messaging account | A Telegram account a person linked: it can do a few things as that person (below) |
+| Linked messaging account | A Telegram or Discord account a person linked: it can do a few things as that person (below) |
 | Node | A machine that joined with a join code and holds a node key |
 | MCP client | A tool connected to `/mcp` with an admin's MCP only or Full access token |
 

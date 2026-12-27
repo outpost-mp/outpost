@@ -111,7 +111,7 @@ func (s *msgSess) send(o msgOut) string {
 
 // msgSend sends a text in as many messages as it needs; the buttons go under the last one, whose id it returns.
 func (c *Controller) msgSend(cl msgClient, l msgLink, o msgOut) (id string, err error) {
-	parts := msgSplit(o.Text, min(msgPart, cl.maxText()-300), o.MD)
+	parts := msgSplit(o.Text, msgPartOf(cl), o.MD)
 	for i, p := range parts {
 		m := msgOut{Text: p, MD: o.MD}
 		if i == 0 {
@@ -134,6 +134,9 @@ func (c *Controller) msgSend(cl msgClient, l msgLink, o msgOut) (id string, err 
 	}
 	return id, nil
 }
+
+// msgPartOf is how much of a text goes into one message.
+func msgPartOf(cl msgClient) int { return min(msgPart, cl.maxText()-300) }
 
 func utf16Len(s string) int {
 	n := 0
@@ -421,7 +424,7 @@ func (s *msgSess) sendPlan(t *Task) error {
 	text := msgPlanTextLocked(t)
 	t.mu.Unlock()
 	open := s.c.openBtn("tasks/" + t.ID)
-	long := len(msgSplit(text, msgPart, false)) > msgPartsMax
+	long := len(msgSplit(text, msgPartOf(s.cl), false)) > msgPartsMax
 	if held != "" || long {
 		why := "This plan has to be read and approved in Outpost: " + sentence(held)
 		if held == "" {
@@ -902,12 +905,14 @@ func (s *msgSess) file(path, name string) error {
 		return err
 	}
 	defer f.Close()
-	if st, err := f.Stat(); err != nil {
+	st, err := f.Stat()
+	if err != nil {
 		return err
-	} else if st.Size() > s.cl.maxFile() {
+	}
+	if st.Size() > s.cl.maxFile(s.link.To) {
 		return errMsgFileBig
 	}
-	return s.cl.sendFile(context.Background(), s.link.To, name, f)
+	return s.cl.sendFile(context.Background(), s.link.To, name, f, st.Size())
 }
 
 // begin marks one long piece of work, so that it does not run twice at once. It returns 0 when it is under way already.
@@ -1370,8 +1375,8 @@ func (s *msgSess) sendAnswer(chatID string, a ChatMsg) error {
 		text = "The model gave an empty answer."
 	}
 	var err error
-	if len(msgSplit(text, msgPart, true)) > msgPartsMax {
-		if err = s.cl.sendFile(context.Background(), s.link.To, "answer.md", strings.NewReader(text)); err == nil {
+	if len(msgSplit(text, msgPartOf(s.cl), true)) > msgPartsMax {
+		if err = s.cl.sendFile(context.Background(), s.link.To, "answer.md", strings.NewReader(text), int64(len(text))); err == nil {
 			s.say("The answer is long, so it is in the file.")
 		}
 	} else {

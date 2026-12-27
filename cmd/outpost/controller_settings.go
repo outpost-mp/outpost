@@ -164,6 +164,7 @@ func (c *Controller) migrateModelCopies() {
 // settingsInEffectLocked tells the parts that keep a setting of their own what c.settings says now. c.mu must be held.
 func (c *Controller) settingsInEffectLocked() {
 	netguard.SetOn(c.settings.LocalOnly)
+	c.msgLocalOnly()
 	c.settings.TrustedProxies = setTrustedProxies(c.settings.TrustedProxies)
 	c.healthLog().setThresholds(healthAmberOf(c.settings), healthRedOf(c.settings))
 }

@@ -17,6 +17,7 @@ package main
 //   - messenger.mu is a leaf: no other lock is taken while it is held.
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -24,8 +25,10 @@ import (
 	"io"
 	"log"
 	"math/big"
+	"mime/multipart"
 	"net/http"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -46,7 +49,7 @@ const (
 )
 
 // msgApps are the apps, in the order the page shows them.
-var msgApps = []struct{ ID, Name string }{{"telegram", "Telegram"}}
+var msgApps = []struct{ ID, Name string }{{"telegram", "Telegram"}, {"discord", "Discord"}}
 
 func msgAppName(id string) string {
 	for _, a := range msgApps {
@@ -95,17 +98,21 @@ type msgCode struct {
 	ext, to, name, handle string
 }
 
+var msgCodeRe = regexp.MustCompile(`^(?i)[A-Z2-9]{10}$`)
+
 // msgClient is one app's bot. Text it is given may be Markdown (msgOut.MD); addresses in it are never previewed.
 type msgClient interface {
+	// check tries the token, names the bot and sets it up.
+	check(ctx context.Context) (id, name string, err error)
 	// run receives messages until ctx ends or something fails. up is called when the app has answered.
 	run(ctx context.Context, from int64, up func(), got func(msgIn)) error
 	send(ctx context.Context, to string, m msgOut) (id string, err error)
 	setButtons(ctx context.Context, to, id string, rows [][]msgBtn) error
 	ack(ctx context.Context, in msgIn)
 	typing(ctx context.Context, to string)
-	sendFile(ctx context.Context, to, name string, r io.Reader) error
-	maxText() int   // longest text of one message, in UTF-16 units
-	maxFile() int64 // largest file
+	sendFile(ctx context.Context, to, name string, r io.Reader, size int64) error
+	maxText() int            // longest text of one message, in UTF-16 units
+	maxFile(to string) int64 // largest file
 }
 
 // msgIn is a message or a pressed button.
@@ -164,9 +171,65 @@ type messenger struct {
 	once   sync.Once
 }
 
-// newMsgClient makes an app's client; a test puts its own here.
-var newMsgClient = func(app, token string) msgClient {
+func (c *Controller) newMsgClient(app, token string) msgClient {
+	if app == "discord" {
+		return newDiscord(token, func() []string {
+			c.msgr.mu.Lock()
+			defer c.msgr.mu.Unlock()
+			var to []string
+			for _, l := range c.msgr.st.Links {
+				if l.App == app {
+					to = append(to, l.To)
+				}
+			}
+			return to
+		})
+	}
 	return newTelegram(token)
+}
+
+const msgMaxReply = 16 << 20 // of an app's answer
+
+// msgHTTP follows no redirect: a token is in the address or beside it. It uses the default transport, which local-only
+// mode guards.
+var msgHTTP = &http.Client{Transport: msgGuard{}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+
+// msgGuard refuses every request in local-only mode. The default transport refuses new connections only, and a kept one
+// would go on being used.
+type msgGuard struct{}
+
+func (msgGuard) RoundTrip(r *http.Request) (*http.Response, error) {
+	if netguard.On() {
+		if r.Body != nil {
+			_ = r.Body.Close()
+		}
+		return nil, errors.New("local-only mode is on")
+	}
+	return http.DefaultTransport.RoundTrip(r)
+}
+
+// msgLocalOnly ends the bots' connections when local-only mode was switched on; msgLoop then says why. c.mu may be held.
+func (c *Controller) msgLocalOnly() {
+	if !netguard.On() {
+		return
+	}
+	c.msgr.mu.Lock()
+	defer c.msgr.mu.Unlock()
+	for _, stop := range c.msgr.stop {
+		stop()
+	}
+}
+
+// msgForm is a form with one file, and its length: some servers take no upload of unknown length.
+func msgForm(fields map[string]string, file, name string, r io.Reader, size int64) (body io.Reader, ctype string, n int64) {
+	var head bytes.Buffer
+	mw := multipart.NewWriter(&head)
+	for k, v := range fields {
+		_ = mw.WriteField(k, v)
+	}
+	_, _ = mw.CreateFormFile(file, name)
+	tail := "\r\n--" + mw.Boundary() + "--\r\n"
+	return io.MultiReader(&head, io.LimitReader(r, size), strings.NewReader(tail)), mw.FormDataContentType(), int64(head.Len()) + size + int64(len(tail))
 }
 
 func (c *Controller) loadMessaging() {
@@ -308,7 +371,7 @@ func (c *Controller) msgLoop(app string) {
 			m.setErr(app, "Local-only mode is on, so "+msgAppName(app)+" is not reached. Turn it off under Settings → Security and tokens to use it.")
 			pause = 15 * time.Second
 		} else if enc != "" {
-			cl := newMsgClient(app, token)
+			cl := c.newMsgClient(app, token)
 			ctx, cancel := context.WithCancel(context.Background())
 			m.mu.Lock()
 			current := m.st.Bots[app] != nil && m.st.Bots[app].TokenEnc == enc
@@ -329,7 +392,7 @@ func (c *Controller) msgLoop(app string) {
 				if m.setErr(app, "") {
 					log.Printf("%s: connected", msgAppName(app))
 				}
-				c.msgSendLate(app)
+				go c.msgSendLate(app) // not in the way of what comes in
 			}, func(in msgIn) {
 				if netguard.On() { // switched on while a request was waiting
 					cancel()
@@ -415,10 +478,10 @@ func (c *Controller) msgHandle(app string, cl msgClient, in msgIn) {
 	link = *l
 	err := m.saveLocked() // before anything is done
 	m.mu.Unlock()
+	if in.Ack != "" {
+		go cl.ack(context.Background(), in) // at once, not after the person's earlier messages
+	}
 	c.msgEnqueue(link, func(s *msgSess) {
-		if in.Button != "" {
-			s.cl.ack(context.Background(), in)
-		}
 		switch {
 		case err != nil: // it could run twice after a crash
 			s.say("Outpost cannot save on its disk just now, so nothing was done. Try again later.")
@@ -476,6 +539,9 @@ func (c *Controller) msgEnqueue(link msgLink, do func(*msgSess)) {
 // msgClaim is all a stranger can do: send a live code. Anything else gets no answer.
 func (c *Controller) msgClaim(app string, cl msgClient, in msgIn) {
 	name, code := splitCommand(in.Text)
+	if t := strings.TrimSpace(in.Text); app == "discord" && msgCodeRe.MatchString(t) {
+		name, code, in.Text = "start", t, "/" // Discord opens its own menu at a "/", so there the code alone will do
+	}
 	if name != "start" || code == "" || !strings.HasPrefix(strings.TrimSpace(in.Text), "/") {
 		return
 	}
@@ -493,6 +559,10 @@ func (c *Controller) msgClaim(app string, cl msgClient, in msgIn) {
 			k.ext, k.to, k.name, k.handle, k.code = in.Ext, in.To, firstNonEmpty(clipRunes(in.Name, 80), "No name"), clipRunes(in.Handle, 80), ""
 			delete(m.fails, who)
 			go func() {
+				if in.Ack != "" {
+					in.Text = "/start" // the ack repeats it
+					cl.ack(context.Background(), in)
+				}
 				_, _ = cl.send(context.Background(), in.To, msgOut{Text: "Code received. Now confirm in Outpost that this account is yours."})
 			}()
 			return
@@ -552,6 +622,7 @@ type msgAppView struct {
 	Name      string          `json:"name"`
 	Connected bool            `json:"connected"` // a bot is set up
 	Bot       string          `json:"bot,omitempty"`
+	Invite    string          `json:"invite,omitempty"` // Discord: adds the bot to a server, so that its people can write to it
 	Trying    bool            `json:"trying,omitempty"` // it has not answered yet
 	Error     string          `json:"error,omitempty"`
 	Me        *msgLinkView    `json:"me,omitempty"`
@@ -559,11 +630,11 @@ type msgAppView struct {
 	People    []msgLinkView   `json:"people,omitempty"` // admins only
 }
 
-func msgStartURL(app, bot, code string) string {
-	if app == "telegram" && bot != "" {
-		return "https://t.me/" + bot + "?start=" + code
+func msgStartURL(app string, bot *msgBot, code string) string {
+	if app == "discord" {
+		return "https://discord.com/users/" + bot.ID // the bot's profile, with a Message box
 	}
-	return ""
+	return "https://t.me/" + bot.Name + "?start=" + code
 }
 
 func (c *Controller) msgViews(u *User) []msgAppView {
@@ -584,6 +655,9 @@ func (c *Controller) msgViews(u *User) []msgAppView {
 		if b != nil {
 			_, heard := m.errs[a.ID]
 			v.Connected, v.Bot, v.Error, v.Trying = true, b.Name, m.errs[a.ID], !heard
+			if a.ID == "discord" {
+				v.Invite = "https://discord.com/oauth2/authorize?client_id=" + b.ID + "&scope=bot+applications.commands&permissions=0"
+			}
 		}
 		for _, l := range m.st.Links {
 			if l.App != a.ID {
@@ -602,7 +676,7 @@ func (c *Controller) msgViews(u *User) []msgAppView {
 			if b != nil && k.app == a.ID && owns(u.ID, k.user) && now.Before(k.exp) {
 				v.Pending = &msgPendingView{Code: k.code, Exp: k.exp, Name: k.name, Handle: k.handle, Ext: k.ext}
 				if k.code != "" {
-					v.Pending.URL = msgStartURL(a.ID, b.Name, k.code)
+					v.Pending.URL = msgStartURL(a.ID, b, k.code)
 				}
 			}
 		}
@@ -632,7 +706,7 @@ func (c *Controller) handleMsgBot(w http.ResponseWriter, r *http.Request, app st
 	token := strings.TrimSpace(req.Token)
 	var bot *msgBot
 	if token != "" {
-		id, name, err := msgWhoAmI(r.Context(), app, token)
+		id, name, err := c.newMsgClient(app, token).check(r.Context())
 		if err != nil {
 			writeJSON(w, 502, map[string]string{"error": explainErr(err)})
 			return

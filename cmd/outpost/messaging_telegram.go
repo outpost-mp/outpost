@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"html"
 	"io"
-	"mime/multipart"
 	"net/http"
 	"os"
 	"regexp"
@@ -20,15 +19,9 @@ import (
 	"time"
 )
 
-const (
-	tgPoll     = 50 // seconds one request waits for messages
-	tgMaxReply = 16 << 20
-)
+const tgPoll = 50 // seconds one request waits for messages
 
 var tgTokenRe = regexp.MustCompile(`^[0-9]{5,20}:[A-Za-z0-9_-]{20,100}$`)
-
-// tgClient ends no redirect: the token is in the address.
-var tgClient = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
 type telegram struct {
 	base  string
@@ -83,13 +76,16 @@ type tgReply struct {
 }
 
 // do sends one request. now is Telegram's clock.
-func (t *telegram) do(ctx context.Context, method, ctype string, body io.Reader, out any) (now time.Time, err error) {
+func (t *telegram) do(ctx context.Context, method, ctype string, body io.Reader, size int64, out any) (now time.Time, err error) {
 	req, err := http.NewRequestWithContext(ctx, "POST", t.base+"/bot"+t.token+"/"+method, body)
 	if err != nil {
 		return now, errors.New("the bot token cannot be used in an address: copy it again from @BotFather")
 	}
+	if size > 0 {
+		req.ContentLength = size
+	}
 	req.Header.Set("Content-Type", ctype)
-	resp, err := tgClient.Do(req)
+	resp, err := msgHTTP.Do(req)
 	if err != nil {
 		return now, hideSecretsErr(hideAddr(err), t.forms)
 	}
@@ -98,7 +94,7 @@ func (t *telegram) do(ctx context.Context, method, ctype string, body io.Reader,
 		now = time.Now()
 	}
 	var a tgReply
-	b, err := io.ReadAll(io.LimitReader(resp.Body, tgMaxReply))
+	b, err := io.ReadAll(io.LimitReader(resp.Body, msgMaxReply))
 	if err != nil {
 		return now, hideSecretsErr(hideAddr(err), t.forms)
 	}
@@ -122,7 +118,7 @@ func (t *telegram) call(ctx context.Context, method string, body, out any) error
 	b, _ := json.Marshal(body)
 	for try := 0; ; try++ {
 		c, cancel := context.WithTimeout(ctx, 20*time.Second)
-		_, err := t.do(c, method, "application/json", bytes.NewReader(b), out)
+		_, err := t.do(c, method, "application/json", bytes.NewReader(b), 0, out)
 		cancel()
 		var te *tgError
 		if try > 0 || !errors.As(err, &te) || te.Code != 429 || te.After > 30 {
@@ -136,12 +132,11 @@ func (t *telegram) call(ctx context.Context, method string, body, out any) error
 	}
 }
 
-// msgWhoAmI checks a token and names its bot. For a new bot it also drops what people sent it before.
-func msgWhoAmI(ctx context.Context, app, token string) (id, name string, err error) {
-	if !tgTokenRe.MatchString(token) {
+// check also drops what people sent the bot before.
+func (t *telegram) check(ctx context.Context) (id, name string, err error) {
+	if !tgTokenRe.MatchString(t.token) {
 		return "", "", errors.New("this does not look like a bot token: copy the whole line @BotFather gave you, like 123456789:AA…")
 	}
-	t := newTelegram(token)
 	var me struct {
 		ID   int64  `json:"id"`
 		Name string `json:"username"`
@@ -235,7 +230,7 @@ func (t *telegram) run(ctx context.Context, from int64, up func(), got func(msgI
 		b, _ := json.Marshal(map[string]any{"offset": from, "timeout": poll, "allowed_updates": []string{"message", "callback_query"}})
 		c, cancel := context.WithTimeout(ctx, (tgPoll+20)*time.Second)
 		var list []tgUpdate
-		now, err := t.do(c, "getUpdates", "application/json", bytes.NewReader(b), &list)
+		now, err := t.do(c, "getUpdates", "application/json", bytes.NewReader(b), 0, &list)
 		cancel()
 		var te *tgError
 		if errors.As(err, &te) && te.Code == 409 && other < 3 { // often this program's own last request, ending
@@ -325,29 +320,14 @@ func (t *telegram) typing(ctx context.Context, to string) {
 	_ = t.call(ctx, "sendChatAction", map[string]any{"chat_id": to, "action": "typing"}, nil)
 }
 
-func (t *telegram) maxText() int   { return 4096 }
-func (t *telegram) maxFile() int64 { return 50_000_000 }
+func (t *telegram) maxText() int         { return 4096 }
+func (t *telegram) maxFile(string) int64 { return 50_000_000 }
 
-func (t *telegram) sendFile(ctx context.Context, to, name string, r io.Reader) error {
-	pr, pw := io.Pipe()
-	mw := multipart.NewWriter(pw)
-	go func() {
-		err := mw.WriteField("chat_id", to)
-		if err == nil {
-			var fw io.Writer
-			if fw, err = mw.CreateFormFile("document", name); err == nil {
-				_, err = io.Copy(fw, r)
-			}
-		}
-		if err == nil {
-			err = mw.Close()
-		}
-		_ = pw.CloseWithError(err)
-	}()
+func (t *telegram) sendFile(ctx context.Context, to, name string, r io.Reader, size int64) error {
+	body, ctype, n := msgForm(map[string]string{"chat_id": to}, "document", name, r, size)
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Minute)
 	defer cancel()
-	_, err := t.do(ctx, "sendDocument", mw.FormDataContentType(), pr, nil)
-	_ = pr.Close() // ends the writer when the request ended early
+	_, err := t.do(ctx, "sendDocument", ctype, body, n, nil)
 	return err
 }
 
