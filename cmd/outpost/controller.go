@@ -253,6 +253,7 @@ type Controller struct {
 	settingsSaved []byte                                   // the settings as they were last saved (saveSettingsLocked)
 	admitHook     func(http.ResponseWriter, *http.Request) // nil outside the access table test: see admitted
 	nt            notifier
+	msgr          messenger // messaging.go
 	models        map[string]*ModelRec
 	runtimes      map[string]*RuntimeRec
 	rtCache       *runtimeCache
@@ -436,11 +437,14 @@ func runController(args []string) error {
 		return err
 	}
 	c.decideSetupWizard()
+	c.loadMessaging()
 
 	mux := c.controllerRoutes()
+	gated := c.scopeGate(mux)
+	c.msgr.mux = gated
 	srv := &http.Server{
 		Addr:              *listen,
-		Handler:           dropStuckReaders(c.crashGuard(logRequests(secureHeaders(c.scopeGate(mux))))), // crash.go: a request that panics ends the program with a report
+		Handler:           dropStuckReaders(c.crashGuard(logRequests(secureHeaders(gated)))), // crash.go: a request that panics ends the program with a report
 		TLSConfig:         &tls.Config{GetCertificate: c.getCertificate, MinVersion: tls.VersionTLS12},
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute, // idle keep-alive connections close; no write timeout, it would cut streams and downloads
@@ -457,6 +461,7 @@ func runController(args []string) error {
 	go c.backupLoop()
 	go c.heartbeatLoop()
 	go c.netRetryLoop()
+	c.startMessaging()
 	go c.storageLoop()
 	go c.unsavedLoop()
 	// The address first: a second controller started by mistake must end before it takes the first one's files for leftovers.
@@ -590,6 +595,7 @@ func (c *Controller) controllerRoutes() *http.ServeMux {
 	mux.HandleFunc("GET /v1/jobs/{id}/inputs", c.counting(&c.serving, c.handleServeJobInput))
 	mux.HandleFunc("GET /api/settings", c.auth(c.handleGetSettings))
 	mux.HandleFunc("POST /api/settings", c.auth(c.handleSaveSettings))
+	c.messagingRoutes(mux)
 	mux.HandleFunc("GET /api/notifications", c.auth(c.handleNotifications))
 	mux.HandleFunc("POST /api/notifications/test", c.auth(c.handleNotifyTest))
 	mux.HandleFunc("POST /api/claude/test", c.auth(c.handleTestClaude))

@@ -28,6 +28,9 @@ func owns(uid, owner string) bool { return ownerID(owner) == ownerID(uid) }
 func (c *Controller) identify(r *http.Request) *User {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if u := c.inAppUserLocked(r); u != nil {
+		return u
+	}
 	if k, found := c.liveSessionLocked(r); found {
 		// As authWith does: a session whose account is gone or disabled counts for nothing, and the
 		// token (if any) is what the handler will go by. The gate must judge the same caller.
@@ -54,6 +57,9 @@ var runTokenRoutes = map[string]bool{
 func (c *Controller) identifyAPI(r *http.Request, pat string) *User {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if u := c.inAppUserLocked(r); u != nil { // messaging_acts.go
+		return u
+	}
 	if k, found := c.liveSessionLocked(r); found {
 		if u := c.sessionUserLocked(k); u != nil {
 			return u
@@ -87,6 +93,8 @@ var userAny = map[string]bool{
 	// Open to people who are not signed in, so also to a browser that still is, as somebody else: one person signing
 	// in, or opening their invite link, where another did before.
 	"POST /api/login": true, "GET /api/setup": true, "POST /api/setup": true, "GET /api/invite/{token}": true, "POST /api/invite/{token}": true,
+	// Messaging apps: a person's own link; connecting a bot and ending someone else's link are checked in the handlers.
+	"GET /api/messaging": true, "POST /api/messaging/{app}/link": true, "POST /api/messaging/{app}/confirm": true, "POST /api/messaging/{app}/unlink": true, "POST /api/messaging/{app}/test": true,
 	"GET /api/me": true, "POST /api/setting-offer": true, "GET /api/me/connectors": true, "POST /api/me/prefs": true, "GET /api/users/names": true, "GET /api/state": true, "GET /api/state/events": true, "POST /api/logout": true,
 	"GET /api/sessions": true, "DELETE /api/sessions/{id}": true, "POST /api/sessions/logout-all": true,
 	"GET /api/apitokens": true, "POST /api/apitokens": true, "DELETE /api/apitokens/{id}": true,

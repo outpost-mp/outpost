@@ -331,7 +331,9 @@ func (c *Controller) authCheck(h http.HandlerFunc, allowToken, adminOnly bool) h
 		ok := false
 		var who *User
 		c.mu.Lock()
-		if k, found := c.liveSessionLocked(r); found {
+		if who = c.inAppUserLocked(r); who != nil {
+			ok = true // a request the controller made itself for a messaging app (messaging_acts.go)
+		} else if k, found := c.liveSessionLocked(r); found {
 			if who = c.sessionUserLocked(k); who != nil {
 				ok = true
 			}
