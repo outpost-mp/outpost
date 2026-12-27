@@ -827,7 +827,7 @@ models:
 ```
 
 **Claude Code, Codex, opencode and Hermes Agent.** `outpost launch claude` (or `codex`, `opencode`, `hermes`) starts the tool with the
-MCP server already attached, or with `--local` on a cluster model; see [Start a coding tool on the
+MCP server already attached, or with `--local` on a cluster model (Hermes: `--local` only); see [Start a coding tool on the
 cluster](#start-a-coding-tool-on-the-cluster-outpost-launch). The `claude mcp add` line above does the same by hand.
 
 **JetBrains IDEs.** In the AI Assistant settings add an OpenAI-compatible model with the `/v1` address, the
@@ -1115,7 +1115,7 @@ outpost launch claude             # Claude Code as usual, with the cluster's too
 outpost launch claude --local [--model qwen]   # Claude Code running on a cluster model
 outpost launch codex              # Codex with the cluster's tools
 outpost launch opencode [--local] # opencode, with the tools or on a cluster model
-outpost launch hermes [--local]   # Hermes Agent, with the tools or on a cluster model
+outpost launch hermes --local     # Hermes Agent on a cluster model (there is no other mode)
 outpost launch claude --dry-run   # print what would run, start nothing
 outpost launch claude -- --resume # the tool's own arguments go after --
 ```
@@ -1142,13 +1142,14 @@ at it, unless you set those yourself. For Codex with `--local`, launch also pass
 (`model_context_window`, so Codex compacts in time) and a 30 minute stream idle limit. Nothing is changed in the tools' own settings files; the settings last for
 that run only. `launch` exits with the tool's own exit code.
 
-**Hermes Agent** ([setup](integrations.md#hermes-agent)) takes no provider on its command line, so launch writes its
-settings to a file in `outpost/hermes/` in your user config folder and names that folder in `HERMES_MANAGED_DIR`,
-which Hermes reads on top of your own `config.yaml`. The file holds no token, and nothing of it is written into
-your Hermes folder. With `--local` it also turns off your fallback models for that run; helpers you have pointed at
-another service yourself (under `auxiliary` or `delegation`) still go there. Hermes needs a model with at least
-64,000 tokens of context, and launch stops when it has less. Because `HERMES_MANAGED_DIR` is Hermes's place for an
-administrator's settings, launch refuses on a machine that already has them (that variable, or `/etc/hermes`).
+**Hermes Agent** ([setup](integrations.md#hermes-agent)) takes no provider on its command line and answers through
+a background program that stays running after the terminal closes. So launch does not use your own Hermes folder:
+it sets `HERMES_HOME` to one in `outpost/hermes/` in your user config folder, and `HERMES_MANAGED_DIR` to a settings
+file beside it. Neither holds the token. That background program keeps the token it started with until it has been
+idle for about 10 minutes. Keys for other services that are set in your shell reach Hermes as usual, and it may use
+them for web search or pictures. Hermes needs a model with at least 64,000 tokens of context, and launch stops when
+it has less. Because `HERMES_MANAGED_DIR` is Hermes's place for an administrator's settings, launch refuses on a
+machine that already has them (that variable, or `/etc/hermes`).
 
 **Untested:** real Claude Code, Codex and opencode (Hermes Agent was tried, see [its page](integrations.md#hermes-agent)). The settings follow each tool's documentation (Claude Code's
 `--mcp-config` with `${VAR}` in headers, Codex's `-c mcp_servers...`, `bearer_token_env_var` and `model_providers` with `wire_api = "responses"`, opencode's

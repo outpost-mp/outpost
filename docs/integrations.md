@@ -111,11 +111,13 @@ export OUTPOST_CHAT_TOKEN=YOUR-TOKEN
 outpost launch hermes --local --trust      # --trust only the first time, for a controller with its own certificate
 ```
 
-That is all: launch hands Hermes the address, the token, the certificate and the context size for that run, and leaves `~/.hermes` as it was, so a plain `hermes` still uses your own model. `--model NAME` picks a loaded model instead of `auto`, and Hermes's own arguments go after `--` (`outpost launch hermes --local -- chat -q "hello"`). It stops with the reason if the model's context is under 64,000. See [outpost launch](chat-and-api.md#start-a-coding-tool-on-the-cluster-outpost-launch) for how it works, and for the other mode (Hermes on its own model, with the cluster's tools).
+That is all: launch gives Hermes the address, the token, the certificate and the context size. This Hermes has a home of its own in your user config folder (`outpost/hermes/`), with its own memory, skills and sessions. Your `~/.hermes` is not touched, so a plain `hermes` is as before. `--model NAME` picks a loaded model instead of `auto`, and Hermes's own arguments go after `--` (`outpost launch hermes --local -- chat -q "hello"`). It stops with the reason if the model's context is under 64,000. See [outpost launch](chat-and-api.md#start-a-coding-tool-on-the-cluster-outpost-launch) for how it works.
+
+To keep your own model and memory and only hand work to the cluster, add the cluster's [MCP server](chat-and-api.md#connect-an-agent-hermes-aider-open-webui-and-others) to your own Hermes instead; there is no launch mode for that.
 
 ### By hand instead
 
-For Hermes without the `outpost` program, for its gateway running as a service, or to make the cluster Hermes's own default.
+For Hermes without the `outpost` program, to keep your own memory and skills, for a gateway running as a service, or to make the cluster Hermes's own default.
 
 **Get the controller's certificate** (skip this if you installed your own trusted one). On the machine that runs Hermes:
 
@@ -149,7 +151,7 @@ Then run `hermes`. `auto` uses whatever is loaded; a model's name instead of `au
 - **"Context window … below the minimum 64,000"** or **"grown too long"** on your first message means step 1: load the model again with a larger context.
 - **Unused models may be changed.** If requests or chats load other models on the same node, check the context again after it comes back.
 
-**Tried on 2026-12-27** with Hermes Agent from its main branch (commit `95e707d`), one Linux machine, a real llama.cpp and Qwen3.5 2B: a plain question, a task of four tool steps (write a file, run a command, read it back), a long answer, and a model named while it was not loaded. Not tried: Windows, macOS, a GPU, the chat platforms Hermes connects to (Telegram and the rest), its interactive setup, or pictures. `outpost launch hermes` was tried the same day with Hermes 0.19.0 and its main branch (commit `95dbb62`) on the test rig's stand-in model: a first run and one with other settings in place, a one-off and a chat message, and the MCP tools. Not tried with it: a real model or Windows and macOS.
+**Tried on 2026-12-27** with Hermes Agent from its main branch (commit `95e707d`), one Linux machine, a real llama.cpp and Qwen3.5 2B: a plain question, a task of four tool steps (write a file, run a command, read it back), a long answer, and a model named while it was not loaded. Not tried: Windows, macOS, a GPU, the chat platforms Hermes connects to (Telegram and the rest), its interactive setup, or pictures. `outpost launch hermes --local` was tried the same day with Hermes 0.19.0 and its main branch (commit `95dbb62`) on the test rig's stand-in model: a first run, a one-off and a chat message. Not tried with it: a real model, Windows or macOS.
 
 ## Other tools
 

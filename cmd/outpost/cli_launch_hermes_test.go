@@ -53,7 +53,7 @@ func TestLaunchHermes(t *testing.T) {
 	model := cfg["model"].(map[string]any)
 	p := cfg["providers"].(map[string]any)[hermesProvider].(map[string]any)
 	if model["provider"] != "custom:outpost-launch" || model["context_length"] != float64(65536) || model["base_url"] != "" ||
-		p["api"] != srv.URL+"/v1" || p["key_env"] != launchTokenVar || len(cfg["fallback_providers"].([]any)) != 0 {
+		p["api"] != srv.URL+"/v1" || p["key_env"] != launchTokenVar {
 		t.Fatalf("settings:\n%s", text)
 	}
 	if ca, _ := p["ssl_ca_cert"].(string); filepath.Ext(ca) != ".pem" {
@@ -63,15 +63,13 @@ func TestLaunchHermes(t *testing.T) {
 		t.Fatalf("the token is in the file: %s", text)
 	}
 
-	code, out, errOut = runWith(t, "launch", "hermes", "--controller", srv.URL, "--fingerprint", fpOf(srv), "--dry-run")
-	if code != 0 {
-		t.Fatalf("mcp: %d %s", code, errOut)
+	// Hermes's own home is not the person's: a running gateway of theirs would not see these settings.
+	if !strings.Contains(out, "HERMES_HOME=") || !strings.Contains(out, "unset HERMES_PROFILE") || strings.Contains(out, filepath.Join(os.Getenv("HOME"), ".hermes")) {
+		t.Fatalf("home:\n%s", out)
 	}
-	cfg2, text := hermesFileOf(t, out)
-	mcp := cfg2["mcp_servers"].(map[string]any)["outpost"].(map[string]any)
-	if mcp["url"] != srv.URL+"/mcp" || cfg2["model"] != nil || mcp["ssl_verify"] == nil ||
-		!strings.Contains(text, "Bearer ${OUTPOST_LAUNCH_TOKEN}") {
-		t.Fatalf("mcp settings:\n%s", text)
+	code, _, errOut = runWith(t, "launch", "hermes", "--controller", srv.URL, "--dry-run")
+	if code != 2 || !strings.Contains(errOut, "--local") {
+		t.Fatalf("without --local: %d %s", code, errOut)
 	}
 }
 
@@ -103,14 +101,20 @@ func TestLaunchHermesLeavesAdministratorSettings(t *testing.T) {
 	}
 }
 
-func TestHermesWriteKeepsRunsApart(t *testing.T) {
+func TestHermesWriteFoldersByController(t *testing.T) {
 	launchEnvClean(t)
-	a, _, err := hermesWrite(hermesConfig("https://192.0.2.10:8443", true, "one"))
-	if err != nil {
-		t.Fatal(err)
+	write := func(base, model string) string {
+		home, _, _, err := hermesWrite(base, hermesConfig(base, model))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return home
 	}
-	b, _, _ := hermesWrite(hermesConfig("https://192.0.2.10:8443", true, "two"))
-	if a == b {
-		t.Fatal("a second launch would change what a running Hermes reads")
+	a := write("https://192.0.2.10:8443", "one")
+	if write("https://192.0.2.10:8443", "two") != a {
+		t.Fatal("another model must keep the sessions")
+	}
+	if write("https://192.0.2.11:8443", "one") == a {
+		t.Fatal("another cluster would change what a running Hermes reads")
 	}
 }

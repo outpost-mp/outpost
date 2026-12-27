@@ -10,7 +10,7 @@ package main
 //     OpenAI-style one (opencode) or the Responses API (Codex). It warns when no model is loaded or the
 //     context is too small for the tool's long prompt.
 //
-// Hermes Agent takes its settings from a file of its own for the run (cli_launch_hermes.go).
+// Hermes Agent works with --local only, in a Hermes home of its own (cli_launch_hermes.go).
 //
 // The token is read from the environment only, narrowest first (OUTPOST_MCP_TOKEN, or OUTPOST_CHAT_TOKEN
 // for --local, then OUTPOST_TOKEN), and reaches the tool as the environment variable OUTPOST_LAUNCH_TOKEN
@@ -138,12 +138,14 @@ func buildLaunchPlan(tool, base string, local bool, model string, extra []string
 		b, _ := json.Marshal(cfg)
 		p.Env["OPENCODE_CONFIG_CONTENT"] = string(b)
 	case "hermes":
-		p.Hermes = hermesConfig(base, local, model)
-		if local {
-			// Also as flags: a Hermes too old for the file then stops instead of using another model.
-			p.Args = []string{"--provider", "custom:" + hermesProvider, "-m", model}
-			p.Unset = []string{"HERMES_INFERENCE_PROVIDER", "HERMES_INFERENCE_MODEL"}
+		if !local {
+			return p, errHermesNeedsLocal
 		}
+		p.Hermes = hermesConfig(base, model)
+		// Also as flags: a Hermes too old for the file then stops instead of using another model.
+		p.Args = []string{"--provider", "custom:" + hermesProvider, "-m", model}
+		// Each would take the run away from the home and the model launch gives it.
+		p.Unset = []string{"HERMES_PROFILE", "HERMES_TUI_GATEWAY_URL", "HERMES_INFERENCE_PROVIDER", "HERMES_INFERENCE_MODEL"}
 	default:
 		return p, fmt.Errorf("launch works with claude, codex, opencode or hermes, not %q", tool)
 	}
@@ -184,6 +186,10 @@ func cliLaunch(args []string, out, errOut io.Writer) int {
 	}
 	if len(pos) > 0 {
 		fmt.Fprintf(errOut, "error: put the tool's own arguments after --, e.g. outpost launch %s -- %s\n", tool, strings.Join(pos, " "))
+		return 2
+	}
+	if tool == "hermes" && !*local {
+		fmt.Fprintln(errOut, "error:", errHermesNeedsLocal)
 		return 2
 	}
 	tokVars := []string{"OUTPOST_MCP_TOKEN", "OUTPOST_TOKEN"}
@@ -245,12 +251,12 @@ func cliLaunch(args []string, out, errOut io.Writer) int {
 	var hermesFile []byte
 	if plan.Hermes != nil {
 		hermesComplete(plan.Hermes, pemPath, localCtx)
-		dir, body, err := hermesWrite(plan.Hermes)
+		home, dir, body, err := hermesWrite(c.base, plan.Hermes)
 		if err != nil {
 			fmt.Fprintln(errOut, "error: could not write the settings for Hermes:", explainErr(err))
 			return cliFailed
 		}
-		plan.Env["HERMES_MANAGED_DIR"], hermesFile = dir, body
+		plan.Env["HERMES_HOME"], plan.Env["HERMES_MANAGED_DIR"], hermesFile = home, dir, body
 	}
 	if *dry {
 		printLaunch(out, tool, plan)
