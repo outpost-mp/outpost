@@ -86,10 +86,10 @@ type orderWorld struct {
 	last    map[string]time.Time
 	warned  map[string]bool
 	pooling bool
-	calm    bool         // nothing is wrong with the nodes in this order: pools load, and stay up until something stops them
+	calm    bool                             // nothing is wrong with the nodes in this order: pools load, and stay up until something stops them
 	also    func(n *orderNode, env Envelope) // called with mu held for every message a node works on, before it does
 	hello   func(n *orderNode, h *Hello)     // called with mu held: what a node's hello says besides
-	clock   atomic.Int64 // how far poolNow is ahead, as a time.Duration
+	clock   atomic.Int64                     // how far poolNow is ahead, as a time.Duration
 
 	mu      sync.Mutex
 	nodes   map[string]*orderNode
