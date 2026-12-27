@@ -3,6 +3,7 @@
 // with OpenSCAD renders it to STL, and the viewer (viewer3d.js) shows it.
 // Loaded after app.js and viewer3d.js. No inline styles (the CSP forbids them).
 let cadList = [], cadInfo = null, cadSel = null, cadDetail = null, cadTimer = null, cadViewer = null, cadShown = '', cadBuiltFor = '', cadSeq = 0;
+const cadAskText = {}; // model -> the change being written for it: the box goes away when another model is shown
 
 function cadRoute(p) {
   clearTimeout(cadTimer);
@@ -97,6 +98,8 @@ function cadResult() {
     $('cad-wire').onclick = () => { if (!cadViewer) return; cadViewer.setWire(!cadViewer.wire); $('cad-wire').setAttribute('aria-pressed', cadViewer.wire ? 'true' : 'false'); $('cad-wire').classList.toggle('on', cadViewer.wire); };
     $('cad-reset').onclick = () => cadViewer && cadViewer.reset();
     $('cad-ask-go').onclick = cadAsk;
+    $('cad-ask-text').value = cadAskText[m.id] || '';
+    $('cad-ask-text').addEventListener('input', (e) => { cadAskText[m.id] = e.target.value; });
     $('cad-ask-text').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !composing(e)) { e.preventDefault(); cadAsk(); } });
   }
   $('cad-r-title').textContent = m.title;
@@ -126,12 +129,20 @@ function cadResult() {
   }
   // Parameters.
   const ps = m.params || [], ov = m.overrides || {};
+  // Drawn again when a render ends: a value typed meanwhile stays, unless the file or the render changed that one.
+  const boxes = () => [...document.querySelectorAll('#cad-params [data-param]')], drawn = (i) => (i.dataset.bool ? String(i.defaultChecked) : i.defaultValue), now = (i) => (i.dataset.bool ? String(i.checked) : i.value);
+  const typed = new Map(boxes().filter((i) => now(i) !== drawn(i)).map((i) => [i.dataset.param, [drawn(i), i.value, i.checked, i]])), at = document.activeElement && document.activeElement.dataset.param;
   setHTML('cad-params', ps.length ? `<div class="cad-params-head"><b>Parameters</b><span class="sub">change and render again without the model</span></div><div class="cad-params">` + ps.map((p) => {
     const val = ov[p.name] ?? p.value;
     const tip = esc(p.comment || '');
     if (p.bool) return `<label class="check" title="${tip}"><input type="checkbox" data-param="${esc(p.name)}" data-bool="1"${val === 'true' ? ' checked' : ''}> ${esc(p.name)}</label>`;
     return `<label class="chip-input" title="${tip}">${esc(p.name)} <input type="number" data-param="${esc(p.name)}" value="${esc(val)}"${p.min != null ? ` min="${p.min}"` : ''}${p.max != null ? ` max="${p.max}"` : ''} step="${p.step != null ? p.step : 'any'}" aria-label="${esc(p.name)}"></label>`;
   }).join('') + `</div><div class="card-actions"><button type="button" class="small" data-cad="params" data-id="${esc(m.id)}"${cadBusy(m) ? ' disabled' : ''}>Render with these values</button>${Object.keys(ov).length ? `<button type="button" class="small" data-cad="params-reset" data-id="${esc(m.id)}">Back to the file's values</button>` : ''}</div>` : '');
+  for (const i of boxes()) {
+    const t = typed.get(i.dataset.param);
+    if (t && t[3] !== i && t[0] === drawn(i)) { i.value = t[1]; i.checked = t[2]; }
+    if (at === i.dataset.param && document.activeElement === document.body) i.focus({ preventScroll: true });
+  }
   $('cad-ask-go').disabled = cadBusy(m);
   setHTML('cad-actions', `${cadBusy(m) ? `<button type="button" class="small" data-cad="stop" data-id="${esc(m.id)}">Stop</button>` : ''}
     <button type="button" class="small" data-cad="reuse" data-id="${esc(m.id)}" title="Put this description back in the box">Use description</button>
@@ -144,7 +155,13 @@ function cadResult() {
 async function cadAsk() {
   const m = cadDetail && cadDetail.model, t = $('cad-ask-text');
   if (!m || !t.value.trim()) { t.focus(); return; }
-  try { await post(`/api/cad/${m.id}/ask`, { text: t.value.trim() }); t.value = ''; cadPoll(); } catch (x) { toast(x.message); }
+  const text = t.value;
+  try {
+    await post(`/api/cad/${m.id}/ask`, { text: text.trim() });
+    if (cadAskText[m.id] === text) delete cadAskText[m.id];
+    if (t.value === text) t.value = ''; // not what was typed since
+    cadPoll();
+  } catch (x) { toast(x.message); }
 }
 
 document.addEventListener('click', async (e) => {
@@ -156,7 +173,7 @@ document.addEventListener('click', async (e) => {
       case 'pick': cadSel = id; cadDetail = null; window.scrollTo({ top: 0, behavior: 'smooth' }); break;
       case 'stop': await post(`/api/cad/${id}/stop`); break;
       case 'keep': await post(`/api/cad/${id}/keep`, { keep: !!b.dataset.keep }); break;
-      case 'del': if (!await askConfirm('Delete this 3D model?')) return; await api(`/api/cad/${id}`, { method: 'DELETE' }); cadSel = null; break;
+      case 'del': if (!await askConfirm('Delete this 3D model?')) return; await api(`/api/cad/${id}`, { method: 'DELETE' }); if (cadSel === id) cadSel = null; break;
       case 'reuse': if (m) { $('cad-prompt').value = m.prompt; $('cad-prompt').focus(); } return;
       case 'params': {
         const values = {};
@@ -168,6 +185,7 @@ document.addEventListener('click', async (e) => {
         const values = {};
         ((m && m.params) || []).forEach((p) => { values[p.name] = p.value; });
         await post(`/api/cad/${id}/params`, { values });
+        if (cadBuiltFor === id) document.querySelectorAll('#cad-params [data-param]').forEach((i) => { i.value = i.defaultValue; i.checked = i.defaultChecked; }); // also what was typed and not rendered
         break;
       }
     }
@@ -182,7 +200,7 @@ $('cad-go').onclick = async () => {
   $('cad-go').disabled = true;
   try {
     const r = await post('/api/cad', { prompt, node: $('cad-node').value, rounds: +$('cad-rounds').value, check: $('cad-check').value === '1' });
-    cadSel = r.model.id; cadDetail = null; $('cad-prompt').value = '';
+    cadSel = r.model.id; cadDetail = null; if ($('cad-prompt').value.trim() === prompt) $('cad-prompt').value = '';
     cadPoll();
   } catch (x) { err.textContent = x.message; err.classList.remove('hidden'); }
   $('cad-go').disabled = false;

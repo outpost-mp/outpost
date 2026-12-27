@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -243,6 +244,10 @@ func Wrap(cmd *exec.Cmd, p *Policy) error {
 	}
 	if len(cmd.ExtraFiles) > 0 {
 		return unavailable("a sandboxed command cannot be given open files")
+	}
+	if os.Getuid() == 0 && !slices.ContainsFunc(p.Env, func(kv string) bool { return strings.HasPrefix(kv, "TAR_OPTIONS=") }) {
+		// As root, tar gives each file its owner back, which the sandbox refuses: every "tar xzf" ended with an error.
+		p.Env = append(slices.Clip(p.Env), "TAR_OPTIONS=--no-same-owner --no-same-permissions")
 	}
 	f, err := policyFile(p)
 	if err != nil {

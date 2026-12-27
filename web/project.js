@@ -8,6 +8,7 @@
 // conversation (#/projects/<id> the most recent). Files and settings open as dialogs.
 
 let pjData = null, pjDataFor = '', pjFetchedAt = 0, pjFetching = false;
+let pjAgain = false, pjConvsAgain = false; // asked for while an answer was on its way, which may be from before the change: it is read once more
 const pjWide = () => matchMedia('(min-width: 900px)').matches;
 function pjPanelPref() { try { const v = localStorage.getItem('pj-panel'); return v === null ? null : v === '1'; } catch (e) { return null; } }
 let pjPanelOpen = pjPanelPref() ?? pjWide();
@@ -92,6 +93,7 @@ async function openPjShare(id) {
 // ---------- one project ----------
 async function pjFetch(force) {
   const id = pageArg;
+  if (pjFetching && force) pjAgain = true;
   if (!id || pjFetching || (!force && pjDataFor === id && Date.now() - pjFetchedAt < 3000)) return;
   pjFetching = true;
   try {
@@ -99,7 +101,8 @@ async function pjFetch(force) {
     if (pageArg === id) { pjData = d; pjDataFor = id; pjFetchedAt = Date.now(); renderProjectPage(); }
   } catch (e) { if (pageArg === id) { if (pjDataFor !== id) pjData = null; pjDataFor = id; pjFetchedAt = Date.now(); renderProjectPage(); } } // what was read before stays on screen
   pjFetching = false;
-  if (page === 'project' && pageArg && pageArg !== id) { pjFetch(true); return; } // another project was opened meanwhile
+  const again = pjAgain; pjAgain = false;
+  if (page === 'project' && pageArg && (again || pageArg !== id)) { pjFetch(true); return; } // another project was opened meanwhile, or something changed
   pjConvsFetch();
 }
 let pjRouteFor = ''; // the project the page was last routed to; '' after leaving the page
@@ -141,6 +144,7 @@ function pjPlaceChat() {
 let pjConvs = [], pjConvsFor = '', pjConvSel = '', pjConvAll = false, pjConvsFetching = false, pjCardsSig = '';
 async function pjConvsFetch() {
   const id = pageArg;
+  if (pjConvsFetching) pjConvsAgain = true;
   if (page !== 'project' || !id || pjConvsFetching) return;
   pjConvsFetching = true;
   try {
@@ -148,7 +152,8 @@ async function pjConvsFetch() {
     if (page === 'project' && pageArg === id) { pjConvs = list; pjConvsFor = id; pjConvSync(); renderProjectPage(); }
   } catch (e) { /* offline: the list stays as it was */ }
   pjConvsFetching = false;
-  if (page === 'project' && pageArg && pageArg !== id) pjConvsFetch();
+  const again = pjConvsAgain; pjConvsAgain = false;
+  if (page === 'project' && pageArg && (again || pageArg !== id)) pjConvsFetch();
 }
 // Show the selected conversation: the one in the address, else the one used last in this visit, else the most recent.
 function pjConvSync() {
@@ -208,7 +213,8 @@ document.addEventListener('click', (e) => {
   const s = PJ_STARTERS[+b.dataset.starter]; if (!s) return;
   if (s.act === 'context') { pjSetTab('context'); if (!pjPanelOpen || paneTask || paneChatSide || paneRes !== null) { if (paneTask || paneChatSide || paneRes !== null) location.hash = '#/projects/' + pageArg; setPjPanel(true); } return; }
   pjModeSet(s.mode, true);
-  const t = $('chat-text'); t.value = s.text; t.dispatchEvent(new Event('input', { bubbles: true })); t.focus(); t.setSelectionRange(t.value.length, t.value.length);
+  const t = $('chat-text'), was = PJ_STARTERS.some((x) => x.text === t.value.trim()) ? '' : t.value.trimEnd(); // what is being written stays
+  t.value = was ? was + '\n\n' + s.text : s.text; t.dispatchEvent(new Event('input', { bubbles: true })); t.focus(); t.setSelectionRange(t.value.length, t.value.length);
 });
 
 // Ask | Task | Research: what Send does. Research uses the chat engine's research mode for that message; the model
@@ -261,8 +267,10 @@ async function pjStartTask(text) {
       toast('Task started');
       chatBoxDone(sent, '', r.chat, proj);
       tasksSeq++; await refresh();
-      const pid = chatProject || body.project;
-      location.hash = pid ? `#/projects/${pid}/chats/${r.chat}` : '#/chat/' + r.chat + (matchMedia('(min-width: 900px)').matches ? '/tasks/' + r.task : '');
+      const pid = proj || body.project;
+      if (!chatVisible() || chatWant || chatProject !== proj) { /* something else was opened meanwhile: it stays on screen */ }
+      else if (EMBED) { location.replace(`#/projects/${pid}/chats/${r.chat}`); embedTell({ thread: r.chat }); return; } // the page around it names the thread now
+      else location.hash = pid ? `#/projects/${pid}/chats/${r.chat}` : '#/chat/' + r.chat + (matchMedia('(min-width: 900px)').matches ? '/tasks/' + r.task : '');
     }
     pjConvsFetch();
   } catch (e) { taskErr(e); toast(e.message, 4000); }
@@ -371,16 +379,17 @@ function pjEventSig() { const e = pjEventsFor(); return e.length ? e.length + '@
 // A quiet line for a change to the project, with the place to manage it.
 const PJ_EV_ACT = { instructions: ['proj-ctx-instr', 'Manage'], planner: ['proj-planner-pick', 'Manage'], upload: ['proj-arts', 'View'], memory: ['proj-open-ctx', 'Manage'] };
 function pjEventLine(e) {
-  const a = PJ_EV_ACT[e.kind];
+  const a = e.kind !== 'upload' && e.kind !== 'memory' && !pjCanEdit(projectById(chatProject) || {}) ? null : PJ_EV_ACT[e.kind];
   return `<div class="pj-auto pj-ev"><span>${esc(e.text)}</span>${a ? ` <a href="#" data-act="${a[0]}" data-id="${esc(chatProject)}">${a[1]}</a>` : ''}</div>`;
 }
 function pjCardsSigFor() {
   if (!chatCur) return '';
   const ev = chatProject ? pjEventSig() : '';
-  const ids = new Set(); chatCur.messages.forEach((m) => (m.tasks || []).forEach((id) => ids.add(id)));
-  if (!ids.size) return ev;
+  const ids = new Set(), th = new Set(); chatCur.messages.forEach((m) => { (m.tasks || []).forEach((id) => ids.add(id)); [...(m.threads || []), ...(m.sent_to || [])].forEach((id) => th.add(id)); });
+  const threads = [...th].map((id) => { const c = pjConvs.find((x) => x.id === id); return [id, c && c.title, c && !!c.busy, ...(tasks || []).filter((t) => t.chat_id === id).map((t) => t.status)].join('|'); }).join(';'); // the cards of threads (pjThreadCards)
+  if (!ids.size) return ev + threads;
   const feed = {}; ((pjData && pjDataFor === chatProject && pjData.feed) || []).forEach((f) => { feed[f.id] = f; });
-  return ev + '#' + (tasks || []).filter((t) => ids.has(t.id)).map((t) => [t.id, t.title, t.status, t.done, t.total, t.round, t.updated, t.resolved, t.needs_you, (feed[t.id] || {}).result, ((feed[t.id] || {}).subtasks || []).join('')].join('|')).join(';');
+  return ev + threads + '#' + (tasks || []).filter((t) => ids.has(t.id)).map((t) => [t.id, t.title, t.status, t.done, t.total, t.round, t.updated, t.resolved, t.needs_you, (feed[t.id] || {}).result, ((feed[t.id] || {}).subtasks || []).join('')].join('|')).join(';');
 }
 // What the answer was written with: the files it read, as chips that open the viewer.
 function pjKnownFiles() {
@@ -719,10 +728,10 @@ function pjPaneChrome() {
 // What the project's work reads from, in one place: its instructions, its memory (Settings →
 // Memory facts for this project; the project conversation and its tasks' planners start with
 // them), its files and its searchable files. Each section folds; "Add context" adds to any of them.
-const pjCtx = { mem: null, memAt: 0, stash: null, stashFor: '', stashAt: 0, loading: false, openDirs: new Set() };
+const pjCtx = { mem: null, memAt: 0, stash: null, stashFor: '', stashAt: 0, loading: false, again: '', openDirs: new Set() };
 const pjCtxFolded = new Set((() => { try { const v = JSON.parse(localStorage.getItem('outpost.pjCtxFolded') || 'null'); return Array.isArray(v) ? v : []; } catch (e) { return []; } })());
 async function pjCtxLoad(id, force) {
-  if (pjCtx.loading) return;
+  if (pjCtx.loading) { if (force) pjCtx.again = id; return; }
   const sid = pjData && pjDataFor === id && pjIsOwner(projectById(id) || {}) ? pjData.stash_id || '' : ''; // the folder is the owner's: for the others it answers 404
   const now = Date.now();
   const wantMem = force || !pjCtx.mem || now - pjCtx.memAt > 10000;
@@ -735,6 +744,7 @@ async function pjCtxLoad(id, force) {
     if (mem) { pjCtx.mem = mem.memories || []; pjCtx.memAt = Date.now(); }
     if (st) { pjCtx.stash = st; pjCtx.stashFor = sid; pjCtx.stashAt = Date.now(); }
   } finally { pjCtx.loading = false; }
+  if (pjCtx.again) { const next = pjCtx.again; pjCtx.again = ''; if (pageArg === next) { pjCtxLoad(next, true); return; } } // changed while that answer was on its way
   if (page === 'project' && pageArg === id && pjTab === 'context' && !paneTask) setHTML('pj-context', renderPjContext(projectById(id)));
   if (indexing || (pjCtx.stash && (pjCtx.stash.resources || []).some((r) => r.status && r.status !== 'ready'))) setTimeout(() => { if (page === 'project' && pageArg === id && pjTab === 'context') pjCtxLoad(id); }, 2000);
 }
@@ -824,6 +834,7 @@ function pjFrame(id) {
   if (!id) { if (f.dataset.chat) { f.dataset.chat = ''; f.contentWindow.location.replace('about:blank'); } return; }
   const key = pageArg + '/' + id;
   if (f.dataset.chat === key) return;
+  if (id === 'new' && pjConvsFor !== pageArg) return; // it is told which chat is the project chat: drawn again when the list is here
   f.dataset.chat = key;
   pjFrameGo(f);
 }
@@ -894,6 +905,9 @@ function pjSetFields(id) {
   if (pjIsOwner(projectById(id) || {})) Object.assign(o, { name: $('pj-edit-name').value.trim(), planner: f('planner').value, test_command: f('test_command').value, format_command: f('format_command').value, agent_commands: f('agent_commands').value });
   return o;
 }
+const pjSetDirty = (id) => !!pjSetWas && pjSetWas.id === id && Object.entries(pjSetFields(id)).some(([k, v]) => v !== pjSetWas[k]);
+const PJ_RULES_MAX = 8000; // the controller cuts the rest off (maxInstructions)
+const pjRulesLong = (t) => { const n = [...t.trim()].length; return n > PJ_RULES_MAX ? `Project instructions hold at most ${PJ_RULES_MAX.toLocaleString('en-US')} characters, and these are ${n.toLocaleString('en-US')}. Shorten them, or put them in an OUTPOST.md in the files.` : ''; };
 function openPjSettings(id = pageArg, focus) {
   const p = projectById(id); if (!p) return;
   if (!pjCanEdit(p)) { toast('You can use this project but not change it. Ask its owner for edit access.', 4000); return; }
@@ -990,6 +1004,7 @@ async function projectAction(act, el) {
   const f = (k) => document.querySelector(`#modal-pj-settings [data-pf="${k}"][data-id="${id}"]`) || document.querySelector(`[data-pf="${k}"][data-id="${id}"]`);
   if (act === 'project-delete') {
     const pj = projectById(id) || {};
+    if (!pjIsOwner(pj)) { toast('Only the owner can delete this project', 4000); return; }
     const n = pj.tasks || 0;
     if (!await askConfirm(`Delete the project ${pj.name ? '"' + pj.name + '"' : ''} and all its ${n ? n + ' task' + (n === 1 ? '' : 's') + ' and threads' : 'tasks and threads'}? Its files and project chat go too; its git remote is not touched.`)) return;
     let arts = 0;
@@ -1009,6 +1024,7 @@ async function projectAction(act, el) {
     el.disabled = true; el.textContent = 'Drafting…'; toast('Reading the pull request and writing a draft. On a slow node this can take a few minutes.', 6000);
     try {
       const r = await post(`/api/projects/${id}/pr-review`, { url });
+      if (!f('pr_text')) { toast('The draft review came after the project\'s settings were closed. Open them and draft it again.', 6000); return; }
       f('pr_text').value = r.draft; f('pr_note').textContent = `${r.title} · ${r.files} file${r.files === 1 ? '' : 's'}${r.cut ? ' · the diff was too big, so the model saw only part of it' : ''}. A model's draft: read and edit it before posting.`;
       const bx = document.querySelector(`#modal-pj-settings [data-prbox="${id}"]`); bx.classList.remove('hidden'); bx.dataset.url = url; // Post goes to the address that was reviewed
     } catch (x) { toast(x.message, 8000); }
@@ -1034,7 +1050,9 @@ async function projectAction(act, el) {
     try {
       await post(`/api/projects/${id}/git`, { git_url: url, git_branch: f('cg_branch').value.trim(), git_token: f('cg_token').value, git_ssh_key: f('cg_key').value, git_push: f('cg_push').checked, git_pr: f('cg_pr').checked });
     } catch (x) { el.disabled = false; toast(x.message, 6000); return; }
-    toast('Connected to the repository', 4000); closeModal('modal-pj-settings');
+    toast('Connected to the repository', 4000);
+    if (el.isConnected && pjSetDirty(id)) el.closest('[data-cg]').innerHTML = `<p class="hint">Connected to <code>${esc(url)}</code>.</p>`; // the dialog stays while something in it is not saved
+    else if (el.isConnected) closeModal('modal-pj-settings'); // or it is another project's by now
     setProjects(await api('/api/projects')); refresh();
   } else if (act === 'project-save') {
     const name = $('pj-edit-name').value.trim();
@@ -1042,10 +1060,12 @@ async function projectAction(act, el) {
     const all = pjSetFields(id), was = pjSetWas && pjSetWas.id === id ? pjSetWas : { instructions: '' };
     // Only what was changed here is sent: this dialog may have been open for an hour, and somebody else's changes stay.
     const body = Object.fromEntries(Object.entries(all).filter(([k, v]) => v !== was[k]));
+    const long = 'instructions' in body && pjRulesLong(body.instructions);
+    if (long) { toast(long, 6000); $('pj-edit-instr').focus(); return; }
     if ('instructions' in body) body.was_instructions = was.saved || '';
     if (Object.keys(body).length && !await saveText(`/api/projects/${id}`, body, 'was_instructions')) return; // looks at the newer text first: the dialog stays
     const pj = projectById(id); if (pj) { Object.assign(pj, body); delete pj.was_instructions; }
-    toast('Saved'); closeModal('modal-pj-settings'); renderSidePins(); renderProjects(); renderSideTasks();
+    toast('Saved'); if (el.isConnected) closeModal('modal-pj-settings'); renderSidePins(); renderProjects(); renderSideTasks();
   } else if (act === 'project-suggest') {
     const add = el.dataset.do === 'add', sid = el.dataset.sid, note = el.closest('.note'), pj = projectById(id) || {};
     const s = (pj.suggestions || []).find((x) => x.id === sid), plus = (t) => ((t || '').trim() + '\n' + (s ? s.text : '')).trim(); // as the controller adds it
@@ -1103,10 +1123,15 @@ async function projPageAction(act, el) {
     case 'proj-ctx-instr': pjCloseAddMenu(); openPjEdit(pageArg); setTimeout(() => $('pj-edit-instr') && $('pj-edit-instr').focus(), 0); return;
     case 'proj-ctx-remember': {
       pjCloseAddMenu();
-      const text = await askText('Remember for this project', '', { ok: 'Remember', body: 'One short fact the project chat and the planner of each task here should know, such as "The dice app must stay Python 3.9 compatible." Up to 300 characters.' });
-      if (text === null || !String(text).trim()) return;
-      await post('/api/memory', { text: String(text).trim(), project: pageArg, source: 'added by hand' });
-      toast('Remembered'); pjCtxLoad(pageArg, true); return;
+      const pid = pageArg; let text = '';
+      for (;;) { // asked again with what was typed when it is too long or could not be saved
+        text = await askText('Remember for this project', text, { ok: 'Remember', body: 'One short fact the project chat and the planner of each task here should know, such as "The dice app must stay Python 3.9 compatible." Up to 300 characters.' });
+        if (text === null || !text.trim()) return;
+        const n = [...text.trim().replace(/\s+/g, ' ')].length;
+        if (n > 300) { toast(`A note holds at most 300 characters, and this one has ${n}`, 5000); continue; }
+        try { await post('/api/memory', { text: text.trim(), project: pid, source: 'added by hand' }); break; } catch (e) { toast(e.message, 5000); }
+      }
+      toast('Remembered'); pjCtxLoad(pid, true); return;
     }
     case 'proj-ctx-forget':
       if (!await askConfirm('Forget this? The project stops using it from the next message or task.')) return;
@@ -1134,13 +1159,13 @@ async function projPageAction(act, el) {
     case 'proj-file': await openPjFile(el.dataset.path, el.dataset.line); return;
     case 'proj-chat-stop': if (chatCur) { await post(`/api/chats/${encodeURIComponent(chatCur.id)}/stop`); chatLoad(chatCur.id); } return;
     case 'proj-open-stash': openPjStash(); return;
-    case 'proj-chat-clear': closeModal('modal-pj-settings'); await pjClearConv(id); return;
+    case 'proj-chat-clear': if (!pjSetDirty(id)) closeModal('modal-pj-settings'); await pjClearConv(id); return;
     case 'proj-edit': closeModal('modal-pj-files'); openPjEdit(id); return;
   }
 }
 
-// The git fields stay out of sight until asked for: most projects start as an empty folder.
-function npGit(on) { $('np-git').classList.toggle('hidden', !on); $('np-git-show').classList.toggle('hidden', on); $('np-git-show').setAttribute('aria-expanded', String(on)); if (on) $('np-url').focus(); }
+// The git fields stay out of sight until asked for: most projects start as an empty folder. One that still holds something is shown.
+function npGit(ask) { const on = ask || ['np-url', 'np-branch', 'np-token', 'np-key', 'np-test'].some((i) => $(i).value.trim()); $('np-git').classList.toggle('hidden', !on); $('np-git-show').classList.toggle('hidden', on); $('np-git-show').setAttribute('aria-expanded', String(on)); if (ask) $('np-url').focus(); }
 $('np-git-show').onclick = () => npGit(true);
 // Context for a new project: files and folders that are uploaded to it once it exists (its Artifacts, as a drop on the project's pane does).
 let npFiles = [];
@@ -1158,20 +1183,29 @@ $('np-ctx').addEventListener('dragleave', () => $('np-drop').classList.remove('d
 $('np-ctx').addEventListener('drop', async (e) => { e.preventDefault(); e.stopPropagation(); $('np-drop').classList.remove('drop-on'); try { npFilesAdd(await dropFiles(e.dataTransfer)); } catch (x) { toast(x.message, 5000); } });
 $('np-go').onclick = async () => {
   const err = $('np-err'); err.classList.add('hidden');
+  const goal = $('np-goal').value.trim(), long = pjRulesLong(goal);
+  if (long) { err.textContent = long; err.classList.remove('hidden'); $('np-goal').focus(); return; }
+  // A clone can take minutes. What is typed for another project meanwhile stays, and who went elsewhere is left there.
+  const boxes = ['np-name', 'np-goal', 'np-url', 'np-branch', 'np-token', 'np-key', 'np-test'], files = [...npFiles];
+  const typed = () => JSON.stringify([...boxes.map((i) => $(i).value), $('np-push').checked, $('np-pr').checked]), sent = typed();
   $('np-go').disabled = true; $('np-go').textContent = $('np-url').value.trim() ? 'Cloning…' : 'Creating…';
   try {
     const r = await post('/api/projects', { name: $('np-name').value, git_url: $('np-url').value.trim(), git_branch: $('np-branch').value.trim(), git_token: $('np-token').value, git_ssh_key: $('np-key').value,
       test_command: $('np-test').value, git_push: $('np-push').checked, git_pr: $('np-pr').checked });
     // The project exists from here on: what could not be added to it is said, and the project still opens.
-    const goal = $('np-goal').value.trim(), files = npFiles; let left = '';
+    let left = '';
     if (r && r.id && goal) { try { await post('/api/projects/' + encodeURIComponent(r.id), { instructions: goal }); } catch (e) { left = 'its instructions were not saved (' + e.message + ')'; } }
     if (r && r.id && files.length) { $('np-go').textContent = 'Adding files…'; const bad = await pjArtUpload(r.id, files); if (bad) left = (left ? left + ' and ' : '') + 'the files were not added (' + bad + ')'; }
-    ['np-name', 'np-goal', 'np-url', 'np-branch', 'np-token', 'np-key', 'np-test'].forEach((i) => { $(i).value = ''; });
-    $('np-push').checked = $('np-pr').checked = false; npFiles = []; npFilesDraw();
-    closeModal('modal-newproj'); toast(left ? 'Project created, but ' + left : 'Project created', left ? 7000 : undefined);
+    const done = typed() === sent && npFiles.every((f) => files.includes(f)), here = done && !$('modal-newproj').classList.contains('hidden');
+    if (done) {
+      boxes.forEach((i) => { $(i).value = ''; });
+      $('np-push').checked = $('np-pr').checked = false; npFiles = []; npFilesDraw();
+      closeModal('modal-newproj');
+    }
+    toast(left ? 'Project created, but ' + left : 'Project created', left ? 7000 : undefined);
     await refresh();
-    if (r && r.id) location.hash = '#/projects/' + r.id;
-  } catch (e) { err.textContent = e.message; err.classList.remove('hidden'); }
+    if (r && r.id && here) location.hash = '#/projects/' + r.id;
+  } catch (e) { err.textContent = e.message; err.classList.remove('hidden'); if ($('modal-newproj').classList.contains('hidden')) toast('The project was not created: ' + e.message, 8000); }
   $('np-go').disabled = false; $('np-go').textContent = 'Create project';
 };
 
@@ -1292,10 +1326,11 @@ async function runProjMenu(act, id) {
 
 // duplicateProject copies a project; detach leaves the copy without its git repository.
 async function duplicateProject(id, detach) {
+  const at = pageArg;
   const r = await post(`/api/projects/${encodeURIComponent(id)}/duplicate`, { detach });
   await refresh();
   toast(`Made ${r.name}: the files, settings and instructions are copied; tasks and the project chat are not` + (detach ? '; it is not connected to the repository' : ''), 4000);
-  if (page === 'project') location.hash = '#/projects/' + r.id;
+  if (page === 'project' && pageArg === at) location.hash = '#/projects/' + r.id; // not away from what was opened meanwhile
 }
 // A git project asks first: the copy would share the repository and its branch.
 function openPjDup(p) {

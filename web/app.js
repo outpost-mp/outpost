@@ -778,7 +778,7 @@ function renderRecovered() {
 }
 $('recovered-banner').addEventListener('click', async (e) => {
   if (e.target.id !== 'recovered-dismiss') return;
-  try { await post('/api/recovered/dismiss'); } catch (x) { return; }
+  try { await post('/api/recovered/dismiss'); } catch (x) { toast(x.message, 4000); return; }
   if (state) { state.recovered = []; state.notices = []; }
   renderRecovered(); renderDiskWarning();
 });
@@ -800,29 +800,32 @@ async function refresh(first) {
   if (tasksHad.seq !== tasksSeq) tasksHad = { seq: tasksSeq }; // an edit here changed the list that was kept
   await Promise.all([
     showsModels ? gotModels : null,
-    (() => { const seq = tasksSeq; return api('/api/tasks', { had: tasksHad }).then((t) => { if (seq === tasksSeq) tasks = t; }).catch(() => {}); })(), // a list fetched before a rename or pin must not undo it
-    api('/api/projects').then((p) => { setProjects(p); }).catch(() => {}),
+    (() => { const seq = tasksSeq, got = tasksGot; return api('/api/tasks', { had: tasksHad }).then((t) => { if (seq === tasksSeq && got === tasksGot) tasks = t; }).catch(() => {}); })(), // a list fetched before a rename or pin must not undo it, nor one that was pushed since
+    (() => { const got = projectsGot; return api('/api/projects').then((p) => { if (got === projectsGot) setProjects(p); }).catch(() => {}); })(),
   ]);
   renderAll();
   refreshGroups();
 }
 const modelsHad = {}; // the last model list and its tag: megabytes in a big cluster, and the same for hours while nothing happens
 let tasksHad = {}; // and the last task list, asked for again on every change of page
+let tasksGot = 0, projectsGot = 0; // how often each list was pushed: an answer asked for before that is older, and nothing would correct it until the next change
 let modelsAt = 0, pushSeq = 0, tasksPushSeq = 0, sidePushSeq = 0; // the edit counts (tasksSeq, sideSeq) at the last pushed list
 // applyPushed takes one pushed payload: state, plus each list that changed.
 // The model list is not pushed; on the pages that show it, it is fetched at most every 5 s.
 async function applyPushed(d) {
   const mine = ++pushSeq;
   // A list (tasks, projects, groups, chats) is left out when it has not changed since the last payload.
-  state = d.state; stateRevs(state); if ('projects' in d) setProjects(d.projects);
+  state = d.state; stateRevs(state); if ('projects' in d) { projectsGot++; setProjects(d.projects); }
   // The first list after an edit made here may have been put together before it, and would undo it on screen for a
   // moment: that one is read again instead.
   if ('tasks' in d) {
+    tasksGot++;
     if (tasksPushSeq === tasksSeq) tasks = d.tasks;
     else { const seq = tasksPushSeq = tasksSeq; api('/api/tasks').then((t) => { if (seq === tasksSeq) { tasks = t; renderAll(); } }).catch(() => { tasksPushSeq = -1; }); }
   }
   if ('groups' in d || 'chats' in d) {
-    if ('groups' in d) groupsPushed = true;
+    if ('chats' in d) chatsGot++;
+    if ('groups' in d) { groupsGot++; groupsPushed = true; }
     if (sidePushSeq === sideSeq) { if ('groups' in d) groups = d.groups; if ('chats' in d) sideChats = d.chats; }
     else { sidePushSeq = sideSeq; refreshGroups(true); }
   }
@@ -861,7 +864,7 @@ function versionWatch() {
   // A picture prompt stays in its box when it was sent, and counts only while no picture of the list was made from it.
   const drawn = (t) => t.id === 'img-prompt' && imgGens.some((g) => (g.prompt || '').trim() === t.value.trim());
   // A message that was written but not sent, here or in a thread open in the pane (its own frame), would be lost.
-  const unsent = (doc) => { try { return [...doc.querySelectorAll('#chat-text, #chat-edit-text, #tm-text, #nt-text, .mem-sug-input, #img-prompt, #cad-prompt')].some((t) => t.value && t.value.trim() && !drawn(t)) || !!doc.querySelector('#chat-imgs > *, #tm-imgs > *'); } catch (_) { return true; } };
+  const unsent = (doc) => { try { return [...doc.querySelectorAll('#chat-text, #chat-edit-text, #tm-text, #nt-text, .mem-sug-input, #img-prompt, #cad-prompt, #cad-ask-text, #sh-paste-text, #np-goal')].some((t) => t.value && t.value.trim() && !drawn(t)) || !!doc.querySelector('#chat-imgs > *, #tm-imgs > *'); } catch (_) { return true; } };
   const frames = [...document.querySelectorAll('iframe:not([sandbox])')].some((f) => { try { return f.contentDocument && unsent(f.contentDocument); } catch (_) { return false; } });
   if (typing || unsent(document) || frames || Guard.pending() || document.querySelector('.overlay:not(.hidden)')) return;
   bootVersion = state.version;
@@ -1093,7 +1096,7 @@ function startRename(id) {
     if (save && name && name !== t.title) await renameTask(id, name);
     renderSideTasks();
     const link = document.querySelector(`.side-task[data-task="${CSS.escape(id)}"] .side-task-link`);
-    if (link) link.focus();
+    if (link && (!document.activeElement || document.activeElement === document.body)) link.focus(); // not away from the box that was clicked meanwhile
   };
   inp.addEventListener('keydown', (e) => {
     if (composing(e)) return; // the Enter or Esc of an input method
@@ -1334,7 +1337,7 @@ function renderAccount() {
   $('acct-av').textContent = cut(name.trim(), 1, '').toUpperCase();
   $('acct-name').textContent = name;
   const n = (typeof state !== 'undefined' && state && state.nodes) || [], off = n.filter((x) => !x.online).length;
-  setHTML('acct-sub', `${off ? '<span class="tdot needs"></span>' : ''}${off ? `${n.length - off} of ${n.length} nodes online` : `${n.length} node${n.length === 1 ? '' : 's'} online`}${settings && settings.local_only ? ' · Local only' : ''}`);
+  setHTML('acct-sub', `${off ? '<span class="tdot needs"></span>' : ''}${off ? `${n.length - off} of ${n.length} nodes online` : `${n.length} node${n.length === 1 ? '' : 's'} online`}${state && state.local_only ? ' · Local only' : ''}`);
   $('acct-sub').title = off ? `${off} of ${n.length} nodes offline` : 'All nodes online';
 }
 (function () {

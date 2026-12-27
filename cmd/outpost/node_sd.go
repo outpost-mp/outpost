@@ -287,9 +287,11 @@ func (m *sdMgr) ensureOnce(ctx context.Context, spec GenSpec, modelDir string) e
 	loading, since := !m.answered, time.Since(m.started)
 	m.mu.Unlock()
 	if same && !loading {
-		return m.waitReady(ctx, sdAnswerLimit)
-	}
-	if same { // the picture that started it was stopped before it was ready: it has what is left of its time
+		if err := m.waitReady(ctx, sdAnswerLimit); !errors.Is(err, errSDNotReady) {
+			return err
+		}
+		log.Printf("sd-server runs but has not answered for %s; starting a new one", sdAnswerLimit)
+	} else if same { // the picture that started it was stopped before it was ready: it has what is left of its time
 		return m.waitLoaded(ctx, max(sdReadyLimit-since, min(sdAnswerLimit, sdReadyLimit)))
 	}
 	m.stop()
@@ -379,7 +381,7 @@ func (m *sdMgr) waitLoaded(ctx context.Context, timeout time.Duration) error {
 var sdReadyLimit = 15 * time.Minute
 
 // sdAnswerLimit is how long one that has its model loaded may take.
-const sdAnswerLimit = 30 * time.Second
+var sdAnswerLimit = 30 * time.Second
 
 // errSDNotReady: sd-server runs but did not answer within the time it was given.
 var errSDNotReady = errors.New("timed out waiting for sd-server to load the model: it may be too big for this node, so try a smaller one")
@@ -603,6 +605,12 @@ func (n *Node) runGenerate(ctx context.Context, jd JobDispatch, res *JobResult, 
 		}
 	}
 	n.touchModel(spec.Dir)
+	n.sd.mu.Lock()
+	output, from := n.sd.tail, int64(0) // of the server that runs, with what earlier pictures needed
+	n.sd.mu.Unlock()
+	if output != nil {
+		from = output.mark()
+	}
 	started := time.Now()
 	if err := n.sd.ensure(ctx, spec, filepath.Join(n.modelsDir(), spec.Dir)); err != nil {
 		if ctx.Err() != nil {
@@ -638,8 +646,11 @@ func (n *Node) runGenerate(ctx context.Context, jd JobDispatch, res *JobResult, 
 	}
 	out := GenOutput{Seed: spec.Seed, Seconds: time.Since(started).Seconds(), Format: ext}
 	n.sd.mu.Lock()
-	if n.sd.tail != nil {
-		out.ComputeBytes = peakCompute(n.sd.tail.String())
+	if n.sd.tail != output {
+		output, from = n.sd.tail, 0 // a new server was started for this one
+	}
+	if output != nil {
+		out.ComputeBytes = peakCompute(output.since(from))
 	}
 	n.sd.mu.Unlock()
 	res.Output, _ = json.Marshal(out)

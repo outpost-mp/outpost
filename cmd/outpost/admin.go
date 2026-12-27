@@ -46,6 +46,8 @@ func hashPassword(pw, salt string, iter int) string {
 // setAdminPassword stores a new password hash on disk and in memory.
 func (c *Controller) setAdminPassword(pw string) error { return c.setUserPassword("", pw) }
 
+var errOtherUsers = errors.New("there are other users: reset one password with 'outpost reset-password --user NAME' (clearing everything would lock them out)")
+
 // loadAdmin loads admin.json. A controller without one has no password yet: the
 // web UI then asks for one on first visit (see setup.go). With reset true the
 // stored password is removed first, so the next visitor chooses a new one.
@@ -59,7 +61,7 @@ func (c *Controller) loadAdmin(reset bool) error {
 		n := len(c.users)
 		c.mu.Unlock()
 		if n > 1 {
-			return errors.New("there are other users: reset one password with 'outpost reset-password --user NAME' (clearing everything would lock them out)")
+			return errOtherUsers
 		}
 		// Everyone is signed out: the file, what an older version kept beside it, and the sessions
 		// "outpost controller --reset-password" loaded before it got here (kept in memory they would go on

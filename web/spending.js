@@ -5,14 +5,15 @@
 
 let spendMonth = '';
 let spendData = null;
+let spendSaves = 0; // an answer asked for before the cap was saved still has the old one
 let spendAt = 0; // when the page last fetched, so polling refreshes it every 10 s
 
 async function loadSpending() {
   spendAt = Date.now();
-  const month = spendMonth; // another one may be picked before the answer is there: that one has its own request
+  const month = spendMonth, saves = spendSaves; // another one may be picked before the answer is there: that one has its own request
   try {
     const got = await api('/api/spending' + (month ? '?month=' + encodeURIComponent(month) : ''));
-    if (month !== spendMonth) return;
+    if (month !== spendMonth || saves !== spendSaves) return;
     spendData = got;
   } catch (e) {
     if (month !== spendMonth) return;
@@ -21,6 +22,13 @@ async function loadSpending() {
   }
   renderSpending();
 }
+
+// boxShow puts a saved number in its box, unless something else was typed there and not saved yet. boxSaved: it was, as v.
+function boxShow(box, v) {
+  if (document.activeElement === box || box.validity.badInput || (box._was !== undefined && box.value !== box._was)) return;
+  box.value = v; box._was = box.value;
+}
+const boxSaved = (box, v) => { box._was = v; };
 
 function monthLabel(key) {
   const [y, m] = key.split('-').map(Number);
@@ -52,7 +60,7 @@ function renderSpending() {
   // when a cloud key is saved, a cap is set or this month has cloud calls.
   const cloud = !!(state && (state.has_claude_key || state.has_openrouter_key)) || d.total > 0 || d.calls > 0 || capOn;
   const en = d.energy, kwh = en ? (en.kwh >= 10 ? en.kwh.toFixed(1) : en.kwh.toFixed(2)) + ' kWh' : '';
-  setHTML('sp-tiles', `${localTile(d.local)}${en ? `<div class="tile"><span class="tile-k">Electricity (estimate)</span><span class="tile-v">${kwh}</span><span class="sub">${en.price_per_kwh ? 'about $' + en.cost.toFixed(2) : 'set a price below to see the cost'}</span></div>` : ''}${cloud ? `
+  setHTML('sp-tiles', `${localTile(d.local, d.cap_hidden)}${en ? `<div class="tile"><span class="tile-k">Electricity (estimate)</span><span class="tile-v">${kwh}</span><span class="sub">${en.price_per_kwh ? 'about $' + en.cost.toFixed(2) : 'set a price below to see the cost'}</span></div>` : ''}${cloud ? `
     <div class="tile"><span class="tile-k">Cloud ${d.current ? 'this month' : 'in ' + esc(monthLabel(d.month))}</span><span class="tile-v">${usd(d.total)}</span><span class="sub">${capLine}</span>${bar}</div>
     <div class="tile"><span class="tile-k">Cloud tasks and chats</span><span class="tile-v">${d.tasks}</span><span class="sub">${d.calls} call${d.calls === 1 ? '' : 's'} · ${usd(avg)} each</span></div>
     <div class="tile"><span class="tile-k">Claude · OpenRouter</span><span class="tile-v">${usd(d.claude)}</span><span class="sub">OpenRouter ${usd(d.openrouter)}</span></div>` : ''}`);
@@ -98,8 +106,7 @@ function renderSpending() {
   $('sp-none').classList.toggle('hidden', !none || !cloud);
 
   renderEnergy(d.energy, d);
-  const capIn = $('sp-cap');
-  if (document.activeElement !== capIn) capIn.value = capOn ? String(d.cap_usd) : '';
+  boxShow($('sp-cap'), capOn ? String(d.cap_usd) : '');
 }
 
 $('sp-month').addEventListener('change', (e) => { spendMonth = e.target.value; loadSpending(); });
@@ -111,12 +118,13 @@ $('sp-top').addEventListener('click', (e) => {
   location.hash = !m ? '#/tasks/' + row.dataset.id : (m[1] === 'chat' || m[1] === 'opinion' ? '#/chat/' : '#/projects/') + m[2];
 });
 $('sp-cap-save').addEventListener('click', async () => {
-  const raw = $('sp-cap').value.trim(); // also empty when the box holds something that is not a number (badInput)
+  const typed = $('sp-cap').value, raw = typed.trim(); // also empty when the box holds something that is not a number (badInput)
   const v = raw === '' ? 0 : Number(raw);
   const msg = $('sp-cap-msg');
   if ($('sp-cap').validity.badInput || !Number.isFinite(v) || v < 0) { msg.textContent = 'Enter a dollar amount, or leave it empty for no cap.'; return; }
   try {
-    spendData = await post('/api/spending/cap', { cap_usd: v });
+    const got = await post('/api/spending/cap', { cap_usd: v });
+    spendSaves++; spendData = got; boxSaved($('sp-cap'), typed);
     if (spendMonth && spendMonth !== spendData.month) await loadSpending(); else renderSpending();
     msg.textContent = v ? 'Saved. The cap is ' + usd(v) + ' a month.' : 'Saved. No monthly cap.';
   } catch (e) { msg.textContent = e.message; }
@@ -124,8 +132,10 @@ $('sp-cap-save').addEventListener('click', async () => {
 $('sp-cap').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('sp-cap-save').click(); });
 
 // localTile shows what your own nodes answered this month: free, but worth seeing next to the cloud numbers.
-function localTile(l) {
+// A plain user is not sent these totals (hidden), which is not the same as none.
+function localTile(l, hidden) {
   const k = (n) => n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(1) + 'k' : String(n);
+  if (hidden) return `<div class="tile"><span class="tile-k">Local models (free)</span><span class="tile-v">—</span><span class="sub">An admin sees what all nodes answered</span></div>`;
   if (!l || !l.calls) return `<div class="tile"><span class="tile-k">Local models (free)</span><span class="tile-v">0</span><span class="sub">No answers from your nodes this month yet</span></div>`;
   return `<div class="tile"><span class="tile-k">Local models (free)</span><span class="tile-v">${k(l.out + l.in)}</span><span class="sub">tokens in ${k(l.in)} (${k(l.cached)} cached), out ${k(l.out)}</span></div>
     <div class="tile"><span class="tile-k">Local answers</span><span class="tile-v">${k(l.calls)}</span><span class="sub">${[l.calls >= 1000 ? `${l.calls.toLocaleString()} answers` : '', l.avg_tps ? l.avg_tps.toFixed(1) + ' tok/s on average' : 'from your own nodes'].filter(Boolean).join(' · ')}</span></div>`;
@@ -167,13 +177,12 @@ function renderEnergy(e, d) {
   setHTML('sp-energy-body', `<p><b>${fmt(e.kwh)}</b>${e.price_per_kwh ? ` · about <b>$${e.cost.toFixed(2)}</b> at $${e.price_per_kwh} per kWh` : ''} <span class="sub">${esc(monthLabel(d.month))}, measured on the nodes that report power</span></p>
     ${rows ? `<div class="table-wrap"><table><thead><tr><th>Node</th><th class="r">Energy</th>${e.price_per_kwh ? '<th class="r">Cost</th>' : ''}</tr></thead><tbody>${rows}</tbody></table></div>` : '<p class="sub">Nothing measured yet. Nodes report power every few seconds where they can.</p>'}
     <p class="hint">An estimate and a floor: it counts graphics cards that report power (NVIDIA, and AMD or Intel on Linux) and the CPU on Linux, not the board, disks, fans or the power supply's losses.${d.current && e.no_sensor && e.no_sensor.length ? ` Not measured now: ${esc(e.no_sensor.join(', '))} (no power sensor readable).` : ''}</p>`);
-  const kin = $('sp-kwh');
-  if (document.activeElement !== kin) kin.value = e.price_per_kwh ? String(e.price_per_kwh) : '';
+  boxShow($('sp-kwh'), e.price_per_kwh ? String(e.price_per_kwh) : '');
 }
 $('sp-kwh-save').addEventListener('click', async () => {
-  const raw = $('sp-kwh').value.trim();
+  const typed = $('sp-kwh').value, raw = typed.trim();
   const v = raw === '' ? 0 : Number(raw);
   const msg = $('sp-kwh-msg');
   if ($('sp-kwh').validity.badInput || !Number.isFinite(v) || v < 0) { msg.textContent = 'Enter a price, or leave it empty.'; return; }
-  try { await post('/api/spending/power-price', { price_per_kwh: v }); await loadSpending(); msg.textContent = v ? 'Saved.' : 'Saved. kWh only.'; } catch (e) { msg.textContent = e.message; }
+  try { await post('/api/spending/power-price', { price_per_kwh: v }); boxSaved($('sp-kwh'), typed); await loadSpending(); msg.textContent = v ? 'Saved.' : 'Saved. kWh only.'; } catch (e) { msg.textContent = e.message; }
 });

@@ -43,7 +43,9 @@ func newStubMCP(t *testing.T) *stubMCP {
 				Args map[string]any `json:"arguments"`
 			} `json:"params"`
 		}
-		json.NewDecoder(r.Body).Decode(&req)
+		d := json.NewDecoder(r.Body)
+		d.UseNumber() // a long id is echoed as it came
+		d.Decode(&req)
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		if s.forget && req.Method != "initialize" {

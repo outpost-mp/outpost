@@ -30,19 +30,19 @@ import (
 // starts them and no node has them.
 var autoInstallTools = map[string]bool{"uv": true, "go": true}
 
-const uvVersion = "0.13.13"
+const uvVersion = "0.13.17"
 
 type uvPin struct{ file, sha256 string }
 
 // uvPins are the official release archives, with the SHA-256 values Astral
-// publishes next to each (checked 2026-12-06), so a download is verified
+// publishes next to each (checked 2026-12-27), so a download is verified
 // against a value fixed in this source, not one fetched from the same place.
 var uvPins = map[string]uvPin{
-	"linux/amd64":   {"uv-x86_64-unknown-linux-musl.tar.gz", "926d1122d4033fc7ff0d710d65430d98fdb2fad1fd527ee7fb78ad244910a271"},
-	"linux/arm64":   {"uv-aarch64-unknown-linux-musl.tar.gz", "f6eab0649a3544e687ef5ecacac27130054fbbb53251f9bc97302bd10cd95fbe"},
-	"darwin/amd64":  {"uv-x86_64-apple-darwin.tar.gz", "3d03adbdd9f943190a6cc21042396d084f5389a2f2fdeea947616ed8f39d90f5"},
-	"darwin/arm64":  {"uv-aarch64-apple-darwin.tar.gz", "9e859ab62a9ad9a37ad8f33bb6982fd1529f1d6cd166355b77eb30fec703a5e5"},
-	"windows/amd64": {"uv-x86_64-pc-windows-msvc.zip", "b656d0fee47bfac6d2656743c74131b248aaadcfa7359fa0b0c05b07d8ed576a"},
+	"linux/amd64":   {"uv-x86_64-unknown-linux-musl.tar.gz", "fc144c577172cbfa374cba6d7c5495007e9d176cc8eea57b028797e8cce817d5"},
+	"linux/arm64":   {"uv-aarch64-unknown-linux-musl.tar.gz", "3dbbf7b37a9d0af4522ac710a56b76217ee99679f4aded4b1ceb6f72ee37d825"},
+	"darwin/amd64":  {"uv-x86_64-apple-darwin.tar.gz", "eb37547e938896bcaa35fb0d7e52b41cb5f62cf4e41f5ea5cc676216e8ef25ff"},
+	"darwin/arm64":  {"uv-aarch64-apple-darwin.tar.gz", "12d7e5283a4107716389940d8b7b9eff3e5e8152edf3cf51b26d3a7b6736b4ab"},
+	"windows/amd64": {"uv-x86_64-pc-windows-msvc.zip", "36f0b1614657755db8782842a627bc56f293a6275cfc5d14fa2d62b215646a55"},
 }
 
 func uvFileSum(p string) string {

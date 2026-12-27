@@ -520,6 +520,14 @@ class Cluster:
         d = self.debug()
         for s in self.slots:
             n = d["nodes"].get(s["id"]) or {}
+            if s["intent"] and n.get("loaded") != s["intent"]:
+                # An API request may name a model no node has loaded: an idle node in Automatic mode then changes to it
+                # (docs/chat-and-api.md, "Models by name"). From then on that is the node's own model.
+                asked = [e for e in (self.quiet_get("/api/placement") or {}).get("events") or [] if e.get("node") == s["id"]
+                         and e.get("why") == "asked for through the API" and when(e.get("at")) >= s["at"]]
+                if asked:
+                    last = max(asked, key=lambda e: when(e["at"]))
+                    s["intent"], s["at"] = last["model"], when(last["at"])
             if s["intent"] and n.get("loaded") != s["intent"] and not n.get("loan"):
                 # A load the node refused or could not do is in its History, with the reason: the person was told.
                 ev = self.quiet_get(f"/api/nodes/{s['id']}/events")

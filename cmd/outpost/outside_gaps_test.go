@@ -233,7 +233,7 @@ func TestTokensAreCheckedBeforeUse(t *testing.T) {
 	}
 	year := 366 * 24 * time.Hour
 	for in, want := range map[int64]time.Duration{60: time.Minute, 366 * 24 * 3600: year, 1 << 60: year} {
-		if d := time.Until(oauthExpiry(&oauthTokens{ExpiresIn: in})); d > want || d < want-time.Minute/2 {
+		if d := time.Until(oauthExpiry(&oauthTokens{ExpiresIn: oauthSecs(in)})); d > want || d < want-time.Minute/2 {
 			t.Errorf("expires in %d s: %v", in, d)
 		}
 	}

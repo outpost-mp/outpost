@@ -81,7 +81,7 @@ func (c *Controller) failedThereLocked(id, model string) time.Time {
 
 // noteLoadFailed has the lineup leave the model alone there for a while. A load that never got its turn says nothing about it.
 func (c *Controller) noteLoadFailed(id, model string, err error) {
-	if errors.Is(err, errNodeSettingUp) || errors.Is(err, errNodeStayedBusy) || errors.Is(err, errNodeAway) {
+	if noTurn(err) || errors.Is(err, errNodeAway) {
 		return
 	}
 	c.mu.Lock()

@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"encoding/xml"
 	"fmt"
 	"runtime"
 	"strconv"
@@ -38,7 +37,7 @@ func xlsxRowsByStruct(part []byte, shared []string) (string, error) {
 			} `xml:"c"`
 		} `xml:"sheetData>row"`
 	}
-	if err := xml.Unmarshal(part, &ws); err != nil {
+	if err := newXMLDecoder(bytes.NewReader(part)).Decode(&ws); err != nil {
 		return "", err
 	}
 	var b strings.Builder
@@ -47,7 +46,7 @@ func xlsxRowsByStruct(part []byte, shared []string) (string, error) {
 		col := 0
 		for _, c := range row.Cells {
 			if want := xlsxCol(c.Ref); want > col {
-				for ; col < want && col < 200; col++ {
+				for ; col < want && col < maxXLSXRowCells; col++ {
 					cells = append(cells, "")
 				}
 			}
@@ -106,7 +105,7 @@ func TestXLSXStreamingMatchesStructDecode(t *testing.T) {
 		"nothing":      ``,
 		"cut short":    `<worksheet><sheetData><row><c><v>kept by neither</v></c></row><row><c><v>`,
 		"bad nesting":  `<worksheet><sheetData><row><c><v>1</v></c></row></sheetData></wrong>`,
-		"bad encoding": `<?xml version="1.0" encoding="windows-1252"?><worksheet><sheetData><row><c><v>1</v></c></row></sheetData></worksheet>`,
+		"old encoding": "<?xml version='1.0' encoding='windows-1252'?><worksheet><sheetData><row><c><v>caf\xe9</v></c></row></sheetData></worksheet>",
 	}
 	for name, part := range sheets {
 		want, wantErr := xlsxRowsByStruct([]byte(part), shared)

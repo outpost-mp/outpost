@@ -8,6 +8,7 @@ package main
 // the document body, text boxes, notes and slides. Formulas give their saved result. Styles and pictures are skipped.
 
 import (
+	"archive/zip"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -23,7 +24,7 @@ import (
 const (
 	iwaMaxPart  = 64 << 20  // one unpacked part
 	iwaMaxTotal = 256 << 20 // all parts of one file
-	iwaMaxCols  = 200
+	iwaMaxCols  = 1000      // the most Numbers allows
 )
 
 // snappyBlock unpacks one raw Snappy block (no stream framing), giving up past max bytes.
@@ -252,6 +253,11 @@ func iwaDecimal(b []byte) string {
 	s := r.FloatString(max(0, -exp))
 	if strings.Contains(s, ".") {
 		s = strings.TrimRight(strings.TrimRight(s, "0"), ".")
+		if len(strings.Trim(s, "-0.")) > 16 { // more digits than the program shows, as after a division
+			if v, err := strconv.ParseFloat(s, 64); err == nil {
+				s = cellNumber(v)
+			}
+		}
 	}
 	return s
 }
@@ -267,6 +273,7 @@ type iwaDoc struct {
 	lists    map[uint64]map[uint64]string
 	seen     map[uint64]bool // list segments, tiles and table frames already read
 	listSize int
+	titles   map[uint64]int // texts of placeholders, by slidePlace
 }
 
 type iwaText struct {
@@ -286,7 +293,7 @@ func (d *iwaDoc) storageText(id uint64) (string, int) {
 		return "", -1
 	}
 	var parts []string
-	kind := 0
+	kind := 3 // what it is when the file does not say
 	pbEach(o.msg, func(num int, v uint64, b []byte) {
 		switch num {
 		case 1:
@@ -507,6 +514,9 @@ func iwaCell(buf []byte, off int, strs, rich map[uint64]string) string {
 		if dec != nil {
 			return iwaDecimal(dec)
 		}
+		if flags&2 != 0 && !math.IsNaN(dbl) && !math.IsInf(dbl, 0) { // files from before the decimal numbers, and other programs
+			return cellNumber(dbl)
+		}
 	case 3:
 		if hasS {
 			return strs[sid]
@@ -527,12 +537,140 @@ func iwaCell(buf []byte, off int, strs, rich map[uint64]string) string {
 		return "FALSE"
 	case 7: // a length of time, in seconds
 		return strconv.FormatFloat(dbl, 'f', -1, 64) + " s"
+	case 8:
+		return "(error)" // a formula that failed: the program shows a red triangle
 	case 9:
 		if hasR {
 			return rich[rid]
 		}
 	}
 	return ""
+}
+
+// iwaFiles returns the files under Index/. A document that was a folder on a Mac is zipped as one by a browser or by the
+// Finder: the folder is there again with its name, and the parts are in an Index.zip of their own. old says that the file
+// is in the format from before 2013.
+func iwaFiles(zr *zip.Reader) (files []*zip.File, old bool) {
+	inner := false // only the first is unpacked: a small file can list one a thousand times
+	for _, f := range zr.File {
+		name := f.Name
+		if first, rest, ok := strings.Cut(name, "/"); ok && first != "Index" {
+			name = rest
+		}
+		switch {
+		case name == "index.apxl" || name == "index.xml" || strings.HasSuffix(name, ".apxl.gz"):
+			old = true
+		case strings.HasPrefix(name, "Index/"):
+			f.Name = name
+			files = append(files, f)
+		case name == "Index.zip" && len(files) == 0 && !inner:
+			inner = true
+			body, whole, err := readZipEntry(f, maxDocBytes)
+			if err != nil || !whole {
+				continue
+			}
+			in, err := openZip(body, "")
+			if err != nil {
+				continue
+			}
+			for _, f := range in.File {
+				if strings.HasPrefix(f.Name, "Index/") {
+					files = append(files, f)
+				}
+			}
+		}
+	}
+	return files, old
+}
+
+// Message types of Keynote.
+const (
+	keyShow      = 2
+	keySlideNode = 4
+	keySlide     = 5
+)
+
+// slides finds the order of the slides: the parts of the file are not in it. It gives the number of each slide by the part
+// it is in, and those the presenter chose to skip.
+func (d *iwaDoc) slides() (at map[string]int, hidden map[string]bool) {
+	at, hidden = map[string]int{}, map[string]bool{}
+	var nodes []uint64
+	for _, id := range d.order {
+		if o := d.objs[id]; o.typ == keyShow && len(nodes) == 0 {
+			pbEach(o.msg, func(num int, _ uint64, b []byte) {
+				if num == 3 {
+					pbEach(b, func(num int, _ uint64, b []byte) {
+						if num == 2 {
+							nodes = append(nodes, pbRef(b))
+						}
+					})
+				}
+			})
+		}
+	}
+	for _, id := range nodes {
+		o, ok := d.objs[id]
+		if !ok || o.typ != keySlideNode {
+			continue
+		}
+		part, skip := "", false
+		pbEach(o.msg, func(num int, v uint64, b []byte) {
+			switch num {
+			case 2:
+				part = d.objs[pbRef(b)].part
+			case 4:
+				skip = v != 0
+			}
+		})
+		if _, seen := at[part]; part != "" && !seen {
+			at[part], hidden[part] = len(at)+1, skip
+		}
+	}
+	return at, hidden
+}
+
+// slidePlace is where a text goes among those of its slide: the title, the main text, the rest, the notes.
+func (d *iwaDoc) slidePlace(id uint64, kind int) int {
+	if kind == 4 {
+		return 3
+	}
+	if d.titles == nil {
+		d.titles = map[uint64]int{}
+		for _, id := range d.order {
+			if o := d.objs[id]; o.typ == keySlide {
+				pbEach(o.msg, func(num int, _ uint64, b []byte) {
+					if num == 5 || num == 6 {
+						if ph := pbRef(b); !d.seen[ph] {
+							d.seen[ph] = true
+							d.textRefs(d.objs[ph].msg, 0, num-5)
+						}
+					}
+				})
+			}
+		}
+	}
+	if n, ok := d.titles[id]; ok {
+		return n
+	}
+	return 2
+}
+
+// textRefs notes the texts that a placeholder names, somewhere inside it, as being the title (0) or the main text (1).
+func (d *iwaDoc) textRefs(msg []byte, depth, place int) {
+	pbEach(msg, func(_ int, _ uint64, b []byte) {
+		if len(b) == 0 || depth > 4 {
+			return
+		}
+		if len(b) <= 11 {
+			if id := pbRef(b); d.objs[id].typ == iwaStorage {
+				if _, ok := d.titles[id]; !ok {
+					d.titles[id] = place
+				}
+				return
+			}
+		}
+		d.textRefs(b, depth+1, place)
+	})
 }
 
 // iworkText reads a Numbers, Pages or Keynote file. kind is "numbers", "pages" or "key"; the count is of sheets or slides.
@@ -543,12 +681,10 @@ func iworkText(data []byte, kind string) (string, int, error) {
 		return "", 0, err
 	}
 	d := &iwaDoc{objs: map[uint64]iwaObj{}, texts: map[uint64]iwaText{}, lists: map[uint64]map[uint64]string{}, seen: map[uint64]bool{}}
-	total, parts, old := 0, 0, false
-	for _, f := range zr.File {
-		if f.Name == "index.apxl" || f.Name == "index.xml" || f.Name == "Index.zip" || strings.HasSuffix(f.Name, ".apxl.gz") {
-			old = true
-		}
-		if !strings.HasPrefix(f.Name, "Index/") || !strings.HasSuffix(f.Name, ".iwa") || f.UncompressedSize64 > iwaMaxPart {
+	total, parts := 0, 0
+	files, old := iwaFiles(zr)
+	for _, f := range files {
+		if !strings.HasSuffix(f.Name, ".iwa") || f.UncompressedSize64 > iwaMaxPart {
 			continue
 		}
 		if parts++; parts > 20000 || total > iwaMaxTotal {
@@ -633,8 +769,8 @@ func iworkText(data []byte, kind string) (string, int, error) {
 	}
 	// Text: the body first, then the rest in file order. Keynote keeps each slide in a part of its own.
 	type piece struct {
-		part, text string
-		kind       int
+		part, text  string
+		kind, order int
 	}
 	var texts []piece
 	// Placeholder text ("Title Text", a table's "Caption") lives in the master slides and the stylesheet, and an unused
@@ -655,10 +791,23 @@ func iworkText(data []byte, kind string) (string, int, error) {
 			continue
 		}
 		if s, k := d.storageText(id); s != "" && k != 5 && !stock[s] {
-			texts = append(texts, piece{o.part, s, k})
+			texts = append(texts, piece{o.part, s, k, d.slidePlace(id, k)})
 		}
 	}
-	sort.SliceStable(texts, func(i, j int) bool { return texts[i].kind == 0 && texts[j].kind != 0 })
+	slides, hidden := map[string]int{}, map[string]bool{}
+	if kind == "key" {
+		slides, hidden = d.slides()
+	}
+	sort.SliceStable(texts, func(i, j int) bool {
+		a, b := texts[i], texts[j]
+		if kind != "key" {
+			return a.kind == 0 && b.kind != 0
+		}
+		if x, y := slides[a.part], slides[b.part]; x != y || a.part != b.part {
+			return x < y
+		}
+		return a.order < b.order
+	})
 	lastPart := ""
 	var t strings.Builder
 	for _, p := range texts {
@@ -667,7 +816,11 @@ func iworkText(data []byte, kind string) (string, int, error) {
 		}
 		if kind == "key" && p.part != lastPart && strings.HasPrefix(p.part, "Index/Slide") {
 			count++
-			t.WriteString("\n[slide]\n")
+			mark := ""
+			if hidden[p.part] {
+				mark = ", hidden"
+			}
+			fmt.Fprintf(&t, "\n[slide %d%s]\n", max(count, slides[p.part]), mark)
 		}
 		lastPart = p.part
 		if p.kind == 4 {

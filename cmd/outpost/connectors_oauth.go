@@ -38,6 +38,7 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -554,11 +555,24 @@ func oauthMethod(told, secret string, supported []string) string {
 }
 
 type oauthTokens struct {
-	Access    string `json:"access_token"`
-	Type      string `json:"token_type"`
-	ExpiresIn int64  `json:"expires_in"`
-	Refresh   string `json:"refresh_token"`
-	Scope     string `json:"scope"`
+	Access    string    `json:"access_token"`
+	Type      string    `json:"token_type"`
+	ExpiresIn oauthSecs `json:"expires_in"`
+	Refresh   string    `json:"refresh_token"`
+	Scope     string    `json:"scope"`
+}
+
+// oauthSecs is a number of seconds. Services also send it as text ("3600") or with a fraction; anything else counts as
+// not said, so the sign-in does not fail over it.
+type oauthSecs int64
+
+func (s *oauthSecs) UnmarshalJSON(b []byte) error {
+	f, err := strconv.ParseFloat(strings.Trim(string(b), `" `), 64)
+	if err != nil || f != f {
+		f = 0
+	}
+	*s = oauthSecs(max(-1, min(f, 1e15)))
+	return nil
 }
 
 // oauthRefused is the token endpoint saying no in the OAuth way (an error code).
@@ -573,7 +587,8 @@ func (e *oauthRefused) Error() string { return "the sign-in service refused (" +
 // ended: the grant or the client is no longer good, as opposed to a passing fault.
 func (e *oauthRefused) ended() bool {
 	switch e.code {
-	case "invalid_grant", "invalid_client", "unauthorized_client":
+	case "invalid_grant", "invalid_client", "unauthorized_client",
+		"bad_refresh_token", "incorrect_client_credentials": // GitHub's own words for the first two
 		return true
 	}
 	return false
@@ -614,14 +629,14 @@ func oauthTokenCall(ctx context.Context, hc *http.Client, endpoint string, form 
 	}
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, oauthMaxBody))
+	var er struct {
+		Error  string `json:"error"`
+		Access string `json:"access_token"`
+	}
+	if json.Unmarshal(raw, &er) == nil && er.Error != "" && er.Access == "" { // GitHub says no with HTTP 200
+		return nil, &oauthRefused{code: clipAudit(er.Error, 60), status: resp.StatusCode}
+	}
 	if resp.StatusCode/100 != 2 {
-		var er struct {
-			Error string `json:"error"`
-			Desc  string `json:"error_description"`
-		}
-		if json.Unmarshal(raw, &er) == nil && er.Error != "" {
-			return nil, &oauthRefused{code: clipAudit(er.Error, 60), status: resp.StatusCode}
-		}
 		return nil, fmt.Errorf("the sign-in service answered %s", httpSays(resp.StatusCode))
 	}
 	var t oauthTokens

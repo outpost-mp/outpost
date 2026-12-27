@@ -115,22 +115,26 @@ $('btn-add').onclick = async () => {
 
 // ---------- run + job modals ----------
 function openRun(id) {
-  runNodeId = id;
+  runNodeId = id; runOpened++;
   $('run-node').textContent = nodeName(nodeById(id));
   $('run-err').classList.add('hidden');
   openModal('modal-run'); $('run-cmd').focus();
 }
 $('run-cmd').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !composing(e)) $('run-go').click(); });
+let runOpened = 0; // counts the openings, so a late answer knows its dialog
 $('run-go').onclick = async () => {
+  const mine = runOpened, here = () => runOpened === mine && dialogOpen('modal-run');
   $('run-err').classList.add('hidden');
   const body = { command: $('run-cmd').value, input_name: $('run-in-name').value, input_text: $('run-in-text').value,
     collect: $('run-collect').value, timeout_s: parseInt($('run-timeout').value, 10) || 600 };
-  try { const r = await post(`/api/nodes/${runNodeId}/jobs`, body); closeModal('modal-run'); openJob(r.job_id); refresh(); }
-  catch (e) { $('run-err').textContent = e.message; $('run-err').classList.remove('hidden'); }
+  $('run-go').disabled = true; // a second Enter would run it twice
+  try { const r = await post(`/api/nodes/${runNodeId}/jobs`, body); if (here()) { closeModal('modal-run'); openJob(r.job_id); } else toast('The command was started; it is under Recent jobs'); refresh(); }
+  catch (e) { if (!here()) toast(e.message, 5000); $('run-err').textContent = e.message; $('run-err').classList.toggle('hidden', !here()); }
+  $('run-go').disabled = false;
 };
 function openJob(id) {
   clearTimeout(jobTimer); openJobId = id;
-  ['job-title', 'job-status', 'job-kv', 'job-out', 'job-files'].forEach((x) => { $(x).innerHTML = ''; }); $('job-out')._h = null; // nothing of the job shown before
+  ['job-title', 'job-status', 'job-kv', 'job-out', 'job-files'].forEach((x) => { $(x).innerHTML = ''; }); $('job-out')._h = $('job-files')._h = null; // nothing of the job shown before
   $('job-status').className = 'pill hidden'; ['job-err', 'job-cleaned', 'job-cancel'].forEach((x) => $(x).classList.add('hidden'));
   openModal('modal-job'); pollJob();
 }
@@ -162,8 +166,9 @@ async function pollJob() {
   $('job-err').classList.toggle('hidden', !err);
   if (err) $('job-err').textContent = `${err.code}: ${err.message}`;
   const files = (j.result && j.result.files) || [];
-  $('job-files').innerHTML = files.length ? 'Collected: ' + files.map((f) =>
-    `<a download="${esc(f.path.split('/').pop())}" href="data:application/octet-stream;base64,${esc(f.inline_b64)}">${esc(f.path)} (${bytes(f.bytes)})</a>`).join('') : '';
+  // A file over 1 MB is not in the answer: it waits on the node until that clears the job's folder, and the controller fetches it on a click.
+  setHTML($('job-files'), files.length ? 'Collected: ' + files.map((f) => f.blob && j.cleaned ? `<span title="The node has deleted it. Run the command again.">${esc(f.path)} (${bytes(f.bytes)}, no longer on the node)</span>`
+    : `<a download="${esc(f.path.split('/').pop())}" href="/api/jobs/${esc(id)}/file?path=${encodeURIComponent(f.path)}"${f.blob ? ' data-far title="Fetched from the node, which keeps it for 30 minutes after the command"' : ''}>${esc(f.path)} (${bytes(f.bytes)})</a>`).join(' ') : '');
   $('job-cleaned').classList.toggle('hidden', !j.cleaned);
   if (j.cleaned) $('job-cleaned').textContent = `✓ Workspace deleted on the node (${bytes(j.cleaned.bytes_freed)} freed).`;
   const live = j.status === 'running' || j.status === 'dispatched';
@@ -172,6 +177,14 @@ async function pollJob() {
   const recent = j.ended && (srvNow() - new Date(j.ended)) < 15000;
   if (live || (j.kind === 'exec' && !j.cleaned && recent)) jobTimer = setTimeout(pollJob, live ? 500 : 1500);
 }
+
+$('job-files').addEventListener('click', async (e) => { // a browser gives no reason when a download fails, so ask before it starts
+  const a = e.target.closest('a[data-far]');
+  if (!a || a._ok) { if (a) a._ok = false; return; }
+  e.preventDefault();
+  try { await api(a.getAttribute('href') + '&check=1'); } catch (err) { if (err.message !== SIGNED_OUT) toast(err.message, 8000); return; }
+  toast('Fetching the file from the node; the download starts when it is here'); a._ok = true; a.click();
+});
 
 // ---------- command palette (Ctrl+K) ----------
 let palItems = [], palSel = 0;
@@ -235,6 +248,7 @@ document.addEventListener('keydown', (e) => {
 // returns to what opened it on close, and Tab stays inside while one is open.
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]):not([type=hidden]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 const modalReturn = {};
+const dialogOpen = (id) => !$(id).classList.contains('hidden');
 function openModal(id) {
   const ov = $(id), m = ov.querySelector('.modal') || ov;
   if (!m.hasAttribute('role') && !ov.hasAttribute('role')) { m.setAttribute('role', 'dialog'); m.setAttribute('aria-modal', 'true'); }
@@ -295,7 +309,7 @@ document.addEventListener('change', async (e) => {
   if (pm) {
     if (pm.dataset.pm === 'on') pickModels.on = pm.checked;
     else if (pm.dataset.pm === 'restore') pickModels.keep = !pm.checked;
-    else if (pm.dataset.pm === 'cap') pickModels.cap = pm.value;
+    else if (pm.dataset.pm === 'cap') { pickModels.cap = pm.value; return; } // nothing else shows it; Chromium sends this while the box is being redrawn
     if (taskDetail) renderTask(taskDetail);
     return;
   }
@@ -325,14 +339,14 @@ document.addEventListener('change', async (e) => {
   }
   const tier = e.target.closest('[data-tier]');
   if (tier) {
-    try { await post(`/api/models/${encodeURIComponent(tier.dataset.tier)}/tier`, { tier: tier.value }); toast('Tier saved'); } catch (err) { toast(err.message); $('models-list')._h = null; renderModels(); }
+    try { await post(`/api/models/${encodeURIComponent(tier.dataset.tier)}/tier`, { tier: tier.value }); const m = ((models && models.models) || []).find((x) => x.name === tier.dataset.tier); if (m) m.tier = tier.value; toast('Tier saved'); } catch (err) { toast(err.message); $('models-list')._h = null; renderModels(); }
     return;
   }
   const pz = e.target.closest('[data-pause]');
   if (pz) { const v = pz.value; pz.value = ''; if (v) pauseNode(pz.dataset.pause, v); return; } // back to Pause…, so the same choice works again after Cancel
   const sl = e.target.closest('[data-storage-limit]');
   if (sl) {
-    const v = sl.value.trim().replace(',', '.'), gb = v === '' ? 0 : Number(v);
+    const gb = sl.value.trim() ? nsetNum(sl.value) : 0;
     if (!(gb === 0 || gb >= 1)) { toast('Enter at least 1 GB, or leave it empty for no limit'); return; }
     setStorage(sl.dataset.storageLimit, { storage_limit_gb: gb }, gb ? `Storage limit ${gb} GB` : 'No storage limit');
     return;
@@ -348,6 +362,8 @@ document.addEventListener('change', async (e) => {
 });
 // A difficulty picker lives inside a <summary>; clicking it must not toggle the details.
 document.addEventListener('click', (e) => { if (e.target.closest('select[data-diff]')) e.preventDefault(); });
+// Starts something new each time: a double click would start it twice.
+const ONCE_ACTS = ['tpl-run', 'task-replan-asm'], onceOn = new Set();
 document.addEventListener('click', async (e) => {
   const row = e.target.closest('[data-href]');
   if (row && !e.target.closest('button, a')) { location.hash = row.dataset.href; return; }
@@ -355,6 +371,9 @@ document.addEventListener('click', async (e) => {
   if (!el) return;
   const act = el.dataset.act, id = el.dataset.id;
   if (el.tagName === 'A') e.preventDefault();
+  const once = ONCE_ACTS.includes(act) ? act + '/' + (id || '') : '';
+  if (once && onceOn.has(once)) return;
+  if (once) onceOn.add(once);
   try {
     switch (act) {
       case 'open-job': openJob(id); break;
@@ -497,6 +516,6 @@ document.addEventListener('click', async (e) => {
       default: if (act.startsWith('proj-')) { await projPageAction(act, el); return; }
         if (act.startsWith('task-') || ['show-changes', 'rewind-round', 'rewind-files', 'undo-round'].includes(act)) { await taskAction(act, el); return; }
     }
-  } catch (x) { toast(x.message, 4000); }
+  } catch (x) { toast(x.message, 4000); } finally { onceOn.delete(once); }
   refresh();
 });

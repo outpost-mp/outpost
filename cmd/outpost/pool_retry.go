@@ -38,6 +38,10 @@ type poolGave struct {
 	As   string `json:"as"`             // the versions of its nodes, the llama.cpp builds and the settings
 	Runs string `json:"runs"`           // its nodes as they were then: another one was restarted, or was away and is back
 	Back bool   `json:"back,omitempty"` // with this As, it was already tried again over another model because a node was back
+	// The main node did not reach a helper (helperUnreached). A node that looks for its helpers before it stops its
+	// model loses nothing by another try, so this pool is tried in its turn although another model answers: what
+	// stood in the way (a firewall rule, say) can go away without the controller seeing a change.
+	Unreached bool `json:"unreached,omitempty"`
 }
 
 // settledBuilds names the llama.cpp builds that nodes are held to now.
@@ -119,12 +123,16 @@ func (c *Controller) poolTried(main string, with *poolGave, err error) string {
 	if now := c.poolGaveLocked(main, settled, false); strings.Contains(now.Runs, " away") {
 		gave.Runs = now.Runs // a node dropped out during the try: that it is back, in the same run too, is a change
 	}
+	gave.Unreached = strings.Contains(err.Error(), helperUnreached)
 	n.PoolGave = &gave
 	c.saveNodesSoonLocked()
 	lv := c.liveLocked(main)
 	lv.poolFails++
 	wait := poolRetryWait(lv.poolFails)
 	lv.poolNext = poolNow().Add(wait)
+	if gave.Unreached {
+		return fmt.Sprintf(" (tried again by itself in about %d minutes; a model running on the node keeps running until the helper is reached; load this model yourself to try sooner)", int((wait + time.Minute - 1).Minutes()))
+	}
 	return fmt.Sprintf(" (tried again by itself in about %d minutes, unless another model runs on the node then; load it yourself to try sooner)", int((wait + time.Minute - 1).Minutes()))
 }
 
@@ -150,7 +158,7 @@ func (c *Controller) poolFreshLocked(main string) {
 // pool keeper does not.
 func (c *Controller) setupHoldsLocked(id string) bool {
 	p := c.pipelines[id]
-	return p != nil && !p.auto
+	return p != nil && !p.auto && !p.gives
 }
 
 // endRetry waits until the pool keeper's cancelled try on a node (nil: there was none) has sent its last message, so what

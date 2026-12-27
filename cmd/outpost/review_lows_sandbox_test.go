@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -237,4 +238,45 @@ func TestPlainJobCachesStayInTheTask(t *testing.T) {
 			t.Errorf("%s does not point into the task's cache", k)
 		}
 	}
+}
+
+// Where no sandbox ends what a command leaves behind (macOS, or switched off), the previewed app kept running when it was
+// not the start command's own child ("cd web && go run .", a server that restarts itself on changes). It held its port, so the
+// next preview showed the old app.
+func TestAppShotScriptStopsTheWholeApp(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("sh script")
+	}
+	for _, bin := range []string{"sh", "curl"} {
+		if _, err := exec.LookPath(bin); err != nil {
+			t.Skip("no " + bin)
+		}
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	defer srv.Close()
+	dir := t.TempDir()
+	chrome := filepath.Join(dir, "chrome")
+	os.WriteFile(chrome, []byte("#!/bin/sh\nsleep 0.5\nexit 3\n"), 0o755) // time for the app to start
+	app := "true; sh -c 'sh -c \"echo \\$\\$ > app.pid; exec sleep 60\"; true'; true"
+	cmd := exec.CommandContext(t.Context(), "sh", "-c", appShotScript, "sh", chrome, app, srv.URL, "--x")
+	cmd.Dir = dir
+	setProcGroup(cmd) // as the node starts it
+	cmd.WaitDelay = 5 * time.Second
+	defer killProcGroup(cmd)
+	out, _ := cmd.CombinedOutput()
+	if code := cmd.ProcessState.ExitCode(); code != 3 {
+		t.Errorf("exit %d, want the browser's 3: %s", code, out)
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "app.pid"))
+	pid, _ := strconv.Atoi(strings.TrimSpace(string(b)))
+	if err != nil || pid == 0 {
+		t.Fatalf("the app did not start: %v %s", err, out)
+	}
+	for i := 0; i < 100; i++ {
+		if exec.Command("kill", "-0", strconv.Itoa(pid)).Run() != nil {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Error("the app still runs")
 }

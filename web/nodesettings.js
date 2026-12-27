@@ -98,7 +98,7 @@ function nsetRows(n) {
   const cpu = h.cpu || {};
   add({ sec: 'identity', key: 'name', label: 'Name', val: `<b>${esc(nodeName(n))}</b>`, act: nsetLink(n, 'rename', 'Rename') });
   add({ sec: 'identity', key: 'labels', label: 'Labels', hint: 'Used to pick nodes for work and to filter the list.', val: (n.labels || []).length ? n.labels.map((l) => `<span class="label-chip">${esc(l)}</span>`).join(' ') : '<span class="muted">None</span>', act: nsetLink(n, 'labels', 'Edit') });
-  add({ sec: 'identity', key: 'machine', label: 'Machine', val: `${esc(cpu.model || 'CPU')} · ${cpu.cores || '?'}C/${cpu.threads || '?'}T · ${esc(sysName(h.os, h.arch))}${h.agent_version ? ' · v' + esc(h.agent_version) : ''}${n.addr ? ' · ' + esc(n.addr.split(':')[0]) : ''}` });
+  add({ sec: 'identity', key: 'machine', label: 'Machine', val: `${esc(cpu.model || 'CPU')} · ${cpu.cores || '?'}C/${cpu.threads || '?'}T · ${esc(sysName(h.os, h.arch))}${h.agent_version ? ' · v' + esc(h.agent_version) : ''}${n.addr ? ' · ' + esc(nodeAddr(n)) : ''}` });
   add({ sec: 'identity', key: 'remove', label: 'Remove this node', hint: 'Forgets the node. To add it again, run the install command on it.', val: '', act: `<button class="small danger" data-act="remove" data-id="${n.id}">Remove…</button>` });
   return rows;
 }
@@ -214,11 +214,13 @@ function nsetClosed() {
   if (!nset.closing && /^#\/nodes\/[\w.-]+\/settings/.test(location.hash)) history.replaceState(null, '', '#/nodes');
 }
 $('nset-q').addEventListener('input', () => { nset.q = $('nset-q').value; renderNodeSettings(); });
+// nsetNum reads a typed number whole: parseFloat took "1 TB" for 1 and "8,5" for 8. The comma in "1,000" is no decimal one.
+const nsetNum = (v) => { const t = v.trim(); return t ? Number(/^[1-9]\d{0,2}(,\d{3})+(\.\d+)?$/.test(t) ? t.replaceAll(',', '') : t.replace(',', '.')) : NaN; };
 async function nsetSetTps(id) {
   const n = nodeById(id);
   const v = await askText('Target speed for this node, in tok/s', String(+(n.target_tps || 8)), { body: 'Pick best and Recommended choose models that reach about this speed here. 8 is the default.' });
   if (v === null) return;
-  const x = parseFloat(v);
+  const x = nsetNum(v);
   if (!(x > 0)) { toast('Use a number of tokens per second, like 8 or 20'); return; }
   try { await post(`/api/nodes/${id}/settings`, { target_tps: x === 8 ? 0 : x }); toast('Saved'); } catch (e) { toast(e.message); }
 }
@@ -235,7 +237,7 @@ document.addEventListener('click', (e) => {
   const id = el.dataset.id;
   switch (el.dataset.act) {
     case 'nset-open': openNodeSettings(id, el.dataset.focus || ''); break;
-    case 'nset-go': if (id) { history.replaceState(null, '', `#/nodes/${id}/settings`); nsetWant = { id, focus: '' }; nsetApply(); } break;
+    case 'nset-go': if (id) { const step = stepLabel('nset-head'); history.replaceState(null, '', `#/nodes/${id}/settings`); nsetWant = { id, focus: '' }; nsetApply(); const b = stepButton($('nset-head'), step); if (b) b.focus({ preventScroll: true }); } break;
     case 'nset-close': closeModal('modal-nset'); break;
     case 'nset-only': nset.only = el.dataset.on === '1'; renderNodeSettings(); break;
     case 'nset-sec': { const s = $('nset-sec-' + el.dataset.sec); if (s) s.scrollIntoView({ block: 'start', behavior: 'smooth' }); break; }
@@ -309,8 +311,8 @@ const NKSET = {
   exec: { label: 'Allow commands', opts: [['1', 'Allowed'], ['0', 'Off']], body: (v) => ({ exec_enabled: v === '1' }), reset: { exec_enabled: false } },
   sandbox: { label: 'Sandbox', opts: [['', 'Default (Settings)'], ['strict', 'strict'], ['basic', 'basic'], ['off', 'off']], body: (v) => ({ sandbox: v }), reset: { sandbox: '' } },
   sleep: { label: 'Sleeps when idle', ph: 'For example 30m or 2h; empty means never', body: (v) => ({ sleep_after: v.trim() }), reset: { sleep_after: '' } },
-  usage: { label: 'Storage limit', ph: 'GB; 0 means no limit', body: (v) => { const x = parseFloat(v); if (!(x >= 0)) throw new Error('Use a number of GB, like 200'); return { storage_limit_gb: x }; }, reset: { storage_limit_gb: 0 } },
-  speed: { label: 'Target speed', ph: 'tok/s; 8 is the default', body: (v) => { const x = parseFloat(v); if (!(x > 0)) throw new Error('Use a number of tokens per second, like 8 or 20'); return { target_tps: x === 8 ? 0 : x }; }, reset: { target_tps: 0 } },
+  usage: { label: 'Storage limit', ph: 'GB; 0 means no limit', body: (v) => { const x = nsetNum(v); if (!(x >= 0)) throw new Error('Use a number of GB, like 200'); return { storage_limit_gb: x }; }, reset: { storage_limit_gb: 0 } },
+  speed: { label: 'Target speed', ph: 'tok/s; 8 is the default', body: (v) => { const x = nsetNum(v); if (!(x > 0)) throw new Error('Use a number of tokens per second, like 8 or 20'); return { target_tps: x === 8 ? 0 : x }; }, reset: { target_tps: 0 } },
 };
 function nksetFill() {
   const k = $('nkset-key').value, d = NKSET[k], ns = nkPickedNodes();

@@ -123,12 +123,15 @@ type GPUCheck struct {
 	Skipped string    `json:"skipped,omitempty"` // why no check ran
 	Note    string    `json:"note,omitempty"`
 	At      time.Time `json:"at"`
+	// Older is why this llama.cpp build has no timing of its own: the speeds are those of an earlier build.
+	Older string `json:"older,omitempty"`
 }
 
 // GPUTrial is one llama.cpp build's timing on this node's GPUs, kept while the node tries
 // the Vulkan and CUDA builds (cuda.go). Failed is set when the build did not run.
 type GPUTrial struct {
 	Variant string  `json:"variant"`
+	Build   string  `json:"build,omitempty"` // the llama.cpp build that was timed; older nodes do not say
 	GPUTPS  float64 `json:"gpu_tps,omitempty"`
 	CPUTPS  float64 `json:"cpu_tps,omitempty"`
 	Failed  string  `json:"failed,omitempty"`

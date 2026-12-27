@@ -95,15 +95,15 @@ func (n *Node) installRuntime(ri RuntimeInstall) {
 	}
 	// The new build works: only now stop the old server (the controller loads the model
 	// again afterwards) and switch over.
+	noteBuildSums(dest) // node_runtime_verify.go
 	n.llama.stop()
-	n.stopSmallServers()
 	rec := runtimeRecord{RuntimeInfo: RuntimeInfo{Build: ri.Build, Variant: ri.Variant}, ServerPath: server}
 	b, _ := json.MarshalIndent(rec, "", "  ")
-	noteBuildSums(dest) // node_runtime_verify.go
 	if err := writeFileAtomicTwice(filepath.Join(n.llamaDir(), "current.json"), b, 0o644); err != nil {
 		fail("%v", err)
 		return
 	}
+	n.stopSmallServers() // after the switch: a request that is cut off here starts its server again at once
 	pruneLlamaBuilds(n.llamaDir(), dest, prev, n.runningBuildDirs()...)
 	log.Printf("llama.cpp %s (%s) installed at %s", ri.Build, ri.Variant, server)
 	n.opStatus(op, ri.Variant, "done", ri.Bytes, ri.Bytes, "")

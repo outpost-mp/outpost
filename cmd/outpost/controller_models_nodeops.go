@@ -36,6 +36,9 @@ type opFailure struct {
 
 func (c *Controller) setNodeOp(nodeID string, st OpStatus) {
 	c.mu.Lock()
+	if st.Op == "model.push" && st.State == "downloading" {
+		c.liveLocked(nodeID).gaveUp = "" // asked for again
+	}
 	c.recordNodeOpLocked(nodeID, st)
 	c.mu.Unlock()
 }
@@ -51,6 +54,15 @@ func (c *Controller) recordNodeOpLocked(nodeID string, st OpStatus) {
 		c.liveLocked(nodeID).finals()[opKey(st.Op, st.Target)] = st
 		if prev != nil && prev.Op == st.Op && prev.Target == st.Target { // only the card of that same load, so it does not stay on "loading"
 			c.liveLocked(nodeID).op = &nodeOpView{OpStatus: st, Updated: time.Now(), LastFailure: prev.LastFailure}
+		}
+		return
+	}
+	if lv := c.peekLiveLocked(nodeID); st.Op == "model.push" && st.State == "failed" && lv.gaveUp == st.Target && st.Target != "" {
+		// The person unloaded, or loaded something else, while it was copied from other nodes (copyFromPeers).
+		lv.gaveUp = ""
+		lv.finals()[opKey(st.Op, st.Target)] = st
+		if prev != nil && prev.Op == st.Op && prev.Target == st.Target {
+			lv.op = nil
 		}
 		return
 	}
@@ -377,6 +389,7 @@ func (c *Controller) handleLoadModel(w http.ResponseWriter, r *http.Request) {
 		retry.cancel()
 	}
 	c.pipelines[id] = p
+	c.handLocked(id) // a load that was planned for this node before, and has not begun, gives up (place_rules.go)
 	c.liftUndoLocked(id, req.Name)
 	oldPool := c.poolBeginsLocked(id, req.Pool) // this load starts the pool as its nodes are now (pool_rules.go)
 	n.LoadPrefs, n.LoadDue = &ml, ""
@@ -770,6 +783,7 @@ func (c *Controller) handleUnloadModel(w http.ResponseWriter, r *http.Request) {
 		p.cancel() // stop a setup still in progress
 	}
 	if n := c.nodes[id]; n != nil {
+		c.handLocked(id)
 		n.LoadPrefs, n.LoadDue = nil, ""
 		pool = c.poolEndsLocked(id)
 		c.saveNodesLocked()

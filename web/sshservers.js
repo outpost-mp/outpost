@@ -26,10 +26,7 @@ function ssRow(x) {
 function ssRender() {
   const host = $('ss-list');
   if (!host) return;
-  // As in cnRender: what was typed and not saved yet stays, and the rows stay open by data-keep.
-  const boxes = () => [...host.querySelectorAll('[data-ss-pw]')], typed = boxes().filter((i) => i.value).map((i) => [i.dataset.ssPw, i.value]);
-  swapHTML(host, ssList.length ? ssList.map(ssRow).join('') : '<p class="sub">No servers yet.</p>');
-  for (const [id, v] of typed) { const i = boxes().find((b) => b.dataset.ssPw === id); if (i) i.value = v; }
+  cnSwap(host, ssList.length ? ssList.map(ssRow).join('') : '<p class="sub">No servers yet.</p>', ['ssPw']); // connectors.js: what is being typed stays
 }
 async function ssLoad() {
   if (!$('ss-list') || !me.name || me.role !== 'admin') return;
@@ -45,7 +42,7 @@ if ($('ss-add')) {
     try {
       const v = await post('/api/ssh-servers', body);
       ['ss-name', 'ss-host', 'ss-user', 'ss-port', 'ss-pw'].forEach((i) => { $(i).value = ''; });
-      ssKeep(v);
+      ssKeep(v); Guard.settingsSaved($('ss-add').closest('details')); // the choice of a password stays, and is not a change to save
       const r = document.querySelector(`[data-ss-row="${CSS.escape(v.id)}"]`); if (r) r.open = true;
       toast(v.pending ? 'Added. Compare the host key, then trust it.' : 'Added, but the server did not answer: ' + (v.error || 'no host key'), 6000);
     } catch (e) { toast(e.message, 5000); }
@@ -73,7 +70,7 @@ if ($('ss-add')) {
         await api(path, { method: 'DELETE' });
         ssList = ssList.filter((x) => x.id !== id); ssRender();
       }
-    } catch (err) { toast(err.message, 6000); ssLoad(); }
+    } catch (err) { toast(err.message, 6000); b.disabled = false; ssLoad(); } // the list may not load either, and the button must work again
   });
   window.addEventListener('hashchange', () => { if ((location.hash || '').startsWith('#/settings')) ssLoad(); });
 }

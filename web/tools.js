@@ -143,23 +143,23 @@ function imageAttach(pre, getPlanner, warnEl, withDocs) {
     box.focus(); document.execCommand('insertText', false, lp.text);
   });
   box.addEventListener('input', () => { lastPaste = null; });
-  let editing = -1;
+  let editing = null; // the document itself: its place in the row changes when one before it goes away
   function openPaste(i) {
-    editing = i; $('paste-name').textContent = docs[i].name; $('paste-text').value = docs[i].text; openModal('modal-paste'); $('paste-text').focus();
+    editing = docs[i]; $('paste-name').textContent = docs[i].name; $('paste-text').value = docs[i].text; openModal('modal-paste'); $('paste-text').focus();
   }
   if (withDocs) {
   $('paste-save').onclick = () => {
-    const d = docs[editing]; if (!d) return closeModal('modal-paste');
+    const d = editing, i = docs.indexOf(d); if (i < 0) return closeModal('modal-paste');
     const t = $('paste-text').value;
-    if (!t.trim()) docs.splice(editing, 1); else { d.text = t; d.size = new Blob([t]).size; d.data = textDataURL(t); }
+    if (!t.trim()) docs.splice(i, 1); else { d.text = t; d.size = new Blob([t]).size; d.data = textDataURL(t); }
     closeModal('modal-paste'); refresh();
   };
   $('paste-inline').onclick = () => {
-    const d = docs[editing]; if (!d) return closeModal('modal-paste');
-    docs.splice(editing, 1); closeModal('modal-paste'); refresh();
+    const i = docs.indexOf(editing); if (i < 0) return closeModal('modal-paste');
+    docs.splice(i, 1); closeModal('modal-paste'); refresh();
     box.focus(); document.execCommand('insertText', false, $('paste-text').value);
   };
-  $('paste-remove').onclick = () => { docs.splice(editing, 1); closeModal('modal-paste'); refresh(); };
+  $('paste-remove').onclick = () => { docs = docs.filter((d) => d !== editing); closeModal('modal-paste'); refresh(); };
   }
   strip.addEventListener('click', (e) => { if (e.target.closest('button')) return; const c = e.target.closest('.doc-chip[data-p]'); if (c) openPaste(+c.dataset.p); });
   strip.addEventListener('keydown', (e) => { if (e.key !== 'Enter' && e.key !== ' ') return; const c = e.target.closest('.doc-chip[data-p]'); if (c && e.target === c) { e.preventDefault(); openPaste(+c.dataset.p); } });
@@ -179,13 +179,20 @@ function imageAttach(pre, getPlanner, warnEl, withDocs) {
     await hold(allDocs, { name: url, size: 0, busy: 'Fetching…' }, () => post('/api/chats/doc-url', { url }));
     refresh();
   }
-  return { addLink, payload: () => items.filter((i) => !i.busy).map((i) => ({ name: i.name, data: i.data })), busy: () => docs.concat(items).some((d) => d.busy), docs: () => docs.filter((d) => !d.busy).map((d) => ({ name: d.name, data: d.data, web: d.web || undefined })), clear: () => { gen++; items = []; docs = []; refresh(); }, refresh,
+  // put gives back files of a message that was not sent after all.
+  function put(im, dc) {
+    items = items.concat(im); docs = docs.concat(dc.map((d) => ({ ...d, size: atob(d.data.slice(d.data.indexOf(',') + 1)).length })));
+    refresh();
+  }
+  return { put, addLink, payload: () => items.filter((i) => !i.busy).map((i) => ({ name: i.name, data: i.data })), busy: () => docs.concat(items).some((d) => d.busy), docs: () => docs.filter((d) => !d.busy).map((d) => ({ name: d.name, data: d.data, web: d.web || undefined })), clear: () => { gen++; items = []; docs = []; refresh(); }, refresh,
     // mark: what a message takes along; drop removes just that once it was accepted. swap puts other images in the box and gives back those it held.
     mark: () => items.concat(docs).filter((d) => !d.busy), drop: (m) => { items = items.filter((x) => !m.includes(x)); docs = docs.filter((x) => !m.includes(x)); refresh(); }, swap: (l) => { const was = items.filter((x) => !x.busy); gen++; items = l || []; refresh(); return was; } };
 }
 const tmImg = imageAttach('tm', () => taskDetail && taskDetail.planner, $('tm-img-warn'));
 const chatImg = imageAttach('chat', () => { const v = $('chat-node').value || 'auto'; return v === 'auto' ? 'chat:auto' : v.startsWith('cloud:') ? 'chat:cloud' : 'node:' + v; }, $('chat-img-warn'), true);
 const tmDraft = Drafts.bind($('tm-text'), $('tm-draft'));
+
+const copySay = (text) => copyText(text).then(() => toast('Copied'), (e) => toast('Not copied: ' + e.message));
 
 // ---- Check cluster (clustercheck.go) ----
 let checkTimer = null;
@@ -229,7 +236,7 @@ $('btn-check').onclick = async () => {
   if (ck && (ck.running || (ck.ended && srvNow() - new Date(ck.ended) < 5 * 60e3))) { renderCheck(ck); pollCheck(); } else startCheck();
 };
 $('check-again').onclick = startCheck;
-$('modal-check').addEventListener('click', (e) => { const b = e.target.closest('[data-copytext]'); if (b) { copyText(b.dataset.copytext); toast('Copied'); } });
+$('modal-check').addEventListener('click', (e) => { const b = e.target.closest('[data-copytext]'); if (b) copySay(b.dataset.copytext); });
 
 // ---- Links between nodes (controller_links.go) ----
 // A link under 1 Gbit/s or over 2 ms is slow for pooling: every generated word crosses it.
@@ -286,7 +293,7 @@ async function fetchLogs(scrollEnd) {
 $('logs-src').onchange = () => fetchLogs(true);
 $('logs-lines').onchange = () => fetchLogs(true);
 $('logs-follow').onchange = () => fetchLogs(false);
-$('logs-copy').onclick = () => { copyText($('logs-out').textContent); toast('Copied'); };
+$('logs-copy').onclick = () => copySay($('logs-out').textContent);
 
 // ---- Diagnostics (diagnostics.go) ----
 $('dg-download').onclick = async () => {
@@ -357,7 +364,7 @@ async function loadStorageChats() {
       <span class="sub st-chat-s">${bytes(c.total)}${c.images ? ` · images ${bytes(c.images)}` : ''}${c.docs ? ` · documents ${bytes(c.docs)}` : ''}${c.runs ? ` · code files ${bytes(c.runs)}` : ''} · ${ago(c.updated)}</span>
       <span class="st-chat-b">${c.runs ? `<button class="small" data-st-clear="${esc(c.id)}">Clear code files</button>` : ''}<button class="small danger" data-st-del="${esc(c.id)}" data-st-title="${esc(c.title || 'Chat')}">Delete</button></span></div>`).join('') : '<p class="hint">No chats.</p>')
       + (r.chats_total > (r.chats || []).length ? `<p class="hint">The ${r.chats.length} largest of ${r.chats_total} chats.</p>` : ''));
-  } catch (e) { el.textContent = e.message; }
+  } catch (e) { setHTML(el, `<p class="hint">${esc(e.message)}</p>`); }
 }
 $('st-chats-btn').onclick = () => {
   const el = $('st-chats'), show = el.classList.contains('hidden');
@@ -379,7 +386,7 @@ $('st-chats').addEventListener('click', async (e) => {
 });
 $('st-runs-old').onclick = async () => {
   const days = parseInt($('st-runs-days').value, 10) || 0;
-  if (days < 1) return;
+  if (days < 1) { toast('Choose the number of days first'); return; }
   if (!await askConfirm(`Remove the files made by code in chats not used for ${days} days? The conversations, code and output text stay; only the downloadable files go.`)) return;
   try {
     const r = await post('/api/storage/chats/clear-runs', { older_than_days: days });

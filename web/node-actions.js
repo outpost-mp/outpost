@@ -18,7 +18,7 @@ const nkPlan = (ns) => {
     pause: on.filter((n) => canPause(n) && !(n.heartbeat && n.heartbeat.paused)),
     resume: on.filter((n) => canPause(n) && n.heartbeat && n.heartbeat.paused),
     wake: ns.filter((n) => !n.online && n.can_wake),
-    unload: on.filter((n) => nodeFacts(n).loaded && !n.lending_to),
+    unload: on.filter((n) => nodeFacts(n).loaded && !n.lending_to && !(n.heartbeat.engine && !n.heartbeat.engine_managed)), // not a server its owner attached
     update: on.filter((n) => n.update_to),
     restart: on.filter((n) => !n.restarting),
   };

@@ -16,12 +16,16 @@ import (
 	"unicode/utf16"
 	"unicode/utf8"
 
-	"github.com/ledongthuc/pdf"
+	"golang.org/x/text/unicode/norm"
+
+	"outpost/internal/pdf"
 )
 
 const (
+	pdfSpaceGap     = 0.13 // of the letters' height: a gap this wide is a space that the file does not write
 	pdfMaxForms     = 2000 // forms (drawings used inside a page) read per page: one can draw another, many times over
 	pdfMaxFormDepth = 8
+	pdfMaxFonts     = 1000    // fonts kept for the pages after
 	pdfMaxWidths    = 1 << 16 // glyph widths read per font
 	pdfMaxCodeHex   = 1024    // hex digits of the text one code stands for; the format allows 512 bytes
 	pdfMaxFontCodes = 1 << 18 // codes the ranges in each of a font's tables may cover together: a short file can repeat a range of 65,535
@@ -49,24 +53,24 @@ func pdfMatrixOf(at func(int) float64) pdfMatrix {
 	return m
 }
 
-// pdfFont is what the walker needs of a font: its text encoding and how far each code moves the position, in parts
-// of the font size.
+// pdfFont is what the walker needs of a font: what each code says and how far it moves the position, in parts of the
+// font size.
 type pdfFont struct {
-	enc       pdf.TextEncoding
-	unicode   map[int]string // from the font's ToUnicode table, which wins over enc
+	letters   [256]string    // of a font of single-byte codes
+	charset   *pdf.Charset   // of a font of longer codes, when they are in a known order
+	unicode   map[int]string // from the font's ToUnicode table, which wins over both
 	composite bool           // two bytes per code
 	widths    map[int]float64
 	missing   float64
 }
 
 func newPDFFont(v pdf.Value) *pdfFont {
-	pf := pdf.Font{V: v}
-	f := &pdfFont{enc: pf.Encoder(), widths: map[int]float64{}, missing: 0.5}
+	f := &pdfFont{widths: map[int]float64{}, missing: 0.5}
 	if tu := v.Key("ToUnicode"); tu.Kind() == pdf.Stream {
 		f.unicode = pdfToUnicode(tu)
 	}
 	if v.Key("Subtype").Name() == "Type0" {
-		f.composite, f.missing = true, 1
+		f.composite, f.missing, f.charset = true, 1, pdf.CharsetOf(v)
 		d := v.Key("DescendantFonts").Index(0)
 		if dw := d.Key("DW"); !dw.IsNull() {
 			f.missing = dw.Float64() / 1000
@@ -92,6 +96,7 @@ func newPDFFont(v pdf.Value) *pdfFont {
 		}
 		return f
 	}
+	f.letters = pdf.Letters(v)
 	unit := 1.0 / 1000
 	if v.Key("Subtype").Name() == "Type3" { // its widths are in the font's own units
 		if u := v.Key("FontMatrix").Index(0).Float64(); u != 0 {
@@ -108,14 +113,17 @@ func newPDFFont(v pdf.Value) *pdfFont {
 		}
 		return f
 	}
-	// One of the 14 fonts every viewer has: the file does not repeat their widths. Helvetica's are close enough to
-	// Times to tell a gap from none; Courier's are all the same.
+	// One of the 14 fonts every viewer has: the file does not repeat their widths. Courier's are all the same.
 	if strings.Contains(v.Key("BaseFont").Name(), "Courier") {
 		f.missing = 0.6
 		return f
 	}
-	for i, w := range helveticaWidths {
-		f.widths[' '+i] = float64(w) / 1000
+	widths := standardWidths(v.Key("BaseFont").Name())
+	for code, s := range f.letters {
+		r, _ := utf8.DecodeRuneInString(norm.NFD.String(s)) // the first: an é is as wide as an e
+		if r >= ' ' && r <= '~' {
+			f.widths[code] = float64(widths[r-' ']) / 1000
+		}
 	}
 	return f
 }
@@ -124,9 +132,7 @@ func newPDFFont(v pdf.Value) *pdfFont {
 // their own; the fonts Chrome makes of web fonts have an encoding of made-up glyph names, so all their text was
 // garbage. A table that cannot be read gives none.
 func pdfToUnicode(strm pdf.Value) map[int]string {
-	rd := strm.Reader()
-	defer rd.Close()
-	data, _ := io.ReadAll(io.LimitReader(rd, 4<<20))
+	data, _ := io.ReadAll(io.LimitReader(strm.Reader(), 4<<20))
 	m := map[int]string{}
 	named := 0
 	s := string(data)
@@ -215,47 +221,107 @@ func pdfHexText(s string, add int) string {
 	return text
 }
 
-// codes splits a string into the font's codes.
-func (f *pdfFont) codes(raw string) []int {
-	var out []int
-	if !f.composite {
-		for i := range len(raw) {
-			out = append(out, int(raw[i]))
+// pdfGlyph is one code of a string: its number, its text and its width.
+type pdfGlyph struct {
+	code  int
+	text  string
+	width float64
+}
+
+// glyphs splits a string into the font's codes. Those that nothing in the file explains read as U+FFFD.
+func (f *pdfFont) glyphs(raw string) []pdfGlyph {
+	out := make([]pdfGlyph, 0, len(raw))
+	for len(raw) > 0 {
+		n, g := 1, pdfGlyph{code: int(raw[0])}
+		switch {
+		case !f.composite:
+			g.text, g.width = f.letters[raw[0]], f.width(g.code)
+		case f.charset != nil:
+			glyph := 0
+			n, g.text, glyph = f.charset.Next(raw)
+			for _, c := range []byte(raw[1:n]) {
+				g.code = g.code<<8 | int(c)
+			}
+			if glyph >= 0 {
+				g.width = f.width(glyph)
+			} else if g.width = f.missing; len(g.text) == 1 { // the widths are by glyph: a Latin letter is about half as wide
+				g.width /= 2
+			}
+		case len(raw) == 1:
+			return out
+		default:
+			n = 2
+			g.code = g.code<<8 | int(raw[1])
+			g.text, g.width = string(utf8.RuneError), f.width(g.code)
 		}
-		return out
-	}
-	for i := 0; i+1 < len(raw); i += 2 {
-		out = append(out, int(raw[i])<<8|int(raw[i+1]))
+		if s := f.unicode[g.code]; s != "" {
+			g.text = s
+		}
+		out, raw = append(out, g), raw[n:]
 	}
 	return out
 }
 
-func (f *pdfFont) decode(raw string, codes []int) string {
-	if len(f.unicode) == 0 {
-		return f.enc.Decode(raw)
+// standardWidths are the widths of the characters from space to ~ in one of the fonts every viewer has, in thousandths of
+// the font size. With those of Helvetica for all, a line in Times counted as longer than it is, and the word placed after
+// it had no gap before it.
+func standardWidths(font string) *[95]int {
+	bold := strings.Contains(font, "Bold")
+	switch {
+	case !strings.Contains(font, "Times") && bold:
+		return &helveticaBoldWidths
+	case !strings.Contains(font, "Times"):
+		return &helveticaWidths
+	case bold:
+		return &timesBoldWidths
+	case strings.Contains(font, "Italic"):
+		return &timesItalicWidths
 	}
-	var b strings.Builder
-	for i, c := range codes {
-		if s, ok := f.unicode[c]; ok {
-			b.WriteString(s)
-		} else if f.composite {
-			b.WriteRune(utf8.RuneError)
-		} else {
-			b.WriteString(f.enc.Decode(raw[i : i+1]))
-		}
-	}
-	return b.String()
+	return &timesWidths
 }
 
-// helveticaWidths are the widths of the characters from space to ~, in thousandths of the font size.
-var helveticaWidths = [...]int{
-	278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278,
-	556, 556, 556, 556, 556, 556, 556, 556, 556, 556, 278, 278, 584, 584, 584, 556,
-	1015, 667, 667, 722, 722, 667, 611, 778, 722, 278, 500, 667, 556, 833, 722, 778,
-	667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611, 278, 278, 278, 469, 556,
-	333, 556, 556, 500, 556, 556, 278, 556, 556, 222, 222, 500, 222, 833, 556, 556,
-	556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500, 334, 260, 334, 584,
-}
+var (
+	helveticaWidths = [95]int{
+		278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278,
+		556, 556, 556, 556, 556, 556, 556, 556, 556, 556, 278, 278, 584, 584, 584, 556,
+		1015, 667, 667, 722, 722, 667, 611, 778, 722, 278, 500, 667, 556, 833, 722, 778,
+		667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611, 278, 278, 278, 469, 556,
+		333, 556, 556, 500, 556, 556, 278, 556, 556, 222, 222, 500, 222, 833, 556, 556,
+		556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500, 334, 260, 334, 584,
+	}
+	helveticaBoldWidths = [95]int{
+		278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 333, 278, 278,
+		556, 556, 556, 556, 556, 556, 556, 556, 556, 556, 333, 333, 584, 584, 584, 611,
+		975, 722, 722, 722, 722, 667, 611, 778, 722, 278, 556, 722, 611, 833, 722, 778,
+		667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611, 333, 278, 333, 584, 556,
+		333, 556, 611, 556, 611, 556, 333, 611, 611, 278, 278, 556, 278, 889, 611, 611,
+		611, 611, 389, 556, 333, 611, 556, 778, 556, 556, 500, 389, 280, 389, 584,
+	}
+	timesWidths = [95]int{
+		250, 333, 408, 500, 500, 833, 778, 180, 333, 333, 500, 564, 250, 333, 250, 278,
+		500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 278, 278, 564, 564, 564, 444,
+		921, 722, 667, 667, 722, 611, 556, 722, 722, 333, 389, 722, 611, 889, 722, 722,
+		556, 722, 667, 556, 611, 722, 722, 944, 722, 722, 611, 333, 278, 333, 469, 500,
+		333, 444, 500, 444, 500, 444, 333, 500, 500, 278, 278, 500, 278, 778, 500, 500,
+		500, 500, 333, 389, 278, 500, 500, 722, 500, 500, 444, 480, 200, 480, 541,
+	}
+	timesBoldWidths = [95]int{
+		250, 333, 555, 500, 500, 1000, 833, 278, 333, 333, 500, 570, 250, 333, 250, 278,
+		500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 333, 333, 570, 570, 570, 500,
+		930, 722, 667, 722, 722, 667, 611, 778, 778, 389, 500, 778, 667, 944, 722, 778,
+		611, 778, 722, 556, 667, 722, 722, 1000, 722, 722, 667, 333, 278, 333, 581, 500,
+		333, 500, 556, 444, 556, 444, 333, 500, 556, 278, 333, 556, 278, 833, 556, 500,
+		556, 556, 444, 389, 333, 556, 500, 722, 500, 500, 444, 394, 220, 394, 520,
+	}
+	timesItalicWidths = [95]int{
+		250, 333, 420, 500, 500, 833, 778, 214, 333, 333, 500, 675, 250, 333, 250, 278,
+		500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 333, 333, 675, 675, 675, 500,
+		920, 611, 611, 667, 722, 611, 611, 722, 722, 333, 444, 667, 556, 833, 667, 722,
+		611, 722, 611, 500, 556, 722, 611, 833, 611, 556, 556, 389, 278, 389, 422, 500,
+		333, 500, 500, 444, 500, 444, 278, 500, 500, 278, 278, 444, 278, 722, 500, 500,
+		500, 500, 389, 389, 278, 500, 444, 667, 444, 444, 389, 400, 275, 400, 541,
+	}
+)
 
 func (f *pdfFont) width(code int) float64 {
 	if w, ok := f.widths[code]; ok {
@@ -277,6 +343,7 @@ type pdfWalk struct {
 	out      strings.Builder // the line being written
 	max      int             // stop adding text at this length
 	forms    int
+	fonts    map[uint32]*pdfFont // of the whole document, by the number of the object
 	st       pdfState
 	tm, line pdfMatrix // where the next glyph goes, and where the line began
 
@@ -295,11 +362,12 @@ type pdfWalk struct {
 var errPDFEnough = errors.New("enough text")
 
 // pdfPageText is the text of one page, at most about limit bytes. A page that is damaged half way gives what came before.
-func pdfPageText(p pdf.Page, limit int) string {
-	w := &pdfWalk{max: limit}
+// fonts are those read for the pages before it.
+func pdfPageText(p pdf.Page, limit int, fonts map[uint32]*pdfFont) string {
+	w := &pdfWalk{max: limit, fonts: fonts}
 	w.st = pdfState{ctm: pdfIdentity, scale: 1}
 	func() {
-		defer func() { _ = recover() }() // the library reports a malformed file by panicking
+		defer func() { _ = recover() }() // errPDFEnough, or a fault in the reader: what came before it is kept
 		w.stream(p.V.Key("Contents"), p.Resources(), 0)
 	}()
 	w.endLine()
@@ -320,7 +388,7 @@ func (w *pdfWalk) stream(strm, res pdf.Value, depth int) {
 	fonts := map[string]*pdfFont{} // read when first used
 	var saved []pdfState
 	w.tm, w.line = pdfIdentity, pdfIdentity
-	pdf.Interpret(pdfWithoutImages(strm), func(stk *pdf.Stack, op string) {
+	pdf.Interpret(pdfWithoutImages(pdf.Contents(strm)), func(stk *pdf.Stack, op string) {
 		args := make([]pdf.Value, stk.Len())
 		for i := len(args) - 1; i >= 0; i-- {
 			args[i] = stk.Pop()
@@ -355,7 +423,7 @@ func (w *pdfWalk) stream(strm, res pdf.Value, depth int) {
 			name := args[0].Name()
 			f, ok := fonts[name]
 			if !ok {
-				f = newPDFFont(res.Key("Font").Key(name))
+				f = w.font(res.Key("Font"), name)
 				fonts[name] = f
 			}
 			w.st.font, w.st.size = f, num(1)
@@ -435,6 +503,20 @@ func (w *pdfWalk) stream(strm, res pdf.Value, depth int) {
 	})
 }
 
+// font reads the font of a name, once for all the pages that use it.
+func (w *pdfWalk) font(list pdf.Value, name string) *pdfFont {
+	v := list.Key(name)
+	own := v.ID() != 0 && v.ID() != list.ID() // an object of its own, not part of the list
+	if f := w.fonts[v.ID()]; own && f != nil {
+		return f
+	}
+	f := newPDFFont(v)
+	if own && w.fonts != nil && len(w.fonts) < pdfMaxFonts {
+		w.fonts[v.ID()] = f
+	}
+	return f
+}
+
 // move starts a new line at an offset from the start of this one.
 func (w *pdfWalk) move(x, y float64) {
 	w.line = pdfMatrix{1, 0, 0, 1, x, y}.mul(w.line)
@@ -452,8 +534,12 @@ func (w *pdfWalk) show(raw string) {
 	if w.done.Len()+w.out.Len() >= w.max {
 		panic(errPDFEnough) // the only way out of pdf.Interpret; caught in pdfPageText
 	}
-	codes := f.codes(raw)
-	text := f.decode(raw, codes)
+	glyphs := f.glyphs(raw)
+	var said strings.Builder
+	for _, g := range glyphs {
+		said.WriteString(g.text)
+	}
+	text := said.String()
 	if w.actual != nil {
 		text, *w.actual = *w.actual, ""
 	}
@@ -472,9 +558,9 @@ func (w *pdfWalk) show(raw string) {
 	begin := at
 
 	move := 0.0
-	for _, code := range codes {
-		move += f.width(code)*w.st.size + w.st.charGap
-		if !f.composite && code == ' ' {
+	for _, g := range glyphs {
+		move += g.width*w.st.size + w.st.charGap
+		if !f.composite && g.code == ' ' {
 			move += w.st.wordGap
 		}
 	}
@@ -527,7 +613,7 @@ func (w *pdfWalk) gap(text string, dx, dy, dirX, dirY, height float64) {
 		w.done.WriteByte('\n')
 	case along > 1.5*h: // the next cell of a table
 		w.out.WriteByte('\t')
-	case along > 0.15*h || along < -h:
+	case along > pdfSpaceGap*h || along < -h:
 		if s := w.out.String(); !strings.HasSuffix(s, " ") && !strings.HasPrefix(text, " ") {
 			w.out.WriteByte(' ')
 		}

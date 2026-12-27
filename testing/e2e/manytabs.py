@@ -293,10 +293,10 @@ async def approve_a_plan_not_seen(a, b, ph):
 
 @check
 async def task_message_from_both(a, b, ph):
-    tid = await task(a)
-    for p, t in ((a, "note one"), (b, "note two")):
+    tid = await task(a)  # two devices: tabs of one browser share the draft, so one that has just sent empties the box of the other
+    for p, t in ((a, "note one"), (ph, "note two")):
         await go(p, "#/tasks/" + tid); await p.wait_for_selector("[data-act=task-approve]"); await p.fill("#tm-text", t)
-    await asyncio.gather(a.click("#tm-send"), b.click("#tm-send"))
+    await asyncio.gather(a.click("#tm-send"), ph.click("#tm-send"))
     await asyncio.sleep(1)
     async def settled():
         t = await call(a, "GET", f"/api/tasks/{tid}"); return t if t["status"] == "awaiting_approval" and not t.get("queued") else None

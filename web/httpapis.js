@@ -33,10 +33,7 @@ function haRow(x) {
 function haRender() {
   const host = $('ha-list');
   if (!host) return;
-  // As in cnRender: what was typed and not saved yet stays, and the rows stay open by data-keep.
-  const boxes = () => [...host.querySelectorAll('[data-ha-tok]')], typed = boxes().filter((i) => i.value).map((i) => [i.dataset.haTok, i.value]);
-  swapHTML(host, haList.length ? haList.map(haRow).join('') : '<p class="sub">No APIs yet.</p>');
-  for (const [id, v] of typed) { const i = boxes().find((b) => b.dataset.haTok === id); if (i) i.value = v; }
+  cnSwap(host, haList.length ? haList.map(haRow).join('') : '<p class="sub">No APIs yet.</p>', ['haTok']); // connectors.js: what is being typed stays
 }
 async function haLoad() {
   if (!$('ha-list') || !me.name || me.role !== 'admin') return;
@@ -58,7 +55,7 @@ if ($('ha-add')) {
     try {
       const v = await post('/api/http-apis', body);
       ['ha-name', 'ha-url', 'ha-token', 'ha-hdr'].forEach((i) => { $(i).value = ''; });
-      haKeep(v);
+      haKeep(v); Guard.settingsSaved($('ha-add').closest('details')); // the kind stays picked, and is not a change to save
       const r = document.querySelector(`[data-ha-row="${CSS.escape(v.id)}"]`); if (r) r.open = true;
       toast(v.pending ? 'Added. Compare the certificate, then trust it.' : v.error ? 'Added, but: ' + v.error : 'Added. Test the connection to check the token.', 6000);
     } catch (e) { toast(e.message, 5000); }
@@ -85,7 +82,7 @@ if ($('ha-add')) {
         await api(path, { method: 'DELETE' });
         haList = haList.filter((x) => x.id !== id); haRender();
       }
-    } catch (err) { toast(err.message, 6000); haLoad(); }
+    } catch (err) { toast(err.message, 6000); b.disabled = false; haLoad(); } // the list may not load either, and the button must work again
   });
   window.addEventListener('hashchange', () => { if ((location.hash || '').startsWith('#/settings')) haLoad(); });
 }

@@ -22,6 +22,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -112,7 +113,7 @@ func (c *Controller) handleServeJobInput(w http.ResponseWriter, r *http.Request)
 }
 
 // runExecJobFiles is runExecJob with blob inputs, collected output files and
-// the job's result files returned.
+// the job's result files returned. A command that ran past its time limit gives its output beside the error.
 func (c *Controller) runExecJobFiles(ctx context.Context, nodeID string, argv []string, inputs []FileEntry, srcs map[string]string, collect []string, label string, timeout time.Duration) (*ExecOutput, *JobResult, error) {
 	if c.execStub != nil {
 		out, err := c.execStub(ctx, nodeID, argv, inputs)
@@ -151,6 +152,11 @@ func (c *Controller) runExecSpecFiles(ctx context.Context, nodeID string, es Exe
 			if res.Error != nil {
 				return nil, res, res.Error
 			}
+			if res.Status == "timed_out" { // with what it printed until then
+				var out ExecOutput
+				_ = json.Unmarshal(res.Output, &out)
+				return &out, res, jobEndedErr(res.Status)
+			}
 			return nil, res, jobEndedErr(res.Status)
 		}
 		var out ExecOutput
@@ -160,6 +166,18 @@ func (c *Controller) runExecSpecFiles(ctx context.Context, nodeID string, es Exe
 		c.cancelJob(job.JobID)
 		return nil, nil, ctx.Err()
 	}
+}
+
+// printedBefore is the end of what a command printed before its time ran out, for the model that has to find out why.
+func printedBefore(out *ExecOutput, max int) string {
+	if out == nil {
+		return ""
+	}
+	text := strings.TrimSpace(out.StdoutTail + "\n" + out.StderrTail)
+	if text == "" {
+		return "\nIt printed nothing until then."
+	}
+	return "\nWhat it printed until then:\n" + clipTail(text, max)
 }
 
 // jobEndedErr is the reason for a job that did not succeed and that the node gave no reason for.
@@ -202,6 +220,11 @@ func (c *Controller) peerFor(nodeID string) (transfer.Peer, *nodeConn, error) {
 // decoded, blobs are fetched from the node in hash-checked chunks. The node's
 // workspace is closed afterwards. progress, if set, gets the bytes done so far.
 func (c *Controller) fetchJobFiles(ctx context.Context, nodeID, jobID string, files []FileEntry, dst string, progress func(done int64)) ([]Artifact, error) {
+	return c.copyJobFiles(ctx, nodeID, jobID, files, dst, false, progress)
+}
+
+// copyJobFiles is fetchJobFiles that, with stay, leaves the node's workspace open: more of its files may be asked for.
+func (c *Controller) copyJobFiles(ctx context.Context, nodeID, jobID string, files []FileEntry, dst string, stay bool, progress func(done int64)) ([]Artifact, error) {
 	var blobs bool
 	var total int64
 	for _, f := range files {
@@ -216,13 +239,23 @@ func (c *Controller) fetchJobFiles(ctx context.Context, nodeID, jobID string, fi
 	if total > maxJobFiles || total < 0 {
 		return nil, fmt.Errorf("the files total %s, over the %s limit", humanBytes(total), humanBytes(maxJobFiles))
 	}
-	if blobs {
-		if nc := c.connOf(nodeID); nc != nil {
-			defer func() { _ = nc.send("ws.close", WSClose{WorkspaceID: "ws_" + jobID}) }()
-		}
-	}
 	var peer transfer.Peer
 	var token string
+	if blobs {
+		defer func() { // on the connection the node has then: it may have a new one
+			if p := recover(); p != nil { // running after a fault (crash.go)
+				defer crashAfterCleanup("fetchJobFiles", p)()
+			}
+			if nc := c.connOf(nodeID); nc != nil {
+				if token != "" {
+					_ = nc.send("peer.grant", PeerGrant{Token: token})
+				}
+				if !stay {
+					_ = nc.send("ws.close", WSClose{WorkspaceID: "ws_" + jobID})
+				}
+			}
+		}()
+	}
 	if blobs {
 		p, nc, err := c.peerFor(nodeID)
 		if err != nil {
@@ -237,7 +270,6 @@ func (c *Controller) fetchJobFiles(ctx context.Context, nodeID, jobID string, fi
 		if err := nc.send("peer.grant", PeerGrant{Token: token, TTLSeconds: int(time.Hour / time.Second)}); err != nil {
 			return nil, err
 		}
-		defer func() { _ = nc.send("peer.grant", PeerGrant{Token: token}) }()
 	}
 	var out []Artifact
 	var done int64
@@ -249,7 +281,7 @@ func (c *Controller) fetchJobFiles(ctx context.Context, nodeID, jobID string, fi
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			return out, err
 		}
-		if f.Blob {
+		if f.Blob && f.Bytes > 0 { // a node with more files than fit in a message leaves empty ones to be fetched too
 			base := done
 			_, err := transfer.Fetch(ctx, transfer.Request{
 				ID: "art/" + jobID + "/" + f.Path, Dest: p, Size: f.Bytes, SHA256: f.SHA256,
@@ -351,7 +383,7 @@ func (c *Controller) runBuild(ctx context.Context, t *Task) bool {
 	switch {
 	case err != nil && res != nil && res.Status == "timed_out":
 		t.logf("warn", "The build timed out after %s. The source is still available.", buildTimeout)
-		return fail("The build command timed out.")
+		return fail("The build command timed out." + printedBefore(out, 11000))
 	case err != nil:
 		t.logf("warn", "Could not run the build: %v", err)
 		return skip("The build was skipped.")
@@ -452,6 +484,85 @@ func (c *Controller) handleTaskArtifact(w http.ResponseWriter, r *http.Request) 
 	w.Header().Set("Content-Type", "application/octet-stream")
 	setDownload(w, filepath.Base(p))
 	http.ServeContent(w, r, "", st.ModTime(), f)
+}
+
+// handleJobFile downloads one file that a command brought back (Run command). Small ones came with the job's result; a
+// big one is fetched from its node now, where it waits until the node clears the job's folder (workspaceTTL).
+func (c *Controller) handleJobFile(w http.ResponseWriter, r *http.Request) {
+	want := r.URL.Query().Get("path")
+	var f FileEntry
+	var node string
+	var cleaned bool
+	c.mu.Lock()
+	j := c.jobs[r.PathValue("id")]
+	if j != nil && j.Result != nil {
+		for _, e := range j.Result.Files {
+			if e.Path == want {
+				f, node, cleaned = e, j.NodeID, j.Cleaned != nil
+				break
+			}
+		}
+	}
+	c.mu.Unlock()
+	if j == nil {
+		writeJSON(w, 404, map[string]string{"error": gone("job")})
+		return
+	}
+	if node == "" {
+		writeJSON(w, 404, map[string]string{"error": gone("file")})
+		return
+	}
+	if f.Blob {
+		if cleaned {
+			writeJSON(w, 410, map[string]string{"error": "the node has deleted this file: a file over 1 MB waits there for 30 minutes after the command. Run the command again"})
+			return
+		}
+		peer, _, err := c.peerFor(node)
+		if err != nil {
+			writeJSON(w, 502, map[string]string{"error": err.Error()})
+			return
+		}
+		conn, err := net.DialTimeout("tcp", peer.Addr, runFetchDial) // a fetch tries a closed port for a minute and a half
+		if err != nil {
+			writeJSON(w, 502, map[string]string{"error": "the controller cannot reach the node's file port, so the file stays there: open port 8444 on the node to the controller"})
+			return
+		}
+		conn.Close()
+		if err := roomFor(c.dataDir, f.Bytes); err != nil {
+			writeJSON(w, 507, map[string]string{"error": err.Error()})
+			return
+		}
+	}
+	if r.URL.Query().Get("check") != "" { // the page asks first: a browser shows no reason for a download that fails
+		writeJSON(w, 200, map[string]bool{"ok": true})
+		return
+	}
+	tmp, err := os.MkdirTemp(c.dataDir, ".inputs-file-") // dropOldPacks removes it after a crash
+	if err != nil {
+		writeJSON(w, 500, map[string]string{"error": explainErr(err)})
+		return
+	}
+	defer os.RemoveAll(tmp)
+	if _, err := c.copyJobFiles(r.Context(), node, r.PathValue("id"), []FileEntry{f}, tmp, true, nil); err != nil {
+		writeJSON(w, 502, map[string]string{"error": "the file could not be fetched from the node, which keeps it for 30 minutes after the command: " + explainErr(err)})
+		return
+	}
+	p, err := safeJoin(tmp, f.Path)
+	if err != nil {
+		writeJSON(w, 404, map[string]string{"error": gone("file")})
+		return
+	}
+	file, err := os.Open(p)
+	if err != nil {
+		writeJSON(w, 500, map[string]string{"error": explainErr(err)})
+		return
+	}
+	defer file.Close()
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	setDownload(w, path.Base(f.Path))
+	http.ServeContent(w, r, "", time.Time{}, file)
 }
 
 // viewTypes are the formats the file browser shows as themselves: pictures,

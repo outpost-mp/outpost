@@ -13,6 +13,9 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
+
+	"outpost/internal/gguf"
 )
 
 // listStrays finds .gguf files without a manifest: in folders of the models folder, and loose files in it.
@@ -162,7 +165,7 @@ func interruptedDownload(dir string) bool {
 	parts := map[string]int{} // number of parts and split model -> parts here
 	for _, e := range entries {
 		name := e.Name()
-		if strings.HasSuffix(name, ".part") || strings.HasSuffix(name, ".part.done") {
+		if strings.HasSuffix(name, ".part") || strings.HasSuffix(name, ".part.done") || strings.HasSuffix(name, ".part.ok") { // .ok: store.MarkPart
 			part = true
 			continue
 		}
@@ -208,6 +211,50 @@ func ggufFilesIn(dir string) []ModelFile {
 	return files
 }
 
+// strayQuiet is how long a file must have been left alone before it counts as completely copied: copies pause.
+var strayQuiet = 30 * time.Second
+
+// waitCopied waits until nothing has written to the files for strayQuiet and returns how they are then, in the same order.
+// copying names a file that is not complete.
+func waitCopied(dir string, files []ModelFile) (now []os.FileInfo, copying string, err error) {
+	var last time.Duration = -1 // since the newest write
+	for _, f := range files {
+		st, err := os.Stat(filepath.Join(dir, f.Path))
+		if err != nil {
+			return nil, "", err
+		}
+		if age := time.Since(st.ModTime()); age >= 0 && (last < 0 || age < last) { // a date to come is no use here
+			last = age
+		}
+		now = append(now, st)
+	}
+	if last >= 0 && last < strayQuiet {
+		time.Sleep(strayQuiet - last)
+	}
+	for i, f := range files {
+		p := filepath.Join(dir, f.Path)
+		if !sameFile(p, now[i], f.Bytes) {
+			return nil, f.Path, nil
+		}
+		r, err := os.Open(p)
+		if err != nil {
+			return nil, "", err
+		}
+		short := gguf.CutShort(r, f.Bytes)
+		r.Close()
+		if short {
+			return nil, f.Path, nil
+		}
+	}
+	return now, "", nil
+}
+
+// sameFile says whether the file has this size and was not written to since before.
+func sameFile(p string, before os.FileInfo, size int64) bool {
+	st, err := os.Stat(p)
+	return err == nil && st.Size() == size && st.ModTime().Equal(before.ModTime())
+}
+
 // adoptModel takes a stray model into the library: checksums, manifest, new hello.
 func (n *Node) adoptModel(name string) {
 	op := "model.adopt"
@@ -220,6 +267,7 @@ func (n *Node) adoptModel(name string) {
 		fail("bad model name")
 		return
 	}
+	defer n.oneCopy("adopt " + name)() // asked twice: the second waits for the first, and has nothing left to do
 	var stray *StrayModel
 	for _, s := range n.listStrays() {
 		if s.Name == name {
@@ -228,11 +276,35 @@ func (n *Node) adoptModel(name string) {
 		}
 	}
 	if stray == nil {
+		if _, err := n.modelManifest(name); err == nil { // the first request did it
+			n.opStatus(op, name, "done", 0, 0, "")
+			return
+		}
 		fail("%s is not a loose model in this node's models folder", name)
 		return
 	}
 	defer n.markModelBusy(name)()
 	dir := filepath.Join(n.modelsDir(), name)
+	from := dir
+	if stray.Loose {
+		from = n.modelsDir()
+	}
+	var total, done int64
+	for _, f := range stray.Files {
+		total += f.Bytes
+	}
+	n.opStatus(op, name, "checking", 0, total, "")
+	// Half a file in the manifest would make the whole one look damaged at its first load, and that deletes it.
+	const stillCopied = "%s is not complete: it is still being copied to this node, or its copy was cut short. Add it when the copy is complete"
+	before, copying, err := waitCopied(from, stray.Files)
+	if err != nil {
+		fail("%v", err)
+		return
+	}
+	if copying != "" {
+		fail(stillCopied, copying)
+		return
+	}
 	if stray.Loose {
 		if _, err := os.Stat(dir); err == nil {
 			fail("a folder called %s is already in the models folder", name)
@@ -258,16 +330,16 @@ func (n *Node) adoptModel(name string) {
 			return
 		}
 	}
-	var total, done int64
-	for _, f := range stray.Files {
-		total += f.Bytes
-	}
-	n.opStatus(op, name, "checking", 0, total, "")
 	files := make([]ModelFile, 0, len(stray.Files))
-	for _, f := range stray.Files {
-		sum, size, err := fileSHA256(filepath.Join(dir, f.Path))
+	for i, f := range stray.Files {
+		p := filepath.Join(dir, f.Path)
+		sum, size, err := fileSHA256(p)
 		if err != nil {
 			fail("reading %s: %v", f.Path, err)
+			return
+		}
+		if size != f.Bytes || !sameFile(p, before[i], size) {
+			fail(stillCopied, f.Path)
 			return
 		}
 		done += size

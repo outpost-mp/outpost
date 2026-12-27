@@ -50,7 +50,7 @@ function composerEdit(e) {
     if (b > le || !COMPOSER_LIST.test(text.slice(ls, le)) || composerInFence(text, ls)) return false;
     e.preventDefault();
     if (!e.shiftKey) { composerReplace(ta, ls, ls, '  ', a + 2, b + 2); return true; }
-    const n = /^ {1,2}/.exec(text.slice(ls, le)); if (n) composerReplace(ta, ls, ls + n[0].length, '', a - n[0].length, b - n[0].length);
+    const n = /^ {1,2}/.exec(text.slice(ls, le)); if (n) composerReplace(ta, ls, ls + n[0].length, '', Math.max(ls, a - n[0].length), Math.max(ls, b - n[0].length));
     return true;
   }
   if (e.key === 'ArrowUp' && !text && composerLast.get(ta.id)) {
@@ -77,6 +77,7 @@ function composerPaste(e) {
   const ta = e.target, a = ta.selectionStart, b = ta.selectionEnd;
   const url = ((e.clipboardData && e.clipboardData.getData('text/plain')) || '').trim();
   if (a === b || !/^https?:\/\/\S+$/.test(url) || ta.value.slice(a, b).includes('\n')) return;
+  if (/^\s*https?:\/\/\S+\s*$/.test(ta.value.slice(a, b))) return; // one address in place of another
   e.preventDefault();
   const label = ta.value.slice(a, b), out = `[${label}](${url})`;
   composerReplace(ta, a, b, out, a + out.length);

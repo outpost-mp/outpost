@@ -425,6 +425,24 @@ func intArg(a map[string]any, k string) int {
 	return 0
 }
 
+// exactNumbers reads the arguments again with their numbers as written; bodyOnly does that for "body" alone (the rest is
+// Outpost's own and read with intArg).
+func exactNumbers(raw string, args map[string]any, bodyOnly bool) map[string]any {
+	var exact map[string]any
+	d := json.NewDecoder(strings.NewReader(raw))
+	d.UseNumber()
+	if d.Decode(&exact) != nil {
+		return args
+	}
+	if bodyOnly {
+		if b, ok := exact["body"]; ok {
+			args["body"] = b
+		}
+		return args
+	}
+	return exact
+}
+
 // run is one tool call from the model: it asks first when the tool changes the cluster, and returns
 // the text the model sees.
 func (ct *clusterTools) run(ctx context.Context, call toolCall, capChars int) string {
@@ -434,6 +452,11 @@ func (ct *clusterTools) run(ctx context.Context, call toolCall, capChars int) st
 	}
 	if !ct.has(call.Name) {
 		return "Error: this tool is not available to the person you are talking to."
+	}
+	if ct.conn.has(call.Name) || call.Name == toolAPIRequest {
+		// These arguments go on to another service, on the card and on the wire as the model wrote them. As a float64 a long
+		// id loses its last digits: 1234567890123456789 became 1234567890123456800, somebody else's message or order.
+		args = exactNumbers(call.Args, args, call.Name == toolAPIRequest)
 	}
 	// What the project's read tools read in this answer counts here too: a cloned project's file is outside
 	// text, and any project file is text nobody typed.
@@ -858,7 +881,7 @@ func (c *Controller) planNamedLoad(id string, pk *loadPick) (*chatLoadPlan, stri
 		for _, sm := range n.Hello.Models {
 			on = on || sm.Name == pk.name
 		}
-		return &chatLoadPlan{Node: id, NodeName: c.nodeLabelLocked(id), Model: pk.name, Label: pk.label, Bytes: pk.bytes, Download: !on, Prev: hb.LoadedModel}, ""
+		return &chatLoadPlan{Node: id, NodeName: c.nodeLabelLocked(id), Model: pk.name, Label: pk.label, Bytes: pk.bytes, Download: !on, Prev: hb.LoadedModel, byPerson: true}, ""
 	}
 	p, why := c.planOnNodeFilter(id, n, hb, needGeneral, pk.name, true, true)
 	if p == nil {

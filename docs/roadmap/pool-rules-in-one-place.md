@@ -39,7 +39,7 @@ the pool keeper, the node hub and five handlers, each with its own copy of "what
   Load is taken.
 - A helper's own model is dropped when a pool claims it, also when the pool never forms.
 - A failed pool with another model in its place is not tried after a fix the controller cannot see (a firewall rule),
-  until something else changes or a person presses Load.
+  until something else changes or a person presses Load. (Fixed in pool-left-faults.)
 - When the last helper of a pool is removed from the cluster, the main node's model ends and is not loaded alone.
 - A Load without helpers that a controller restart cut off is only reported, not done again. An Unload that a node's
   crash swallowed lets the node load its model again at its next start.

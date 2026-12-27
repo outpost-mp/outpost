@@ -69,13 +69,13 @@ func TestDetectTools(t *testing.T) {
 	fake := filepath.Join(dir, "go")
 	os.WriteFile(fake, []byte("#!/bin/sh\necho go version go1.24.7 linux/amd64\n"), 0o755)
 	t.Setenv("PATH", dir)
-	got := detectTools([]string{dir}, dir)
+	got, _ := detectTools([]string{dir}, dir, nil)
 	if len(got) != 1 || got[0].Name != "go" || got[0].Version != "1.24.7" || !got[0].Managed || got[0].Cmd != "go" {
 		t.Fatalf("detectTools = %+v", got)
 	}
 	// A tool whose version command fails is not usable (Windows Store python stub).
 	os.WriteFile(filepath.Join(dir, "python3"), []byte("#!/bin/sh\nexit 9\n"), 0o755)
-	if got := detectTools(nil, ""); hasTool(got, "python") {
+	if got, _ := detectTools(nil, "", nil); hasTool(got, "python") {
 		t.Errorf("failing python should not be listed: %+v", got)
 	}
 }
@@ -308,5 +308,44 @@ func TestPowerShellChain(t *testing.T) {
 		if cmd.ProcessState.ExitCode() != c.code || strings.TrimSpace(string(out)) != c.out {
 			t.Errorf("%q: exit %d, %q; want %d, %q", c.steps, cmd.ProcessState.ExitCode(), out, c.code, c.out)
 		}
+	}
+}
+
+// A machine with a full processor or a waking disk does not answer "python3 --version" in time. That says nothing about
+// Python: the node said it had none until the next look, an hour later, and tasks went without tests.
+func TestABusyMachineKeepsItsTools(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a shell script as a fake tool")
+	}
+	was := toolVersionLimit
+	toolVersionLimit = 300 * time.Millisecond
+	defer func() { toolVersionLimit = was }()
+	dir := t.TempDir()
+	py := filepath.Join(dir, "python3")
+	os.WriteFile(py, []byte("#!/bin/sh\necho Python 3.12.3\n"), 0o755)
+	t.Setenv("PATH", dir)
+	n := &Node{dataDir: t.TempDir(), sandbox: sandboxOff}
+	version := func() string {
+		for _, tl := range n.toolInventory(true) {
+			if tl.Name == "python" {
+				return tl.Version
+			}
+		}
+		return "none"
+	}
+	if v := version(); v != "3.12.3" || n.toolsAgainIn() != time.Hour {
+		t.Fatalf("version %s, next look in %s", v, n.toolsAgainIn())
+	}
+	os.WriteFile(py, []byte("#!/bin/sh\nexec /bin/sleep 6\n"), 0o755)
+	if v := version(); v != "3.12.3" || n.toolsAgainIn() > time.Minute {
+		t.Errorf("no answer in time: version %s, next look in %s", v, n.toolsAgainIn())
+	}
+	n = &Node{dataDir: t.TempDir(), sandbox: sandboxOff} // the first look after a start
+	if v := version(); v != "none" || n.toolsAgainIn() > time.Minute {
+		t.Errorf("first look without an answer: version %s, next look in %s", v, n.toolsAgainIn())
+	}
+	os.WriteFile(py, []byte("#!/bin/sh\nexit 9\n"), 0o755)
+	if v := version(); v != "none" || n.toolsAgainIn() != time.Hour {
+		t.Errorf("a program that fails is no tool: version %s, next look in %s", v, n.toolsAgainIn())
 	}
 }

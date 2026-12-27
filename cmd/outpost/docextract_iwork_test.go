@@ -129,7 +129,7 @@ func TestPagesAndKeynoteText(t *testing.T) {
 	if err != nil || info.Pages != 1 {
 		t.Fatalf("%v %+v", err, info)
 	}
-	if text != "[slide]\nWifi password is HERON-42\n[notes] say hello" {
+	if text != "[slide 1]\nWifi password is HERON-42\n[notes] say hello" {
 		t.Fatalf("keynote text = %q", text)
 	}
 	for name, files := range map[string]map[string]string{

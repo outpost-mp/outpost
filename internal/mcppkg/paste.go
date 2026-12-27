@@ -161,7 +161,7 @@ func parseJSON(text string) (label string, words []string, env map[string]string
 			err = json.Unmarshal(v, &env)
 		case "type":
 			var t string
-			if err = json.Unmarshal(v, &t); err == nil && t != "stdio" {
+			if err = json.Unmarshal(v, &t); err == nil && t != "stdio" && t != "local" {
 				return "", nil, nil, errors.New("this server is at a web address; add it as a web address")
 			}
 		case "url", "serverUrl", "httpUrl":

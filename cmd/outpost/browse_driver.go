@@ -10,6 +10,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
@@ -589,6 +590,24 @@ func shortTempDir() (string, bool) {
 	return d, err == nil
 }
 
+// appLogEnd is the end of what an app printed, for the model that has to find out why it does not answer. The log itself
+// goes with the job's folder.
+func appLogEnd(file string) string {
+	f, err := openPlainFile(file, math.MaxInt64)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	if st, err := f.Stat(); err == nil && st.Size() > 1000 {
+		_, _ = f.Seek(-1000, io.SeekEnd)
+	}
+	b, _ := io.ReadAll(io.LimitReader(f, 1000))
+	if s := strings.TrimSpace(strings.ToValidUTF8(string(b), "")); s != "" {
+		return ". The end of what it printed:\n" + s
+	}
+	return ". It printed nothing"
+}
+
 // ---- the subcommand ----
 
 // runBrowseDriver is `outpost browse-driver --chrome BIN --target T [--actions JSON] [--start CMD --wait-url URL]`.
@@ -677,7 +696,7 @@ func runBrowseDriver(args []string) int {
 			}
 		}
 		if !up {
-			return fail("the app did not answer at %s in 40 seconds", *waitURL)
+			return fail("the app did not answer at %s in 40 seconds%s", *waitURL, appLogEnd("preview.log"))
 		}
 	}
 	profile := ".browse-profile"

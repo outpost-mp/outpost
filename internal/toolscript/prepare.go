@@ -366,6 +366,9 @@ func formatSpec(v starlark.Value, spec string) string {
 			out = strconv.FormatInt(i, 2)
 		case strings.ContainsAny(typ, "fFeEgG%") && typ != "":
 			out = formatFloat(float64(i), prec, typ)
+			if comma != "" {
+				out = commas(out)
+			}
 		case comma != "":
 			out = commas(strconv.FormatInt(i, 10))
 		}
@@ -373,6 +376,12 @@ func formatSpec(v starlark.Value, spec string) string {
 		num = true
 		f := float64(x)
 		if typ == "" && prec == "" {
+			if comma != "" && f == f && f-f == 0 { // not for nan and inf
+				out = commas(strconv.FormatFloat(f, 'f', -1, 64))
+				if !strings.Contains(out, ".") {
+					out += ".0"
+				}
+			}
 			break
 		}
 		if typ == "" || typ == "d" || typ == "s" {
@@ -383,7 +392,7 @@ func formatSpec(v starlark.Value, spec string) string {
 			out = commas(out)
 		}
 	default:
-		if prec != "" { // {s:.10} cuts text
+		if prec != "" && (typ == "" || typ == "s") { // {s:.10} cuts text; {s:.2f} is meant for a number, and must not cut "1234.50" to "12"
 			if n, _ := strconv.Atoi(prec); n < len([]rune(out)) {
 				out = string([]rune(out)[:n])
 			}
@@ -454,7 +463,7 @@ func commas(s string) string {
 		neg, s = "-", s[1:]
 	}
 	frac := ""
-	if i := strings.IndexByte(s, '.'); i >= 0 {
+	if i := strings.IndexFunc(s, func(r rune) bool { return r < '0' || r > '9' }); i >= 0 { // .5, e+06, %
 		s, frac = s[:i], s[i:]
 	}
 	var b strings.Builder

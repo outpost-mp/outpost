@@ -26,8 +26,8 @@ async function skillsRoute() {
   skState = { ...skState, sel: pageArg || null, detail: null, edit: null, newDraft: false, ver: 0, tab: 'overview', file: 'SKILL.md' };
   const st = skState;
   $('sk-root')._h = null;
-  await skLoadList();
-  if (st !== skState) return; // another skill was opened meanwhile, and draws the page itself
+  const ok = await skLoadList();
+  if (st !== skState || (!ok && !st.list)) return; // the error is on screen, or another skill was opened meanwhile, and draws the page itself
   if (!skState.sel && skState.list && skState.list.length && matchMedia('(min-width: 761px)').matches) skState.sel = skState.list[0].id; // a phone shows the list first
   if (skState.sel) await skLoadDetail();
   if (st === skState) skRender();
@@ -39,7 +39,8 @@ async function skLoadList() {
     skState.list = r.skills || []; skState.on = r.on; skState.limits = r.limits || {};
     userSkills = skState.list;
     if (typeof userSkillsLoad === 'function') userSkillsLoad(); // the chat's ＋ menu and slash list follow
-  } catch (e) { setHTML('sk-root', `<div class="error-msg">${esc(e.message)}</div>`); }
+    return true;
+  } catch (e) { if (skState.list) toast(e.message); else setHTML('sk-root', `<div class="error-msg">${esc(e.message)}</div>`); }
 }
 
 async function skLoadDetail() {
@@ -164,7 +165,8 @@ function skKeepText() { // the textarea's text back into the draft it was drawn 
 }
 function skStartEdit(files) { skState.edit = files; skState.orig = JSON.stringify(files); skState.gen = (skState.gen || 0) + 1; }
 
-function skToChat(text, sk) {
+async function skToChat(text, sk) {
+  if (page === 'skills') { if (!(await skDropOK())) return; skState.edit = null; skState.newDraft = false; } // Stay means that nothing goes to the chat either
   location.hash = '#/chat';
   setTimeout(() => {
     if (sk) { const kind = sk.builtin && BUILTIN_SKILL_KIND[sk.name]; if (kind) skillSet(kind); else chatUserSkillSet(sk); }
@@ -175,9 +177,12 @@ function skToChat(text, sk) {
   }, 60);
 }
 
+let skSaving = false;
 async function skAct(k) {
+  if (skSaving) return; // a second press on Save would make a second version
   const d = skState.detail, s = d && d.skill;
   if (!s && !skState.newDraft && k !== 'back') return; // another skill is loading: the button belongs to the one that went away
+  if (s && !s.enabled && (k === 'try' || k === 'editchat')) { toast(`${s.name} is off, so no chat can use it. Turn it on first.`, 4000); return; }
   try {
     switch (k) {
       case 'back': skState.newDraft = false; return;
@@ -194,6 +199,7 @@ async function skAct(k) {
       case 'cancel': if (!(await skDropOK())) return; skState.edit = null; if (skState.newDraft) { skState.newDraft = false; skState.sel = skState.sel || null; } break;
       case 'save': {
         skKeepText();
+        skSaving = true; $('sk-text').readOnly = true; // what is typed now would be in no version
         const r = skState.newDraft ? await post('/api/skills', { files: skState.edit }) : await post(`/api/skills/${s.id}`, { files: skState.edit });
         if ((r.warnings || []).length) toast(r.warnings.join(' '), 6000); else toast('Saved');
         skState.edit = null; skState.newDraft = false; skState.ver = 0;
@@ -210,7 +216,7 @@ async function skAct(k) {
       }
       case 'delfile': if (!(await askConfirm(`Delete ${skState.file} from this version?`, { ok: 'Delete', danger: true }))) return; delete skState.edit[skState.file]; skState.file = 'SKILL.md'; break;
     }
-  } catch (e) { toast(e.message, 5000); }
+  } catch (e) { toast(e.message, 5000); } finally { if (k === 'save') { skSaving = false; if ($('sk-text')) $('sk-text').readOnly = false; } }
   skRender();
 }
 
@@ -236,6 +242,8 @@ async function skUpload(file) {
 $('sk-root').addEventListener('click', (e) => {
   const a = e.target.closest('[data-sk-act]');
   if (a) { e.preventDefault(); a.closest('details.menu')?.removeAttribute('open'); if (a.dataset.skAct === 'back') { skDropOK().then((ok) => { if (!ok) return; skDropEdit(); skState.sel = null; skState.detail = null; history.replaceState(null, '', '#/skills'); skRender(); }); return; } skAct(a.dataset.skAct); return; }
+  const it = e.target.closest('.sk-item'); // the skill that is open: the address stays the same, so nothing else takes a still empty editor away
+  if (it && it.getAttribute('href') === location.hash && skState.edit && !skDirty()) { skDropEdit(); return; }
   const n = e.target.closest('[data-sk-new]');
   if (n) {
     n.closest('details.menu')?.removeAttribute('open');

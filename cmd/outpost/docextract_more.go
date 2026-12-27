@@ -156,9 +156,18 @@ func pptxText(data []byte) (string, int, error) {
 		if head := part[:min(len(part), 1024)]; strings.Contains(string(head), ` show="0"`) {
 			mark += ", hidden"
 		}
-		text, _ := xmlText(part, aText, breaks, tabs)
+		rels := relsFor(p, s)
+		graphics := officeGraphics(p, s, rels)
+		text, _ := xmlTextWith(part, xmlTextOpts{isText: aText, breaks: breaks, tab: tabs, start: func(t xml.StartElement, b *strings.Builder) {
+			switch t.Name.Local {
+			case "relIds":
+				b.WriteString(graphics(xmlAttr(t, "dm")))
+			case "chart":
+				b.WriteString(graphics(xmlAttr(t, "id")))
+			}
+		}})
 		fmt.Fprintf(&b, "\n[%s]\n%s\n", mark, strings.TrimSpace(text))
-		for _, r := range relsFor(p, s).Rel {
+		for _, r := range rels.Rel {
 			if !strings.HasSuffix(r.Type, "/notesSlide") {
 				continue
 			}
@@ -198,6 +207,7 @@ func odpText(data []byte) (string, int, error) {
 	dec.Strict = false
 	var b strings.Builder
 	depth, slides := 0, 0
+	object := odfObjects(zr)
 	for b.Len() < maxDocText {
 		tok, err := dec.Token()
 		if err != nil {
@@ -217,6 +227,13 @@ func odpText(data []byte) (string, int, error) {
 				b.WriteByte('\t')
 			case "line-break":
 				b.WriteByte('\n')
+			case "s": // spaces in a row
+				if depth > 0 {
+					n, _ := strconv.Atoi(xmlAttr(t, "c"))
+					b.WriteString(strings.Repeat(" ", min(max(n, 1), 100)))
+				}
+			case "object": // a chart, a table
+				b.WriteString(object(xmlAttr(t, "href")))
 			case "annotation": // a comment
 				_ = dec.Skip() // an error comes back from the next Token
 			}
@@ -426,6 +443,7 @@ func rtfText(data []byte) (string, error) {
 		}
 	}
 	isLetter := func(c byte) bool { return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' }
+	lastPar := bytes.LastIndex(data, []byte(`\par`)) // looked for once: a file can be all closing braces
 	i := 0
 	for i < len(data) && b.Len() < maxDocText {
 		c := data[i]
@@ -449,6 +467,9 @@ func rtfText(data []byte) (string, error) {
 			}
 			pendingSkip = 0
 			i++
+			if len(stack) == 0 && overflow == 0 && lastPar < i {
+				return b.String(), nil // the document ends here, whatever follows
+			}
 		case '\r', '\n':
 			i++
 		case '\\':
@@ -550,7 +571,9 @@ func rtfText(data []byte) (string, error) {
 				}
 				i += 3
 			case c2 == '*':
-				st.skip = true // an optional destination this reader does not know
+				if bytes.HasSuffix(bytes.TrimRight(data[:i-1], "\r\n"), []byte("{")) { // anywhere else it means nothing, and Word reads on
+					st.skip = true // an optional destination this reader does not know
+				}
 				i++
 			case c2 == '~':
 				put(' ')
@@ -609,8 +632,13 @@ func zipSkippedDir(name string) bool {
 	return false
 }
 
+var errZipLocked = errors.New("password protected")
+
 // readZipEntry reads at most limit bytes of one entry; ok is false when the entry is larger.
 func readZipEntry(f *zip.File, limit int) ([]byte, bool, error) {
+	if f.Flags&1 != 0 {
+		return nil, false, errZipLocked
+	}
 	rc, err := f.Open()
 	if err != nil {
 		return nil, false, err
@@ -644,6 +672,13 @@ func zipText(data []byte) (string, int, error) {
 			}
 		}
 	})
+}
+
+func notUnpacked(err error, why string) string {
+	if err == errZipLocked {
+		return " (password protected)"
+	}
+	return why
 }
 
 // archiveText lists an archive's files and reads the text files and documents inside it, in archive order
@@ -683,7 +718,7 @@ func archiveText(what string, walk func(each func(name string, size int64, read 
 			body, whole, err := read(max(0, min(maxZipTextFile, maxZipReadUnpacked-unpacked, textBudget-list.Len()-b.Len())))
 			unpacked += len(body)
 			if err != nil {
-				skipped = append(skipped, name+" (could not be unpacked)")
+				skipped = append(skipped, name+notUnpacked(err, " (could not be unpacked)"))
 				return true
 			}
 			if !whole { // it can end in the middle of a character
@@ -712,7 +747,7 @@ func archiveText(what string, walk func(each func(name string, size int64, read 
 			body, whole, err := read(min(maxDocBytes, maxZipReadUnpacked-unpacked))
 			unpacked += len(body)
 			if err != nil || !whole {
-				skipped = append(skipped, name+" (too large or could not be unpacked)")
+				skipped = append(skipped, name+notUnpacked(err, " (too large or could not be unpacked)"))
 				return true
 			}
 			text, _, err := extractDocumentMax(name, body, maxDocBytes, max(1, textBudget-list.Len()-b.Len()))
@@ -749,7 +784,7 @@ var archiveKinds = map[string]bool{"zip": true, "tar": true, "tgz": true, "tbz":
 // tab-separated cells. Repeated rows and cells (number-rows-repeated, number-columns-repeated: a sheet often ends in a
 // million repeated empty rows) are written out only while they hold text, and at most odsMaxRepeat times.
 func odsText(data []byte) (string, int, error) {
-	const odsMaxRepeat, odsMaxCols = 100, 200
+	const odsMaxRepeat = 100
 	zr, err := openZip(data, "OpenDocument spreadsheet (.ods)")
 	if err != nil {
 		return "", 0, err
@@ -778,7 +813,7 @@ func odsText(data []byte) (string, int, error) {
 	var b strings.Builder
 	var row []string
 	var cell strings.Builder
-	sheets, rowRep, cellRep, inCell, paras := 0, 1, 1, false, 0
+	sheets, rowRep, cellRep, inCell, paras, col := 0, 1, 1, false, 0, 0
 	for b.Len() < maxDocText && sheets <= maxXLSXSheets {
 		tok, err := dec.Token()
 		if err != nil {
@@ -794,7 +829,7 @@ func odsText(data []byte) (string, int, error) {
 				sheets++
 				fmt.Fprintf(&b, "\n[sheet %s]\n", firstNonEmpty(attr(t, "name"), fmt.Sprint("Sheet", sheets)))
 			case "table-row":
-				row, rowRep = row[:0], repeat(t, "number-rows-repeated")
+				row, col, rowRep = row[:0], 0, repeat(t, "number-rows-repeated")
 			case "table-cell", "covered-table-cell":
 				inCell, paras, cellRep = true, 0, repeat(t, "number-columns-repeated")
 				cell.Reset()
@@ -814,18 +849,17 @@ func odsText(data []byte) (string, int, error) {
 			switch t.Name.Local {
 			case "table-cell", "covered-table-cell":
 				v := strings.TrimSpace(strings.NewReplacer("\t", " ", "\n", " ").Replace(cell.String()))
-				n := min(cellRep, odsMaxCols-len(row))
-				if v != "" {
-					n = min(n, odsMaxRepeat)
+				if v != "" && col < maxXLSXRowCells {
+					for len(row) < col {
+						row = append(row, "")
+					}
+					for range min(cellRep, odsMaxRepeat, maxXLSXRowCells-col) {
+						row = append(row, v)
+					}
 				}
-				for i := 0; i < n; i++ {
-					row = append(row, v)
-				}
+				col += min(cellRep, maxXLSXRowCells)
 				inCell = false
 			case "table-row":
-				for len(row) > 0 && row[len(row)-1] == "" {
-					row = row[:len(row)-1]
-				}
 				if len(row) > 0 {
 					line := strings.Join(row, "\t") + "\n"
 					for i := 0; i < min(rowRep, odsMaxRepeat) && b.Len() < maxDocText; i++ {

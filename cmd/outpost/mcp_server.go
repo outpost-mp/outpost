@@ -438,7 +438,7 @@ func (c *Controller) mcpTool(ctx context.Context, name string, a map[string]any)
 		}
 		text := string(b)
 		if len(text) > 200<<10 {
-			text = text[:200<<10] + "\n…(cut at 200 KB)"
+			text = clipBytes(text, 200<<10) + "\n…(cut at 200 KB)"
 		}
 		return text, false
 	case "start_chat":

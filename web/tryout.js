@@ -7,13 +7,14 @@ function tryNodes() {
 }
 function tryOpen() {
   const nodes = tryNodes();
-  if (!nodes.length) { toast('Load the model you want to try on a node first. Then it shows here.', 5000); return; }
+  if (!nodes.length && !tryId) { toast('Load the model you want to try on a node first. Then it shows here.', 5000); return; }
   const cur = $('try-node').value;
   setHTML('try-node', nodes.map((n) => `<option value="${esc(n.id)}">${esc(n.heartbeat.loaded_model)} on ${esc(nodeName(n))}</option>`).join(''));
   if (nodes.some((n) => n.id === cur)) $('try-node').value = cur;
   $('try-err').classList.add('hidden');
   if (!tryId) { setHTML('try-items', ''); $('try-sum').classList.add('hidden'); }
   openModal('modal-try');
+  if (!nodes.length) $('try-run').disabled = true; // the answers can still be read
   if (tryId) tryPoll();
 }
 function tryAvg(items, side) {
@@ -46,7 +47,7 @@ async function tryPoll() {
     const openIdx = [...document.querySelectorAll('#try-items .try-item')].map((d) => d.open);
     tryDraw(t);
     document.querySelectorAll('#try-items .try-item').forEach((d, i) => { d.open = !!openIdx[i]; });
-    $('try-run').disabled = !t.done;
+    $('try-run').disabled = !t.done || !$('try-node').options.length;
     $('try-stop').classList.toggle('hidden', t.done);
     if (!t.done) tryTimer = setTimeout(tryPoll, 1500);
   } catch (e) { if (tryId !== id) return; $('try-err').textContent = e.message; $('try-err').classList.remove('hidden'); if (/gone|no such/.test(e.message)) { tryId = null; $('try-run').disabled = false; $('try-stop').classList.add('hidden'); } else tryTimer = setTimeout(tryPoll, 3000); }

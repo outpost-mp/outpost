@@ -166,6 +166,7 @@ type JobRec struct {
 	due        int64  // monoNow after which the controller stops waiting for the node's report (jobDueAfter); c.mu
 	item       string // the chat, task, picture or 3D model the job worked for (forget.go)
 	dropped    bool   // that item was deleted while the job ran: the record goes when the job ends
+	stop       bool   // somebody stopped it; its node may not have heard that (handleNodeWS)
 	// What only a job that has not ended has (finishJobLocked clears both):
 	wait chan *JobResult   // whoever dispatched it waits here for its result; nil when nobody does
 	srcs map[string]string // input path -> file on the controller, for its node to download
@@ -559,6 +560,7 @@ func (c *Controller) controllerRoutes() *http.ServeMux {
 	mux.HandleFunc("DELETE /api/nodes/{id}", c.auth(c.handleNodeDelete))
 	mux.HandleFunc("POST /api/nodes/{id}/jobs", c.auth(c.handleNewJob))
 	mux.HandleFunc("GET /api/jobs/{id}", c.auth(c.handleGetJob))
+	mux.HandleFunc("GET /api/jobs/{id}/file", c.auth(c.handleJobFile))
 	mux.HandleFunc("POST /api/jobs/{id}/cancel", c.auth(c.handleCancelJob))
 	mux.HandleFunc("POST /api/releases", c.auth(c.counting(&c.relUploads, c.handleUploadRelease)))
 	mux.HandleFunc("DELETE /api/releases/{platform}", c.auth(c.handleDeleteRelease))

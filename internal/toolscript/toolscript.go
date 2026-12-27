@@ -18,6 +18,7 @@ import (
 	"math"
 	"runtime"
 	"runtime/metrics"
+	"slices"
 	"sort"
 	"strings"
 	"sync/atomic"
@@ -705,8 +706,12 @@ func helpers() starlark.StringDict {
 			if tup, ok := t.(starlark.Tuple); ok {
 				want = tup
 			}
+			is := []string{x.Type()}
+			if r, ok := x.(*toolResult); ok { // what its data is; "is it text?" is asked to tell the two apart
+				is = []string{r.data.Type()}
+			}
 			for _, w := range want {
-				if b, ok := w.(*starlark.Builtin); ok && typeNames[b.Name()] == x.Type() {
+				if b, ok := w.(*starlark.Builtin); ok && slices.Contains(is, typeNames[b.Name()]) {
 					return starlark.True, nil
 				}
 			}

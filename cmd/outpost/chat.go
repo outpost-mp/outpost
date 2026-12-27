@@ -1592,8 +1592,8 @@ func (c *Controller) acquireModelNode(ctx context.Context, pref, model string, w
 }
 
 // modelBackWait is how long after a node connects a chat waits for the model
-// it had to be loaded back, before treating it as a node with no model.
-const modelBackWait = 2 * time.Minute
+// it had to be loaded back, before treating it as a node with no model. A variable so that tests need not wait.
+var modelBackWait = 2 * time.Minute
 
 // nodesBackWait is how long after its own start the controller expects the nodes it has not heard from yet: a node
 // that lost the controller tries again at least every 15 seconds.

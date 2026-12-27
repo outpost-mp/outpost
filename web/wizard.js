@@ -24,7 +24,7 @@ async function wizOpen(s, again, adv) {
   wiz = {
     step: 1, again, s, done: new Set([0]), skipped: new Set(),
     name: s.instance_name || '', accent: s.instance_accent || '',
-    where: s.keep_model_copies ? 'keep' : 'nodes', nas: { kind: 'nfs', server: '', path: '', user: '', dir: '', auto: true, dl: true }, shares: [], store: {}, hf: '', diskFree: null,
+    where: wizWhere(s), nas: { kind: 'nfs', server: '', path: '', user: '', dir: '', auto: true, dl: true }, shares: [], store: {}, hf: '', diskFree: null,
     os: /Windows/i.test(navigator.userAgent) ? 'win' : 'unix', cmdId: '',
     local: !!s.local_node, opts: {}, optsBusy: {}, optsRetry: {}, pick: {},
     ...wizPrivacy(s), tls: null, certOpen: false, pemFor: '',
@@ -40,6 +40,7 @@ async function wizOpen(s, again, adv) {
 }
 // The Privacy step's three choices as they are saved.
 const wizPrivacy = (s) => ({ upd: s.github_updates === false ? 'off' : s.github_auto_install ? 'install' : 'check', own: s.own_net || 'chat', localOnly: !!s.local_only });
+const wizWhere = (s) => (s.keep_model_copies ? 'keep' : 'nodes');
 async function wizClose() {
   if (!wiz) return;
   const again = wiz.again, step1 = wiz.step === 1 && !wiz.adv;
@@ -401,12 +402,15 @@ async function wizLive() {
   if (wiz.step === 3) await wizToken();
   if (wiz && (wiz.step === 3 || wiz.step === 4)) wizLiveRender();
 }
+const wizCmd = () => (addToken && (wiz.os === 'win' ? addToken.curl_win : addToken.curl_unix)) || '';
 async function wizToken() {
   try {
     await freshAddToken();
     if (!wiz || !addToken) return;
-    if (addToken.id !== wiz.cmdId) { wiz.cmdId = addToken.id; const c = $('wz-cmd'); if (c) c.textContent = (wiz.os === 'win' ? addToken.curl_win : addToken.curl_unix) || ''; }
-  } catch (e) { const c = $('wz-cmd'); if (c) c.textContent = e.message; }
+    wiz.cmdId = addToken.id;
+    const c = $('wz-cmd'), cmd = wizCmd(); if (c && c.textContent !== cmd) c.textContent = cmd; // also over an error of a moment ago
+    wiz.cmdErr = false;
+  } catch (e) { const c = $('wz-cmd'); if (c) c.textContent = e.message; if (wiz) wiz.cmdErr = true; }
 }
 
 // Saving a step: only what changed is sent, so Next on an untouched step writes nothing.
@@ -441,6 +445,11 @@ async function wizSave(step) {
 // A skipped step shows what is saved again, not what was picked and never sent (wizAdvReset does this for the second setup).
 function wizSkipBack() {
   const s = wiz.s;
+  if (wiz.step === 2) {
+    const dl = wiz.shares.find((x) => x.downloads);
+    wiz.where = dl ? 'nas' : wizWhere(s); wiz.hf = '';
+    if (dl) Object.assign(wiz.nas, { id: dl.id, label: dl.path, cmd: '', added: false, auto: !!dl.auto_add, dl: true });
+  }
   if (wiz.step === 1) { Object.assign(wiz, { name: s.instance_name || '', accent: s.instance_accent || '' }); applyBrand({ name: s.instance_name, accent: s.instance_accent }); }
   if (wiz.step === 5) Object.assign(wiz, wizPrivacy(s));
 }
@@ -459,15 +468,17 @@ $('wizard').addEventListener('click', async (e) => {
   const act = t.dataset.wz;
   if (act === 'later') return wizClose();
   if (act === 'back') return wizGo(wiz.step - 1);
-  if (act === 'skip') { if (wiz.adv) wizAdvReset(); else if (wiz.step === 2) await wizNasDrop(); if (!wiz) return; if (!wiz.adv) wizSkipBack(); wiz.skipped.add(wiz.step); wiz.done.delete(wiz.step); return wizGo(wiz.step + 1); }
+  if (act === 'skip') { if (wiz.adv) wizAdvSkip(); else if (wiz.step === 2) await wizNasDrop(); if (!wiz) return; if (!wiz.adv) wizSkipBack(); wiz.skipped.add(wiz.step); wiz.done.delete(wiz.step); return wizGo(wiz.step + 1); }
   if (act === 'next') {
+    const w = wiz, step = w.step, adv = w.adv;
     t.disabled = true;
-    const ok = await wizSave(wiz.step);
-    if (!wiz) return;
+    const ok = await wizSave(step);
+    if (wiz !== w || w.adv !== adv) return;
     t.disabled = false;
     if (!ok) return;
-    wiz.done.add(wiz.step); wiz.skipped.delete(wiz.step);
-    return wizGo(wiz.step + 1);
+    w.done.add(step); w.skipped.delete(step);
+    if (w.step !== step) { const rail = $('wizard').querySelector('.wz-rail'); if (rail) rail.outerHTML = wizRail(); return; } // Back or Skip was pressed meanwhile: stay there
+    return wizGo(step + 1);
   }
   if (act === 'certfile') { wiz.pemFor = t.dataset.for; $('wz-pem-file').value = ''; $('wz-pem-file').click(); return; }
   if (act === 'cert') {
@@ -478,7 +489,10 @@ $('wizard').addEventListener('click', async (e) => {
     try {
       const r = await post('/api/tls', { cert, key });
       toast((r.needs_repin || []).length ? 'Certificate changed; some nodes need a re-pin (see Settings → Security and tokens)' : 'Certificate changed', 6000);
-      try { wiz.tls = await api('/api/tls'); } catch (x) { /* keep the old line */ }
+      let line = null;
+      try { line = await api('/api/tls'); } catch (x) { /* keep the old line */ }
+      if (!wiz) return;
+      if (line) wiz.tls = line;
       wiz.certOpen = false; wizRender();
     } catch (x) { t.disabled = false; toast(x.message, 8000); }
     return;
@@ -495,7 +509,7 @@ $('wizard').addEventListener('click', async (e) => {
   if (act === 'nas-test') return wizNasTest();
   if (act === 'nas-copy' || act === 'nas-update-copy') { try { await copyText($(act === 'nas-copy' ? 'wz-nas-cmd' : 'wz-nas-update').textContent); toast('Copied'); } catch (x) { toast('Select the command and copy it'); } return; }
   if (t.dataset.wzKind) { wiz.nas.kind = t.dataset.wzKind; wiz.nas.err = ''; wizNasRender(); return; }
-  if (act === 'copy') { try { await copyText($('wz-cmd').textContent); toast('Copied'); } catch (x) { toast('Select the command and copy it'); } return; }
+  if (act === 'copy') { if (wiz.cmdErr || !wizCmd()) { toast('There is no join code yet'); return; } try { await copyText(wizCmd()); toast('Copied'); } catch (x) { toast('Select the command and copy it'); } return; }
   if (act === 'users' || act === 'chat') { await wizClose(); location.hash = act === 'users' ? '#/users' : '#/chat'; return; }
   if (t.dataset.wzAccent !== undefined) {
     wiz.name = $('wz-name').value;
@@ -513,7 +527,7 @@ $('wizard').addEventListener('click', async (e) => {
     if (!o.in_library && wizNasReady()) { wizStoreLoad(id, o.name); wizLiveRender(); return; }
     delete wiz.store[id];
     try { await loadOnNode(id, o.name, !o.in_library); } catch (x) { t.disabled = false; return; }
-    wizLiveRender();
+    if ($('wz-live')) $('wz-live')._h = null; // drawn again within 2 s, also when it fails with the same words as before: Load works again then
     return;
   }
   const seg = t.closest('.nset-seg');
@@ -538,8 +552,9 @@ $('wizard').addEventListener('change', async (e) => {
   if (t.id === 'wz-localonly') { wiz.localOnly = t.checked; t.nextSibling.textContent = t.checked ? ' on' : ' off'; return; }
   if (t.id === 'wz-local') {
     // Starts (or stops) the controller's own node right away, like the switch in Settings → Nodes.
-    try { wiz.s = await post('/api/settings', { local_node: t.checked }); wiz.local = t.checked; toast(t.checked ? 'Starting a node on this controller' : 'Stopping the node on this controller'); refresh(); }
-    catch (x) { t.checked = !t.checked; toast(x.message); }
+    const on = t.checked;
+    try { const r = await post('/api/settings', { local_node: on }); if (wiz) Object.assign(wiz, { s: r, local: on }); toast(on ? 'Starting a node on this controller' : 'Stopping the node on this controller'); refresh(); }
+    catch (x) { t.checked = !on; toast(x.message); }
   }
 });
 $('wizard').addEventListener('toggle', (e) => { if (wiz && e.target.id === 'wz-cert') wiz.certOpen = e.target.open; }, true);
@@ -548,5 +563,8 @@ $('wizard').addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && e.target.dataset.nas) { e.preventDefault(); const m = $('wizard').querySelector('[data-wz=nas-make]'); if (m) m.click(); return; }
   if (e.key === 'Enter' && e.target.id === 'wz-name') { e.preventDefault(); const n = $('wizard').querySelector('[data-wz=next]'); if (n) n.click(); }
 });
-$('wizard').addEventListener('input', (e) => { if (wiz && e.target.dataset.nas) wiz.nas[e.target.dataset.nas] = e.target.value; });
+$('wizard').addEventListener('input', (e) => {
+  if (wiz && e.target.dataset.nas) wiz.nas[e.target.dataset.nas] = e.target.value;
+  if (wiz && e.target.id === 'wz-hf') wiz.hf = e.target.value; // the step is drawn again when the network folders answer, and after Back
+});
 $('wiz-again').onclick = () => wizOpen(null, true);
