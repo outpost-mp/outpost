@@ -112,7 +112,7 @@ func (c *Controller) handleServeJobInput(w http.ResponseWriter, r *http.Request)
 }
 
 // runExecJobFiles is runExecJob with blob inputs, collected output files and
-// the job's result files returned.
+// the job's result files returned. A command that ran past its time limit gives its output beside the error.
 func (c *Controller) runExecJobFiles(ctx context.Context, nodeID string, argv []string, inputs []FileEntry, srcs map[string]string, collect []string, label string, timeout time.Duration) (*ExecOutput, *JobResult, error) {
 	if c.execStub != nil {
 		out, err := c.execStub(ctx, nodeID, argv, inputs)
@@ -151,6 +151,11 @@ func (c *Controller) runExecSpecFiles(ctx context.Context, nodeID string, es Exe
 			if res.Error != nil {
 				return nil, res, res.Error
 			}
+			if res.Status == "timed_out" { // with what it printed until then
+				var out ExecOutput
+				_ = json.Unmarshal(res.Output, &out)
+				return &out, res, jobEndedErr(res.Status)
+			}
 			return nil, res, jobEndedErr(res.Status)
 		}
 		var out ExecOutput
@@ -160,6 +165,18 @@ func (c *Controller) runExecSpecFiles(ctx context.Context, nodeID string, es Exe
 		c.cancelJob(job.JobID)
 		return nil, nil, ctx.Err()
 	}
+}
+
+// printedBefore is the end of what a command printed before its time ran out, for the model that has to find out why.
+func printedBefore(out *ExecOutput, max int) string {
+	if out == nil {
+		return ""
+	}
+	text := strings.TrimSpace(out.StdoutTail + "\n" + out.StderrTail)
+	if text == "" {
+		return "\nIt printed nothing until then."
+	}
+	return "\nWhat it printed until then:\n" + clipTail(text, max)
 }
 
 // jobEndedErr is the reason for a job that did not succeed and that the node gave no reason for.
@@ -358,7 +375,7 @@ func (c *Controller) runBuild(ctx context.Context, t *Task) bool {
 	switch {
 	case err != nil && res != nil && res.Status == "timed_out":
 		t.logf("warn", "The build timed out after %s. The source is still available.", buildTimeout)
-		return fail("The build command timed out.")
+		return fail("The build command timed out." + printedBefore(out, 11000))
 	case err != nil:
 		t.logf("warn", "Could not run the build: %v", err)
 		return skip("The build was skipped.")

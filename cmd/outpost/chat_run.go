@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"mime"
 	"net/http"
 	"os"
@@ -373,9 +374,48 @@ func (r *codeRunner) exec(ctx context.Context, run *CodeRun, tool, file string) 
 		if (res != nil && res.Status == "timed_out") || strings.Contains(err.Error(), "timeout") || strings.Contains(err.Error(), "timed out") {
 			run.Error = fmt.Sprintf("Stopped after the %d-second limit.", int(chatRunTimeout.Seconds()))
 		}
-		return "Error: the program did not finish on " + run.Node + ": " + run.Error
+		if out != nil { // what it printed until then says where it was
+			run.Stdout, run.Stderr = clipTail(out.StdoutTail, 20000), clipTail(out.StderrTail, 20000)
+		}
+		return "Error: the program did not finish on " + run.Node + ": " + run.Error + printedBefore(out, runOutCap)
 	}
+	r.c.fetchRunFiles(ctx, node, res)
 	return r.report(run, out, res, node)
+}
+
+// fetchRunFiles gets the files that are too big for the job's own message (over 1 MiB), up to the size a chat keeps.
+// One that cannot be fetched stays marked as it was, and report says so.
+func (c *Controller) fetchRunFiles(ctx context.Context, node string, res *JobResult) {
+	var big []FileEntry
+	for _, f := range res.Files {
+		if f.Blob && f.Bytes <= maxRunFile && len(big) < maxRunFiles {
+			big = append(big, f)
+		}
+	}
+	if len(big) == 0 {
+		return
+	}
+	tmp, err := os.MkdirTemp(c.dataDir, ".inputs-run-") // dropOldPacks removes it after a crash
+	if err != nil {
+		log.Printf("chat: the files of a program were not fetched: %v", explainErr(err))
+		return
+	}
+	defer os.RemoveAll(tmp)
+	if _, err := c.fetchJobFiles(ctx, node, res.JobID, big, tmp, nil); err != nil {
+		log.Printf("chat: the files of a program were not fetched: %v", explainErr(err))
+	}
+	for i, f := range res.Files {
+		if !f.Blob || f.Bytes > maxRunFile {
+			continue
+		}
+		p, err := safeJoin(tmp, f.Path)
+		if err != nil {
+			continue
+		}
+		if data, err := os.ReadFile(p); err == nil {
+			res.Files[i].Blob, res.Files[i].InlineB64 = false, base64.StdEncoding.EncodeToString(data)
+		}
+	}
 }
 
 // report keeps the run's output and files and writes what the model sees.
@@ -393,7 +433,11 @@ func (r *codeRunner) report(run *CodeRun, out *ExecOutput, res *JobResult, node 
 			}
 			if f.Blob || f.InlineB64 == "" && f.Bytes > 0 { // an empty file comes back inline, with nothing in it
 				blobs = true
-				skipped = append(skipped, name+" (too big to return)")
+				why := " (too big to return)"
+				if f.Blob && f.Bytes <= maxRunFile {
+					why = " (over 1 MB, and the controller could not fetch it from the node: is the node's port 8444 open to it?)"
+				}
+				skipped = append(skipped, name+why)
 				continue
 			}
 			data, err := base64.StdEncoding.DecodeString(f.InlineB64)

@@ -470,3 +470,48 @@ print("allowed=" + tcp(%d), "other=" + tcp(%d), "mptcp=" + mptcp(%d), "udp=" + u
 		t.Fatalf("got  %s\nwant %s", got, want)
 	}
 }
+
+// tar gives files back to their owners when it runs as root, and in the sandbox root may not do that either.
+func TestTarUnpacksAsRoot(t *testing.T) {
+	if os.Getuid() != 0 {
+		t.Skip("needs root")
+	}
+	inEachSetup(t, func(t *testing.T) {
+		r, dir := runSandboxed(t, Basic, sh("mkdir a b && echo hi > a/f && tar --owner=1234 --group=1234 --mode=g+s -czf a.tgz a && tar xzf a.tgz -C b && tar tzf a.tgz"))
+		if b, _ := os.ReadFile(filepath.Join(dir, "b", "a", "f")); r.err != nil || r.exit != 0 || string(b) != "hi\n" {
+			t.Errorf("%+v, unpacked %q", r, b)
+		}
+	})
+}
+
+// Java takes its home folder from the account and its temporary folder from nowhere, so Maven, Gradle and every program
+// that makes a temporary file failed.
+func TestJavaFindsItsFolders(t *testing.T) {
+	java, err := exec.LookPath("java")
+	if err != nil {
+		t.Skip("no java")
+	}
+	needLandlock(t)
+	src := `cat > T.java <<'X'
+public class T { public static void main(String[] a) throws Exception {
+  java.io.File.createTempFile("abc", "d");
+  if (!new java.io.File(System.getProperty("user.home"), ".x").createNewFile()) throw new Exception("home");
+  System.out.println("fine"); } }
+X
+`
+	root := filepath.Join(t.TempDir(), "a b")
+	if r, _ := runSandboxedIn(t, root, Basic, sh(src+java+" T.java"), nil); r.err != nil || r.exit != 0 || r.stdout != "fine\n" {
+		t.Errorf("%+v", r)
+	}
+	if mvn, err := exec.LookPath("mvn"); err == nil {
+		pom := `echo '<project><modelVersion>4.0.0</modelVersion><groupId>a</groupId><artifactId>b</artifactId><version>1</version><packaging>pom</packaging></project>' > pom.xml; `
+		if r, _ := runSandboxed(t, Basic, sh(pom+mvn+" -o -q validate")); r.err != nil || r.exit != 0 {
+			t.Errorf("mvn: %+v", r)
+		}
+	}
+	if gradle, err := exec.LookPath("gradle"); err == nil {
+		if r, _ := runSandboxed(t, Basic, sh("echo > settings.gradle; "+gradle+" -q help --offline")); r.err != nil || r.exit != 0 {
+			t.Errorf("gradle: %+v", r)
+		}
+	}
+}

@@ -118,7 +118,7 @@ func (c *Controller) testAndFix(ctx context.Context, t *Task) {
 		switch {
 		case err != nil && status == "timed_out":
 			limit := countOf(int(t.testLimit()/time.Minute), "minute")
-			output = "The test command timed out after " + limit + "."
+			output = "The test command timed out after " + limit + "." + printedBefore(out, 11000)
 			t.actEnd("bad", "The tests timed out after "+limit)
 		case err != nil:
 			t.actEnd("bad", "Could not run the tests: "+firstLine(err.Error(), 120))

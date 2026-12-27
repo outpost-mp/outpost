@@ -564,7 +564,7 @@ func (a *agentRun) run(ctx context.Context, command string) string {
 	}
 	if err != nil {
 		if status == "timed_out" {
-			return fmt.Sprintf("error: the command timed out after %s", limit.Round(time.Second))
+			return fmt.Sprintf("error: the command timed out after %s", limit.Round(time.Second)) + printedBefore(out, a.resCap)
 		}
 		return "error: could not run: " + err.Error()
 	}

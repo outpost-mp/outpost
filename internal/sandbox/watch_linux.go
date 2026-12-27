@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -72,8 +73,10 @@ func runWatcher(args []string) {
 		die("start the command: %v", err)
 	}
 	policy.Close()
+	var stopped atomic.Bool
 	go func() {
 		<-term
+		stopped.Store(true)
 		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
 		time.Sleep(watchGrace)
 		for { // the main loop below ends once the command is gone
@@ -105,6 +108,9 @@ func runWatcher(args []string) {
 		os.Exit(status.ExitStatus())
 	}
 	// Ended by a signal: end the same way, so the node sees no exit code, as without the watcher.
+	if !stopped.Load() {
+		fmt.Fprintln(os.Stderr, "outpost: "+SignalText(status.Signal().String()))
+	}
 	_ = syscall.Kill(os.Getpid(), syscall.SIGKILL)
 	select {}
 }
