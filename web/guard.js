@@ -79,7 +79,7 @@ const Drafts = (() => {
 
 // ---------- unsaved changes ----------
 const Guard = (() => {
-  const SECRET = new Set(['tls-key']);   // pasted private key: never counted, never stored
+  const SECRET = new Set(['tls-key', 'set-q', 'set-theme', 'set-chatkey']);   // never counted, never stored: a pasted private key; the search box and what this browser keeps by itself have nothing to save
   const fieldKey = (el) => el.id || (el.dataset && el.dataset.nf ? 'nf-' + el.dataset.nf : '');
   const trackable = (el) => el.matches('input, textarea, select') && el.type !== 'password' && el.type !== 'file' && el.type !== 'button' && fieldKey(el) && !SECRET.has(el.id);
   const settingsRoot = () => document.querySelector('section[data-page="settings"]');
@@ -136,7 +136,7 @@ const Guard = (() => {
     if (typeof page === 'undefined' || gone) return null;
     if (page === 'settings') {
       const s = settingsDirty();
-      if (s.length) return { what: 'Settings (' + s.join(', ') + ')', drop: settingsReset };
+      if (s.length) return { what: 'Settings (' + s.join(', ') + ')', drop: settingsDrop }; // settings.js: also puts the saved values back
     }
     if (onTask() && planEdit && $('plan-edit')) {
       const plan = planFromEditor();

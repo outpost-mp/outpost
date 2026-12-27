@@ -10,12 +10,11 @@ import (
 	"math"
 	"path"
 	"sort"
-	"strconv"
 	"strings"
 )
 
 const (
-	xlsbMaxCols = 200       // cells kept from one row, as for .ods
+	xlsbMaxCols = maxXLSXRowCells
 	xlsbMaxWalk = 256 << 20 // sheet bytes read from one workbook
 )
 
@@ -110,13 +109,15 @@ func xlsbText(data []byte) (string, int, error) {
 		return "", 0, errors.New("the workbook has no sheets to read")
 	}
 	var shared []string
+	sharedCut := false
 	if part, err := zipPart(zr, "xl/sharedStrings.bin"); err == nil {
 		kept := 0
 		biff12(part, func(id int, d []byte) bool {
 			if id == 19 { // BrtSSTItem: a flags byte, then the string
 				s, _, _ := xlsbString(d, 1)
-				if kept += len(s) + 16; kept > 4*maxDocText {
-					return false // later strings read as empty cells
+				if kept += len(s) + 16; kept > maxXMLPartBytes {
+					sharedCut = true
+					return false
 				}
 				shared = append(shared, cellClean.Replace(s))
 			}
@@ -138,12 +139,7 @@ func xlsbText(data []byte) (string, int, error) {
 			return true
 		})
 	}
-	num := func(v float64) string {
-		if v == math.Trunc(v) && math.Abs(v) < 1e15 {
-			return strconv.FormatInt(int64(v), 10)
-		}
-		return strconv.FormatFloat(v, 'f', -1, 64)
-	}
+	num := cellNumber
 	le := binary.LittleEndian
 	var b strings.Builder
 	read, walked := map[string]bool{}, 0 // each sheet part once, and a limit on all of them together
@@ -213,6 +209,10 @@ func xlsbText(data []byte) (string, int, error) {
 					}
 					s = dates.at(style, num(x))
 				}
+			case 3, 11: // BrtCellError, BrtFmlaError
+				if len(v) >= 1 {
+					s = cellError(v[0])
+				}
 			case 4, 10: // BrtCellBool, BrtFmlaBool
 				if len(v) >= 1 {
 					s = map[bool]string{true: "TRUE", false: "FALSE"}[v[0] != 0]
@@ -228,6 +228,8 @@ func xlsbText(data []byte) (string, int, error) {
 				if len(v) >= 4 {
 					if i := int(le.Uint32(v)); i >= 0 && i < len(shared) {
 						s = shared[i]
+					} else if sharedCut {
+						s = "(text not read)" // as in an .xlsx
 					}
 				}
 			case 62: // BrtCellRString: a flags byte, then the text

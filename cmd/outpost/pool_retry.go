@@ -38,6 +38,10 @@ type poolGave struct {
 	As   string `json:"as"`             // the versions of its nodes, the llama.cpp builds and the settings
 	Runs string `json:"runs"`           // its nodes as they were then: another one was restarted, or was away and is back
 	Back bool   `json:"back,omitempty"` // with this As, it was already tried again over another model because a node was back
+	// The main node did not reach a helper (helperUnreached). A node that looks for its helpers before it stops its
+	// model loses nothing by another try, so this pool is tried in its turn although another model answers: what
+	// stood in the way (a firewall rule, say) can go away without the controller seeing a change.
+	Unreached bool `json:"unreached,omitempty"`
 }
 
 // settledBuilds names the llama.cpp builds that nodes are held to now.
@@ -119,6 +123,7 @@ func (c *Controller) poolTried(main string, with *poolGave, err error) string {
 	if now := c.poolGaveLocked(main, settled, false); strings.Contains(now.Runs, " away") {
 		gave.Runs = now.Runs // a node dropped out during the try: that it is back, in the same run too, is a change
 	}
+	gave.Unreached = strings.Contains(err.Error(), helperUnreached)
 	n.PoolGave = &gave
 	c.saveNodesSoonLocked()
 	lv := c.liveLocked(main)

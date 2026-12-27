@@ -5,20 +5,21 @@
 
 // parseSTL returns { pos: Float32Array (x,y,z per vertex), nrm: Float32Array, tris, min, max }.
 function parseSTL(buf) {
-  const dv = new DataView(buf);
-  let pos;
-  if (buf.byteLength >= 84 && 84 + 50 * dv.getUint32(80, true) === buf.byteLength) {
-    const n = dv.getUint32(80, true);
+  const dv = new DataView(buf), n = buf.byteLength >= 84 ? dv.getUint32(80, true) : 0, end = 84 + 50 * n;
+  let pos, out = [];
+  if (buf.byteLength < 84 || end !== buf.byteLength) {
+    const text = new TextDecoder().decode(buf);
+    const re = /vertex\s+(\S+)\s+(\S+)\s+(\S+)/g;
+    let m;
+    while ((m = re.exec(text))) out.push(+m[1], +m[2], +m[3]);
+  }
+  if (!out.length && n && end <= buf.byteLength) { // some programs write more after the last triangle
     pos = new Float32Array(n * 9);
     for (let t = 0; t < n; t++) {
       const off = 84 + 50 * t + 12;
       for (let k = 0; k < 9; k++) pos[t * 9 + k] = dv.getFloat32(off + 4 * k, true);
     }
   } else {
-    const text = new TextDecoder().decode(buf), out = [];
-    const re = /vertex\s+(\S+)\s+(\S+)\s+(\S+)/g;
-    let m;
-    while ((m = re.exec(text))) out.push(+m[1], +m[2], +m[3]);
     pos = new Float32Array(out.length - (out.length % 9));
     pos.set(out.slice(0, pos.length));
   }

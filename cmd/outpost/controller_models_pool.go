@@ -788,8 +788,8 @@ func (c *Controller) poolKeeperPass(last map[string]time.Time, tlsWarned map[str
 			}
 			continue
 		}
-		was := c.poolGaveLocked(id, settled, look.rests)
-		if look.rests {
+		was := c.poolGaveLocked(id, settled, look.rests && look.changed)
+		if look.rests && look.changed {
 			n.PoolGave = was // before the try: this reason is used up, whatever becomes of it
 			c.saveNodesSoonLocked()
 		}

@@ -5,7 +5,7 @@ package main
 // archives and CSV/TSV files become plain text the models can read (the readers
 // added after the first five are in docextract_more.go). DOCX, XLSX, PPTX, ODT,
 // ODP and EPUB are zip files of XML and are read with the standard library;
-// PDF text comes from github.com/ledongthuc/pdf (BSD-3-Clause, vendored), which
+// PDF text comes from internal/pdf (BSD-3-Clause, once github.com/ledongthuc/pdf), which
 // reads the text layer only: a scanned PDF without one gives no text and a
 // warning, and odd font encodings can come out garbled. The text is extracted
 // once, on the controller, and kept next to the chat or task.
@@ -27,8 +27,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"unicode/utf8"
-
-	"github.com/ledongthuc/pdf"
 )
 
 const (
@@ -107,7 +105,7 @@ var pdfPageMark = regexp.MustCompile(`\[page \d+\]`)
 
 // docMarks are the [page N], [sheet X], [slide N], [notes], [chapter N], [contents] and [file X]
 // lines the readers add; they are not counted as words.
-var docMarks = regexp.MustCompile(`(?m)^\[(?:page \d+|sheet [^\]\n]*|slide \d+(?:, hidden)?|notes|chapter \d+|message \d+|contents|file [^\]\n]*)\]$`)
+var docMarks = regexp.MustCompile(`(?m)^\[(?:page \d+|sheet [^\]\n]*|slide \d+(?:, hidden)?|notes|filled in|footnotes|header|footer|chart|chapter \d+|message \d+|contents|file [^\]\n]*)\]$`)
 
 // docStopped ends a text that is not the whole document. A reader that stops at maxDocText writes it itself where the
 // text can get shorter afterwards (empty cells at the end of a row are left out), so that its length no longer tells.
@@ -140,11 +138,22 @@ func extractDocumentMax(name string, data []byte, maxBytes, maxText int) (text s
 			text, err = "", fmt.Errorf("%s could not be read (%v)", name, r)
 		}
 	}()
-	switch info.Kind {
+	kind := info.Kind
+	if officeKinds[kind] { // by the content: the name can say something else
+		if kind, err = officeKind(kind, data); err != nil {
+			return "", info, err
+		}
+		if info.Kind = kind; !officeKinds[kind] && kind != "pdf" {
+			info.Kind = "text"
+		}
+	}
+	switch kind {
 	case "pdf":
 		text, info.Pages, err = pdfTextSafe(data)
 		if err == nil && len(strings.Fields(pdfPageMark.ReplaceAllString(text, ""))) < max(3, info.Pages) {
 			info.Warning = "This PDF has little or no text layer (a scan?); only the text it has was read. Pages are not read as images."
+		} else if unread := strings.Count(text, "\uFFFD"); err == nil && unread*10 > utf8.RuneCountInString(text) {
+			info.Warning = "This PDF does not say which letters some of its text is made of: they read as \uFFFD. Ask for the original file, or attach a picture of the page."
 		}
 	case "docx":
 		text, err = docxText(data)
@@ -185,6 +194,8 @@ func extractDocumentMax(name string, data []byte, maxBytes, maxText int) (text s
 			sep, info.SepLine = csvSepIn(name, data)
 			info.Sep = map[byte]string{';': "semicolon", '\t': "tab", '|': "bar"}[sep]
 		}
+	case kindHTML, kindPlain, kindSheetML, kindWordML:
+		text, info.Enc, err = officeText(kind, docKind(name), name, data)
 	case "eml":
 		text, err = emlText(data)
 	case "msg":
@@ -263,48 +274,26 @@ func docBlock(info DocInfo, text string) string {
 
 // ---- PDF ----
 
-func pdfText(data []byte) (string, int, error) {
-	r, err := pdf.NewReader(bytes.NewReader(data), int64(len(data)))
-	if err != nil {
-		if strings.Contains(strings.ToLower(err.Error()), "encrypt") || strings.Contains(err.Error(), "password") {
-			return "", 0, errors.New("the PDF is password-protected: save a copy without the password and attach that")
-		}
-		return "", 0, fmt.Errorf("not a readable PDF: %v", err)
-	}
-	n := r.NumPage()
-	var b strings.Builder
-	for i := 1; i <= n && i <= maxDocPages && b.Len() < maxDocText; i++ {
-		p := r.Page(i)
-		if p.V.IsNull() {
-			continue
-		}
-		fmt.Fprintf(&b, "\n[page %d]\n", i)
-		if text := pdfPageText(p, maxDocText); text != "" {
-			b.WriteString(text + "\n")
-		}
-	}
-	if n > maxDocPages {
-		fmt.Fprintf(&b, "\n…(only the first %d of %d pages were read)\n", maxDocPages, n)
-	}
-	return b.String(), n, nil
-}
+var (
+	errPDFPassword = errors.New("the PDF is password-protected: save a copy without the password and attach that")
+	errPDFNoPages  = errors.New("the PDF has no pages that could be found: it is damaged, or was cut short on its way here")
+)
 
 // ---- zip + XML (DOCX, ODT, XLSX) ----
 
 // zipPart unpacks one part, or its first maxXMLPartBytes: the readers stop at maxDocText, long before that, so the start of
 // a very big part is all they need. Refusing such a part made a spreadsheet of 500,000 rows read as an empty one.
 func zipPart(zr *zip.Reader, name string) ([]byte, error) {
-	for _, f := range zr.File {
-		if f.Name == name {
-			rc, err := f.Open()
-			if err != nil {
-				return nil, err
-			}
-			defer rc.Close()
-			return io.ReadAll(io.LimitReader(rc, maxXMLPartBytes))
-		}
+	f := findZipPart(zr, name)
+	if f == nil {
+		return nil, fmt.Errorf("%s is missing", name)
 	}
-	return nil, fmt.Errorf("%s is missing", name)
+	rc, err := f.Open()
+	if err != nil {
+		return nil, err
+	}
+	defer rc.Close()
+	return io.ReadAll(io.LimitReader(rc, maxXMLPartBytes))
 }
 
 // partCut says whether zipPart returned only the start of a part that holds the text of an office file.
@@ -312,7 +301,7 @@ func partCut(kind string, data []byte) bool {
 	var text func(name string) bool
 	switch kind {
 	case "docx":
-		text = func(name string) bool { return name == "word/document.xml" }
+		text = func(name string) bool { return strings.HasPrefix(name, "word/document") }
 	case "odt", "ods", "odp":
 		text = func(name string) bool { return name == "content.xml" }
 	case "pptx":
@@ -331,7 +320,15 @@ func partCut(kind string, data []byte) bool {
 func openZip(data []byte, what string) (*zip.Reader, error) {
 	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
+		if bytes.HasPrefix(data, []byte("PK\x03\x04")) { // the list of the files is at the end
+			return nil, fmt.Errorf("the %s file is damaged or was cut short on its way here", what)
+		}
 		return nil, fmt.Errorf("not a valid %s file", what)
+	}
+	for _, f := range zr.File { // some programs write the names as Windows does
+		if strings.Contains(f.Name, "\\") {
+			f.Name = strings.ReplaceAll(f.Name, "\\", "/")
+		}
 	}
 	return zr, nil
 }
@@ -392,13 +389,30 @@ func (x *xmlWalker) Skip() error {
 
 // xmlNotText are the elements of a Word, PowerPoint or OpenDocument text part that hold no text of the document as it
 // reads now: tab stops (their "tab" is a position, not a tab), text that was deleted or moved away while changes were
-// tracked, comments, and a drawing written once more for old versions of Word.
-var xmlNotText = map[string]bool{"tabs": true, "tabLst": true, "tracked-changes": true, "moveFrom": true, "annotation": true, "Fallback": true}
+// tracked and how a paragraph was laid out before, comments, a drawing written once more for old versions of Word, the
+// number of a footnote, and how a word is pronounced (small letters above Chinese and Japanese).
+var xmlNotText = map[string]bool{"tabs": true, "tabLst": true, "tracked-changes": true, "moveFrom": true, "annotation": true, "Fallback": true,
+	"pPrChange": true, "note-citation": true, "rt": true, "ruby-text": true}
 
 // xmlText walks an XML part: text inside elements named by isText is kept,
 // elements in breaks end a line, and tab adds a tab. A table's row becomes a line with
 // tabs between its cells (rowText). What xmlNotText names is left out with all that is in it.
 func xmlText(data []byte, isText func(xml.Name) bool, breaks map[string]bool, tab map[string]bool) (text string, err error) {
+	return xmlTextWith(data, xmlTextOpts{isText: isText, breaks: breaks, tab: tab})
+}
+
+// xmlTextOpts is what xmlTextWith does with the elements of a part, see xmlText.
+type xmlTextOpts struct {
+	isText      func(xml.Name) bool
+	breaks, tab map[string]bool
+	// start and end are called for each element, with what is being written: the part's text, or that of a table's cell.
+	start func(t xml.StartElement, b *strings.Builder)
+	end   func(name string, b *strings.Builder)
+	notes *[]string // the footnotes of an OpenDocument text go here, and "[^1]" stays in their place
+}
+
+func xmlTextWith(data []byte, o xmlTextOpts) (text string, err error) {
+	isText, breaks, tab := o.isText, o.breaks, o.tab
 	dec := newXMLWalker(bytes.NewReader(data))
 	dec.Strict = false
 	var out strings.Builder
@@ -407,7 +421,8 @@ func xmlText(data []byte, isText func(xml.Name) bool, breaks map[string]bool, ta
 		into  *strings.Builder // what the row is written to
 		cells []*strings.Builder
 	}
-	var rows []openRow // the innermost last: a cell may hold a table
+	var rows []openRow                // the innermost last: a cell may hold a table
+	var note, noteIn *strings.Builder // the footnote being read, and what its place is in
 	closeRow := func() {
 		r := rows[len(rows)-1]
 		rows, b = rows[:len(rows)-1], r.into
@@ -441,6 +456,11 @@ func xmlText(data []byte, isText func(xml.Name) bool, breaks map[string]bool, ta
 			if isText(t.Name) {
 				depth++
 			}
+			if o.start != nil {
+				n := b.Len()
+				o.start(t, b)
+				size += b.Len() - n
+			}
 			switch t.Name.Local {
 			case "tr", "table-row":
 				if len(rows) < maxTableDepth {
@@ -455,16 +475,42 @@ func xmlText(data []byte, isText func(xml.Name) bool, breaks map[string]bool, ta
 			}
 			if tab[t.Name.Local] {
 				b.WriteByte('\t')
+				size++
 			}
 			switch t.Name.Local {
 			case "br", "cr", "line-break":
 				b.WriteByte('\n')
+				size++
+			case "s": // OpenDocument writes the second and further spaces in a row like this, and the first after a tag
+				if depth > 0 && strings.Contains(t.Name.Space, "text") {
+					n, _ := strconv.Atoi(xmlAttr(t, "c"))
+					n = min(max(n, 1), 100)
+					b.WriteString(strings.Repeat(" ", n))
+					size += n
+				}
+			case "note":
+				if o.notes != nil && note == nil && len(*o.notes) < maxDocxNotes && strings.Contains(t.Name.Space, "text") {
+					fmt.Fprintf(b, "[^%d]", len(*o.notes)+1)
+					size += len("[^1]")
+					note, noteIn = &strings.Builder{}, b
+					b = note
+				}
 			case "noBreakHyphen": // Ctrl+Shift+hyphen in Word, as in phone numbers and ranges
 				b.WriteByte('-')
+				size++
 			}
 		case xml.EndElement:
 			if isText(t.Name) && depth > 0 {
 				depth--
+			}
+			if t.Name.Local == "note" && note != nil {
+				*o.notes = append(*o.notes, strings.Join(strings.Fields(note.String()), " "))
+				b, note = noteIn, nil
+			}
+			if o.end != nil {
+				n := b.Len()
+				o.end(t.Name.Local, b)
+				size += b.Len() - n
 			}
 			if breaks[t.Name.Local] {
 				b.WriteByte('\n')
@@ -504,31 +550,6 @@ func rowText(cells []*strings.Builder) string {
 		texts[i] = strings.Join(strings.Fields(t), " ")
 	}
 	return strings.TrimRight(strings.Join(texts, "\t"), "\t") + "\n"
-}
-
-func docxText(data []byte) (string, error) {
-	zr, err := openZip(data, "Word (.docx)")
-	if err != nil {
-		return "", err
-	}
-	part, err := zipPart(zr, "word/document.xml")
-	if err != nil {
-		return "", errors.New("not a Word document (word/document.xml is missing)")
-	}
-	return xmlText(part, func(n xml.Name) bool { return n.Local == "t" }, map[string]bool{"p": true}, map[string]bool{"tab": true})
-}
-
-func odtText(data []byte) (string, error) {
-	zr, err := openZip(data, "OpenDocument (.odt)")
-	if err != nil {
-		return "", err
-	}
-	part, err := zipPart(zr, "content.xml")
-	if err != nil {
-		return "", errors.New("not an OpenDocument text (content.xml is missing)")
-	}
-	inBody := func(n xml.Name) bool { return n.Local == "p" || n.Local == "h" || n.Local == "span" }
-	return xmlText(part, inBody, map[string]bool{"p": true, "h": true}, map[string]bool{"tab": true})
 }
 
 type xlsxSheet struct {
@@ -827,13 +848,11 @@ func xlsxSheetRows(part []byte, shared []string, sharedCut bool, formula string,
 					flush()
 					return nil
 				}
-				if len(cells) >= maxXLSXRowCells || rowBytes > maxDocText {
-					break // the row is already wider or longer than anything that is kept
+				if want := xlsxCol(ref); want > col {
+					col = want
 				}
-				if want := xlsxCol(ref); want > col { // keep empty cells, so columns line up
-					for ; col < want && col < 200; col++ {
-						cells = append(cells, "")
-					}
+				if col >= maxXLSXRowCells || rowBytes > maxDocText {
+					break // the row is already wider or longer than anything that is kept
 				}
 				v := ""
 				switch typ {
@@ -850,7 +869,10 @@ func xlsxSheetRows(part []byte, shared []string, sharedCut bool, formula string,
 				case "b":
 					v = map[string]string{"1": "TRUE", "0": "FALSE"}[string(val)]
 				case "", "n":
-					v = dates.show(style, string(val))
+					v = string(val)
+					if formula == "" {
+						v = dates.show(style, savedNumber(v))
+					}
 				default:
 					v = string(val)
 				}
@@ -858,10 +880,12 @@ func xlsxSheetRows(part []byte, shared []string, sharedCut bool, formula string,
 					v = formula
 				}
 				if v != "" {
-					v = strings.ReplaceAll(strings.ReplaceAll(v, "\t", " "), "\n", " ")
+					for len(cells) < col { // the empty cells before it, so that columns line up
+						cells = append(cells, "")
+					}
+					cells = append(cells, strings.ReplaceAll(strings.ReplaceAll(v, "\t", " "), "\n", " "))
+					rowBytes += len(v)
 				}
-				cells = append(cells, v)
-				rowBytes += len(v)
 				col++
 			case lvV:
 				level = lvCell

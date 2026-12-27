@@ -49,10 +49,6 @@ async function loadPrefs() {
   $('pref-allow-row').classList.toggle('hidden', !al.length);
   const kindLabel = (k) => kinds[k] || (k.startsWith('mcp:') ? 'Use ' + (k.split(':').slice(2).join(':') || 'a connector tool') : k);
   $('pref-allow').innerHTML = al.map((k) => `<span class="chip">${esc(kindLabel(k))} <button type="button" class="link-btn" data-ask-again="${esc(k)}">Ask again</button></span>`).join(' ');
-  $('pref-allow').onclick = async (e) => {
-    const b = e.target.closest('[data-ask-again]'); if (!b) return;
-    try { await post('/api/me/prefs', { always_allow: al.filter((k) => k !== b.dataset.askAgain) }); loadPrefs(); } catch (err) { toast(err.message); }
-  };
   // Without accounts (the single-password setup) only the instructions box applies, and it is the cluster's.
   prefNoAccount = !p.has_account;
   if (prefNoAccount) $('pref-chat').value = p.cluster_chat_instructions || '';
@@ -65,6 +61,18 @@ async function loadPrefs() {
   setHTML('pref-personas-list', ps.map((x) => `<div class="mem-row"><div><b>${esc(x.name)}</b><pre class="out">${esc(x.text)}</pre></div></div>`).join(''));
 }
 let prefNoAccount = false;
+// The controller takes the whole list, so each press starts from the list as it is then, one after the other: from the
+// one on screen, a second press would allow again what the first one took back.
+let askAgain = Promise.resolve();
+$('pref-allow').onclick = (e) => {
+  const b = e.target.closest('[data-ask-again]'); if (!b) return;
+  askAgain = askAgain.then(async () => {
+    try {
+      const now = (await api('/api/me')).prefs.always_allow || [];
+      await post('/api/me/prefs', { always_allow: now.filter((k) => k !== b.dataset.askAgain) }); loadPrefs();
+    } catch (err) { toast(err.message); }
+  });
+};
 $('pref-run').onchange = async () => {
   const on = $('pref-run').checked;
   try { await post('/api/me/prefs', { run_code: on }); if (me && me.prefs) me.prefs.run_code = on; toast(on ? 'New chats start with Run code on' : 'New chats start with Run code off'); }
@@ -78,9 +86,10 @@ $('pref-save').onclick = async () => {
   } catch (err) { toast(err.message); }
 };
 let settingsSeq = 0; // the newest read wins, and a save makes a read already on its way out of date
+let settingsReading = 0; // the read under way
 async function loadSettings() {
-  const seq = ++settingsSeq;
-  let got; try { got = await api('/api/settings'); } catch (e) { return; }
+  const seq = settingsReading = ++settingsSeq;
+  let got; try { got = await api('/api/settings'); } catch (e) { return; } finally { if (settingsReading === seq) settingsReading = 0; }
   if (!state) state = await api('/api/state').catch(() => null); // before the fields are filled: from there on nothing waits
   if (!got || seq !== settingsSeq) return; // no answer: Safari cancels a read when the page is left
   if (autosaves.size) { revWaits = true; return; } // a switch was just ticked and is not sent yet: read again after it is
@@ -95,10 +104,10 @@ async function loadSettings() {
   $('set-key-state').innerHTML = settings.has_anthropic_key ? `<span class="st-done">· saved (${esc(settings.anthropic_key_hint)})</span>` : '<span class="muted">· not set</span>';
   $('set-or-key-state').innerHTML = settings.has_openrouter_key ? `<span class="st-done">· saved (${esc(settings.openrouter_key_hint)})</span>` : '<span class="muted">· not set</span>';
   $('set-searxng-state').innerHTML = settings.searxng_url ? '<span class="st-done">· saved</span>' : '<span class="muted">· not set</span>';
-  if (document.activeElement !== $('set-searxng')) $('set-searxng').value = settings.searxng_url || '';
+  ownFill('set-searxng', settings.searxng_url || '');
   $('set-brave-key-state').innerHTML = settings.has_brave_key ? `<span class="st-done">· saved (${esc(settings.brave_key_hint)})</span>` : '<span class="muted">· not set</span>';
   brandRender();
-  $('set-or-model').value = settings.openrouter_model || '';
+  ownFill('set-or-model', settings.openrouter_model || '');
   if (settings.has_openrouter_key) loadOpenRouterModels();
   $('set-hf-state').innerHTML = settings.has_hf_token ? '<span class="st-done">· saved</span>' : '<span class="muted">· not set</span>';
   $('set-model').innerHTML = claudeModelOptions(settings.claude_model);
@@ -252,8 +261,18 @@ function ownFill(id, v) {
   if (el.type === 'checkbox') el.checked = v; else if (el.value !== v) el.value = v;
   ownShown.set(el, ownVal(el));
 }
-const ownSaved = (...ids) => ids.forEach((id) => ownShown.delete($(id))); // saved: the controller's spelling may go in
+// ownSaving follows a save of some of them: what was sent counts as shown, so the controller's spelling may go in, unless more was typed meanwhile.
+async function ownSaving(ids, saving) {
+  const sent = ids.map((id) => ownVal($(id))), ok = await saving;
+  if (ok) ids.forEach((id, i) => ownShown.set($(id), sent[i]));
+  return ok;
+}
 const ownTyped = () => [...ownShown].some(([el, v]) => ownVal(el) !== v);
+// "Discard changes" on leaving the page: the saved values are in the boxes again, or the next Save would save what was discarded.
+function settingsDrop() {
+  for (const [el, v] of ownShown) if (el.type === 'checkbox') el.checked = v; else el.value = v;
+  SaveBar.drop();
+}
 async function loadSecurity() {
   try {
     if (!me.name) await loadMe(); // opened at Settings: who is signed in is not known yet
@@ -291,6 +310,7 @@ document.querySelectorAll('input[name=tok-scope]').forEach((el) => { el.onchange
 function needText(id, ask) { const v = $(id).value.trim(); if (!v) { toast(ask); $(id).focus(); } return v; }
 $('tok-create').onclick = async () => {
   const name = needText('tok-name', 'Give the token a name first, such as the app that will use it'); if (!name) return;
+  $('tok-create').disabled = true; // a slow line: a second press would make a second token that is never shown
   try {
     const pick = document.querySelector('input[name=tok-scope]:checked'), scope = pick ? pick.value : 'chat';
     const chat = scope === 'chat' || scope === 'images', run = scope === 'run';
@@ -300,7 +320,7 @@ $('tok-create').onclick = async () => {
     setHTML('tok-new', `Copy this now, it is shown only once:<div class="codebox"><span id="tok-val">${esc(t.token)}</span><button id="tok-copy">Copy</button></div>${chat ? `<p class="hint u6">In your editor or chat app use the OpenAI provider with base URL <code>${esc(location.origin)}/v1</code>, this token as the API key, and model <code>auto</code> (or a model name from <code>/v1/models</code>). The controller's certificate is self-signed unless you replaced it, so the app may need to trust it.</p>` : ''}${run ? `<p class="hint u6">Start a headless saved task with <code>POST ${esc(location.origin)}/api/templates/&lt;id&gt;/run</code> and the header <code>Authorization: Bearer &lt;this token&gt;</code>. The id is shown when you open the saved task on the Scheduled page. <code>GET …/status</code> tells you how the run is going.</p>` : ''}`);
     $('tok-copy').onclick = async () => { try { await navigator.clipboard.writeText(t.token); toast('Copied'); } catch (e) { toast('Select the token and press Ctrl+C'); } };
     loadSecurity();
-  } catch (e) { toast(e.message); }
+  } catch (e) { toast(e.message); } finally { $('tok-create').disabled = false; }
 };
 $('tls-save').onclick = async () => {
   if (!await askConfirm('Replace the HTTPS certificate? Connected nodes are re-pinned automatically; the page will reload.')) return;
@@ -314,11 +334,11 @@ $('bk-download').onclick = async () => {
     const r = await send('/api/backup', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ passphrase, include_large: $('bk-large').checked }) });
     if (!r.ok) throw new Error(failText(r, await r.json().catch(() => null)));
     const a = document.createElement('a'); a.href = URL.createObjectURL(await r.blob());
-    a.download = (r.headers.get('Content-Disposition') || '').split('filename=')[1]?.replace(/"/g, '') || 'outpost-backup.opb'; a.click(); $('bk-pass').value = ''; toast('Backup downloaded');
+    a.download = (r.headers.get('Content-Disposition') || '').split('filename=')[1]?.replace(/"/g, '') || 'outpost-backup.opb'; a.click(); $('bk-pass').value = ''; Guard.settingsSaved($('bk-large')); toast('Backup downloaded');
   } catch (e) { toast(e.message); } finally { $('bk-download').disabled = false; }
 };
 $('bk-sched-save').onclick = async () => {
-  try { settings = await post('/api/backup/schedule', { enabled: $('bk-on').checked, dir: $('bk-dir').value, passphrase: $('bk-sched-pass').value }); $('bk-sched-pass').value = ''; ownSaved('bk-on', 'bk-dir'); Guard.settingsSaved(); toast('Schedule saved'); loadSecurity(); } catch (e) { toast(e.message); }
+  try { settings = await ownSaving(['bk-on', 'bk-dir'], post('/api/backup/schedule', { enabled: $('bk-on').checked, dir: $('bk-dir').value, passphrase: $('bk-sched-pass').value })); $('bk-sched-pass').value = ''; Guard.settingsSaved(); toast('Schedule saved'); loadSecurity(); } catch (e) { toast(e.message); }
 };
 const autosaves = new Set(); // cards with a switch ticked but not sent yet: the form must not be drawn again before that (see revLoad in tabs.js)
 let quietSave = false; // an autosave must not redraw the form under the user's hands
@@ -327,6 +347,7 @@ async function keySaved(id, saving) { const ok = await saving; if (ok) $(id).val
 let saveRefused = false; // a dropdown that has the focus is left alone by a reload, but not when its choice was refused
 async function saveSettings(body, msg) {
   const quiet = quietSave; quietSave = false;
+  if (settingsReading) { settingsSeq++; revWaits = true; } // it began before this save and may hold the old values: read again after it (autosaveCard, or below)
   const hadKey = !!(settings && (settings.has_anthropic_key || settings.has_openrouter_key));
   try { settings = await post('/api/settings', body); if (!SaveBar.saving()) Guard.settingsSaved(); toast(msg); if (!quiet) loadSettings(); refresh(); }
   catch (e) {
@@ -361,11 +382,11 @@ $('set-key-save').onclick = () => { const v = needText('set-key', 'Paste the API
 $('set-key-clear').onclick = async () => { if (await askConfirm('Remove the Claude API key?')) { claudeTestSay(''); saveSettings({ anthropic_key: '' }, 'API key removed'); } };
 $('set-or-key-save').onclick = () => { const v = needText('set-or-key', 'Paste the OpenRouter key first'); if (!v) return; orLoaded = false; return keySaved('set-or-key', saveSettings({ openrouter_key: v }, 'OpenRouter key saved')); };
 $('set-or-key-clear').onclick = async () => { if (await askConfirm('Remove the OpenRouter API key?')) saveSettings({ openrouter_key: '' }, 'OpenRouter key removed'); };
-$('set-searxng-save').onclick = () => { const v = needText('set-searxng', 'Type the SearXNG address first'); if (!v) return; return saveSettings({ searxng_url: v }, 'SearXNG address saved'); };
-$('set-searxng-clear').onclick = () => { $('set-searxng').value = ''; saveSettings({ searxng_url: '' }, 'SearXNG address removed'); };
+$('set-searxng-save').onclick = () => { const v = needText('set-searxng', 'Type the SearXNG address first'); if (!v) return; return ownSaving(['set-searxng'], saveSettings({ searxng_url: v }, 'SearXNG address saved')); };
+$('set-searxng-clear').onclick = () => { $('set-searxng').value = ''; ownShown.delete($('set-searxng')); saveSettings({ searxng_url: '' }, 'SearXNG address removed'); };
 $('set-brave-key-save').onclick = () => { const v = needText('set-brave-key', 'Paste the Brave key first'); if (!v) return; return keySaved('set-brave-key', saveSettings({ brave_key: v }, 'Brave key saved')); };
 $('set-brave-key-clear').onclick = async () => { if (await askConfirm('Remove the Brave Search API key?')) saveSettings({ brave_key: '' }, 'Brave key removed'); };
-$('set-or-model-save').onclick = () => saveSettings({ openrouter_model: $('set-or-model').value.trim() }, 'OpenRouter model saved');
+$('set-or-model-save').onclick = () => ownSaving(['set-or-model'], saveSettings({ openrouter_model: $('set-or-model').value.trim() }, 'OpenRouter model saved'));
 $('set-hf-save').onclick = () => { const v = needText('set-hf', 'Paste the Hugging Face token first'); if (!v) return; return keySaved('set-hf', saveSettings({ hf_token: v }, 'Token saved')); };
 $('set-hf-clear').onclick = () => saveSettings({ hf_token: '' }, 'Token removed');
 $('set-instr-save').onclick = () => saveSettings({ instructions: $('set-instr').value }, 'Instructions saved');
@@ -387,12 +408,14 @@ $('set-ll-save').onclick = async () => {
 $('set-ghtoken-clear').onclick = () => saveSettings({ github_token: '' }, 'Access token removed');
 function ghHttpNote() { $('set-ghrepo-http').classList.toggle('hidden', !/^\s*http:\/\//i.test($('set-ghrepo').value)); }
 $('set-ghrepo').addEventListener('input', ghHttpNote);
+let ghTestSeq = 0; // the newest test: an earlier address may answer later
 $('set-ghtest').onclick = async () => {
-  const out = $('set-ghtest-out'); out.className = 'hint'; out.textContent = 'Testing…';
+  const out = $('set-ghtest-out'), seq = ++ghTestSeq; out.className = 'hint'; out.textContent = 'Testing…';
   try {
     const r = await post('/api/github-updates/test', { repo: $('set-ghrepo').value.trim(), kind: $('set-ghkind').value, token: $('set-ghtoken').value.trim() });
+    if (seq !== ghTestSeq) return;
     out.className = 'st-done'; out.textContent = r.message;
-  } catch (e) { out.className = 'error-msg'; out.textContent = e.message; }
+  } catch (e) { if (seq === ghTestSeq) { out.className = 'error-msg'; out.textContent = e.message; } }
 };
 $('set-sandbox-save').onclick = () => saveSettings({ sandbox: $('set-sandbox').value }, 'Sandbox saved');
 $('set-autofree-save').onclick = () => saveSettings({ auto_free: $('set-autofree').checked }, $('set-autofree').checked ? 'Automatic disk cleanup on' : 'Automatic disk cleanup off');
@@ -499,7 +522,7 @@ function claudeModelNote() {
     : (m.retires ? (m.retires === 'soon' ? 'Anthropic is retiring this model. ' : `Anthropic retires this model on ${new Date(m.retires + 'T12:00:00').toLocaleDateString()}. `) : '')
     + (m.guess ? 'This model is newer than this version of Outpost, so its price is not known yet. Costs are counted at the highest known price of its kind, so a cap may stop work early but not late.' : '');
 }
-$('set-model').addEventListener('change', claudeModelNote);
+$('set-model').addEventListener('input', claudeModelNote); // also after Discard
 $('set-save').onclick = () => saveSettings({ default_planner: $('set-planner').value, auto_order: autoOrderValue(), web_search: $('set-websearch').checked, chat_web_search: $('set-chatweb').checked, chat_cluster_tools: $('set-clustertools').checked, chat_skills: $('set-chatskills').checked, chat_search_with: $('set-chatsearchwith').value, web_allow_private: $('set-webprivate').checked }, 'Defaults saved');
 // Cards made only of switches and dropdowns save themselves: no Save button to forget. Text boxes, keys and
 // numbers keep their Save button, because half-typed text must not be sent.
@@ -522,11 +545,12 @@ $('pw-form').onsubmit = async (e) => {
   e.preventDefault();
   const err = $('pw-err'); err.classList.add('hidden');
   if ($('pw-new').value !== $('pw-new2').value) { err.textContent = 'The new passwords do not match.'; err.classList.remove('hidden'); return; }
+  const go = $('pw-form').querySelector('[type=submit]'); go.disabled = true; // a second press would be told that the current password is wrong
   try {
     await post('/api/password', { current: $('pw-cur').value, new: $('pw-new').value });
     ['pw-cur', 'pw-new', 'pw-new2'].forEach((id) => { $(id).value = ''; });
     toast('Password changed. Other browsers were signed out.', 4000);
-  } catch (x) { err.textContent = x.message; err.classList.remove('hidden'); }
+  } catch (x) { err.textContent = x.message; err.classList.remove('hidden'); } finally { go.disabled = false; }
 };
 
 $('cfg-export').onclick = () => { location.href = '/api/config/export'; };
@@ -588,8 +612,8 @@ $('ct-body').addEventListener('change', (e) => {
   if (e.target.id === 'ct-mcp-approve') saveSettings({ mcp_allow_approve: e.target.checked }, e.target.checked ? 'MCP may approve plans' : 'You approve MCP plans');
 });
 $('ct-body').addEventListener('click', async (e) => { const b = e.target.closest('[data-copy-text]'); if (b) { await copyText(b.dataset.copyText); toast('Copied'); } });
-$('sec-proxies-save').onclick = async () => { if (await saveSettings({ trusted_proxies: $('sec-proxies').value }, 'Proxies saved')) ownSaved('sec-proxies'); };
-$('ct-cors-save').onclick = async () => { if (await saveSettings({ api_cors_origins: $('ct-cors').value.split(/\s+/).filter(Boolean) }, 'Origins saved')) ownSaved('ct-cors'); };
+$('sec-proxies-save').onclick = () => ownSaving(['sec-proxies'], saveSettings({ trusted_proxies: $('sec-proxies').value }, 'Proxies saved'));
+$('ct-cors-save').onclick = () => ownSaving(['ct-cors'], saveSettings({ api_cors_origins: $('ct-cors').value.split(/\s+/).filter(Boolean) }, 'Origins saved'));
 
 // Name and colour (admin): one Save; applied to this tab at once, other tabs pick it up on their next load.
 // The picked color is in a hidden field, so the save bar follows it like any other.
@@ -682,13 +706,18 @@ const SaveBar = (() => {
     let left = 0, why = '';
     try {
       for (const c of dirtyCards().keys()) {
-        const b = saveBtn(c), said = toastSeq;
+        const b = saveBtn(c), said = toastSeq, sent = new Map([...orig.keys()].map((el) => [el, val(el)]));
         let ok = false;
         quietSave = true;
         try { ok = await b.onclick(); } catch (e) { toast(e.message); }
         if (ok !== true) { left++; if (toastSeq !== said) why = $('toast').textContent; continue; }
-        for (const el of [...orig.keys()]) if (c.contains(el)) orig.delete(el);
-        Guard.settingsSaved(c);
+        let more = false; // typed while it was being saved: still to be saved. A key box is emptied by its save.
+        for (const [el, o] of [...orig]) {
+          if (!c.contains(el)) continue;
+          const was = sent.has(el) ? sent.get(el) : o;
+          if (val(el) === was || (el.type === 'password' && !el.value)) orig.delete(el); else { orig.set(el, was); more = true; }
+        }
+        if (more) left++; else Guard.settingsSaved(c);
       }
     } finally {
       quietSave = false; saving = false; bar.querySelector('[data-sb=save]').disabled = false;
@@ -731,7 +760,7 @@ const SaveBar = (() => {
   function saved(at) { const c = at.closest('.card'); for (const el of orig.keys()) if (c.contains(el)) orig.set(el, val(el)); Guard.settingsSaved(c); draw(); }
   // touch remembers a field's value before code (not a person) changes it, so the bar can offer to save or discard it.
   const touch = (el) => { if (cardOf(el) && !el.onchange && !orig.has(el)) orig.set(el, val(el)); };
-  return { mark, draw, unsaved, putBack, saved, touch, saving: () => saving, reset: () => { orig.clear(); draw(); } };
+  return { mark, draw, drop, unsaved, putBack, saved, touch, saving: () => saving, reset: () => { orig.clear(); draw(); } };
 })();
 SaveBar.mark();
 
@@ -806,12 +835,13 @@ document.addEventListener('click', (e) => {
 ['input', 'change'].forEach((t) => document.addEventListener(t, (e) => { if (typeof page !== 'undefined' && page === 'settings' && e.target.closest && e.target.closest('section.set-sec')) markDefaults(); }));
 
 // Model folders on the network (model_share.go): folders the controller's OS has mounted, read for models.
-let shareWatch = 0;
+let shareWatch = 0, shareList = [];
 function renderShares(list) {
   // A folder that is not found yet (a share being mounted) or being read is looked at again every 10 s
   // while this card is on screen; the controller rescans it by itself within seconds of it appearing.
-  clearTimeout(shareWatch);
-  if (list.some((s) => s.state === 'missing' || s.state === 'checking')) shareWatch = setTimeout(() => { if ($('set-shares').offsetParent) loadShares(); }, 10000);
+  clearTimeout(shareWatch); shareList = list;
+  const look = () => { shareWatch = setTimeout(() => { if ($('set-shares').offsetParent) loadShares(); else look(); }, 10000); }; // out of sight now, and back later
+  if (list.some((s) => s.state === 'missing' || s.state === 'checking')) look();
   const stateText = (s) => s.state === 'ok' ? `<span class="st-ready">Reachable</span> <span class="muted">· ${s.models} model${s.models === 1 ? '' : 's'}${s.free ? ' · ' + bytes(s.free) + ' free' : ''}${s.truncated ? ' · too many files: only part was searched' : ''}</span>`
     : s.state === 'checking' ? '<span class="muted">Checking…</span>'
     : `<span class="st-failed">${s.state === 'missing' ? 'Not found' : s.state === 'slow' ? 'Not responding' : 'Cannot read'}</span> <span class="muted">· ${esc(s.error || '')}${s.offline_models ? ` · ${s.offline_models} library model${s.offline_models === 1 ? '' : 's'} offline` : ''}</span>`;
@@ -860,12 +890,15 @@ $('set-mount-go').onclick = async () => {
   const exe = shareExe ? shq(shareExe) : 'outpost';
   const cmd = `sudo ${exe} share mount ${kind} ${shq(target)}${kind === 'smb' ? ' --user ' + shq(user) : ''} --name ${shq(name)}`;
   const mp = shareMountBase + '/' + name;
-  if (!await shareCall('/api/model-shares', 'POST', { path: mp, name }, 'Folder added; it turns reachable once the command has run')) return;
+  // The folder is there from an earlier press, and nothing is mounted on it yet: the command is only shown again, corrected.
+  const there = shareList.find((s) => s.path === mp), empty = there && (there.state === 'missing' || (there.state === 'ok' && !there.models));
+  if (!empty && !await shareCall('/api/model-shares', 'POST', { path: mp, name }, 'Folder added; it turns reachable once the command has run')) return;
   const u = shareExeUpdate;
   setHTML('set-mount-out', `${u ? `<p class="hint">${esc(exeUpdateText(u))}</p>
     <div class="btns"><code class="mono" id="set-mount-update">${esc(u.cmd)}</code><button class="small" id="set-mount-update-copy">Copy</button></div>` : ''}<p class="hint">${u ? 'Then run' : 'Run'} this on the controller's machine (it asks for ${kind === 'smb' ? 'the SMB password and ' : ''}your sudo password), then click <b>Rescan now</b>:</p>
     <div class="btns"><code class="mono" id="set-mount-cmd">${esc(cmd)}</code><button class="small" id="set-mount-copy">Copy</button></div>
     <p class="hint">To undo: <code>${esc(`sudo ${exe} share unmount ${shq(name)}`)}</code>, then Remove the folder above.</p>`);
+  Guard.settingsSaved($('set-share-mount')); // nothing in it waits to be saved
   const copy = (id, text) => { if ($(id)) $(id).onclick = () => { navigator.clipboard.writeText(text).then(() => toast('Copied'), () => toast('Select the command and copy it')); }; };
   copy('set-mount-copy', cmd); if (u) copy('set-mount-update-copy', u.cmd);
 };
@@ -944,8 +977,8 @@ $('bgs-list').addEventListener('click', async (e) => {
 $('bgs-save').onclick = async () => {
   const text = $('bgs-text').value.trim();
   if (!text) { toast('The text is empty: use Reset for the default, or turn the skill off'); return; }
-  const s = bgSkills.find((x) => x.name === bgEditing);
-  if (await bgSave(bgEditing, { text }, `${s ? s.title : 'Skill'} saved`)) closeModal('modal-bgs');
+  const name = bgEditing, s = bgSkills.find((x) => x.name === name);
+  if (await bgSave(name, { text }, `${s ? s.title : 'Skill'} saved`) && bgEditing === name && $('bgs-text').value.trim() === text) closeModal('modal-bgs'); // unless another one is open by now, or more was typed
 };
 
 // ---------- Settings → Chat → Keep exact prompts (callcapture.go) ----------
@@ -964,12 +997,15 @@ async function loadCalls() {
     `<tr><td>${ago(x.at)}</td><td>${esc(x.label)}${x.error ? ' ' + pill('failed', 'failed') : ''}</td><td>${esc(x.node)}</td><td>${esc(x.model || '—')}</td><td><button type="button" class="small" data-calls="${esc(x.id)}">View</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">No calls kept yet. The next model call is kept.</p>');
 }
 // The viewer: the messages as the model got them (system, user, assistant, tool), the tools offered, the parameters, then the reply.
+let callsSeq = 0; // the newest one opened: an earlier one may answer later
 async function openCalls(ids) {
   ids = ids.filter(Boolean);
+  const seq = ++callsSeq;
   setHTML('call-body', '<p class="muted">Loading…</p>'); $('call-sub').textContent = '';
   $('call-title').textContent = ids.length > 1 ? `Exact prompts (${ids.length} calls)` : 'Exact prompt';
   openModal('modal-call');
   const got = await Promise.all(ids.map((id) => api('/api/calls/' + encodeURIComponent(id)).catch((e) => ({ id, missing: e.message }))));
+  if (seq !== callsSeq) return;
   const block = (title, text) => `<details class="u6"${text.length < 4000 ? ' open' : ''}><summary><b>${esc(title)}</b> <span class="muted">· ${text.length.toLocaleString()} characters</span></summary><pre class="out">${esc(text)}</pre></details>`;
   const one = (c, i) => {
     if (c.missing) return `<p class="muted">${ids.length > 1 ? `Call ${i + 1}: ` : ''}${esc(c.missing)}</p>`;

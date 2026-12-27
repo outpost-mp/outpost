@@ -328,6 +328,9 @@ func (n *orderNode) handle(env Envelope, run int) {
 			}
 			if !reach {
 				msg := "this node cannot reach a helper, which is to lend this model memory, on port 8444"
+				if !n.old() {
+					msg += ". " + helperUnreached // it looked before it stopped anything
+				}
 				if n.old() {
 					n.err = msg
 				}
@@ -795,6 +798,27 @@ func (w *orderWorld) opening(kind int64) {
 			w.slow.Store(0)
 		}
 		w.check(false)
+	case 5: // A firewall kept a pool from forming, and is opened: the pool comes up by itself, although another model answers.
+		w.load("a", "x", nil)
+		w.rest()
+		w.set("b", true, false)
+		w.load("a", "m", []string{"b"})
+		w.settle(2)
+		w.mu.Lock()
+		kept := w.nodes["a"].loaded == "x" && w.nodes["a"].downs == 0
+		w.mu.Unlock()
+		if !kept {
+			w.fail("a pool that could not form took down the model that answered")
+		}
+		w.set("b", false, false)
+		w.settle(2)
+		w.mu.Lock()
+		up := w.nodes["a"].loaded == "m" && len(w.nodes["a"].peers) == 1 && w.nodes["a"].err == ""
+		w.mu.Unlock()
+		if !up {
+			w.fail("the firewall is open again, and the pool was not tried")
+		}
+		w.check(false)
 	case 4: // A person deletes the model of a pool that fails: the pool ends, and nothing brings the model back.
 		w.set("b", true, false)
 		w.load("a", "m", []string{"b"})
@@ -1209,7 +1233,7 @@ func runPoolOrder(t *testing.T, seed int64, events int) {
 		w.slow.Store(int64(20 * time.Millisecond))
 	}
 	w.calm = seed%4 < 2
-	w.opening(seed % 5)
+	w.opening(seed % 6)
 	for i := 0; i < events; i++ {
 		w.event()
 		switch w.rng.Intn(6) {

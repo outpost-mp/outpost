@@ -426,7 +426,7 @@ func TestOfficeFilesByContentType(t *testing.T) {
 		"/get/drawing":  {ooxml + "drawing+xml", docx, "", ""},
 		"/get/untyped":  {"application/xml", docx, "", ""},
 		"/get/realxml":  {"application/xml", []byte("<a>plain words</a>"), "plain words", "realxml.txt"},
-		"/get/nonsense": {"application/msword", []byte("not a document"), "", "nonsense.doc"}, // the reader refuses it when it is sent
+		"/get/nonsense": {"application/msword", []byte("not a document \x00\x01\xff"), "", "nonsense.doc"}, // the reader refuses it when it is sent
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", files[r.URL.Path].ct)

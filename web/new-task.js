@@ -173,8 +173,9 @@ $('nt-save-tpl').onclick = async () => {
 };
 let schedTpl = null;
 function openSched(id) {
-  schedTpl = (state.templates || []).find((t) => t.id === id);
-  if (!schedTpl) return;
+  const t = (state.templates || []).find((x) => x.id === id);
+  if (!t) return;
+  schedTpl = { ...t }; // one of its own for each opening, so a late answer knows its dialog
   const s = schedTpl.schedule || {};
   $('sched-name').textContent = schedTpl.name;
   $('sched-every').value = s.every || ''; $('sched-day').value = s.every === 'weekly' ? String(s.weekday || 0) : '1'; // Sunday is 0 and is left out of the JSON
@@ -205,11 +206,12 @@ function schedShow() {
 $('sched-every').addEventListener('change', schedShow);
 $('sched-days-wrap').addEventListener('change', schedShow);
 $('sched-go').onclick = async () => {
-  const every = $('sched-every').value;
+  const every = $('sched-every').value, mine = schedTpl, here = () => schedTpl === mine && dialogOpen('modal-sched');
   try {
-    await post(`/api/templates/${schedTpl.id}`, { schedule: schedValue() });
-    closeModal('modal-sched'); toast(every ? 'Scheduled' : 'Schedule removed'); refresh();
-  } catch (e) { $('sched-err').textContent = e.message; $('sched-err').classList.remove('hidden'); }
+    await post(`/api/templates/${mine.id}`, { schedule: schedValue() });
+    if (here()) closeModal('modal-sched');
+    toast(every ? 'Scheduled' : 'Schedule removed'); refresh();
+  } catch (e) { if (!here()) { toast(`${mine.name}: ${e.message}`, 5000); return; } $('sched-err').textContent = e.message; $('sched-err').classList.remove('hidden'); }
 };
 async function templateAction(act, id) {
   const t = (state.templates || []).find((x) => x.id === id);
@@ -227,22 +229,34 @@ function openTaskForm(q, then) {
   q = q || {};
   const dest = q.project && projects.some((p) => p.id === q.project) ? '#/projects/' + q.project : '#/chat';
   const until = Date.now() + 5000;
-  const fill = () => {
+  const fill = async () => {
     // A project's page opens its conversation once the list has arrived, and that puts the switch back to Ask.
     if (dest !== '#/chat' && location.hash === dest && chatProject !== q.project && Date.now() < until) { setTimeout(fill, 50); return; }
     if (page === 'chat' && !chatProject && chatCur) chatNew(); // a fresh plain chat; a project page keeps its conversation
+    const typed = $('chat-text').value.trim();
+    if (q.prompt && typed && typed !== q.prompt.trim() && !await askConfirm('Replace what is typed in the chat box? The request of this task takes its place.', { ok: 'Replace' })) return;
+    if (!there()) return;
     pjModeSet('task', true);
     const missed = ntFill(q);
     if (then) then(missed);
   };
-  if (location.hash === dest) setTimeout(fill, 0);
-  else { window.addEventListener('hashchange', () => setTimeout(fill, 80), { once: true }); location.hash = dest; }
+  // Leaving a page with unsaved changes asks first: the form waits for the answer, and is left alone when they stay.
+  const there = () => location.hash === dest && (dest === '#/chat' ? page === 'chat' && !pageArg : page === 'project' && pageArg === q.project);
+  let last = 0;
+  const wait = () => {
+    if (!$('modal-leave').classList.contains('hidden')) last = Date.now() + 1500;
+    else if (there()) { fill(); return; }
+    else if (!last) last = Date.now() + 1500;
+    if (Date.now() < last) setTimeout(wait, 50);
+  };
+  if (location.hash === dest) setTimeout(wait, 0);
+  else { window.addEventListener('hashchange', () => setTimeout(wait, 80), { once: true }); location.hash = dest; }
 }
 function ntFill(q) {
   renderTaskOpts();
   const has = (id, v) => v && [...$(id).options].some((o) => o.value === v);
   const missed = [];
-  const box = $('chat-text'); box.value = q.prompt || ''; box.style.height = 'auto'; box.style.height = Math.min(box.scrollHeight, window.innerHeight * 0.4) + 'px';
+  const box = $('chat-text'); if (q.prompt) box.value = q.prompt; box.style.height = 'auto'; box.style.height = Math.min(box.scrollHeight, window.innerHeight * 0.4) + 'px';
   taskPick = null;
   if (q.planner) {
     const p = q.planner, ok = p === 'auto' || (p.startsWith('node:') ? !!nodeById(p.slice(5)) : !paidOff() && (p === 'auto_api' || (p === 'claude' ? state.has_claude_key : orReady())));

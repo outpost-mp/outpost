@@ -30,8 +30,10 @@ function chatLeave(to) {
   $('nt-files').value = ''; $('nt-files').dispatchEvent(new Event('change')); // what Task mode attached
   skillRender();
 }
+// What was set for a chat not started yet stays with it, as the text and the files do, while another page is looked at.
+function chatPendingReset() { chatPendingInstr = null; chatPendingRun = null; chatPendingNet = false; chatPendingStash = []; if (typeof cnPending !== 'undefined') cnPending = []; }
 // to is the chat that is opened next; without it, the project page does not know yet which one that will be.
-function chatReset(to = (pageArg || '') + '/?') { chatCur = null; chatFromId = ''; chatNodeFor = ''; chatTyped = {}; chatLive = {}; chatLast = null; chatPickOpen = false; chatEditing = null; chatSaid = null; chatPromptKey = ''; chatReplySet(''); chatReactNote = null; chatPendingInstr = null; chatPendingRun = null; chatPendingNet = false; chatPendingStash = []; if (typeof cnPending !== 'undefined') cnPending = []; taskPick = null; chatLeave(to); } // a paid model picked for a task here stays here
+function chatReset(to = (pageArg || '') + '/?') { chatCur = null; chatFromId = ''; chatNodeFor = ''; chatTyped = {}; chatLive = {}; chatLast = null; chatPickOpen = false; chatEditing = null; chatSaid = null; chatPromptKey = ''; chatReplySet(''); chatReactNote = null; if (to !== chatAlong) chatPendingReset(); taskPick = null; chatLeave(to); } // a paid model picked for a task here stays here
 async function chatOpen(id) {
   chatReset('/' + (id || '')); chatProject = ''; chatWant = id || ''; chatQueueLeave(chatWant);
   if (chatNodeAway()) $('chat-node').value = 'auto'; // the last chat waits for its node, another one does not
@@ -101,6 +103,7 @@ function fillChatNodes() {
   setHTML('chat-node', chatChoices().map((c) => `<option value="${esc(c.id)}">${esc(c.id === 'auto' || c.id === 'research' || c.id === 'planner' ? c.t : `${c.t} on ${c.s}`)}</option>`)
     .concat(groups.map((g) => `<option value="${esc(g.id)}">${esc(g.name)} (any of ${g.nodes.length} nodes)</option>`)).join(''));
   chatNodeSet(cur); pickButton();
+  if (chatCur && chatNodeLate === chatCur.id) chatNodeFromChat();
   if (typeof pjResearchOpt === 'function') pjResearchOpt();
   if (!chatCur && chatVisible()) chatPickRender();
 }
@@ -186,6 +189,16 @@ function chatPickRender() {
     })())));
   if (pjMode === 'task') renderSaved();
 }
+let chatNodeLate = ''; // the chat that was here before the list of nodes was: its model is put in the box once that list comes
+// A project conversation that last used research goes back to the planner: Research is chosen per message there.
+function chatNodeFromChat() {
+  chatNodeLate = state ? '' : chatCur.id;
+  if (state) chatNodeFor = chatCur.id;
+  const want = chatProject && chatCur.node === 'research' ? 'planner' : chatCur.node;
+  chatNodeSet(want); askOnce = !(want || '').startsWith('cloud:'); // a paid model saved with the chat is for the whole chat
+  pickButton();
+  pjModeFromNode(); // a plain chat that last used research opens with the Research switch on
+}
 let chatNodeFor = ''; // the chat whose own model and Ask/Research choice were put in the box; after that it is the person's to change
 let chatAgain = 0, chatLoadBad = false, chatLoadSeq = 0, chatLoadShown = 0; // answers can overtake each other on a slow link: an older one is not shown over a newer
 async function chatLoad(id) {
@@ -204,16 +217,10 @@ async function chatLoad(id) {
   chatCur = c;
   chatQueueRestore(c);
   if (!c.busy) chatLast = null;
-  // A project conversation that last used research goes back to the planner: Research is chosen per message there.
   // Only once: a chat loads again whenever something in it changes, and that must not undo a choice made for the next message.
-  if (chatNodeFor !== id) {
-    if (state) chatNodeFor = id; // the nodes are in the list only once the state is here
-    const want = chatProject && chatCur.node === 'research' ? 'planner' : chatCur.node;
-    chatNodeSet(want); askOnce = !(want || '').startsWith('cloud:'); // a paid model saved with the chat is for the whole chat
-    pickButton();
-    pjModeFromNode(); // a plain chat that last used research opens with the Research switch on
-  }
+  if (chatNodeFor !== id) chatNodeFromChat();
   $('chat-title').textContent = chatCur.title || (chatProject ? 'Project chat' : 'Chat');
+  chatEditBack(id);
   chatEditRescue();
   chatRender();
   chatStream(id);
@@ -236,6 +243,7 @@ function chatBoxDone(text, id, made, proj = chatProject) {
   if (text !== undefined && box.value.startsWith(text)) box.value = box.value.slice(text.length).trimStart();
   else if (text === undefined) box.value = '';
   box.style.height = ''; sendIdDone(box);
+  if (text && text.trim()) composerLast.set(box.id, text); // the Up arrow brings back what was sent, also when it was not typed just now
   if (made) { BoxKeep.move(chatProject + '/' + made); chatAlong = chatProject + '/' + made; }
   BoxKeep.save();
 }
@@ -245,17 +253,28 @@ function chatGone() {
   const id = chatCur.id, q = chatQueued && chatQueued.id === id ? chatQueued : null, edit = chatTyped.edit && chatTyped.edit.v;
   const left = [BoxKeep.take(), q && q.text, edit].filter(Boolean);
   toast('This chat was deleted.' + (left.length ? ' What you were typing is still in the box.' : ''), 5000);
-  chatQueued = null; chatQueueForget(id);
+  chatQueued = null; chatQueueForget(id); chatEditKeep(id, null);
   if (left.length && !EMBED) setTimeout(() => chatBoxAdd(left.join('\n\n')), 300); // the page it goes to is drawn by then
   if (EMBED) { embedTell({ changed: true, go: '#/projects/' + chatProject }); return; }
   if (chatProject) { pjConvAfterRemove(id); return; }
   chatCur = null; location.hash = '#/chat';
 }
+// An edit that is being typed is kept in this tab, like the text in the box: another page, another chat or a reload does not lose it.
+const chatEditKey = (id) => 'outpost.chatEdit.' + id;
+function chatEditKeep(id, edit) {
+  try { if (edit) sessionStorage.setItem(chatEditKey(id), JSON.stringify(edit)); else sessionStorage.removeItem(chatEditKey(id)); } catch (e) { /* storage blocked or full */ }
+}
+function chatEditBack(id) {
+  if (chatEditing) return;
+  let t = null;
+  try { t = JSON.parse(sessionStorage.getItem(chatEditKey(id)) || 'null'); } catch (e) { /* storage blocked */ }
+  if (t && t.id && typeof t.v === 'string') { chatEditing = t.id; chatTyped.edit = t; }
+}
 // A message was edited on another side while it was being edited here: this edit has no message to go to any more.
 function chatEditRescue() {
   const t = chatTyped.edit;
   if (!chatEditing || chatCur.messages.some((m) => m.id === chatEditing)) return;
-  chatEditing = null; chatTyped.edit = null;
+  chatEditing = null; chatTyped.edit = null; chatEditKeep(chatCur.id, null);
   if (t && t.v && t.v.trim()) { chatBoxAdd(t.v); toast('This message was changed in another tab or on another device. Your edit is in the box.', 6000); }
 }
 function chatStream(id) {
@@ -329,7 +348,14 @@ function chatButtons() {
   $('chat-net').setAttribute('aria-pressed', String(perChat && open));
   chatPolishButtons();
 }
+// A chat that is still being read has its own settings: what is set before they are here would be thrown away.
+function chatNotYet() {
+  if (chatCur || !chatWant) return false;
+  toast('This chat has not loaded yet. Try again in a moment.', 4000);
+  return true;
+}
 async function chatNetToggle() {
+  if (chatNotYet()) return;
   if (!chatCur) { chatPendingNet = !chatPendingNet; chatButtons(); return; }
   try {
     const id = chatCur.id, open = !chatCur.net_open;
@@ -344,6 +370,7 @@ $('chat-net').onclick = chatNetToggle;
 // unless they selected it there); flipping the switch never changes that default.
 function chatRunPending() { return chatPendingRun !== null ? chatPendingRun : !!(me && me.prefs && me.prefs.run_code); }
 async function chatRunToggle() {
+  if (chatNotYet()) return;
   if (!chatCur) { chatPendingRun = !chatRunPending(); chatButtons(); if (chatPendingRun) chatRunHint(); return; }
   try {
     const id = chatCur.id, on = !chatCur.run_code; // the chat may be read again before the answer comes: set it, do not flip it
@@ -594,7 +621,7 @@ function chatAnnounce() {
 let chatTyped = {}; // 'edit' or 'note' -> { id: message, v: text }
 const chatTypedFor = (what, id) => (chatTyped[what] && chatTyped[what].id === id ? chatTyped[what].v : undefined);
 $('chat-msgs').addEventListener('input', (e) => {
-  if (e.target.id === 'chat-edit-text') chatTyped.edit = { id: chatEditing, v: e.target.value };
+  if (e.target.id === 'chat-edit-text') { chatTyped.edit = { id: chatEditing, v: e.target.value }; if (chatCur) chatEditKeep(chatCur.id, chatTyped.edit); }
   else if (e.target.id === 'react-note-text') chatTyped.note = { id: chatReactNote, v: e.target.value };
 });
 function chatRender() {
@@ -823,10 +850,14 @@ async function chatSlashLoad(text) {
   if (!me || me.role !== 'admin') { toast('Only an admin can load models.'); return true; }
   const online = state.nodes.filter((n) => n.online);
   if (!online.length) { toast('No node is online to load a model on.'); return true; }
-  const m = text.match(/^\/load(?:\s+(.*?))?(?:\s+on\s+(\S.*))?$/i);
+  const m = text.match(/^\/load(?:\s+(?!on\s)(.*?))?(?:\s+on\s+(\S.*))?$/i);
   const want = ((m && m[1]) || '').trim(), nodeWant = ((m && m[2]) || '').trim();
   const node = nodeWant ? null : (online.find((n) => n.id === $('chat-node').value) || online[0]);
-  if (!want) { openLoad((node || online.find((n) => nodeName(n).toLowerCase() === nodeWant.toLowerCase()) || online[0]).id); return true; }
+  if (!want) {
+    const on = node || online.find((n) => nodeName(n).toLowerCase() === nodeWant.toLowerCase());
+    if (on) openLoad(on.id); else toast(`No online node is called ${nodeWant}.`);
+    return true;
+  }
   // The server finds the model (library first, then the catalog), plans the load and asks on a card when it
   // downloads, removes files or replaces the loaded model (chat_commands.go, cluster_tools.go).
   await chatServerCommand('load', want + ' on ' + (nodeWant || nodeName(node)));
@@ -873,7 +904,8 @@ function chatQueueRestore(c) {
   if (!q || q.id !== c.id || typeof q.text !== 'string') { if (q) chatQueueForget(c.id); return; }
   if (c.busy) { chatQueued = { id: c.id, text: q.text, node: q.node || 'auto', one: q.one, once: q.once, images: q.images || [], docs: q.docs || [], skill: typeof q.skill === 'string' ? q.skill : undefined, with: q.with, reply_to: typeof q.reply_to === 'string' ? q.reply_to : undefined }; return; }
   chatQueueForget(c.id);
-  chatBoxAdd(q.text);
+  if (q.text) chatBoxAdd(q.text);
+  chatImg.put(q.images || [], q.docs || []);
   chatQueueBack(q); // a copy of this tab may have sent it after all
   toast(`Your queued message was not sent. It is back in the box${q.dropped ? ', without its attachments: add them again' : ''}.`, 5000);
 }
@@ -914,8 +946,8 @@ async function chatQueueFlush() {
     }
     toast('Queued message not sent: ' + e.message, 6000);
     const here = chatCur && chatCur.id === q.id, box = $('chat-text');
-    if (here && !box.value.trim() && !chatImg.payload().length && !chatImg.docs().length && !q.images.length && !q.docs.length) { box.value = q.text; chatQueueBack(q); chatButtons(); }
-    else { chatQueueSave(q); if (here && !chatQueued) { chatQueued = q; chatQueueButtons(false); } } // something else is in the box, or it has attachments: it stays queued, and ✕ drops it
+    if (here && !box.value.trim() && !chatImg.payload().length && !chatImg.docs().length) { box.value = q.text; chatImg.put(q.images, q.docs); chatQueueBack(q); chatButtons(); }
+    else { chatQueueSave(q); if (here && !chatQueued) { chatQueued = q; chatQueueButtons(false); } } // something else is in the box: it stays queued, and ✕ drops it
   }
   finally { chatQueueSending = false; }
 }
@@ -961,7 +993,7 @@ async function chatSendNow(accepted) {
   const drops = chatDrops, sent = chatImg.mark(); // files added while this message is on its way stay
   // Research in a project is chosen per message with the Ask | Task | Research switch.
   const node = pjMode === 'research' ? 'research' : $('chat-node').value, one = pjMode === 'research' ? undefined : chatNodeBody().once;
-  const once = sendId($('chat-text'), chatSendMore());
+  const once = sendId($('chat-text'), chatSendMore()), quote = chatReplyTo;
   try {
     if (!chatCur) {
       const body = { text, node, once: one, images, docs, ...chatNewOptions() };
@@ -977,11 +1009,11 @@ async function chatSendNow(accepted) {
       return;
     }
     const id = chatCur.id;
-    await postOnce(`/api/chats/${id}/messages`, { text, node, once: one, images, docs, reply_to: chatReplyTo || undefined, skill: (typeof chatUserSkill !== 'undefined' && chatUserSkill) ? chatUserSkill.id : undefined }, once); accepted();
+    await postOnce(`/api/chats/${id}/messages`, { text, node, once: one, images, docs, reply_to: quote || undefined, skill: (typeof chatUserSkill !== 'undefined' && chatUserSkill) ? chatUserSkill.id : undefined }, once); accepted();
     chatBoxDone(typed, id, '', proj);
     chatImg.drop(sent); if (drops === chatDrops) chatUserSkillSet(null, true);
     if (!chatShows(id)) return; // another chat was opened meanwhile: its box, quote and attachments are its own
-    chatReplySet('');
+    if (chatReplyTo === quote) chatReplySet(''); // not one picked for the next message meanwhile
     if (chatProject) chatSentAt = srvNow();
     if (chatProject && (node === 'research' || one)) chatNodeFor = ''; // in a project Research is for one message, and so is a paid model unless it was picked for the whole chat
     await chatLoad(id);
@@ -1034,6 +1066,7 @@ $('chat-msgs').addEventListener('change', (e) => {
   if (nd && nd.value) chatDo('regenerate', { msg_id: nd.dataset.need, need: nd.value }).then((ok) => { if (!ok && nd.isConnected) { const was = [...nd.options].find((o) => o.defaultSelected); if (was) nd.value = was.value; } });
 });
 // Reactions on an answer (chat_react.go): right-click (or long-press) an answer for the menu.
+const CHAT_WHY = ['Wrong', 'Too long', 'Ignored my instructions'];
 const CHAT_GOOD = ['👍', '❤️', '🎉'], CHAT_BAD = ['👎', '😕'];
 let chatReactNote = null; // id of the answer whose note box is open
 function chatReactChip(m) {
@@ -1042,7 +1075,7 @@ function chatReactChip(m) {
 }
 function chatReactNoteBox(m) {
   if (chatReactNote !== m.id || !CHAT_BAD.includes(m.react)) return '';
-  const why = ['Wrong', 'Too long', 'Ignored my instructions'].map((w) => `<button class="react-chip" data-react-why="${esc(w)}">${w}</button>`).join('');
+  const why = CHAT_WHY.map((w) => `<button class="react-chip" data-react-why="${esc(w)}">${w}</button>`).join('');
   return `<div class="react-note" data-react-box="${esc(m.id)}"><div class="react-chips">${why}</div><input id="react-note-text" maxlength="300" placeholder="What went wrong? (optional)" value="${esc(chatTypedFor('note', m.id) ?? (m.react_note || ''))}"><button class="small primary" data-react-save="${esc(m.id)}">Save</button><button class="small" data-react-skip>Skip</button><span class="hint">Used in this chat's next answers.</span></div>`;
 }
 function chatBusyNow() { return !!(chatCur && chatCur.busy); }
@@ -1067,7 +1100,7 @@ function chatCtxOpen(m, x, y) {
     chatCtxClose();
     if (t.hasAttribute('data-ctx-copy')) { await copyText(m.text || m.partial || ''); toast('Copied'); return; }
     if (t.hasAttribute('data-ctx-det')) { chatDet[m.id] = !chatDet[m.id]; if (chatDet[m.id]) chatThinkOpen[m.id] = false; chatRender(); return; }
-    if (t.hasAttribute('data-ctx-edit')) { chatEditing = m.id; chatTyped.edit = null; chatRender(); const ta = $('chat-edit-text'); if (ta) { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); } return; }
+    if (t.hasAttribute('data-ctx-edit')) { chatEditOpen(m.id); return; }
     const kind = t.dataset.ctxReact, off = m.react === kind;
     chatReactNote = !off && CHAT_BAD.includes(kind) ? m.id : null;
     await chatDo('react', { msg_id: m.id, react: off ? '' : kind });
@@ -1097,6 +1130,15 @@ $('chat-msgs').addEventListener('touchstart', (e) => {
   chatLP = setTimeout(() => chatCtxOpen(m, x, y), 600);
 }, { passive: true });
 ['touchend', 'touchmove', 'touchcancel'].forEach((n) => $('chat-msgs').addEventListener(n, () => clearTimeout(chatLP), { passive: true }));
+function chatEditOpen(id) {
+  chatEditing = id; chatTyped.edit = null; chatEditKeep(chatCur.id, null); chatRender();
+  const ta = $('chat-edit-text'); if (ta) { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); }
+}
+// A reason that is picked goes in front of what was typed in the note, and takes the place of one picked before.
+function chatWhyNote(why, was) {
+  const old = CHAT_WHY.find((w) => was === w || was.startsWith(w + ': ')), own = (old ? was.slice(old.length + 2) : was).trim();
+  return own ? `${why}: ${own}`.slice(0, 300) : why;
+}
 // Edit, regenerate, versions, copy, branch and the instructions strip.
 async function chatAct(t) {
   if (!chatCur) return;
@@ -1106,15 +1148,19 @@ async function chatAct(t) {
   else if (b('reply-clear')) chatReplySet('');
   else if (b('earlier')) chatShowEarlier(chatFrom - CHAT_ROWS * 2);
   else if ((el = b('quote-go'))) { const q = chatCur.messages.findIndex((x) => x.id === el.dataset.quoteGo); if (q >= 0 && q < chatFrom) chatShowEarlier(q - 10); const t = document.querySelector(`[data-mid="${CSS.escape(el.dataset.quoteGo)}"]`); if (t) t.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
-  else if ((el = b('edit'))) { chatEditing = el.dataset.edit; chatTyped.edit = null; chatRender(); const ta = $('chat-edit-text'); if (ta) { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); } }
-  else if (b('edit-cancel')) { chatEditing = null; chatRender(); }
+  else if ((el = b('edit'))) chatEditOpen(el.dataset.edit);
+  else if (b('edit-cancel')) { chatEditing = null; chatEditKeep(chatCur.id, null); chatRender(); }
   else if ((el = b('edit-send'))) {
     const text = $('chat-edit-text').value.trim();
     if (!text) return;
     el.disabled = true; // a second click would find the message already changed
     chatEditing = null;
     const id = el.dataset.editSend, chat = chatCur.id;
-    if (!await chatDo('edit', { msg_id: id, text, ...chatNodeBody() }) && chatCur && chatCur.id === chat) { chatEditing = id; chatTyped.edit = { id, v: text }; chatRender(); } // refused: the edit stays open
+    chatEditKeep(chat, null);
+    if (!await chatDo('edit', { msg_id: id, text, ...chatNodeBody() })) { // refused: the edit stays open, or is there when its chat is opened again
+      chatEditKeep(chat, { id, v: text });
+      if (chatCur && chatCur.id === chat) { chatEditing = id; chatTyped.edit = { id, v: text }; chatRender(); }
+    }
   }
   else if ((el = b('prompt'))) await chatDo('prompt', { action: el.dataset.prompt, id: (chatCur.prompt && chatCur.prompt.id) || '' });
   else if (b('continue')) await chatDo('messages', { text: 'Please continue from exactly where you stopped.', ...chatNodeBody(), images: [], docs: [] });
@@ -1122,7 +1168,7 @@ async function chatAct(t) {
   else if ((el = b('opinion'))) await chatDo('opinion', { msg_id: el.dataset.opinion, stop: el.dataset.stop === '1' });
   else if ((el = b('opinion-use'))) await chatDo('regenerate', { msg_id: el.dataset.opinionUse, opinion: true });
   else if ((el = b('react-clear'))) { chatReactNote = null; await chatDo('react', { msg_id: el.dataset.reactClear, react: '' }); }
-  else if ((el = b('react-why'))) { const ti = $('react-note-text'); if (ti) { ti.value = el.dataset.reactWhy; chatTyped.note = { id: chatReactNote, v: ti.value }; } }
+  else if ((el = b('react-why'))) { const ti = $('react-note-text'); if (ti) { ti.value = chatWhyNote(el.dataset.reactWhy, ti.value); chatTyped.note = { id: chatReactNote, v: ti.value }; } }
   else if ((el = b('react-save'))) {
     const m = chatCur.messages.find((x) => x.id === el.dataset.reactSave), note = $('react-note-text').value;
     if (m) { chatReactNote = null; chatTyped.note = null; if (!await chatDo('react', { msg_id: m.id, react: m.react, note })) { chatReactNote = m.id; chatRender(); const ti = $('react-note-text'); if (ti) ti.value = note; } }
@@ -1131,7 +1177,14 @@ async function chatAct(t) {
   else if ((el = b('ver')) && !el.disabled) await chatDo('version', { msg_id: el.dataset.msg, ver: Number(el.dataset.ver) });
   else if ((el = b('copy-msg'))) { const m = chatCur.messages[Number(el.dataset.copyMsg)]; if (m) { await copyText(m.text || m.partial || ''); toast('Copied'); } }
   else if ((el = b('branch'))) {
-    try { const r = await post(`/api/chats/${chatCur.id}/branch`, { msg_id: el.dataset.branch }); toast('Branched into a new chat'); location.hash = chatProject ? `#/projects/${chatProject}/chats/${r.id}` : '#/chat/' + r.id; } catch (e) { toast(e.message); }
+    const id = chatCur.id;
+    el.disabled = true; // a second click would make a second copy
+    try {
+      const r = await post(`/api/chats/${id}/branch`, { msg_id: el.dataset.branch });
+      if (!chatShows(id)) { toast('Branched into a new chat. It is in the list.', 4000); chatListChanged(); } // something else was opened meanwhile
+      else { toast('Branched into a new chat'); location.hash = chatProject ? `#/projects/${chatProject}/chats/${r.id}` : '#/chat/' + r.id; }
+    } catch (e) { toast(e.message); }
+    el.disabled = false;
   }
   else if ((el = b('rs-open'))) {
     const m = chatCur.messages.find((x) => x.id === el.dataset.rsOpen);
@@ -1146,6 +1199,7 @@ async function chatDo(what, body) {
 }
 let chatInstrWas = ''; // the instructions when the dialog was opened
 async function chatInstrOpen() {
+  if (chatNotYet()) return;
   $('chat-instr-text').value = chatInstrWas = (chatCur ? chatCur.instructions : chatPendingInstr) || '';
   openModal('modal-chat-instr');
   setTimeout(() => $('chat-instr-text').focus(), 0);

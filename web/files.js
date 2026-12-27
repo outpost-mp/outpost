@@ -88,7 +88,8 @@ async function fbShow(path, o) {
   del.classList.toggle('hidden', !o.del);
   if (o.del) { del.dataset.path = path; del.dataset.src = o.del; delete del.dataset.dir; }
   const alt = esc(path.split('/').pop());
-  if (type === 'img') { fbMedia(`<img class="fb-img" src="${esc(view)}" alt="${alt}">`); return; }
+  // at: the browser keeps a picture for as long as the page is open, also after another file was uploaded under its name
+  if (type === 'img') { fbMedia(`<img class="fb-img" src="${esc(view)}&amp;at=${Date.now()}" alt="${alt}">`); return; }
   if (type === 'audio') { fbMedia(`<audio controls preload="metadata" src="${esc(view)}"></audio>`); return; }
   if (type === 'video') { fbMedia(`<video controls preload="metadata" src="${esc(view)}"></video>`); return; }
   try {
@@ -100,7 +101,8 @@ async function fbShow(path, o) {
       fbMedia('<canvas class="fb-3d" id="fb-3d" aria-label="3D model; drag to turn it"></canvas>');
       fb3d = typeof Viewer3D === 'function' ? Viewer3D($('fb-3d')) : null;
       if (!fb3d) { fbMedia('<p class="muted">This browser cannot show 3D (no WebGL). Use Download file.</p>'); return; }
-      fb3d.load(buf); return;
+      if (!fb3d.load(buf).tris) fbMedia('<p class="muted">There are no triangles in this file, so there is nothing to show. It may be damaged. Use Download file to save it.</p>');
+      return;
     }
     const r = await send(type === 'pdf' || type === 'doc' ? o.base + '&text=1' : view);
     const text = await r.text();
@@ -148,7 +150,7 @@ async function renderProjArts() {
     const n = l.files.length;
     setHTML('files-hint', n ? `${n} file${n === 1 ? '' : 's'} uploaded to this project (${bytes(l.bytes)}), kept on the controller. Click one to open it.${l.cut ? ' Only the first ' + n + ' are listed.' : ''}` : 'Nothing uploaded yet.' + (may ? ' Upload files or a whole folder; they stay on the controller and open here.' : ''));
     setHTML('tv-files', n ? fbTree(l.files, { src: 'up', del: may }) : '<p class="hint">No files yet.</p>');
-  } catch (e) { setHTML('tv-files', `<p class="hint">${esc(e.message)}</p>`); }
+  } catch (e) { if (fbCtx.kind === 'proj' && fbCtx.id === pid) setHTML('tv-files', `<p class="hint">${esc(e.message)}</p>`); }
 }
 function fbShowUpload(path) {
   const base = `/api/projects/${encodeURIComponent(fbCtx.id)}/artifacts/file?path=${encodeURIComponent(path)}`;
@@ -164,7 +166,7 @@ async function fbUpload(files) {
 async function pjArtUpload(pid, files) {
   if (!files.length) return '';
   if (!fbMayEdit(pid)) { const no = 'You can use this project but not change it. Ask its owner for edit access.'; toast(no, 4000); return no; }
-  let bad = '';
+  let bad = '', saved = [];
   const fd = new FormData();
   let total = 0;
   for (const f of files) { fd.append('files', f, f.webkitRelativePath || f.name); total += f.size; }
@@ -174,9 +176,13 @@ async function pjArtUpload(pid, files) {
     const r = await send(`/api/projects/${encodeURIComponent(pid)}/artifacts`, { method: 'POST', body: fd });
     const b = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(failText(r, b));
+    saved = b.saved;
     toast(`Uploaded ${b.saved.length} file${b.saved.length === 1 ? '' : 's'}`);
   } catch (e) { bad = e.message; toast('Upload failed: ' + bad, 5000); }
-  if (fbCtx && fbCtx.kind === 'proj' && fbCtx.id === pid && !$('modal-files').classList.contains('hidden')) await renderProjArts();
+  if (fbCtx && fbCtx.kind === 'proj' && fbCtx.id === pid && !$('modal-files').classList.contains('hidden')) {
+    if (saved.includes(fbPath)) fbShowUpload(fbPath); // the open file has just been replaced
+    await renderProjArts();
+  }
   if (typeof pjFetch === 'function' && page === 'project') { await pjFetch(true); renderProjectPage(); }
   return bad;
 }

@@ -48,13 +48,14 @@ function speechWavB64(f32) {
   return btoa(bin);
 }
 // speechTranscribe sends the pieces one after another and returns the joined text. step(i, n) reports progress;
-// it returns false to stop.
+// it returns false to stop. When a piece fails, the error has the text before it (e.texts).
 async function speechTranscribe(pcm, step) {
   const pieces = speechPieces(pcm), texts = [];
   for (let i = 0; i < pieces.length; i++) {
     if (step && step(i, pieces.length) === false) return null;
     if (speechSilent(pieces[i])) continue;
-    const r = await post('/api/speech/transcribe', { audio: speechWavB64(pieces[i]) });
+    let r;
+    try { r = await post('/api/speech/transcribe', { audio: speechWavB64(pieces[i]) }); } catch (e) { e.texts = texts; throw e; }
     if (r.text) texts.push(r.text);
   }
   return texts;
@@ -149,7 +150,11 @@ async function speechMicToggle() {
       const texts = blob.size ? await speechTranscribe(await speechDecode(blob)) : []; // stopped at once: nothing was recorded
       const text = (texts || []).join(' ').trim();
       if (text) speechLand(text); else toast('No speech was heard.', 3500);
-    } catch (e) { toast(e.message, 6000); }
+    } catch (e) {
+      const text = (e.texts || []).join(' ').trim();
+      if (text) speechLand(text);
+      toast(text ? 'Only the first part of what you said was turned into text. ' + e.message : e.message, 6000);
+    }
     speechMic.st = 'idle'; speechMic.rec = null; speechMicPaint(); speechMicShow();
   };
   try { rec.start(); } catch (e) {

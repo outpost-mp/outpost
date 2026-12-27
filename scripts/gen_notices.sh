@@ -26,6 +26,17 @@ for m in $(grep '^# ' vendor/modules.txt | awk '{print $2 "@" $3}'); do
 done
 cat <<'H'
 -------------------------------------------------------------------------------
+PDF reader (BSD-3-Clause; internal/pdf, compiled into the binary)
+-------------------------------------------------------------------------------
+
+internal/pdf began as a copy of https://github.com/ledongthuc/pdf, itself a copy of
+https://github.com/rsc/pdf, and was changed a great deal since.
+
+H
+cat internal/pdf/LICENSE
+echo
+cat <<'H'
+-------------------------------------------------------------------------------
 libgomp.so.1 (GCC OpenMP runtime; bundled in Linux x86-64 builds, unmodified)
 libatomic.so.1 (GCC atomic operations; bundled in Linux x86-64 and arm64 builds, unmodified)
 -------------------------------------------------------------------------------

@@ -424,6 +424,17 @@ class SoakJudging(unittest.TestCase):
             self.assertEqual((quiet, s.quiet, version, s.failures, os.path.exists(s.pending)), ([True, True], False, ["2.0.0"], [], False))
             self.assertFalse(s.switch_node("n", {"hello": {"agent_version": "2.0.0"}}))
 
+    def test_a_load_a_chat_asked_for_first_is_fine(self):
+        """After the unload break a waiting chat may load the model before the soak does (lab2, 2026-12-27)."""
+        s = lab_soak.Soak(types.SimpleNamespace(say=lambda *a: None))
+        s.call = lambda *a, **k: (409, {"error": "this node is already setting up a model: wait until it has finished, then try again"})
+        self.assertTrue(s.post("/api/nodes/n/load", "unload", {}, fine="already setting up a model"))
+        self.assertEqual(s.failures, [])
+        self.assertFalse(s.post("/api/nodes/n/unload", "unload"))
+        s.call = lambda *a, **k: (409, {"error": "the node is offline"})
+        self.assertFalse(s.post("/api/nodes/n/load", "unload", {}, fine="already setting up a model"))
+        self.assertEqual(len(s.failures), 2)
+
     def test_upgrade_hours(self):
         day = 1_800_000_000 // 86400 * 86400
         self.assertEqual([h for h in range(24) if lab_soak.upgrade_hours(day + h * 3600 + 59)], [6, 7])

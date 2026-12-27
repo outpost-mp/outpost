@@ -115,11 +115,15 @@ async function cmpPoll() {
   if (!cmpId || $('modal-compare').classList.contains('hidden')) return;
   try {
     const c = await api('/api/compare/' + cmpId);
-    cmpDraw(c);
+    cmpDraw(c); $('cmp-err').classList.add('hidden');
     $('cmp-run').disabled = !c.done;
     $('cmp-stop').classList.toggle('hidden', c.done);
     if (!c.done) cmpTimer = setTimeout(cmpPoll, 800);
-  } catch (e) { $('cmp-err').textContent = e.message; $('cmp-err').classList.remove('hidden'); $('cmp-run').disabled = false; $('cmp-stop').classList.add('hidden'); }
+  } catch (e) {
+    $('cmp-err').textContent = e.message; $('cmp-err').classList.remove('hidden');
+    if (e.message === NO_ANSWER) { cmpTimer = setTimeout(cmpPoll, 2000); return; } // the models may still be answering: ask again
+    $('cmp-run').disabled = false; $('cmp-stop').classList.add('hidden');
+  }
 }
 $('chat-cmp-btn').onclick = cmpOpen;
 $('cmp-run').onclick = async () => {

@@ -32,8 +32,7 @@ type keyword string
 
 // maxObjectDepth is the maximum nesting depth for PDF objects (dicts, arrays,
 // and indirect object definitions). Malicious files can nest millions of
-// "N N obj" tokens to exhaust the Go call stack; this limit turns that into
-// a recoverable panic instead of a fatal process crash.
+// "N N obj" tokens to exhaust the Go call stack; what is nested deeper reads as null.
 const maxObjectDepth = 1000
 
 // A buffer holds buffered input bytes from the PDF file.
@@ -44,12 +43,11 @@ type buffer struct {
 	offset      int64     // offset at end of buf; aka offset of next read
 	tmp         []byte    // scratch space for accumulating token
 	unread      []token   // queue of read but then unread tokens
-	allowEOF    bool
+	allowEOF    bool      // the end of the data ends the reading; otherwise it is a fault
 	allowObjptr bool
 	allowStream bool
 	eof         bool
-	key         []byte
-	useAES      bool
+	decrypt     func(ptr objptr, s string) string // nil when the strings are not encrypted
 	objptr      objptr
 	depth       int // current object nesting depth
 }
@@ -77,47 +75,21 @@ func (b *buffer) readByte() byte {
 	return c
 }
 
-func (b *buffer) errorf(format string, args ...interface{}) {
-	panic(fmt.Errorf(format, args...))
-}
-
 func (b *buffer) reload() bool {
-	n := cap(b.buf) - int(b.offset%int64(cap(b.buf)))
-	n, err := b.r.Read(b.buf[:n])
+	n, err := b.r.Read(b.buf[:cap(b.buf)])
 	if n == 0 && err != nil {
 		b.buf = b.buf[:0]
 		b.pos = 0
-		if b.allowEOF && err == io.EOF {
-			b.eof = true
-			return false
+		b.eof = true
+		if !b.allowEOF {
+			panic(fmt.Errorf("the file ends at %d in the middle of something", b.offset))
 		}
-		b.errorf("malformed PDF: reading at offset %d: %v", b.offset, err)
 		return false
 	}
 	b.offset += int64(n)
 	b.buf = b.buf[:n]
 	b.pos = 0
 	return true
-}
-
-func (b *buffer) seekForward(offset int64) {
-	if offset < 0 {
-		b.errorf("malformed PDF: seek to negative offset %d", offset)
-		return
-	}
-	for b.offset < offset {
-		if !b.reload() {
-			return
-		}
-	}
-	// offset can name a position before the data still held in buf, which
-	// would leave pos negative and index buf out of bounds on the next read.
-	pos := len(b.buf) - int(b.offset-offset)
-	if pos < 0 || pos > len(b.buf) {
-		b.errorf("malformed PDF: seek to offset %d outside buffer", offset)
-		return
-	}
-	b.pos = pos
 }
 
 func (b *buffer) readOffset() int64 {
@@ -169,7 +141,7 @@ func (b *buffer) readToken() token {
 	case '(':
 		return b.readLiteralString()
 
-	case '[', ']', '{', '}':
+	case '[', ']', '{', '}', ')':
 		return keyword(string(c))
 
 	case '/':
@@ -180,47 +152,36 @@ func (b *buffer) readToken() token {
 			return keyword(">>")
 		}
 		b.unreadByte()
-		fallthrough
+		return keyword(">")
+
+	case '+', '-', '.', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9':
+		b.unreadByte()
+		return b.readNumber()
 
 	default:
-		if isDelim(c) {
-			b.errorf("unexpected delimiter %#q", rune(c))
-			return nil
-		}
 		b.unreadByte()
 		return b.readKeyword()
 	}
 }
 
+// readHexString reads up to the closing >. What is no digit is passed over, and a last single digit counts as if a 0 followed.
 func (b *buffer) readHexString() token {
 	tmp := b.tmp[:0]
-	for {
-	Loop:
-		c := b.readByte()
-		// At end of input readByte returns '\n', which the white-space
-		// skips below would take for ever: a content stream that ends
-		// inside a hex string, as one does when its /Length is short, spun
-		// here without end.
-		if c == '>' || b.eof {
-			break
+	high := -1
+	// At the end of the input readByte returns '\n' for ever: b.eof ends the string.
+	for c := b.readByte(); c != '>' && !b.eof; c = b.readByte() {
+		x := unhex(c)
+		switch {
+		case x < 0:
+		case high < 0:
+			high = x
+		default:
+			tmp = append(tmp, byte(high<<4|x))
+			high = -1
 		}
-		if isSpace(c) {
-			goto Loop
-		}
-	Loop2:
-		c2 := b.readByte()
-		if b.eof {
-			break
-		}
-		if isSpace(c2) {
-			goto Loop2
-		}
-		x := unhex(c)<<4 | unhex(c2)
-		if x < 0 {
-			b.errorf("malformed hex string %c %c %s", c, c2, b.buf[b.pos:])
-			break
-		}
-		tmp = append(tmp, byte(x))
+	}
+	if high >= 0 {
+		tmp = append(tmp, byte(high<<4))
 	}
 	b.tmp = tmp
 	return string(tmp)
@@ -257,9 +218,8 @@ Loop:
 			tmp = append(tmp, c)
 		case '\\':
 			switch c = b.readByte(); c {
-			default:
-				b.errorf("invalid escape sequence \\%c", c)
-				tmp = append(tmp, '\\', c)
+			default: // the format says: a backslash before any other character is passed over
+				tmp = append(tmp, c)
 			case 'n':
 				tmp = append(tmp, '\n')
 			case 'r':
@@ -270,13 +230,10 @@ Loop:
 				tmp = append(tmp, '\t')
 			case 'f':
 				tmp = append(tmp, '\f')
-			case '(', ')', '\\':
-				tmp = append(tmp, c)
 			case '\r':
 				if b.readByte() != '\n' {
 					b.unreadByte()
 				}
-				fallthrough
 			case '\n':
 				// no append
 			case '0', '1', '2', '3', '4', '5', '6', '7':
@@ -289,10 +246,7 @@ Loop:
 					}
 					x = x*8 + int(c-'0')
 				}
-				if x > 255 {
-					b.errorf("invalid octal escape \\%03o", x)
-				}
-				tmp = append(tmp, byte(x))
+				tmp = append(tmp, byte(x)) // the format says: what does not fit into a byte is dropped
 			}
 		}
 	}
@@ -309,17 +263,75 @@ func (b *buffer) readName() token {
 			break
 		}
 		if c == '#' {
-			x := unhex(b.readByte())<<4 | unhex(b.readByte())
-			if x < 0 {
-				b.errorf("malformed name")
+			c1 := b.readByte()
+			hi := unhex(c1)
+			if hi < 0 { // a # that stands for itself
+				b.unreadByte()
+				tmp = append(tmp, c)
+				continue
 			}
-			tmp = append(tmp, byte(x))
+			c2 := b.readByte()
+			lo := unhex(c2)
+			if lo < 0 {
+				b.unreadByte()
+				tmp = append(tmp, c, c1)
+				continue
+			}
+			tmp = append(tmp, byte(hi<<4|lo))
 			continue
 		}
 		tmp = append(tmp, c)
 	}
 	b.tmp = tmp
 	return name(string(tmp))
+}
+
+// readNumber reads the digits, signs and points there are. "1 0 0 1 72 720cm" and "--5" are written by real programs.
+func (b *buffer) readNumber() token {
+	tmp := b.tmp[:0]
+	minus, point := false, false
+	digits := 0
+	for {
+		c := b.readByte()
+		switch {
+		case c >= '0' && c <= '9':
+			tmp = append(tmp, c)
+			digits++
+			continue
+		case c == '-' && digits == 0 && !point:
+			minus = true
+			continue
+		case c == '+' && digits == 0 && !point:
+			continue
+		case c == '.' && !point:
+			point = true
+			tmp = append(tmp, c)
+			continue
+		case c == '-' || c == '.': // "12-34", "0.1.2": the number before it counts
+			for c == '-' || c == '.' || c >= '0' && c <= '9' {
+				c = b.readByte()
+			}
+		}
+		if !b.eof {
+			b.unreadByte()
+		}
+		break
+	}
+	b.tmp = tmp
+	s := string(tmp)
+	if !point {
+		if x, err := strconv.ParseInt(s, 10, 64); err == nil {
+			if minus {
+				x = -x
+			}
+			return x
+		}
+	}
+	x, _ := strconv.ParseFloat(s, 64) // no digits at all count as 0
+	if minus {
+		x = -x
+	}
+	return x
 }
 
 func (b *buffer) readKeyword() token {
@@ -333,61 +345,14 @@ func (b *buffer) readKeyword() token {
 		tmp = append(tmp, c)
 	}
 	b.tmp = tmp
-	s := string(tmp)
-	switch {
-	case s == "true":
+	switch s := string(tmp); s {
+	case "true":
 		return true
-	case s == "false":
+	case "false":
 		return false
-	case isInteger(s):
-		x, err := strconv.ParseInt(s, 10, 64)
-		if err != nil {
-			b.errorf("invalid integer %s", s)
-		}
-		return x
-	case isReal(s):
-		x, err := strconv.ParseFloat(s, 64)
-		if err != nil {
-			b.errorf("invalid real %s", s)
-		}
-		return x
+	default:
+		return keyword(s)
 	}
-	return keyword(string(tmp))
-}
-
-func isInteger(s string) bool {
-	if len(s) > 0 && (s[0] == '+' || s[0] == '-') {
-		s = s[1:]
-	}
-	if len(s) == 0 {
-		return false
-	}
-	for _, c := range s {
-		if c < '0' || '9' < c {
-			return false
-		}
-	}
-	return true
-}
-
-func isReal(s string) bool {
-	if len(s) > 0 && (s[0] == '+' || s[0] == '-') {
-		s = s[1:]
-	}
-	if len(s) == 0 {
-		return false
-	}
-	ndot := 0
-	for _, c := range s {
-		if c == '.' {
-			ndot++
-			continue
-		}
-		if c < '0' || '9' < c {
-			return false
-		}
-	}
-	return ndot == 1
 }
 
 // An object is a PDF syntax object, one of the following Go types:
@@ -426,33 +391,35 @@ type objdef struct {
 	obj object
 }
 
+// readObject reads the next object. What is no object reads as null, except for the keywords that end one, which are left
+// for the caller.
 func (b *buffer) readObject() object {
 	b.depth++
 	defer func() { b.depth-- }()
-	if b.depth > maxObjectDepth {
-		b.errorf("object nesting exceeds maximum depth %d", maxObjectDepth)
-		return nil
-	}
 
 	tok := b.readToken()
+	if b.depth > maxObjectDepth {
+		return nil
+	}
+	if tok == io.EOF {
+		return nil
+	}
 	if kw, ok := tok.(keyword); ok {
 		switch kw {
-		case "null":
-			return nil
 		case "<<":
 			return b.readDict()
 		case "[":
 			return b.readArray()
-		case ">>", "]":
-			// stop the object - these mark the end of dict/array
-			return nil
+		case ">>", "]", "endobj", "stream", "endstream":
+			if b.depth > 1 {
+				b.unreadToken(tok)
+			}
 		}
-		b.errorf("unexpected keyword %q parsing object", kw)
 		return nil
 	}
 
-	if str, ok := tok.(string); ok && b.key != nil && b.objptr.id != 0 {
-		tok = decryptString(b.key, b.useAES, b.objptr, str)
+	if str, ok := tok.(string); ok && b.decrypt != nil && b.objptr.id != 0 {
+		return b.decrypt(b.objptr, str)
 	}
 
 	if !b.allowObjptr {
@@ -467,16 +434,13 @@ func (b *buffer) readObject() object {
 			case keyword("R"):
 				return objptr{uint32(t1), uint16(t2)}
 			case keyword("obj"):
+				if b.depth > 1 { // the next object begins: this one was never closed
+					b.unreadToken(keyword("endobj"))
+					return nil
+				}
 				old := b.objptr
 				b.objptr = objptr{uint32(t1), uint16(t2)}
-				obj := b.readObject()
-				if _, ok := obj.(stream); !ok {
-					tok4 := b.readToken()
-					if tok4 != keyword("endobj") {
-						b.errorf("missing endobj after indirect object definition")
-						b.unreadToken(tok4)
-					}
-				}
+				obj := b.readObject() // an "endobj" after it is not looked for: some files have none
 				b.objptr = old
 				return objdef{objptr{uint32(t1), uint16(t2)}, obj}
 			}
@@ -488,18 +452,16 @@ func (b *buffer) readObject() object {
 }
 
 func (b *buffer) readArray() object {
-	var x array
+	x := array{}
 	for {
 		tok := b.readToken()
-		// Break on io.EOF as well (readToken returns io.EOF as a token value
-		// once the input is exhausted, and readDict already guards for it):
-		// otherwise an array that is never closed, e.g. in a truncated
-		// content stream, loops forever appending io.EOF objects and
-		// allocates memory without bound.
-		if tok == nil || tok == io.EOF || tok == keyword("]") {
+		if tok == io.EOF || tok == keyword("]") {
 			break
 		}
 		b.unreadToken(tok)
+		if tok == keyword("endobj") || tok == keyword("stream") || tok == keyword("endstream") || tok == keyword(">>") { // never closed
+			break
+		}
 		x = append(x, b.readObject())
 	}
 	return x
@@ -509,18 +471,23 @@ func (b *buffer) readDict() object {
 	x := make(dict)
 	for {
 		tok := b.readToken()
-		if tok == nil || tok == keyword(">>") {
+		if tok == io.EOF || tok == keyword(">>") {
 			break
 		}
-		if tok == io.EOF {
+		if tok == keyword("endobj") || tok == keyword("stream") || tok == keyword("obj") { // never closed
+			if tok == keyword("obj") {
+				tok = keyword("endobj")
+			}
+			b.unreadToken(tok)
 			break
 		}
 		n, ok := tok.(name)
-		if !ok {
-			if DebugOn {
-				fmt.Printf("DEBUG: %T(%v)\n. Skip dict", tok, tok)
-			}
-			b.errorf("unexpected non-name key %T(%v) parsing dictionary", tok, tok)
+		if !ok { // no key: passed over
+			continue
+		}
+		tok = b.readToken()
+		b.unreadToken(tok)
+		if tok == keyword(">>") { // a key without a value
 			continue
 		}
 		x[n] = b.readObject()
@@ -536,7 +503,11 @@ func (b *buffer) readDict() object {
 		return x
 	}
 
-	switch b.readByte() {
+	c := b.readByte()
+	for c == ' ' || c == '\t' {
+		c = b.readByte()
+	}
+	switch c {
 	case '\r':
 		if b.readByte() != '\n' {
 			b.unreadByte()
@@ -544,7 +515,7 @@ func (b *buffer) readDict() object {
 	case '\n':
 		// ok
 	default:
-		b.errorf("stream keyword not followed by newline")
+		b.unreadByte()
 	}
 
 	return stream{x, b.objptr, b.readOffset()}

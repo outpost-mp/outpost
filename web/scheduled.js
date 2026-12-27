@@ -140,7 +140,9 @@ function ensureTrigSection() {
     <p class="hint">Runs on its own like a schedule: plans on a node, commands only on sandboxed nodes, at most 4 hours. Events within 30 seconds start one run, at most 6 runs an hour, never while the last run still works. A run never starts its own saved task again.</p>`;
   $('tpl-edit-err').parentNode.insertBefore(box, $('tpl-edit-chain-hint').nextSibling);
   $('tpl-edit-trig-add').onclick = () => { const l = readTrigRows(); l.push({ event: 'task_done' }); drawTrigRows(l); };
-  box.addEventListener('change', (e) => { if (e.target.classList.contains('trig-event')) { const l = readTrigRows(); const i = [...box.querySelectorAll('.trig-event')].indexOf(e.target); l[i] = { event: e.target.value }; drawTrigRows(l); } });
+  box.addEventListener('change', (e) => { if (e.target.classList.contains('trig-event')) { const l = readTrigRows(), i = [...box.querySelectorAll('.trig-event')].indexOf(e.target), sc = e.target.closest('.trig-row').querySelector('.trig-scope');
+    const node = trigNodeEvent(e.target.value), keep = sc.value && (sc.getAttribute('aria-label') === 'Node') === node; // the project or node stays when the new event has one too
+    l[i] = { event: e.target.value, ...(keep ? { [node ? 'node' : 'project']: sc.value } : {}) }; drawTrigRows(l); } });
   box.addEventListener('click', (e) => { const b = e.target.closest('.trig-del'); if (!b) return; const l = readTrigRows(); l.splice([...box.querySelectorAll('.trig-del')].indexOf(b), 1); drawTrigRows(l); });
 }
 
@@ -244,8 +246,9 @@ let editTpl = null;
 let tplWas = {}; // what the dialog showed when it was opened
 const tplFields = () => ({ name: $('tpl-edit-name').value, prompt: $('tpl-edit-prompt').value, headless: $('tpl-edit-headless').checked, then: $('tpl-edit-then').value, then_when: $('tpl-edit-when').value, triggers: readTrigRows() });
 function openTplEdit(id) {
-  editTpl = (state.templates || []).find((t) => t.id === id);
-  if (!editTpl) return;
+  const found = (state.templates || []).find((t) => t.id === id);
+  if (!found) return;
+  editTpl = { ...found }; // one of its own for each opening, so a late answer knows its dialog
   $('tpl-edit-name').value = editTpl.name; $('tpl-edit-prompt').value = editTpl.request.prompt; $('tpl-edit-headless').checked = !!editTpl.headless;
   const others = (state.templates || []).filter((t) => t.id !== editTpl.id);
   $('tpl-edit-then').innerHTML = '<option value="">Nothing (no chain)</option>' + others.map((t) => `<option value="${esc(t.id)}">${esc(t.name)}</option>`).join('');
@@ -259,13 +262,15 @@ function openTplEdit(id) {
   setTimeout(() => $('tpl-edit-prompt').focus(), 0);
 }
 $('tpl-edit-go').onclick = async () => {
+  const mine = editTpl, here = () => editTpl === mine && dialogOpen('modal-tpl-edit');
   try {
     // Only what was changed here is sent, so that a change made elsewhere while this was open stays.
     const now = tplFields(), body = Object.fromEntries(Object.entries(now).filter(([k, v]) => JSON.stringify(v) !== JSON.stringify(tplWas[k])));
     if ('prompt' in body) { body.request = { ...((state.templates || []).find((t) => t.id === editTpl.id) || editTpl).request, prompt: body.prompt }; delete body.prompt; }
     if (Object.keys(body).length) await post(`/api/templates/${editTpl.id}`, body);
-    closeModal('modal-tpl-edit'); toast('Saved'); refresh();
-  } catch (e) { $('tpl-edit-err').textContent = e.message; $('tpl-edit-err').classList.remove('hidden'); }
+    if (here()) closeModal('modal-tpl-edit');
+    toast('Saved'); refresh();
+  } catch (e) { if (!here()) { toast(`${mine.name}: ${e.message}`, 5000); return; } $('tpl-edit-err').textContent = e.message; $('tpl-edit-err').classList.remove('hidden'); }
 };
 
 async function scheduledAction(act, el) {

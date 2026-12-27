@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -42,7 +43,8 @@ func TestPDFChildThatHangsIsStopped(t *testing.T) {
 	}
 }
 
-// A page tree that lists itself as a child used to loop forever in the parser; it now ends quickly with no text.
+// A page tree that lists itself as a child used to loop forever in the parser; it now ends quickly and is
+// said to have no pages.
 func TestPDFSelfReferencingPageTreeEndsQuickly(t *testing.T) {
 	d := tinyPDF([]string{"<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [2 0 R] /Count 1 >>"})
 	start := time.Now()
@@ -50,8 +52,8 @@ func TestPDFSelfReferencingPageTreeEndsQuickly(t *testing.T) {
 	if strings.TrimSpace(text) != "" {
 		t.Fatalf("want no text, got %q", text)
 	}
-	if err != nil { // a reader that could not start or was stopped also gives no text
-		t.Fatalf("the parser did not get through it: %v", err)
+	if !errors.Is(err, errPDFNoPages) && (err == nil || !strings.Contains(err.Error(), errPDFNoPages.Error())) { // a reader that was stopped also gives no text
+		t.Fatalf("not said to have no pages: %v", err)
 	}
 	if time.Since(start) > 15*time.Second {
 		t.Fatalf("took %s", time.Since(start))
