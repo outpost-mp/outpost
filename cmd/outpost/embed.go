@@ -163,7 +163,7 @@ func (c *Controller) auxNode(m *ModelRec, feature string) (string, error) {
 	if len(cands) == 0 && full {
 		return "", errDecideNoRoom
 	}
-	if len(cands) == 0 && resting && feature == "" {
+	if len(cands) == 0 && resting {
 		return "", &askAgainErr{errors.New("the nodes that could do this are resting after a job that just failed: try again in a minute"), max(rested, time.Second)}
 	}
 	if len(cands) == 0 && len(off) > 0 {

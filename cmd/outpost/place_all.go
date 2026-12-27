@@ -20,7 +20,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"log"
 	"net/http"
 	"sort"
@@ -209,7 +208,7 @@ func (c *Controller) handleBestAllApply(w http.ResponseWriter, r *http.Request) 
 			continue
 		}
 		plans = append(plans, &chatLoadPlan{Node: p.Node, NodeName: displayName(n), Model: o.Name, Label: firstNonEmpty(o.Label, o.Name), Bytes: o.Bytes,
-			Download: !o.OnNode, Prev: c.peekLiveLocked(p.Node).hb.LoadedModel, Why: "Pick best for the whole cluster"})
+			Download: !o.OnNode, Prev: c.peekLiveLocked(p.Node).hb.LoadedModel, Why: "Pick best for the whole cluster", byPerson: true})
 	}
 	for _, plan := range plans {
 		c.liftUndoLocked(plan.Node, plan.Model) // a person asks for it there again
@@ -219,7 +218,7 @@ func (c *Controller) handleBestAllApply(w http.ResponseWriter, r *http.Request) 
 		go func(plan *chatLoadPlan) {
 			if err := c.runChatLoad(context.Background(), plan); err != nil {
 				log.Printf("node %s: cluster Pick best: load %s failed: %v", plan.Node, plan.Model, explainErr(err))
-				if errors.Is(err, errNodeSettingUp) {
+				if noTurn(err) {
 					return // something else began to load there in this moment: its progress is what the page shows
 				}
 				c.setNodeOp(plan.Node, OpStatus{Op: "model.load", Target: plan.Model, State: "failed", Error: explainErr(err)})

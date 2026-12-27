@@ -199,7 +199,7 @@ program keeps the network there; so does a node still on an older version; and a
 `files/`: each file as it was uploaded (a CSV keeps its commas, a Word or Excel file is the real file, so code can edit it and write the result to `out/`), and for files other than CSV and plain text also the text Outpost read from it as `files/<name>.txt`. The uploaded file is kept with the chat (up to 8 MB a file; documents fetched from a link, larger files and documents sent before this change go as text only). The model sees the output (and its errors, so it can fix the program and run it again), up to
 6 programs per answer. A Word, Excel or PowerPoint file a program writes is checked for a sound structure (the parts every such file needs, each only once, well-formed XML, text inside the document body, cell types Excel knows); when something is wrong the model is told what, so it can write the file again. The file is still handed back, and if the last version still has the fault, a line under it says that it may not open. The files one program writes to `out/` are in `out/` again for later programs in the same chat (the newest version of each, up to 16 MB), so a fix can open what the program before it wrote, and "now add another row" in a later message goes on from the file the last answer made. See **Edited files** below. Files the program writes to `out/` come back: images (PNG, JPEG, GIF, WebP, SVG)
 show under the answer and every file has a download link, up to 12 files; files over 8 MB are left
-out (the model is told which). Each run is a card in the answer's **Details** (language, node, exit
+out (the model is told which), and so are files over 1 MB when the controller cannot reach the node's port 8444. A program that ran into the time limit shows what it printed until then. Each run is a card in the answer's **Details** (language, node, exit
 code, time; open it for the code and output). Files are kept with the chat (`chats/<id>-runs/`) and
 deleted with it; the node keeps nothing. Later messages see a one-line summary of each run (a model that copies such a summary instead of running code is told once that nothing ran and asked to call the tool, and a copied summary is taken out of the answer). Models of
 about 3B and smaller, and servers without tool calling, answer without running anything and the note
@@ -481,6 +481,13 @@ one whose node is paused, offline or outside its working hours can be loaded on 
   tried again for 2 minutes, and after that on another node first, if one can run it. A 503 or 529 also says [when to ask again](#when-the-cluster-is-busy).
 - **Two apps naming two models** on a cluster with one suitable node will not swap back and forth: after a switch the
   node keeps its model for 10 minutes and the other app gets 503. Use `auto` for both, or give each model its own node.
+- **The node gets its own model back.** A model that a request (or a chat on Auto) loads in place of the one a node
+  was running is borrowed: when it has not been used for 30 minutes, the node loads the model it ran before, and
+  *Recent model changes* says so. Loading or unloading a model on that node yourself ends this: the node keeps what you
+  chose. A node that ran nothing keeps the requested model.
+- **Your own Load comes first.** A load that a request, a chat or a task started on a node does not block the Load
+  and Unload buttons there: it is cancelled, the request is told that the node's model was changed by hand, and it
+  does not replace your model afterwards.
 - **Lists**: `GET /v1/models`, `/anthropic/v1/models` and `/ollama/api/tags` show the loaded models and the library models
   a request could load. On `/v1/models` each has `loaded` (true or false), and only loaded ones have `context_length`.
   `/ollama/api/ps` shows only what is loaded. vLLM models are listed only while loaded, because they are loaded by hand.
@@ -539,7 +546,7 @@ is free first, so a copy never makes it slower, and later requests are shared be
 - **One at a time.** The cluster loads one copy, then waits 15 seconds to see whether it was enough. A copy that fails to
   load is not tried again for 10 minutes. A sleeping node that already has the model is
   woken instead; if it is not back within 30 seconds, a copy is loaded after all.
-- **Afterwards** the copy is an ordinary loaded model: it leaves memory when idle, and its node takes another model by the usual rules.
+- **Afterwards** the copy is a borrowed model: it leaves memory when idle, its node takes another model by the usual rules, and when the copy was not used for 30 minutes the node is set back to the model it had before.
   *Models → Ready models → Recent model changes* lists it as "second copy: every node with it was busy", with **Undo**.
 - **To turn it off** for a node, set its Model control to Manual; for the cluster, set Placement to *Ask first* or *Loaded
   only* (requests then load no models at all). Chats and tasks use a copy once it is there but do not start one.
@@ -623,7 +630,8 @@ and are never offered as chat or task models. When a request arrives, Outpost pi
 llama.cpp (preferring one that already has the model, then the one with the most CPU threads), copies the
 model there if needed, and starts a second llama-server on the CPU just for embeddings, so the chat model
 keeps the GPU. That server stops after 5 minutes without a request; nothing is kept on the node but the
-model file. With no embedding model in the library the API answers 404 and says what to add. The catalog
+model file. If it is stopped in the middle of a request (a new llama.cpp build), crashes or loses the graphics card, the
+node starts a new one and asks it once more, as it does for speech, reranking and decisions. With no embedding model in the library the API answers 404 and says what to add. The catalog
 files of Nomic Embed Text and Qwen3 Embedding 0.6B were downloaded and tried; if a download fails, use the **Hugging Face** tab of *Add a model* instead.
 
 ### Artifacts: files your chats can search

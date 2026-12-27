@@ -64,6 +64,9 @@ type shareFind struct {
 	Name  string      `json:"name"`
 	Bytes int64       `json:"bytes"`
 	Files []ModelFile `json:"files"`
+
+	mark   string // size and date of each file
+	moving bool   // new or changed since the scan before: it may still be on its way into the folder
 }
 
 // shareStatus is what the last scan of one folder found.
@@ -84,8 +87,9 @@ type shareStatus struct {
 	sizes     map[string]int64
 	unread    []string // folders in it that could not be read
 	busy      bool
-	started   time.Time // when the running scan began
-	scanned   time.Time // when the scan that filled finds and sizes began
+	started   time.Time         // when the running scan began
+	scanned   time.Time         // when the scan that filled finds and sizes began
+	marks     map[string]string // shareFind.mark by folder and name, as the last scan that worked saw them; nil before one
 }
 
 // shareState is the controller's view of its network folders. The zero value is ready to use.
@@ -298,6 +302,7 @@ func scanShareTree(root string) (finds []shareFind, sizes map[string]int64, unre
 		return nil, nil, nil, false, errors.New("that is not a folder: give the path of a folder")
 	}
 	sizes = map[string]int64{}
+	dates := map[string]int64{}
 	seen := 0
 	var walk func(rel string, depth int) error
 	walk = func(rel string, depth int) error {
@@ -341,10 +346,16 @@ func scanShareTree(root string) (finds []shareFind, sizes map[string]int64, unre
 			} else if info.Size() > 0 {
 				files = append(files, ModelFile{Path: name, Bytes: info.Size()})
 				sizes[path.Join(rel, name)] = info.Size()
+				dates[path.Join(rel, name)] = info.ModTime().UnixNano()
 			}
 		}
 		if !partial && !ours {
-			finds = append(finds, groupGGUF(rel, files)...)
+			for _, f := range groupGGUF(rel, files) {
+				for _, mf := range f.Files {
+					f.mark += fmt.Sprintf("%s:%d:%d;", mf.Path, mf.Bytes, dates[path.Join(rel, mf.Path)])
+				}
+				finds = append(finds, f)
+			}
 		}
 		sort.Strings(subs)
 		for _, s := range subs {
@@ -383,6 +394,13 @@ func (c *Controller) scanShare(sh ModelShare) {
 		st.busy, st.Checked, st.Error, st.Truncated = false, time.Now(), "", truncated
 		switch {
 		case err == nil:
+			marks := map[string]string{}
+			for i := range finds {
+				f := &finds[i]
+				k := path.Join(f.Dir, f.Name)
+				marks[k], f.moving = f.mark, st.marks[k] != f.mark
+			}
+			st.marks = marks
 			st.State, st.finds, st.sizes, st.unread, st.Free, st.Models, st.scanned = "ok", finds, sizes, unread, free, len(finds), began
 		case errors.Is(err, errShareAwaitsMount):
 			st.State, st.finds, st.sizes, st.Models, st.Error = "missing", nil, nil, 0, err.Error()
@@ -669,7 +687,7 @@ func (c *Controller) shareFoundModels(known map[string]bool) []foundModel {
 			if shareFindKnown(known, id, f) {
 				continue
 			}
-			out = append(out, foundModel{Where: "share", Share: id, ShareName: sh.Name, Dir: f.Dir, Name: f.Name, Bytes: f.Bytes, Files: f.Files})
+			out = append(out, foundModel{Where: "share", Share: id, ShareName: sh.Name, Dir: f.Dir, Name: f.Name, Bytes: f.Bytes, Files: f.Files, moving: f.moving})
 		}
 	}
 	return out
@@ -926,6 +944,9 @@ func (c *Controller) autoAddShares() {
 	c.mu.Unlock()
 	seen := map[string]bool{}
 	for _, f := range c.shareFoundModels(known) {
+		if f.moving {
+			continue // a big model takes minutes to copy into the folder: the next scan sees whether it still changes
+		}
 		if !auto[f.Share] || seen[f.Name] { // the same name in two places: the first one wins
 			continue
 		}

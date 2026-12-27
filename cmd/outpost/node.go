@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"outpost/internal/netguard"
+	"outpost/internal/sandbox"
 
 	"github.com/coder/websocket"
 )
@@ -76,6 +77,10 @@ type Node struct {
 	wsInUse     map[string]int // workspaces a running command is in: the janitor leaves these alone
 	conn        *websocket.Conn
 	connMu      sync.Mutex
+	helloMu     sync.Mutex     // held while a hello is built and sent: one that was begun earlier must not arrive last
+	beatNo      atomic.Int64   // counts the heartbeats begun
+	beatMu      sync.Mutex     // held while one is sent
+	beatSent    int64          // the number of the newest one sent (beatMu)
 	link        *movingConn    // the network connection below conn (connMu)
 	mail        nodeMail       // reports the controller has not confirmed (link.go)
 	opsNow      map[string]int // operations under way (mu; opBegin)
@@ -105,16 +110,16 @@ type Node struct {
 	mcp         nodeMCP     // MCP servers that run as a program (node_mcp.go); its own lock
 	pyLibs      pyLibsState // the Excel and Word packages for Run code (node_pylibs.go)
 	peer        peerState
-	artifacts   map[string]string      // "<job>/<path>" -> file on disk, served to the controller
-	disk        nodeDisk               // what Outpost's folders take, and the storage limit (node_storage.go)
-	down        linkDown               // why there is no connection to the controller, or was none (node_uptime.go)
-	busyModels  map[string]int         // models being written right now; cleanup skips them
-	fetchMu     sync.Mutex             // guards fetchStops
-	fetchStops  map[string]*fetchStop  // running model downloads by model name, so Pause can stop one
-	verifyMu    sync.Mutex             // serialises model re-checks (node_verify.go)
-	otherCfg    *NodeConfig            // the other copy of node.json when the two are not the same (otherNodeConfig); under fpMu
-	scopes      map[string]*cacheScope // task build caches in use (node_pkgcache.go)
-	kvMu        sync.Mutex             // one chat cache file operation at a time (node_kvcache.go)
+	artifacts   map[string]string              // "<job>/<path>" -> file on disk, served to the controller
+	disk        nodeDisk                       // what Outpost's folders take, and the storage limit (node_storage.go)
+	down        linkDown                       // why there is no connection to the controller, or was none (node_uptime.go)
+	busyModels  map[string]int                 // models being written right now; cleanup skips them
+	fetchMu     sync.Mutex                     // guards fetchStops
+	fetchStops  map[string]map[*fetchStop]bool // model downloads asked for, by model name, so Pause can stop them
+	verifyMu    sync.Mutex                     // serialises model re-checks (node_verify.go)
+	otherCfg    *NodeConfig                    // the other copy of node.json when the two are not the same (otherNodeConfig); under fpMu
+	scopes      map[string]*cacheScope         // task build caches in use (node_pkgcache.go)
+	kvMu        sync.Mutex                     // one chat cache file operation at a time (node_kvcache.go)
 	kvOnce      sync.Once
 	kvDropMu    sync.Mutex      // guards kvGone and kvGoneAll
 	kvGone      map[string]bool // chat caches the controller dropped
@@ -352,6 +357,7 @@ func runNode(args []string) error {
 	go n.sd.idleLoop(context.Background())
 	go n.ext.loop(context.Background())
 	go n.vllm.idleLoop(context.Background())
+	go n.vllm.clearUnfinished()
 	n.rpc.ops.add(n.autostartRPC)
 	go n.pruneOldBuildsAtStart()
 	go keepAwake()
@@ -697,7 +703,10 @@ func (n *Node) sessionInner(welcomed *bool) error {
 	// heartbeats), and the hello takes a while to build, so it is built before anything else can
 	// see the connection and written under the send lock, which is released with the connection
 	// in place.
-	if err := n.sendHelloFirst(conn, link, n.hello()); err != nil {
+	n.helloMu.Lock() // what changes while it is built is told right after it (resendHello), not to no connection
+	err = n.sendHelloFirst(conn, link, n.hello())
+	n.helloMu.Unlock()
+	if err != nil {
 		return err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -868,7 +877,8 @@ func (n *Node) sessionInner(welcomed *bool) error {
 		case "model.adopt":
 			var ma ModelAdopt
 			if json.Unmarshal(env.Body, &ma) == nil {
-				go n.adoptModel(ma.Name)
+				end := n.opBegin("model.adopt", ma.Name) // it reads the whole file, which can outlast the connection
+				go func() { defer end(); n.adoptModel(ma.Name) }()
 			}
 		case "model.fetch.stop":
 			var fs ModelFetchStop
@@ -878,8 +888,7 @@ func (n *Node) sessionInner(welcomed *bool) error {
 		case "model.fetch":
 			var mf ModelFetch
 			if json.Unmarshal(env.Body, &mf) == nil {
-				end := n.opBegin("model.fetch", mf.Name)
-				go func() { defer end(); defer n.oneCopy("model " + mf.Name)(); n.fetchModel(mf) }()
+				n.fetchAsked(mf)
 			}
 		case "model.load":
 			var ml ModelLoad
@@ -1143,10 +1152,18 @@ func autoMaxJobs(hw Hardware) int {
 func (n *Node) pushHeartbeat() { _ = n.sendHeartbeat() }
 
 func (n *Node) sendHeartbeat() error {
+	no := n.beatNo.Add(1)
 	hb := n.buildHeartbeat()
 	if n.sleepObserve(&hb, time.Now()) { // idle long enough to sleep (node_sleep.go)
 		go n.sleepAsk()
 	}
+	// Not one lock over both steps, as for the hello: building one can unload the model (yieldObserve), which sends its own.
+	n.beatMu.Lock()
+	defer n.beatMu.Unlock()
+	if no < n.beatSent {
+		return nil // one that was begun later has gone out: it knows better
+	}
+	n.beatSent = no
 	return n.send("node.heartbeat", hb)
 }
 
@@ -1400,7 +1417,8 @@ func (n *Node) cancelJob(id string) {
 		c()
 	}
 	n.mu.Unlock()
-	n.dropJobMail(id) // nobody waits for it
+	// Nobody waits for its output. Its end is still told: the controller counts the job as running until it hears of it.
+	n.mail.drop(func(it mailItem) bool { return it.job == id && it.typ == "job.output" })
 }
 
 // loadAsked runs a load the controller asked for, with the ticket taken when the request arrived.
@@ -1462,6 +1480,9 @@ func (n *Node) runAccepted(ctx context.Context, cancel context.CancelFunc, jd Jo
 	finish := func() {
 		releaseWS()
 		n.markStoppedByPause(&res)
+		if res.Status == "cancelled" && n.restartingNow() { // by the node's own end, not by the person: another node can do it
+			res.Status, res.Error = "failed", errf("lost", true, "the node restarted or was stopped in the middle of this job")
+		}
 		res.EndedAt = time.Now().UTC()
 		if err := n.send("job.result", res); err != nil {
 			log.Printf("job %s: could not send result: %v", jd.JobID, explainErr(err))
@@ -1685,6 +1706,11 @@ func (n *Node) runAccepted(ctx context.Context, cancel context.CancelFunc, jd Jo
 		endProcGroup(cmd, stopGrace) // a command that was stopped leaves nothing running either; one that ended by itself may
 	}
 	cleanShared()
+	if mode == sandboxOff && ctx.Err() == nil && cmd.ProcessState != nil { // in the sandbox its watcher says this
+		if sig, ok := strings.CutPrefix(cmd.ProcessState.String(), "signal: "); ok {
+			fmt.Fprintf(cmd.Stderr, "\noutpost: %s\n", sandbox.SignalText(sig))
+		}
+	}
 	sw.close()
 
 	out := ExecOutput{ExitCode: -1, StdoutTail: stdoutTail.String(), StderrTail: stderrTail.String()}
@@ -1727,14 +1753,30 @@ func (n *Node) runAccepted(ctx context.Context, cancel context.CancelFunc, jd Jo
 
 // tailBuf keeps the last tailMax bytes written.
 type tailBuf struct {
-	mu  sync.Mutex
-	buf []byte
+	mu    sync.Mutex
+	buf   []byte
+	wrote int64 // bytes in all, also those that are no longer in buf
+}
+
+// mark is a place in the output, for since.
+func (t *tailBuf) mark() int64 {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.wrote
+}
+
+// since is the output after a mark, as far as it is kept.
+func (t *tailBuf) since(mark int64) string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return string(t.buf[max(0, int64(len(t.buf))-(t.wrote-mark)):])
 }
 
 func (t *tailBuf) Write(p []byte) (int, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.buf = append(t.buf, p...)
+	t.wrote += int64(len(p))
 	if len(t.buf) > tailMax {
 		t.buf = clipEnd(t.buf, tailMax) // not from the middle of a character
 	}

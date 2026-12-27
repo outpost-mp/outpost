@@ -146,6 +146,7 @@ func (c *Controller) poolBeginsLocked(main string, helpers []string) (before []s
 	for _, h := range helpers {
 		if hn := c.nodes[h]; hn != nil {
 			hn.LoadPrefs = nil // a helper lends memory instead of running its own model
+			c.handLocked(h)    // and a load that was planned for it before gives up (place_rules.go)
 		}
 	}
 	return before

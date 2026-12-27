@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -70,14 +71,64 @@ func runFakeLlamaServer(args []string) {
 		}
 		w.WriteHeader(200)
 	})
+	// $OUTPOST_FAKE_ASKED names a folder: the first small server that is asked something is in trouble (node_engines_second_read_test.go).
+	// $OUTPOST_FAKE_TROUBLE says how: "" gives that request no answer, "card" fails it and all that follow, as with a lost
+	// graphics card, "stop" answers it as llama-server does when it is asked to end.
+	var trouble atomic.Bool
+	small := func(w http.ResponseWriter, r *http.Request, answer string) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		if dir := os.Getenv("OUTPOST_FAKE_ASKED"); dir != "" && os.Mkdir(filepath.Join(dir, "asked"), 0o755) == nil {
+			trouble.Store(true)
+		}
+		if !trouble.Load() {
+			io.WriteString(w, answer)
+			return
+		}
+		switch os.Getenv("OUTPOST_FAKE_TROUBLE") {
+		case "card":
+			w.WriteHeader(500)
+			io.WriteString(w, `{"error":{"code":500,"message":"Compute error.","type":"server_error"}}`)
+		case "stop":
+			w.WriteHeader(503)
+			io.WriteString(w, `{"error":{"code":503,"message":"server is shutting down","type":"unavailable_error"}}`)
+		default:
+			<-r.Context().Done()
+		}
+	}
+	for path, answer := range map[string]string{
+		"/v1/embeddings": `{"data":[{"index":0,"embedding":[1,0]}],"usage":{"prompt_tokens":3}}`,
+		"/v1/rerank":     `{"results":[{"index":0,"relevance_score":0.5}]}`,
+		"/v1/systemone":  `{"answers":{"q":{"choice":"yes","confidence":0.9,"probabilities":{"yes":0.9,"no":0.1}}}}`,
+	} {
+		mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) { small(w, r, answer) })
+	}
 	mux.HandleFunc("/props", func(w http.ResponseWriter, r *http.Request) { // as a real one started with a key: not without it
 		// $OUTPOST_FAKE_NOKEY: a build that does not ask for the key here.
 		if key := os.Getenv("LLAMA_API_KEY"); key != "" && os.Getenv("OUTPOST_FAKE_NOKEY") == "" && r.Header.Get("Authorization") != "Bearer "+key {
 			w.WriteHeader(401)
 		}
 	})
+	var cardLost atomic.Bool
 	mux.HandleFunc("/v1/chat/completions", func(w http.ResponseWriter, r *http.Request) { // one short answer (node_timing_test.go)
+		if os.Getenv("OUTPOST_FAKE_CARD") != "" { // node_lostcard_test.go: as llama.cpp, whose card stays lost for as long as the program runs
+			body, _ := io.ReadAll(r.Body)
+			once := strings.Contains(string(body), "too much once")
+			if strings.Contains(string(body), "lose the card") {
+				cardLost.Store(true)
+				fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"half an\"}}]}\n\ndata: {\"error\":{\"code\":500,\"message\":\"Compute error.\",\"type\":\"server_error\"}}\n\n")
+				return
+			}
+			if once || cardLost.Load() {
+				w.WriteHeader(500)
+				fmt.Fprint(w, `{"error":{"code":500,"message":"Compute error.","type":"server_error"}}`)
+				return
+			}
+		}
 		w.Header().Set("Content-Type", "text/event-stream")
+		if slices.Contains(args, "--mmproj") && slices.Contains(args, "--no-mmproj-offload") { // the speech server
+			small(w, r, `{"choices":[{"message":{"content":"hello"}}]}`)
+			return
+		}
 		// $OUTPOST_FAKE_POOL names a file that says what goes wrong (node_poolcheck_test.go); each question goes on record beside it.
 		if f := os.Getenv("OUTPOST_FAKE_POOL"); f != "" {
 			body, _ := io.ReadAll(r.Body)

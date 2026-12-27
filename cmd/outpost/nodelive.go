@@ -36,12 +36,18 @@ type nodeLive struct {
 	poolFails  int        // how often its pool failed to load in a row (pool_retry.go)
 	gpuTries   int        // how often that was tried in a row
 	reserved   int        // calls holding it (see slotsLocked); `exclusive` while it is measured or tuned
+	gaveUp     string     // a model whose copy from other nodes was given up here: it fails there now, which is no news
 	peerCopies []string   // while it copies a model from other nodes: those nodes (sleep.go)
 	placing    *placing   // an automatic load under way on it (chat_switch.go)
 	lastCall   time.Time  // when a call last took a slot on it, or was seen holding one by the loan check (task_loans.go)
 	loanBack   []string   // while its previous model is being put back after a task: the tasks it was on loan to (task_loans.go)
+	hand       int        // how often a person changed its model in this run of the controller (place_rules.go)
+	setupEnd   time.Time  // when a model setup last ended here (endPipeline): a report older than this may still name the model from before
 
 	turnedDown map[string]turnedDown // by model: what the lineup does not load there for now (placement_skip.go)
+	adopts     map[string]bool       // models found there that it was asked to take into the library, until it reports them done (model_found.go)
+
+	engineAsk bool // an engine install is being prepared for it here (handleInstallEngine)
 
 	clockSkew time.Duration // its clock minus the controller's, from its heartbeats
 	hasSkew   bool          // a heartbeat with a time has come

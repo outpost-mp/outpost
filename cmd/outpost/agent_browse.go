@@ -158,7 +158,7 @@ func formatBrowseOutput(repo string, out *ExecOutput, capChars int) string {
 		if msg == "" {
 			msg = strings.TrimSpace(out.StdoutTail)
 		}
-		return "error: the browser could not open the page: " + clipText(msg, 600)
+		return "error: the browser could not open the page: " + clipText(msg, 1500)
 	}
 	var r browseResult
 	if err := json.Unmarshal([]byte(strings.TrimSpace(out.StdoutTail)), &r); err != nil {

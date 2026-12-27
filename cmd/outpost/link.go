@@ -445,7 +445,7 @@ var errNodeAway = errors.New("node went offline")
 
 // opGoesOn are the operations that a node carries on with, and names in its hello (opBegin), when it loses the
 // controller. A wait for one of them outlasts a short cut.
-var opGoesOn = map[string]bool{"model.push": true, "model.fetch": true, "model.load": true, "runtime": true, "runtime.sd": true, "rpc": true}
+var opGoesOn = map[string]bool{"model.push": true, "model.fetch": true, "model.load": true, "runtime": true, "runtime.sd": true, "rpc": true, "model.adopt": true}
 
 // opWatch follows a node through lost connections while something waits for one of its operations.
 type opWatch struct {

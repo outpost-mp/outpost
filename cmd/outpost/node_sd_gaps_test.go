@@ -68,6 +68,9 @@ func runFakeSDServer(args []string) {
 		case strings.HasSuffix(r.URL.Path, "_gen"):
 			b, _ := io.ReadAll(r.Body)
 			_ = os.WriteFile(filepath.Join(filepath.Dir(os.Args[0]), "body"), b, 0o600)
+			var size struct{ Width, Height int64 }
+			_ = json.Unmarshal(b, &size)
+			fmt.Printf("[INFO] vae compute buffer size: %d.00 MB(VRAM)\n", size.Width*size.Height/512) // 512 MB for 512 by 512
 			io.WriteString(w, `{"id":"job_1"}`)
 		default:
 			fmt.Fprintf(w, `{"status":"completed","result":{"images":[{"b64_json":%q}]}}`, base64.StdEncoding.EncodeToString([]byte("a picture")))

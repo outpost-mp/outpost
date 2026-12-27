@@ -52,6 +52,7 @@ type orderNode struct {
 	blocked bool     // a firewall keeps other nodes from its peer port
 	late    bool     // a pooled model here fails after the running one was stopped
 
+	more  func(*Heartbeat) // place_orders_test.go: what its reports say besides (paused, answering)
 	inbox chan orderMsg
 	mail  [][]byte // reports that wait for a connection, as a node keeps them (link.go)
 	loads int      // model.load messages
@@ -85,8 +86,10 @@ type orderWorld struct {
 	last    map[string]time.Time
 	warned  map[string]bool
 	pooling bool
-	calm    bool         // nothing is wrong with the nodes in this order: pools load, and stay up until something stops them
-	clock   atomic.Int64 // how far poolNow is ahead, as a time.Duration
+	calm    bool                             // nothing is wrong with the nodes in this order: pools load, and stay up until something stops them
+	also    func(n *orderNode, env Envelope) // called with mu held for every message a node works on, before it does
+	hello   func(n *orderNode, h *Hello)     // called with mu held: what a node's hello says besides
+	clock   atomic.Int64                     // how far poolNow is ahead, as a time.Duration
 
 	mu      sync.Mutex
 	nodes   map[string]*orderNode
@@ -201,6 +204,9 @@ func (n *orderNode) helloLocked() Hello {
 		h.Models = append(h.Models, ModelInfo{Name: name, Bytes: 1000})
 	}
 	sort.Slice(h.Models, func(i, j int) bool { return h.Models[i].Name < h.Models[j].Name })
+	if n.w.hello != nil {
+		n.w.hello(n, &h)
+	}
 	return h
 }
 
@@ -219,6 +225,9 @@ func (n *orderNode) heartbeatLocked() {
 	hb := Heartbeat{LoadedModel: n.loaded, InferenceRdy: n.loaded != "" && n.err == "", LlamaError: n.err, LoadedPooled: n.loaded != "" && len(n.peers) > 0 && !n.old()}
 	if n.lending != "" {
 		hb.RPCEndpoint = "127.0.0.1:50052"
+	}
+	if n.more != nil {
+		n.more(&hb)
 	}
 	n.sendLocked("node.heartbeat", hb)
 }
@@ -294,6 +303,9 @@ func (n *orderNode) handle(env Envelope, run int) {
 		return
 	}
 	w.story = append(w.story, fmt.Sprintf("    %s does %s %s", n.id, env.Type, orderBody(env)))
+	if w.also != nil {
+		w.also(n, env) // place_orders_test.go: jobs, and what a load does to them
+	}
 	switch env.Type {
 	case "model.load":
 		var ml ModelLoad

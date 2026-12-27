@@ -49,6 +49,8 @@ var nodeLockKind = map[string]string{
 	"Node.fetchMu":       lockState,
 	"Node.kvDropMu":      lockState,
 	"Node.connMu":        lockSend,
+	"Node.helloMu":       lockTurn, // one hello is built and sent at a time
+	"Node.beatMu":        lockTurn, // one heartbeat is sent at a time
 	"Node.toolMu":        lockTurn, // one toolchain or tool install at a time
 	"Node.verifyMu":      lockTurn, // one model is hashed at a time
 	"Node.kvMu":          lockTurn, // one chat cache file operation at a time
@@ -63,6 +65,7 @@ var nodeLockKind = map[string]string{
 	"llamaMgr.wakeMu":    lockTurn, // one reload of an idle-unloaded model at a time
 	"vllmMgr.mu":         lockState,
 	"vllmMgr.opMu":       lockTurn, // one load or stop at a time
+	"vllmMgr.stepMu":     lockTurn, // one program of an install at a time
 	"vllmMgr.wakeMu":     lockTurn,
 	"rpcMgr.mu":          lockState,
 	"rpcMgr.opMu":        lockTurn, // a start or a stop from beginning to end
@@ -333,11 +336,12 @@ var nodeFieldGuards = []fieldGuardSet{
 	{
 		typ: "Node",
 		guard: fieldsOf(map[string]string{
-			gIsLock: "toolMu specMu moeMu fpMu mu connMu fetchMu verifyMu kvMu kvOnce kvDropMu storeMu roomMu pauseMu",
+			gIsLock: "toolMu specMu moeMu fpMu mu connMu fetchMu verifyMu kvMu kvOnce kvDropMu storeMu roomMu pauseMu helloMu beatMu",
 			// Set before the node connects and not changed after: who it is on disk, and its managers.
 			gStart: "pickPort local dataDir workRoot args storageKick llama sd embed speech ext vllm rerank decide rpc",
 			// A type with its own lock, or an atomic.
-			gOwn:       "tune mail copies stats leaving sleep tools mcp pyLibs peer keepVRAM keepRAM netLock relocking rest games gpuStop gpus",
+			gOwn:       "tune mail copies stats leaving sleep tools mcp pyLibs peer keepVRAM keepRAM netLock relocking rest games gpuStop gpus beatNo",
+			"beatMu":   "beatSent",
 			"specMu":   "specHelp",
 			"moeMu":    "moeHelp",
 			"fpMu":     "cfg otherCfg",
@@ -368,10 +372,10 @@ var nodeFieldGuards = []fieldGuardSet{
 	{
 		typ: "vllmMgr",
 		guard: fieldsOf(map[string]string{
-			gIsLock: "opMu mu wakeMu",
+			gIsLock: "opMu stepMu mu wakeMu",
 			gStart:  "n pause",
 			gOwn:    "installing last",
-			gMu:     "seq wants loadSeq cancelLoad srv taking gen model port key ready busy lastErr tail opts cold lastUsed idleAfter note forgot runVer",
+			gMu:     "seq wants loadSeq cancelLoad cancelInst srv taking gen model port key ready busy lastErr tail opts cold lastUsed idleAfter note forgot runVer",
 		}),
 		notFollowed: map[string]string{
 			"vllmMgr.chat": "its loop that wakes the model leaves with v.mu held through a break, which the scan does not follow",
@@ -391,7 +395,7 @@ var nodeFieldGuards = []fieldGuardSet{
 		guard: fieldsOf(map[string]string{
 			gIsLock: "callMu mu",
 			gStart:  "n speech rerank decide",
-			gMu:     "srv port model lastUsed watching key",
+			gMu:     "srv port model lastUsed watching loading started tail key",
 		}),
 	},
 	{
@@ -877,10 +881,11 @@ var readerQuick = map[string]string{
 	"n.closeCacheScope": "a rename under n.mu; the delete runs beside it",
 	"n.kvDrop":          "notes the ids; the files are removed beside it",
 	"n.cancelTune":      "calls a cancel",
-	"n.clearGPUCheck":   "removes three small files",
+	"n.clearGPUCheck":   "removes three small files and rewrites one",
 	"n.opBegin":         "counts an operation under n.mu",
 	"n.peerGrant":       "notes a token",
 	"n.stopFetch":       "calls a cancel",
+	"n.fetchAsked":      "notes the download; it runs beside the reader",
 	"n.ext.attached":    "reads a field under the engine's lock",
 	"n.vllm.active":     "reads fields under the manager's lock",
 	"n.vllm.forget":     "sets two fields under the manager's lock",

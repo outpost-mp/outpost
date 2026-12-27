@@ -56,24 +56,31 @@ func cleanASR(s string) string {
 func (e *embedMgr) transcribe(ctx context.Context, model, wavB64 string) (string, *ErrInfo) {
 	e.callMu.Lock()
 	defer e.callMu.Unlock()
+	return askTwice(ctx, e.what(), func() (string, *ErrInfo, bool) { return e.transcribeOnce(ctx, model, wavB64) })
+}
+
+// transcribeOnce is one try of transcribe. lost: the server went away without an answer. callMu is held.
+func (e *embedMgr) transcribeOnce(ctx context.Context, model, wavB64 string) (text string, ei *ErrInfo, lost bool) {
 	port, ei := e.ensure(ctx, model)
 	if ei != nil {
-		return "", ei
+		return "", ei, false
 	}
 	e.mu.Lock()
 	key := e.key
 	e.mu.Unlock()
-	text, ei := speechRequest(ctx, port, key, model, wavB64)
+	began := time.Now()
+	text, ei = speechRequest(ctx, port, key, model, wavB64)
 	if ei != nil {
 		if ei.Code == "internal" && ctx.Err() == nil {
-			e.stop() // restart on the next try
+			e.stop()                                 // restart on the next try
+			lost = time.Since(began) < speechCallMax // else it was too slow
 		}
-		return "", ei
+		return "", ei, lost
 	}
 	e.mu.Lock()
 	e.lastUsed = time.Now()
 	e.mu.Unlock()
-	return text, nil
+	return text, nil, false
 }
 
 // speechRequest posts one clip to a speech llama-server on port and returns the cleaned text.
@@ -101,14 +108,7 @@ func speechRequest(ctx context.Context, port int, key, model, wavB64 string) (st
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, speechMaxReply))
 	if resp.StatusCode != 200 {
-		var er struct {
-			Error struct {
-				Message string `json:"message"`
-			} `json:"error"`
-		}
-		_ = json.Unmarshal(raw, &er)
-		msg := firstNonEmpty(er.Error.Message, strings.TrimSpace(string(raw)))
-		return "", errf("bad_request", false, "the speech model refused the audio: %s", clip(msg, 300))
+		return "", smallRefusal("speech", "audio", resp.StatusCode, raw)
 	}
 	var r struct {
 		Choices []struct {

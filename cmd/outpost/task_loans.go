@@ -100,6 +100,12 @@ func (c *Controller) newLoanLocked(id, task, model string) *TaskLoan {
 	case old != nil && old.Name == cur && cur != "":
 		p := *old
 		ln.Prev = &p
+	case c.reportIsOldLocked(id):
+		// A setup has ended there since the node last reported, so the model it names is the one from before: its
+		// settings are the newer word. (A person loaded a model, a task took the node seconds later, and the node
+		// went back to the model the person had replaced.)
+		p := *old
+		ln.Prev = &p
 	case cur != "":
 		ln.Prev = &ModelLoad{Name: cur}
 	case old != nil && (hb == nil || c.modelComingBackLocked(id, time.Now()) != "" || c.opUnderWayLocked(id, old.Name)):
@@ -629,21 +635,28 @@ func (c *Controller) loanVerdictLocked(id string, ln *TaskLoan, due, keep bool, 
 	if hb.Paused || hb.GPUYielding || c.pipelines[id] != nil || placing {
 		return loanWait, "", ""
 	}
-	if now.Sub(c.loanStart) < loanQuiet {
+	if ln.Prev != nil && hb.LoadedModel == ln.Prev.Name && !ln.Sent {
+		// It runs what it ran before, and no load of the borrowed model was ever sent to it (its download failed, say):
+		// nothing can still arrive, and nobody is using a borrowed model. Not held up by the quiet time below, which a
+		// busy node may never have, while its saved settings name a model it does not run.
+		return loanIsBack, "", ""
+	}
+	quiet := ln.quiet() // longer for a model that a chat or a request borrowed the node for (place_rules.go)
+	if now.Sub(c.loanStart) < quiet {
 		return loanWait, "", "" // the controller has just started: who used the node before that is not known any more
 	}
 	last := lastCall
-	if !last.Before(ln.Due) && now.Sub(last) < loanQuiet {
+	if !last.Before(ln.Due) && now.Sub(last) < quiet {
 		return loanWait, "", "" // a chat, another task or an API client used it since the task ended
 	}
 	cur := hb.LoadedModel
-	if cur != "" && now.Sub(c.chatSw.lastUsed(id, cur)) < loanQuiet {
+	if cur != "" && now.Sub(c.chatSw.lastUsed(id, cur)) < quiet {
 		return loanWait, "", "" // a chat answered with it a moment ago, perhaps before the task ended: its person may be typing
 	}
+	if ln.Task == loanRequest && now.Sub(ln.At) < quiet {
+		return loanWait, "", "" // just borrowed: whoever asked for it has not had the time to use it
+	}
 	switch {
-	case ln.Prev != nil && cur == ln.Prev.Name && !ln.Sent:
-		// It runs what it ran before, and no load of a task's model was ever sent to it: nothing can still arrive.
-		return loanIsBack, "", ""
 	case ln.runs(cur) || cur == "" || ln.Prev != nil && cur == ln.Prev.Name:
 		// The last case: a task's load was sent, and the node reports its previous model. The load may have failed,
 		// or the node has not got to it yet (it checks the file first), and after a put-back that failed the same
@@ -738,10 +751,14 @@ func (c *Controller) loanBack(id string, ln TaskLoan) {
 		return nil
 	}
 	restored := func() {
+		ended := "{task} ended"
+		if ln.Task == loanRequest {
+			ended = fmt.Sprintf("%s was not used for %d minutes", ln.Model, max(int(ln.quiet()/time.Minute), 1))
+		}
 		if ln.Prev == nil {
-			c.recordPlace(PlaceEvent{Node: id, Action: "unload", Model: ln.Model, Task: ln.Task, Why: "{task} ended; the node ran no model before it"})
+			c.recordPlace(PlaceEvent{Node: id, Action: "unload", Model: ln.Model, Task: ln.Task, Why: ended + "; the node ran no model before it"})
 		} else {
-			c.recordPlace(PlaceEvent{Node: id, Action: "load", Model: back, Task: ln.Task, Why: "{task} ended; put the previous model back"})
+			c.recordPlace(PlaceEvent{Node: id, Action: "load", Model: back, Task: ln.Task, Why: ended + "; put the previous model back"})
 		}
 		c.noteSwap(&ln, id, "restored", "", "info", fmt.Sprintf("Put %s back on %s.", back, name))
 	}

@@ -52,10 +52,13 @@ type embedMgr struct {
 	model    string
 	lastUsed time.Time
 	watching bool
-	key      string // LLAMA_API_KEY of the running server (see llamaServerEnv)
-	speech   bool   // a speech-to-text server (node_speech.go): started with the model's audio projector, not --embeddings
-	rerank   bool   // a reranking server (node_rerank.go): started with --reranking, not --embeddings
-	decide   bool   // a decision server (node_decide.go): answers /v1/systemone, not --embeddings
+	loading  bool      // the running server has not answered yet
+	started  time.Time // when it was started
+	tail     *tailBuf  // what it printed
+	key      string    // LLAMA_API_KEY of the running server (see llamaServerEnv)
+	speech   bool      // a speech-to-text server (node_speech.go): started with the model's audio projector, not --embeddings
+	rerank   bool      // a reranking server (node_rerank.go): started with --reranking, not --embeddings
+	decide   bool      // a decision server (node_decide.go): answers /v1/systemone, not --embeddings
 }
 
 func newEmbedMgr(n *Node) *embedMgr { return &embedMgr{n: n} }
@@ -115,13 +118,19 @@ func (e *embedMgr) ensure(ctx context.Context, model string) (int, *ErrInfo) {
 // ensureOnce is one try of ensure. taken: the server ended because another program has its port.
 func (e *embedMgr) ensureOnce(ctx context.Context, model string) (port int, ei *ErrInfo, taken bool) {
 	e.mu.Lock()
-	if e.srv != nil && e.model == model && !e.srv.ended() { // ended: it died since the last call
+	if e.srv != nil && e.model == model && !e.srv.ended() && (!e.loading || time.Since(e.started) < embedStartMax) { // ended: it died since the last call
 		e.lastUsed = time.Now()
-		p := e.port
+		p, loading := e.port, e.loading
 		e.mu.Unlock()
+		if loading { // the request that started it was stopped before it was ready
+			return e.waitUp(ctx)
+		}
 		return p, nil, false
 	}
 	e.mu.Unlock()
+	if ctx.Err() != nil { // stopped while it waited for its turn
+		return 0, errf("cancelled", true, "cancelled"), false
+	}
 	e.stop()
 	if err := e.n.leavingErr(); err != nil {
 		return 0, errf("busy", true, "%v", err), false
@@ -176,13 +185,25 @@ func (e *embedMgr) ensureOnce(ctx context.Context, model string) (port int, ei *
 		return 0, errf("busy", true, "%v", err), false
 	}
 	e.srv, e.port, e.model, e.lastUsed, e.key = srv, port, model, time.Now(), key
+	e.loading, e.started, e.tail = true, time.Now(), tail
 	startWatch := !e.watching
 	e.watching = true
 	e.mu.Unlock()
 	if startWatch {
 		go e.idleLoop()
 	}
-	deadline := time.Now().Add(embedStartMax)
+	return e.waitUp(ctx)
+}
+
+// waitUp waits until the server that was started answers. A request that is stopped meanwhile leaves it loading for the
+// next one: a search gives up after half a minute, and a server that needs longer would never be ready.
+func (e *embedMgr) waitUp(ctx context.Context) (port int, ei *ErrInfo, taken bool) {
+	e.mu.Lock()
+	srv, port, tail, deadline := e.srv, e.port, e.tail, e.started.Add(embedStartMax)
+	e.mu.Unlock()
+	if srv == nil { // stopped on purpose just now
+		return 0, errf("internal", true, "the %s server stopped while starting", e.what()), false
+	}
 	var own ownCheck
 	for time.Now().Before(deadline) {
 		select {
@@ -195,7 +216,7 @@ func (e *embedMgr) ensureOnce(ctx context.Context, model string) (port int, ei *
 			e.mu.Unlock()
 			return 0, errf("internal", true, "the %s server stopped while starting%s", e.what(), exitText(srv.err, tail.String(), 3)), mine && strings.Contains(tail.String(), portTaken)
 		case <-ctx.Done():
-			e.stop()
+			go e.forgetWhenEnded(srv)
 			return 0, errf("cancelled", true, "cancelled"), false
 		case <-time.After(300 * time.Millisecond):
 		}
@@ -209,6 +230,11 @@ func (e *embedMgr) ensureOnce(ctx context.Context, model string) (port int, ei *
 				if srv.ended() { // while it was asked: the next round reports that
 					continue
 				}
+				e.mu.Lock()
+				if e.srv == srv {
+					e.loading = false
+				}
+				e.mu.Unlock()
 				go e.forgetWhenEnded(srv)
 				return port, nil, false
 			}
@@ -261,13 +287,56 @@ func (e *embedMgr) idleLoop() {
 	}
 }
 
+// askTwice asks a small server again when it went away without an answer or is of no use any more (smallRefusal): a new
+// llama.cpp build or a vLLM load stops these servers whatever they do, and one can crash or lose its graphics card.
+// Once more only: a request can be what it crashes on.
+func askTwice[T any](ctx context.Context, what string, ask func() (out T, ei *ErrInfo, lost bool)) (T, *ErrInfo) {
+	out, ei, lost := ask()
+	if lost && ctx.Err() == nil {
+		log.Printf("the %s server was lost during a request; asking a new one", what)
+		out, ei, _ = ask()
+	}
+	return out, ei
+}
+
+// smallRefusal reads an answer other than 200 of a small server. Two of them are about the server and not about what it was
+// asked, and get the code "internal": "Compute error.", which one that lost its graphics card gives to every request from
+// then on (a card is used for some of the work also with -ngl 0), and 503, which one gives that was asked to end.
+func smallRefusal(who, what string, status int, raw []byte) *ErrInfo {
+	var er struct {
+		Error struct {
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	_ = json.Unmarshal(raw, &er)
+	msg := firstNonEmpty(er.Error.Message, strings.TrimSpace(string(raw)))
+	if status == http.StatusServiceUnavailable || strings.HasSuffix(msg, "Compute error.") {
+		return errf("internal", true, "the %s server failed: %s", who, clip(msg, 300))
+	}
+	return errf("bad_request", false, "the %s model refused the %s: %s", who, what, clip(msg, 300))
+}
+
+// refused is smallRefusal, and stops a server that is of no use any more. lost: another one may answer.
+func (e *embedMgr) refused(what string, status int, raw []byte) (ei *ErrInfo, lost bool) {
+	ei = smallRefusal(e.what(), what, status, raw)
+	if lost = ei.Code == "internal"; lost {
+		e.stop()
+	}
+	return ei, lost
+}
+
 // embed turns texts into vectors with the named model.
 func (e *embedMgr) embed(ctx context.Context, model string, texts []string) (*EmbedOutput, *ErrInfo) {
 	e.callMu.Lock()
 	defer e.callMu.Unlock()
+	return askTwice(ctx, e.what(), func() (*EmbedOutput, *ErrInfo, bool) { return e.embedOnce(ctx, model, texts) })
+}
+
+// embedOnce is one try of embed. lost: the server went away without an answer. callMu is held.
+func (e *embedMgr) embedOnce(ctx context.Context, model string, texts []string) (out *EmbedOutput, ei *ErrInfo, lost bool) {
 	port, ei := e.ensure(ctx, model)
 	if ei != nil {
-		return nil, ei
+		return nil, ei, false
 	}
 	body, _ := json.Marshal(map[string]any{"input": texts, "model": model})
 	cctx, cancel := context.WithTimeout(ctx, embedCallMax)
@@ -282,35 +351,29 @@ func (e *embedMgr) embed(ctx context.Context, model string, texts []string) (*Em
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {
-			return nil, errf("cancelled", true, "cancelled")
+			return nil, errf("cancelled", true, "cancelled"), false
 		}
-		e.stop() // restart on the next try
-		return nil, errf("internal", true, "embedding request failed: %v", err)
+		e.stop()                                                                                   // restart on the next try
+		return nil, errf("internal", true, "embedding request failed: %v", err), cctx.Err() == nil // else it was too slow
 	}
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 256<<20))
 	if resp.StatusCode != 200 {
-		var er struct {
-			Error struct {
-				Message string `json:"message"`
-			} `json:"error"`
-		}
-		_ = json.Unmarshal(raw, &er)
-		msg := firstNonEmpty(er.Error.Message, strings.TrimSpace(string(raw)))
-		return nil, errf("bad_request", false, "the embedding model refused the text: %s", clip(msg, 300))
+		ei, lost = e.refused("text", resp.StatusCode, raw)
+		return nil, ei, lost
 	}
 	vecs, tokens, err := parseEmbeddings(raw, len(texts))
 	if err != nil {
-		return nil, errf("internal", true, "%v", err)
+		return nil, errf("internal", true, "%v", err), false
 	}
 	e.mu.Lock()
 	e.lastUsed = time.Now()
 	e.mu.Unlock()
-	out := &EmbedOutput{Model: model, Vectors: vecs, Tokens: tokens}
+	out = &EmbedOutput{Model: model, Vectors: vecs, Tokens: tokens}
 	if len(vecs) > 0 {
 		out.Dim = len(vecs[0])
 	}
-	return out, nil
+	return out, nil, false
 }
 
 // parseEmbeddings reads llama-server's OpenAI-style /v1/embeddings answer.
