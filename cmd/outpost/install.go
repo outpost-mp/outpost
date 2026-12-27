@@ -315,6 +315,30 @@ func restoreOnly(args []string) bool {
 	return false
 }
 
+// checkControllerFlags refuses flags the service could not run with, before anything on this machine is changed. Written
+// into the unit, a --listen without its colon let the install say that the service runs while it ended at every start.
+func checkControllerFlags(listen, advertise string, allowWrite []string) error {
+	_, port, err := net.SplitHostPort(listen)
+	if err == nil {
+		_, err = net.LookupPort("tcp", port)
+	}
+	if err != nil {
+		return fmt.Errorf("--listen %s: give a port with a colon before it, e.g. :8443, or an address of this machine and a port, e.g. 192.0.2.10:8443", listen)
+	}
+	if advertise != "" && !webAddress(advertise) {
+		return fmt.Errorf("--advertise %s: give the whole address, e.g. https://192.0.2.10:8443", advertise)
+	}
+	for _, w := range allowWrite {
+		if !filepath.IsAbs(w) {
+			return fmt.Errorf("--allow-write %s: give the full path of a folder", w)
+		}
+		if !writableAllowed(w) {
+			return fmt.Errorf("--allow-write %s: that is a system folder or the whole of a shared one; name a folder of its own, e.g. /srv/backups", w)
+		}
+	}
+	return nil
+}
+
 func installController(args []string) error {
 	fsf := flag.NewFlagSet("install controller", flag.ExitOnError)
 	listen := fsf.String("listen", ":8443", "address to listen on")
@@ -352,6 +376,9 @@ func installController(args []string) error {
 	if err := unitFolderOK(*data, readUnit("controller")); err != nil {
 		return err
 	}
+	if err := checkControllerFlags(*listen, *advertise, allowWrite); err != nil {
+		return err
+	}
 	if err := copySelfToBin(); err != nil {
 		return err
 	}
@@ -382,12 +409,6 @@ func installController(args []string) error {
 		execArgs = append(execArgs, "--advertise", *advertise)
 	}
 	for _, w := range allowWrite {
-		if !filepath.IsAbs(w) {
-			return fmt.Errorf("--allow-write %s: give the full path of a folder", w)
-		}
-		if !writableAllowed(w) {
-			return fmt.Errorf("--allow-write %s: that is a system folder or the whole of a shared one; name a folder of its own, e.g. /srv/backups", w)
-		}
 		// The rule only applies to a folder that exists when the service starts, and the confined
 		// service could not make it afterwards.
 		if err := os.MkdirAll(w, 0o700); err != nil {
