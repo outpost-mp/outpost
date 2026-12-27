@@ -13,5 +13,6 @@ The owner asked for OpenClaw the way Hermes was built ([hermes-in-the-web-ui](he
 - **Settings:** it has none that win over a person's, so Outpost's helper writes Outpost's into the settings file before each start, inside the seal, and leaves the rest alone.
 - **Commands run without asking,** OpenClaw's own default, because of the seal; `outpost launch openclaw` on a person's own computer asks.
 - **Also changed for Hermes:** what an app's page kept in a browser is cleared at the first visit after each sign-in, and a page left open from an earlier sign-in is refused until the app is opened from Outpost again.
-- **Later:** backups; the makers' signature on the image; a browser (their larger image has one).
+- **Later:** stop accepting the sign-in cookie's old name, which a page on another port can set; backups; the makers' signature on the image; a browser (their larger image has one).
+- **Tried** with the real program and a 2B model on that machine: install, open, an answer, a command, the cluster tools, a second account, off and on, delete, remove.
 - **Untested:** the real cluster, arm64, its messaging apps, an update between two real versions.
