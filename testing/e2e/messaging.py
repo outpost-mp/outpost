@@ -88,8 +88,11 @@ async def main():
         await pg.goto(U + "/"); await pg.fill("#pw", open(E + "pw.txt").read().strip()); await pg.click("button[type=submit]")
         await pg.wait_for_selector("#chat-text")
         await pg.evaluate("post('/api/messaging/telegram/bot', {token: ''})")
-        await pg.goto(U + "/#/settings"); await pg.click("#set-nav [data-sec=ui]")
-        card = pg.locator("#mg-telegram")
+        await pg.goto(U + "/#/settings"); await pg.fill("#set-q", "telegram")
+        await pg.locator("#mg-telegram label").wait_for()  # the search opens the closed card, and closes it again
+        await pg.fill("#set-q", ""); assert not await pg.locator("#mg-telegram").is_visible()
+        await pg.click("#set-nav [data-sec=integrations]"); await pg.click("#ig-telegram > summary")
+        card = pg.locator("#ig-telegram")
         shot = lambda n: card.screenshot(path=E + f"chat/messaging-{n}.png")
         # 1. a wrong token is refused in words, a right one connects and is never shown again
         await card.locator("input").fill("123456789:" + "x" * 35); await card.get_by_role("button", name="Connect").click()
