@@ -46,9 +46,11 @@ async def big_file(pg):
         async with pg.expect_download() as d: await pg.click(f"#job-files a >> text={name}")
         f = await d.value; got = os.path.getsize(await f.path())
         assert (f.suggested_filename, got) == (name, size), f"{name}: {f.suggested_filename}, {got} bytes"
-    # When it cannot be fetched the reason is shown; the browser itself says only that a download failed.
-    await pg.route(re.compile("/file.*check=1"), lambda r: r.fulfill(status=410, content_type="application/json", body='{"error":"the node has deleted this file"}'))
-    await pg.click("#job-files a >> text=big #1.bin"); await until(pg, "document.body.innerText.includes('The node has deleted this file')")
+    left = await pg.evaluate("(id) => api('/api/jobs/' + id).then((j) => [j.files_state, !!j.cleaned])", job)
+    assert left == ["here", True], f"the node still has the job's folder: {left}"
+    # When it is gone the reason is shown; the browser itself says only that a download failed.
+    await pg.route(re.compile("/file.*check=1"), lambda r: r.fulfill(status=410, content_type="application/json", body='{"error":"the file was deleted"}'))
+    await pg.click("#job-files a >> text=big #1.bin"); await until(pg, "document.body.innerText.includes('The file was deleted')")
     await pg.evaluate("closeModal('modal-job')")
 
 STEPS = [ask_name, thousands, big_file]

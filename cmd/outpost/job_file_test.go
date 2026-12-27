@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"encoding/base64"
 	"encoding/json"
 	"net"
 	"net/http"
@@ -25,7 +24,7 @@ func getJobFile(c *Controller, job, path string) *httptest.ResponseRecorder {
 }
 
 // A file over 1 MB that Run command brought back is not in the job's result, and the dialog's link gave an empty file.
-// It is fetched from the node on a click, as often as asked, and stays there for the job's other files.
+// The controller copies it when the command ends, the node keeps nothing, and it can be downloaded as often as asked.
 func TestJobFileFromNode(t *testing.T) {
 	n := workNode(t)
 	n.mail.welcomed(true)
@@ -83,9 +82,21 @@ func TestJobFileFromNode(t *testing.T) {
 		t.Fatal(e)
 	}
 	c.mu.Lock()
-	job := &JobRec{ID: "job1", NodeID: "lin", Status: "succeeded", Result: &JobResult{JobID: "job1", Status: "succeeded", Files: files}}
-	c.jobs["job1"] = job
+	job := &JobRec{ID: "job1", NodeID: "lin", Status: "running", bring: true}
+	c.addJobLocked(job)
 	c.mu.Unlock()
+	res, _ := json.Marshal(JobResult{JobID: "job1", Status: "succeeded", Files: files})
+	c.handleNodeMessage("lin", &Envelope{Type: "job.result", Body: res})
+	state := func() string {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		return job.Files
+	}
+	waitUntil(t, "the copy", func() bool { return state() != jobFilesComing })
+	if state() != jobFilesHere {
+		t.Fatalf("not copied: %s %s", job.Files, job.FilesNote)
+	}
+	waitUntil(t, "the node to delete the folder", func() bool { _, err := os.Stat(dir); return os.IsNotExist(err) })
 
 	for range 2 {
 		for p, b := range want {
@@ -110,22 +121,55 @@ func TestJobFileFromNode(t *testing.T) {
 	if c.handleJobFile(w, r); w.Code != 200 || w.Body.Len() > 100 {
 		t.Errorf("asking first: %d, %d bytes", w.Code, w.Body.Len())
 	}
-	if left, _ := filepath.Glob(filepath.Join(c.dataDir, ".inputs-*")); len(left) != 0 {
-		t.Errorf("left behind: %v", left)
-	}
 
+	// After a day they go, and the small ones, which are in the result, stay.
 	c.mu.Lock()
-	job.Cleaned = &WSClosed{WorkspaceID: "ws_job1", Reason: "ttl"}
+	c.sweepJobFilesLocked()
+	early := job.Files
+	job.filesUntil = monoNow()
+	c.sweepJobFilesLocked()
 	c.mu.Unlock()
+	if early != jobFilesHere {
+		t.Error("deleted before its day was over")
+	}
 	if w := getJobFile(c, "job1", "out/other.bin"); w.Code != 410 || !strings.Contains(w.Body.String(), "Run the command again") {
-		t.Errorf("a file the node has deleted: %d %s", w.Code, w.Body)
+		t.Errorf("a file that was deleted: %d %s", w.Code, w.Body)
 	}
 	if w := getJobFile(c, "job1", "out/small.txt"); w.Code != 200 {
-		t.Errorf("a small file after the clean-up: %d", w.Code)
+		t.Errorf("a small file after that: %d", w.Code)
 	}
+	waitUntil(t, "the folder to go", func() bool { _, err := os.Stat(c.jobFilesDir("job1")); return os.IsNotExist(err) })
 }
 
-// A path from the node that leads out of the folder is not written, and a node whose file port is closed is said at once.
+// The oldest files make room for new ones, and a job's files go with its record.
+func TestJobFilesMakeRoom(t *testing.T) {
+	c, _ := runCtl(t)
+	add := func(id string) *JobRec {
+		j := &JobRec{ID: id, Status: "succeeded", Files: jobFilesHere, filesBytes: maxJobFiles}
+		if err := os.MkdirAll(c.jobFilesDir(id), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		c.addJobLocked(j)
+		return j
+	}
+	c.mu.Lock()
+	var js []*JobRec
+	for _, id := range []string{"a", "b", "c", "d", "e"} {
+		js = append(js, add(id))
+	}
+	c.trimJobFilesLocked()
+	c.dropJobLocked("b")
+	c.mu.Unlock()
+	if js[0].Files != jobFilesGone || js[0].FilesNote == "" || js[2].Files != jobFilesHere || js[4].Files != jobFilesHere {
+		t.Errorf("states: %s %s %s", js[0].Files, js[2].Files, js[4].Files)
+	}
+	waitUntil(t, "two folders to go", func() bool {
+		left, _ := filepath.Glob(filepath.Join(c.dataDir, ".inputs-job-*"))
+		return len(left) == 3
+	})
+}
+
+// When the copy cannot be made the reason is said at once, also for a command that did not run to its end.
 func TestJobFileRefused(t *testing.T) {
 	c, _ := runCtl(t)
 	l, err := net.Listen("tcp", "127.0.0.1:0")
@@ -137,14 +181,24 @@ func TestJobFileRefused(t *testing.T) {
 	c.mu.Lock()
 	c.nodes["lin"].Hello.Peer = &PeerInfo{Port: port, Fingerprint: "ab"}
 	c.liveLocked("lin").conn = &nodeConn{addr: "127.0.0.1:1"}
-	c.jobs["job1"] = &JobRec{ID: "job1", NodeID: "lin", Result: &JobResult{JobID: "job1", Files: []FileEntry{
-		{Path: "../../out.txt", Bytes: 1, InlineB64: base64.StdEncoding.EncodeToString([]byte("x"))},
-		{Path: "big.bin", Bytes: 2 << 20, SHA256: strings.Repeat("0", 64), Blob: true}}}}
 	c.mu.Unlock()
-	if w := getJobFile(c, "job1", "../../out.txt"); w.Code == 200 {
-		t.Error("a path outside the folder was served")
+	big := []FileEntry{{Path: "big.bin", Bytes: 2 << 20, SHA256: strings.Repeat("0", 64), Blob: true}}
+	for _, tc := range []struct {
+		id, status, want string
+		bring            bool
+	}{{"closed", "succeeded", "8444", true}, {"stopped", "timed_out", "runs to its end", true}, {"task", "succeeded", "only Run command", false}} {
+		c.mu.Lock()
+		j := &JobRec{ID: tc.id, NodeID: "lin", Status: "running", bring: tc.bring}
+		c.addJobLocked(j)
+		c.mu.Unlock()
+		res, _ := json.Marshal(JobResult{JobID: tc.id, Status: tc.status, Files: big})
+		c.handleNodeMessage("lin", &Envelope{Type: "job.result", Body: res})
+		waitUntil(t, "the answer", func() bool { c.mu.Lock(); defer c.mu.Unlock(); return j.Files != jobFilesComing })
+		if w := getJobFile(c, tc.id, "big.bin"); w.Code != 410 || !strings.Contains(w.Body.String(), tc.want) {
+			t.Errorf("%s: %d %s", tc.id, w.Code, w.Body)
+		}
 	}
-	if w := getJobFile(c, "job1", "big.bin"); w.Code != 502 || !strings.Contains(w.Body.String(), "8444") {
-		t.Errorf("a closed port: %d %s", w.Code, w.Body)
+	if left, _ := filepath.Glob(filepath.Join(c.dataDir, ".inputs-*")); len(left) != 0 {
+		t.Errorf("left behind: %v", left)
 	}
 }
