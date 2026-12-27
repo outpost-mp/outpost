@@ -72,6 +72,8 @@ Rules for new tests:
 - **What a test starts ends before the test does.** Go removes `t.TempDir()` as soon as the test ends; a goroutine that saves into it then fails the test with "directory not empty". Wait for the last thing the work does (for a node, its last message), or call the rig's own end (`retireTasksAtCleanup`, `flush`).
 - **A save that is booked for later is made at once in tests.** New code that delays a save asks `!asyncStateWrites.get() || controllerClosing.Load()` first, as `saveSoonLocked` in `tasks.go` does.
 - **Package variables are put back only after the work that reads them has ended**, or the race detector reports a later test. A setting that work in the background reads (a node's hello, a chat, a timer) is a `swappable` (`cmd/outpost/swappable.go`), changed in a test with `swap(t, setting, value)`.
+- **A test that changes shared state puts it back** with `t.Cleanup`: a package variable, local-only mode, the environment, the working folder. `split_test.sh` (and so `run_all.sh` and CI) adds a check after every test of `cmd/outpost` that names the one that did not (`testing/state_check.sh`; it looks at the variables some test assigns, the `swappable`s, the `atomic.Bool`s the program sets, local-only mode, the environment, the working folder, the log's writer and the default transport). A cache that a test only empties goes in `emptied` in `testing/leftovers/main.go`.
+- **A time limit on quick code counts its processor time** (`workTime`), not the clock: a busy machine can make one second of work take twelve (Linux only; elsewhere it is the clock).
 - **No test asks a real service.** Its answer, or its silence, would decide the result.
 
 To find them: `sh testing/run_all.sh late` finds work that outlives its test, every time instead of now and then. `sh testing/leftovers.sh` (by hand, about 5 minutes) finds work of one test that reads a package variable another test changes; what it finds differs a little from run to run. `SPLIT_JOBS=11 sh testing/split_test.sh -race ./cmd/outpost` runs everything with the processor busy.
@@ -549,6 +551,13 @@ another origin and uses a switched-off account's cookie and tokens on every rout
 has it report on another node's job, ask for its files, use its key as a sign-in and send malformed and oversized messages. It also
 says it has a model loaded that nobody put there and reports (as a warning, not a failure) how many chats it was then sent: an
 accepted risk in `docs/threat-model.md`. The rig version is `testing/e2e/attack.py`.
+
+**Stage `round`** (`testing/lab_round.py`) **updates the whole main cluster**: snapshots through the Proxmox API, Update everything,
+then the stages `smoke`, `inspect` and `features` with the live checks, and one short report. By hand only; without its settings it stops
+before it changes anything. Setup: `testing/LAB.md`, "Main cluster round".
+
+**Failed lab runs** open one GitHub issue per lab workflow and close it when what failed has passed (`testing/lab_issue.py`, the last step of
+every `.gitea/workflows/` job; secret `OUTPOST_GITHUB_ISSUE_TOKEN`). Nothing from the log goes into it, because the repository is public.
 
 **The soak** (`testing/lab_soak.py`, workflow `.gitea/workflows/lab-soak.yml`) is not a stage: it runs by itself in 20-minute slices for days
 on the second, throwaway cluster, and refuses the main one. `testing/LAB.md`, "Soak", says how to start, pause and read it; the

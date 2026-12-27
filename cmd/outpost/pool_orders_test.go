@@ -52,6 +52,7 @@ type orderNode struct {
 	blocked bool     // a firewall keeps other nodes from its peer port
 	late    bool     // a pooled model here fails after the running one was stopped
 
+	busy  func() bool      // its model is answering, so it refuses a load; nil: never
 	more  func(*Heartbeat) // place_orders_test.go: what its reports say besides (paused, answering)
 	inbox chan orderMsg
 	mail  [][]byte // reports that wait for a connection, as a node keeps them (link.go)
@@ -317,6 +318,10 @@ func (n *orderNode) handle(env Envelope, run int) {
 			n.statusLocked("model.load", ml.Name, "failed", "the model's files are not on this node")
 			return
 		}
+		if n.busy != nil && n.loaded != "" && n.busy() {
+			n.statusLocked("model.load", ml.Name, "failed", errAnswering.Error())
+			return
+		}
 		var tokens []string
 		for _, p := range ml.RPCPeers {
 			tokens = append(tokens, p.Token)
@@ -351,8 +356,8 @@ func (n *orderNode) handle(env Envelope, run int) {
 		if len(tokens) > 0 {
 			n.saved = "" // a pool's tokens stay off the disk: the controller starts pooled models
 		}
+		n.heartbeatLocked() // before the "ready", as a real node does (node_llama.go): a request that waited for the load finds the model
 		n.statusLocked("model.load", ml.Name, "ready", "")
-		n.heartbeatLocked()
 	case "model.unload":
 		n.takeDownLocked()
 		n.saved = ""
@@ -361,8 +366,8 @@ func (n *orderNode) handle(env Envelope, run int) {
 	case "model.back":
 		if !n.old() && (n.loaded == "" || n.err != "") && n.saved != "" && n.disk[n.saved] {
 			n.loaded, n.peers, n.err = n.saved, nil, ""
-			n.statusLocked("model.load", n.loaded, "ready", "")
 			n.heartbeatLocked()
+			n.statusLocked("model.load", n.loaded, "ready", "")
 		}
 	case "rpc.start":
 		var rs RPCStart

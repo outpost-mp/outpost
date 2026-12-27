@@ -7,11 +7,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 // file is a one-page PDF. Its objects are the given ones, numbered from 1; tail comes after them.
@@ -470,6 +472,11 @@ func FuzzReader(f *testing.F) {
 			})
 			fonts := p.Resources().Key("Font")
 			Letters(fonts.Key("F1"))
+			if letters := CIDLetters(fonts.Key("F1")); letters != nil {
+				for _, cid := range []int{-1, 0x41, 1 << 62, math.MaxInt} {
+					letters(cid)
+				}
+			}
 			if cs := CharsetOf(fonts.Key("F1")); cs != nil {
 				for s := "\x81\x40\x00A\xff"; s != ""; {
 					n, _, _ := cs.Next(s)
@@ -478,4 +485,30 @@ func FuzzReader(f *testing.F) {
 			}
 		}
 	})
+}
+
+// A font program that is broken in any way gives the letters it can, or none: it never stops the reader.
+func FuzzTrueTypeLetters(f *testing.F) {
+	table := func(cmap ...byte) []byte { // a font with this "cmap" table only
+		return append([]byte("\x00\x01\x00\x00\x00\x01\x00\x10\x00\x00\x00\x00cmap\x00\x00\x00\x00\x00\x00\x00\x1c\x00\x00\x00\x00"), cmap...)
+	}
+	f.Add(table(0, 0, 0, 1, 0, 3, 0, 1, 0, 0, 0, 12, // Windows, the first 65,536 letters: A is glyph 5, B and C by a list
+		0, 4, 0, 44, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0,
+		0, 'A', 0, 'C', 0xFF, 0xFF, 0, 0, 0, 'A', 0, 'B', 0xFF, 0xFF, 0xFF, 0xC4, 0, 0, 0, 1, 0, 0, 0, 4, 0, 0, 0, 7, 0, 8))
+	f.Add(table(0, 0, 0, 1, 0, 3, 0, 10, 0, 0, 0, 12, // all of Unicode, with a group that claims every letter
+		0, 12, 0, 0, 0, 0, 0, 28, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0, 1))
+	f.Fuzz(func(t *testing.T, data []byte) {
+		for glyph, r := range trueTypeLetters(data) {
+			if glyph <= 0 || glyph > 0xFFFF || !utf8.ValidRune(r) {
+				t.Fatalf("glyph %d is %U", glyph, r)
+			}
+		}
+	})
+}
+
+func TestTrueTypeLetterRank(t *testing.T) {
+	// The radical and the ideograph of the same shape share a glyph: the text is the ideograph.
+	if letterRank('日') >= letterRank('⽇') || letterRank('⽇') >= letterRank('\uE000') {
+		t.Error("an ideograph comes before its radical, and both before a private letter")
+	}
 }

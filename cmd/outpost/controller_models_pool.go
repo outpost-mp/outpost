@@ -435,7 +435,7 @@ func (c *Controller) compatPoolBuild(ctx context.Context, rels []ghRelease, vari
 	b := commonBuild(usable, variants)
 	if mixed {
 		if b == "" {
-			return "", fmt.Errorf("these nodes cannot share a model: every node in a pool must run the same llama.cpp build, and no build has files for all of: %s. A node that needs Outpost's compatible build (an Intel Mac without AVX2, or Linux arm64 with a glibc below %s) can only pool with others that need it", strings.Join(variants, ", "), upstreamGlibcArm64)
+			return "", fmt.Errorf("these nodes cannot share a model: every node in a pool must run the same llama.cpp build, and no build has files for all of: %s. A node that needs Outpost's compatible build (an Intel Mac, or Linux arm64 with a glibc below %s) can only pool with others that need it", strings.Join(variants, ", "), upstreamGlibcArm64)
 		}
 		return b, nil
 	}
@@ -650,7 +650,7 @@ func (c *Controller) checkPoolLocked(main string, pool []string) error {
 			return fmt.Errorf("%s is serving a vLLM model, which takes its whole graphics card; unload it first", displayName(n))
 		case len(n.Pool) > 0:
 			return fmt.Errorf("%s runs its own pool; unload it first", displayName(n))
-		case c.pipelines[h] != nil && !c.pipelines[h].release || n.Benching: // its memory is about to be used, or being measured
+		case c.pipelines[h] != nil && !c.pipelines[h].release || c.stillLoadingLocked(h) || n.Benching: // its memory is about to be used, or being measured
 			return fmt.Errorf("%s is setting up or measuring a model; try again when it has finished", displayName(n))
 		}
 		if other := c.lendingToLocked(h); other != "" && other != main {
@@ -830,12 +830,16 @@ func (c *Controller) poolKeeperPass(last map[string]time.Time, tlsWarned map[str
 // endPipeline clears a finished model setup (if it is still the current one).
 type pipeline struct {
 	cancel  context.CancelFunc
-	release bool          // Release to a node: a copy to it, not a model being set up on it
-	byHand  bool          // a person's load, which a restart of the controller cuts off (load_due.go)
-	auto    bool          // the pool keeper started it by itself: it gives way to a person's load
-	gives   bool          // a load for a chat, a request, a task or a put-back (loadWithPrefs): it gives way to a person's load too
-	done    chan struct{} // closed when the setup goroutine is finished (nil in tests)
-	once    sync.Once
+	release bool // Release to a node: a copy to it, not a model being set up on it
+	byHand  bool // a person's load, which a restart of the controller cuts off (load_due.go)
+	auto    bool // the pool keeper started it by itself: it gives way to a person's load
+	gives   bool // a load for a chat, a request, a task or a put-back (loadWithPrefs): it gives way to a person's load too
+	// A person's pooled load that questions kept from starting (refusedForAnswersLocked). Guarded by c.mu.
+	alone bool          // the node gets no new questions until the setup ends
+	again bool          // the node's last refusal was only a pause: it is to be told again
+	until time.Time     // when that ends
+	done  chan struct{} // closed when the setup goroutine is finished (nil in tests)
+	once  sync.Once
 }
 
 func (c *Controller) endPipeline(id string, p *pipeline) {

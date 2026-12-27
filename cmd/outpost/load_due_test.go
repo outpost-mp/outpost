@@ -1,10 +1,13 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/coder/websocket"
 )
 
 // A load that was under way when the controller stopped is not forgotten without a word: the next controller says so,
@@ -73,5 +76,46 @@ func TestLoadDueFollowsTheLoad(t *testing.T) {
 	waitUntil(t, "the load to end", func() bool { c.mu.Lock(); defer c.mu.Unlock(); return c.pipelines["a"] == nil })
 	if due() != "" {
 		t.Error("a load that failed left its note")
+	}
+}
+
+// The controller is killed while a person's load waits on a busy node. The next one hears from the node that it is
+// still loading, so no task takes it for free, and one that borrows it all the same gives it the person's model back.
+func TestLoadStillUnderWayAfterARestart(t *testing.T) {
+	c, key := hubController(t)
+	n := c.nodes["n1"]
+	n.LoadPrefs = &ModelLoad{Name: "asked", Ctx: 8192}
+	look := func() (prev string, loading bool) {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if ln := c.newLoanLocked("n1", "t1", "tasks-model"); ln.Prev != nil {
+			prev = ln.Prev.Name
+		}
+		return prev, c.stillLoadingLocked("n1")
+	}
+	connectAndDrop(t, c, key, func(conn *websocket.Conn) {
+		send := func(typ string, body any) {
+			b, _ := newEnvelope(typ, body)
+			if err := conn.Write(context.Background(), websocket.MessageText, b); err != nil {
+				t.Fatal(err)
+			}
+		}
+		send("node.heartbeat", Heartbeat{LoadedModel: "earlier", InferenceRdy: true, InferenceBusy: 1})
+		waitUntil(t, "the report", func() bool { c.mu.Lock(); defer c.mu.Unlock(); return c.peekLiveLocked("n1").hb != nil })
+		if prev, loading := look(); prev != "asked" || !loading {
+			t.Errorf("while the node loads: goes back to %q (still loading %v), want the model that was asked for", prev, loading)
+		}
+		// The load ends before the node's next report, which would still name the earlier model.
+		send("node.op_status", OpStatus{Op: "model.load", Target: "asked", State: "ready"})
+		waitUntil(t, "the load to end", func() bool { _, loading := look(); return !loading })
+		if prev, _ := look(); prev != "asked" {
+			t.Errorf("just after the load: goes back to %q", prev)
+		}
+	}, 0, opKey("model.load", "asked"))
+
+	// A node that says nothing of a load runs what it reports.
+	connectAndDrop(t, c, key, nil, 0)
+	if _, loading := look(); loading {
+		t.Error("a node that is at work on nothing counts as loading")
 	}
 }

@@ -100,6 +100,10 @@ func (c *Controller) newLoanLocked(id, task, model string) *TaskLoan {
 	case old != nil && old.Name == cur && cur != "":
 		p := *old
 		ln.Prev = &p
+	case c.stillLoadingLocked(id):
+		// The node is on its way to its load settings, and still names the model from before (load_due.go).
+		p := *old
+		ln.Prev = &p
 	case c.reportIsOldLocked(id):
 		// A setup has ended there since the node last reported, so the model it names is the one from before: its
 		// settings are the newer word. (A person loaded a model, a task took the node seconds later, and the node
@@ -166,7 +170,7 @@ func (c *Controller) joinLoansLocked(task string, kept []ModelSwap) {
 		}
 		old, cur := n.LoadPrefs.Loan, hb.LoadedModel
 		// Not while a load is under way there, or its previous model is on its way back (planTaskModels does not plan then).
-		if cur == "" || !old.runs(cur) || old.names(task) || c.peekLiveLocked(k.Node).loanBack != nil || c.pipelines[k.Node] != nil {
+		if cur == "" || !old.runs(cur) || old.names(task) || c.peekLiveLocked(k.Node).loanBack != nil || c.pipelines[k.Node] != nil || c.stillLoadingLocked(k.Node) {
 			continue
 		}
 		ln := *old
@@ -219,7 +223,7 @@ func (c *Controller) endLoan(id string) {
 	c.mu.Lock()
 	n := c.nodes[id]
 	hb := c.peekLiveLocked(id).hb
-	if n == nil || n.LoadPrefs == nil || n.LoadPrefs.Loan == nil || hb == nil || c.pipelines[id] != nil || !n.LoadPrefs.Loan.runs(hb.LoadedModel) {
+	if n == nil || n.LoadPrefs == nil || n.LoadPrefs.Loan == nil || hb == nil || c.pipelines[id] != nil || c.stillLoadingLocked(id) || !n.LoadPrefs.Loan.runs(hb.LoadedModel) {
 		c.mu.Unlock()
 		return
 	}

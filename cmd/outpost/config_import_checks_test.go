@@ -4,6 +4,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"outpost/internal/netguard"
 	"time"
 )
 
@@ -26,6 +28,7 @@ func TestImportCoversEverySetting(t *testing.T) {
 
 // The answer said "10 settings imported" for a file of which this controller keeps its own proxies and origins.
 func TestImportCountsWhatItTook(t *testing.T) {
+	defer netguard.SetOn(false) // the import turns local-only mode on for the whole process: later tests must not inherit it
 	c := &Controller{settings: defaultSettings(), dataDir: t.TempDir(), nodes: map[string]*NodeRec{}}
 	n, _, _, err := c.applyConfigImport(&configExport{Format: configExportFormat, Settings: map[string]any{
 		"health_amber": 5, "local_only": true, "trusted_proxies": []string{"192.0.2.1/32"}, "api_cors_origins": []string{"https://app.example.local"}, "no_such_setting": 1,

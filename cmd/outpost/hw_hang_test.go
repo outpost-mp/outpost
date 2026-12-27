@@ -319,23 +319,15 @@ func TestNewBuildWhoseCardRunFails(t *testing.T) {
 	if tr := trialFor(s.gpuTrials(gpus), "win-x64-cuda"); tr == nil || tr.Failed == "" {
 		t.Errorf("failed twice, and the picker is not told: %+v", tr)
 	}
-	// Each check tells the controller in the background, and that hello writes down the cards it found: wait for both.
-	for end := time.Now().Add(testPatience); ; time.Sleep(5 * time.Millisecond) {
-		hellos := 0
+	waitUntil(t, "both checks have told the controller", func() bool { // saying hello writes into the node's folder
+		n := 0
 		for _, e := range sent() {
 			if e.Type == "node.hello_update" {
-				hellos++
+				n++
 			}
 		}
-		if hellos >= 2 {
-			break
-		}
-		if time.Now().After(end) {
-			t.Fatalf("%d hellos went out after two checks", hellos)
-		}
-	}
-	s.helloMu.Lock()   // the last one is done with the node
-	s.helloMu.Unlock() //nolint:staticcheck // an empty critical section is the wait
+		return n >= 2
+	})
 }
 
 // A model without experts that is bigger than the graphics card: a load keeps some layers in RAM, and llama-bench, told to put

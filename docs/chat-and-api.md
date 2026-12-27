@@ -181,7 +181,7 @@ pages, sheets, slides, chapters or files and word count, and **Text** opens what
 (`chats/<id>-docs/`, deleted with the chat, copied by **Branch**) and goes to the model with that
 message every time the chat is answered, so any model can use it, not only Vision models. Limits: a
 scanned PDF has no text layer and is not read as images (the chip warns "a scan?"), and one whose fonts do not say which letters they draw gives `�` in their place, with a warning; text past about
-400,000 characters is cut (the chip says "cut to fit"); comments, and text deleted or moved away while changes were tracked, are left out of Word and OpenDocument files, and so are the numbers of numbered lists in OpenDocument files; dates and times in an Excel workbook (`.xlsx`, `.xlsb`, `.xls`) are written as `2024-03-05 14:30`, other numbers as stored, rounded to the 15 digits that Excel shows and without their format (12% is `0.12`), a failed formula as its error (`#DIV/0!`); a CSV file may have commas, semicolons or tabs between its columns; an `.xlsx` workbook is read for at most 1,048,576 rows and cells, and the text says so when it stops there; and when the conversation is longer than the
+400,000 characters is cut (the chip says "cut to fit"); comments, and text deleted or moved away while changes were tracked, are left out of Word and OpenDocument files, and so are the numbers of numbered lists in OpenDocument files; dates and times in an Excel workbook (`.xlsx`, `.xlsb`, `.xls`) are written as `2024-03-05 14:30`, percentages and money with their sign (`12.5%`, `$1234.50`, `9.50 €`), and other numbers as stored; all numbers keep the up to 15 digits that Excel holds, so they are not rounded to the decimals of the cell and have no thousands separators, and Excel's built-in money formats that follow the computer's own currency are written without one; a failed formula as its error (`#DIV/0!`); a CSV file may have commas, semicolons or tabs between its columns; an `.xlsx` workbook is read for at most 1,048,576 rows and cells, and the text says so when it stops there; and when the conversation is longer than the
 node's context window, older documents are cut first and the newest message keeps the most, with a
 note to the model that the rest did not fit. Office 97-2003 files (`.doc`, `.xls`, `.ppt`) are read for their text only:
 Word's text with tables as tab-separated cells and fields as their shown result, Excel cells with numbers as stored
@@ -489,7 +489,9 @@ one whose node is paused, offline or outside its working hours can be loaded on 
   and Unload buttons there: it is cancelled, the request is told that the node's model was changed by hand, and it
   does not replace your model afterwards.
 - **Lists**: `GET /v1/models`, `/anthropic/v1/models` and `/ollama/api/tags` show the loaded models and the library models
-  a request could load. On `/v1/models` each has `loaded` (true or false), and only loaded ones have `context_length`.
+  a request could load. On `/v1/models` each has `loaded` (true or false) and `context_length`:
+  for a loaded model the context it is served with, for one that is not the context a request would get it loaded with
+  (so a tool that needs a large context can say so before it starts). `auto` has one only while a model is loaded.
   `/ollama/api/ps` shows only what is loaded. vLLM models are listed only while loaded, because they are loaded by hand.
 
 ### When the cluster is busy
@@ -520,7 +522,7 @@ prompt on a slow node can take longer. So Outpost sends signs of life that the c
   fails after all, an answer in one piece ends as a dropped connection instead of an error text. Most libraries then try again by
   themselves, and a model that could not be loaded gives its reason at once.
 
-An app's own total time limit still applies: 10 minutes in the OpenAI and Anthropic JavaScript libraries. One answer may take 15 minutes.
+An app's own total time limit still applies: 10 minutes in the OpenAI and Anthropic JavaScript libraries. One answer may take an hour, reading the prompt included (in the web UI's chats, 15 minutes).
 
 ### Errors
 
@@ -602,7 +604,7 @@ with `--jinja`; `tool_choice`, `top_p`, `seed`, penalties, `response_format` and
 cluster makes an agent wait until the line has not moved for 2 minutes (8 at most) and then answers 503 with a [time to ask again](#when-the-cluster-is-busy). Not offered yet:
 per-token rate or spend limits. The API is plain HTTPS
 with a self-signed certificate by default; keep it on your LAN, or put a trusted certificate in front
-before exposing it. Not tested against Hermes or the real cluster.
+before exposing it. For Hermes Agent, which needs a large context and the certificate, see [the recipe](integrations.md#hermes-agent). Not tested on the real cluster.
 
 ### Documents in API requests
 
@@ -947,7 +949,7 @@ Many MCP servers have no address: their README tells you to start a program with
 - **Versions.** Only versions at least 14 days old are picked, because bad releases are often found within days. **Use the newest anyway** skips that for this one. A newer version is offered on the connector and never installed by itself; after an update every tool asks again.
 - **Running.** The program starts with the first call, one copy for each person who uses it, and stops after 10 idle minutes or with **Stop now**. At most two programs run at a time for one person and four on one node: the next one stops the one that was idle longest, which starts again when it is used. It keeps nothing: what it wrote is gone when it stops. After three failures in a row it stays stopped until **Refresh tools**; calls while its node is paused do not count.
 
-**Which nodes can.** Linux, with **Allow commands** on, the command sandbox not off, and a system that lets Outpost make private spaces for a program. Never the controller's own machine. The node list says what each node lacks. By default Ubuntu 24.04 and newer do not allow such spaces to a program that is not root; a small [Debian virtual machine](install.md#a-debian-virtual-machine-for-programs) as an extra node is the simplest way. A node service installed before this version needs `sudo outpost install node` once, so that the limits on memory and processes work. PyPI programs need the system's `python3` and `uv`, npm programs need Node.js; Outpost offers to install `uv` and Node.js when they are missing.
+**Which nodes can.** Linux, with **Allow commands** on, the command sandbox not off, and a system that lets Outpost make private spaces for a program. Never the controller's own machine. The node list says what each node lacks. A node that fails the check, for example because it was busy when it started, checks again by itself: after 30 seconds, then less and less often, at least once an hour. By default Ubuntu 24.04 and newer do not allow such spaces to a program that is not root; a small [Debian virtual machine](install.md#a-debian-virtual-machine-for-programs) as an extra node is the simplest way. A node service installed before this version needs `sudo outpost install node` once, so that the limits on memory and processes work. PyPI programs need the system's `python3` and `uv`, npm programs need Node.js; Outpost offers to install `uv` and Node.js when they are missing.
 
 **What does not work this way:** programs that need your files, a browser, Docker or a sign-in page, programs that must remember something between runs, packages from anywhere but npm and PyPI, and PyPI packages without a ready-made wheel. Use a [bridge](integrations.md#mcp-servers-that-run-as-a-program) for those. A folder of yours in the setup text, such as `/home/me/Documents`, does not exist for the program: `/tmp` is the only place it can write.
 
@@ -965,11 +967,13 @@ An admin can let chat run commands on other machines over SSH, for example a web
 
 **Limits.** One command per call, with no terminal and no keyboard input, so editors, pagers and `sudo` that asks for a password do not work. A command is stopped after 60 seconds unless a longer time is asked for (at most 10 minutes); 256 KB of each of stdout and stderr is kept. A command may be at most 2,000 characters and 20 lines and may not contain control or invisible characters, so the card always shows all of it. At most 4 commands run at once and 50 servers can be saved. No file copy and no port forwarding.
 
+**Programs left running.** A command that starts a program in the background is finished when the command itself ends, and its exit code is given then. If the program still holds the command's output open, Outpost reads on until nothing has come for 2 seconds (10 seconds at most) and says that something is still running; what it prints later is not shown, and it may end when it tries to print. Send its output to a file to avoid both: `nohup PROGRAM >FILE 2>&1 &`. When a command is stopped at its time limit, OpenSSH ends the programs it started too, but it refuses to end anything for a login as `root`: there the command may run on.
+
 **Who and where.** Admins only: other people are never offered the tool, `/ssh` or the routes. Not in project conversations, not for tasks, and never with a cloud model, so output from your servers is not sent to a paid API. **Chats may use this server** on each server switches chat use off while keeping it for the command line. **Settings → Chat → Let chats use cluster tools** off also removes the tool from the model (a typed `/ssh` still works). In Local-only mode, servers outside your network are refused. Every run, by chat or command line, goes to the audit log with who ran it, the exit code and the command (a command that had started and was cut off because the chat or the caller stopped is logged as started, then stopped); the log cuts long entries, so each one also carries the command's length and a SHA-256 fingerprint of all of it. An admin's **Full access** API token may list the servers and run commands (that is what `outpost ssh` uses, and a typed `/ssh` sent through the API counts the same); adding, trusting, changing and removing servers needs a signed-in admin in the browser. `/ssh` is taken only from the chat's own owner.
 
 A command can do anything its user may do on that server, and Outpost cannot undo it. Sign in as a user with only the rights you need rather than root.
 
-**Untested:** against a real OpenSSH server (the tests use a small SSH server inside the test), real local models choosing the tool, the real cluster, Windows and macOS controllers, Firefox and Safari.
+**Untested:** password sign-in and a changed host key on a real server of the cluster, `outpost ssh` on the real cluster, Windows and macOS controllers, Firefox and Safari.
 
 ### HTTP APIs: Gitea, Forgejo, GitHub and Proxmox from chat
 

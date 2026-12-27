@@ -16,7 +16,7 @@ The code for connectors (web addresses and programs), their sign-in, SSH servers
 - **Config file:** a paused schedule ran after an import; a planner node of the other cluster failed every run; the count of settings included those that are never taken.
 - **Default planner:** after its node was removed, every new task was refused. It is Auto then.
 
-**Left:** a command over SSH that leaves a program running in the background without redirecting its output counts as not finished until its time limit; what a program wrote before it hung at its start is not shown (the node sends it only when the program ends by itself); a file imported from another cluster loses *Start when* and *Then start*; after a save that failed on a full disk, a removed connector, server or API is back after a restart (the page says the save failed).
+**Left:** what a program wrote before it hung at its start is not shown (the node sends it only when the program ends by itself); a file imported from another cluster loses *Start when* and *Then start*; after a save that failed on a full disk, a removed connector, server or API is back after a restart (the page says the save failed).
 
 **Tried for real:** a password asked for as a question by OpenSSH 9.6 with PAM.
 

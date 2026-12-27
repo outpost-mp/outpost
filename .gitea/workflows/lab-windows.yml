@@ -170,3 +170,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) { Write-Host 'not restarting: the node could not be noted'; exit 1 }
           powershell -NoProfile -ExecutionPolicy Bypass -File testing\windows\check-windows.ps1 -NoPrompts -Reboot -ReportDir "$env:OUTPOST_REBOOT_DIR"
           exit $LASTEXITCODE
+
+      - name: Open, update or close the GitHub issue
+        if: always()
+        env:
+          OUTPOST_GITHUB_ISSUE_TOKEN: ${{ secrets.OUTPOST_GITHUB_ISSUE_TOKEN }}
+          OUTPOST_LAB_JOB: Lab (Windows)
+          OUTPOST_LAB_STATE: ${{ job.status }}
+          OUTPOST_LAB_STAGES: ${{ env.OUTPOST_WIN_STAGES }}
+        run: py -3 testing\lab_issue.py

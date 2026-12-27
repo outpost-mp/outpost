@@ -227,6 +227,7 @@ func TestSSHResultText(t *testing.T) {
 		{sshResult{ExitCode: -1, TimedOut: true}, []string{"did not finish in time", "printed nothing"}, []string{"Exit code"}},
 		{sshResult{ExitCode: -1, Stdout: "x"}, []string{"without an exit code"}, []string{"Exit code:"}},
 		{sshResult{Stdout: "x", Truncated: true}, []string{"the end is cut"}, nil},
+		{sshResult{Stdout: "x", Background: true}, []string{"Exit code: 0", "still holds its output open", "nohup"}, []string{"did not finish"}},
 		{sshResult{Stdout: " \n"}, []string{"It printed nothing."}, []string{"stdout"}},
 	} {
 		got := sshResultText("nas", &tc.res)

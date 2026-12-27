@@ -10,6 +10,7 @@ package main
 // task work.
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -102,7 +103,7 @@ func (c *Controller) v1Models() []map[string]any {
 	// "loaded" says whether a node has the model ready now; a request naming one that is not loads it first.
 	for _, m := range c.apiModels() {
 		e := map[string]any{"id": m.ID, "object": "model", "created": now, "owned_by": "outpost"}
-		if n := ctx[m.ID]; n > 0 {
+		if n := cmp.Or(ctx[m.ID], m.Ctx); n > 0 { // m.Ctx: for a model not loaded, what a request would get
 			e["context_length"] = n
 		}
 		if m.ID != "auto" {

@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -355,10 +356,17 @@ func TestMCPNodeSaysWhy(t *testing.T) {
 		t.Errorf("paused: %+v", s)
 	}
 	n.pause.on = false
+	n.mcp.state = ""
 	n.tell("mcp.start", MCPStart{RunID: "aaaaaaaaaaaa"})
 	if s := waitMCP[MCPStarted](t, n, "mcp.started"); s.RunID != "aaaaaaaaaaaa" || !strings.Contains(s.Error, "not finished checking") || !s.Busy {
 		t.Errorf("before the check is done: %+v", s)
 	}
+	n.mcp.groups, n.mcp.state = &sandbox.SealedGroups{}, "its kernel is too old" // an earlier check worked, the one after the switch was used did not
+	n.tell("mcp.start", MCPStart{RunID: "eeeeeeeeeeee"})
+	if s := waitMCP[MCPStarted](t, n, "mcp.started"); s.RunID != "eeeeeeeeeeee" || !strings.Contains(s.Error, "for now: its kernel is too old") || !s.Busy {
+		t.Errorf("after a check that failed: %+v", s)
+	}
+	n.mcp.state = "ok"
 	n.mcp.start = func(*sandbox.SealedSpec) (*sandbox.SealedProc, error) { return nil, errors.New("no") }
 	n.tell("mcp.start", MCPStart{RunID: "../x"}) // no answer to an id that is none
 	n.tell("mcp.start", MCPStart{RunID: "bbbbbbbbbbbb", Lock: strings.Repeat("ab", 20)})
@@ -437,9 +445,92 @@ func TestMCPNodeFollowsTheSwitch(t *testing.T) {
 	m.n.mcpSettings(true)
 	m.until(t, "the controller hears why not", func() bool { v := m.mcpNodes()[0]; return !v.OK && v.Why == "Its kernel is too old" })
 	m.n.mcpSettings(false)
+	m.n.resendHello()
+	m.until(t, "the controller hears that it is off", func() bool { return strings.HasPrefix(m.mcpNodes()[0].Why, "Checking") })
+	m.n.mcpSettings(true)
+	m.until(t, "the same reason is told again after the switch", func() bool { return m.mcpNodes()[0].Why == "Its kernel is too old" })
+	m.n.mcpSettings(false)
 	m.n.Node.mcp.start = works
 	m.n.mcpSettings(true)
 	m.until(t, "and that it can again", func() bool { return m.mcpNodes()[0].OK })
+}
+
+// A node that fails the check at a busy start checks again by itself, and starts nothing until a check has worked.
+func TestMCPNodeTriesAgain(t *testing.T) {
+	m := newMCPCluster(t)
+	id := m.install(t).ID
+	m.n.mcpSettings(false)
+	mcp := &m.n.Node.mcp
+	works := mcp.start
+	var tries atomic.Int32
+	var open atomic.Bool
+	mcp.waits = []time.Duration{time.Millisecond, 5 * time.Millisecond}
+	mcp.start = func(s *sandbox.SealedSpec) (*sandbox.SealedProc, error) {
+		if !open.Load() {
+			if len(s.Argv) != 1 || s.Argv[0] != "/bin/true" {
+				t.Errorf("a program was started before a check had worked: %q", s.Argv)
+			}
+			tries.Add(1)
+			return nil, errors.New("the trial ended with code 1")
+		}
+		return works(s)
+	}
+	m.n.mcpSettings(true)
+	m.until(t, "it goes on trying", func() bool { return tries.Load() > 4 })
+	m.until(t, "the controller hears why not", func() bool { v := m.mcpNodes()[0]; return !v.OK && v.Why == "The trial ended with code 1" })
+	if _, err := m.call(t, adminID, id, "env", map[string]any{"name": "REGION"}); err == nil {
+		t.Error("a program ran on a node that failed the check")
+	}
+	open.Store(true)
+	m.until(t, "the controller hears that it can", func() bool { return m.mcpNodes()[0].OK })
+	if _, err := m.call(t, adminID, id, "env", map[string]any{"name": "REGION"}); err != nil {
+		t.Error(err)
+	}
+}
+
+// Tries end with the switch, at the first one that works, and a try that was under way when the switch was used says nothing.
+func TestMCPNodeTriesOnlyWhileOn(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Linux only")
+	}
+	n := testNode(t)
+	began, answer := make(chan int, 10), make(chan error)
+	var count atomic.Int32
+	n.mcp.waits = []time.Duration{time.Millisecond}
+	n.mcp.start = func(*sandbox.SealedSpec) (*sandbox.SealedProc, error) {
+		began <- int(count.Add(1))
+		return nil, <-answer
+	}
+	state := func() string { n.mcp.mu.Lock(); defer n.mcp.mu.Unlock(); return n.mcp.state }
+	n.mcpSettings(true)
+	<-began
+	n.mcpSettings(false)
+	n.mcpSettings(true)
+	select {
+	case <-began:
+		t.Fatal("two tries at once")
+	case <-time.After(50 * time.Millisecond):
+	}
+	answer <- errors.New("old")
+	<-began // the second switching on
+	if s := state(); s != "" {
+		t.Errorf("a try from before the switch said %q", s)
+	}
+	answer <- errors.New("new")
+	<-began
+	if s := state(); s != "new" {
+		t.Errorf("state %q", s)
+	}
+	n.mcpSettings(false)
+	answer <- errors.New("late")
+	select {
+	case <-began:
+		t.Error("tried although switched off")
+	case <-time.After(50 * time.Millisecond):
+	}
+	if s := state(); s != "new" {
+		t.Errorf("state %q after it was switched off", s)
+	}
 }
 
 // G-5: with a data folder reached through a link, Outpost's own Node.js looked like one from a foreign folder.

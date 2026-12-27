@@ -306,7 +306,7 @@ node. Load a smaller model, or this one with a smaller context; what fits on whi
 
 **The load fails with `glibc too old`, or on a Jetson or Ubuntu 22.04 Arm machine.** Nothing to do: the controller
 switches that node to Outpost's compatible llama.cpp build (CPU only) by itself. GPU use on such a node needs Ubuntu
-24.04 or newer. Intel Macs without AVX2 get a compatible build the same way.
+24.04 or newer. Intel Macs always get a compatible build.
 
 **The load fails with "signal: illegal instruction".** The processor lacks an instruction set that the program needs,
 usually AVX2. In a virtual machine, set the processor type to `host`. On a real machine that is too old, use another node
@@ -389,7 +389,7 @@ sandbox that hides your home folder. Install the tool under `/usr/local` or `/op
 [install.md](install.md#letting-nodes-run-commands).
 
 **A download step fails with no network.** The node's sandbox is **strict**, which only opens the network for commands
-that name an installer (`pip install`, `npm install`, `go mod download`, `git clone` and the like). Put the installer
+that name an installer (`pip install`, `npm install`, `go mod download`, `git clone`, `curl`, `wget`, `apt`, `npx`, `mvn`, `./mvnw`, `./gradlew` and the like). Put the installer
 in the task's setup command itself, not inside a script it calls.
 
 **A test that needs the GPU fails.** The sandbox hides devices. List them in `OUTPOST_SANDBOX_EXTRA_RW` for the node

@@ -314,3 +314,30 @@ func TestSettledActionsMoveCompatBuilds(t *testing.T) {
 		t.Errorf("update: %v, compatible %v, shared %v", err, own.Force, st.Force)
 	}
 }
+
+// llama.cpp stopped publishing a file for Intel Macs, so one with AVX2 had nothing to install, and one that ran an old
+// upstream build would never have moved on. Both get the newest compatible build, whatever the other nodes run.
+func TestIntelMacWithAVX2GetsACompatibleBuild(t *testing.T) {
+	compatGitHub(t, []string{"b700", "b690"}, []string{"v1.2.0"}, []string{"v1.2.0"})
+	c := compatCluster(t, map[string]string{"pc": "b700"})
+	c.settledTarget(context.Background(), "pc", "linux-x64-cpu", "b700")
+	for name, on := range map[string]*RuntimeInfo{"new": nil, "on an upstream build": {Build: "b600", Variant: "macos-x64"}} {
+		h := &Hello{OS: "darwin", Arch: "amd64", Runtime: on}
+		c.nodes["newmac"] = &NodeRec{ID: "newmac", Name: "newmac", Hello: h}
+		v, _ := nodeVariant(h)
+		got := c.settledTarget(context.Background(), "newmac", v, on.buildOn(v))
+		if got != "v1.2.0" {
+			t.Errorf("%s: %s %q, want the compatible build v1.2.0", name, v, got)
+		}
+		rels, err := c.latestReleases(context.Background(), false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if file, _, _ := assetFor(rels, v, got); file == "" {
+			t.Errorf("%s: %s has no file for %s", name, got, v)
+		}
+	}
+	if got := c.settledTarget(context.Background(), "pc", "linux-x64-cpu", "b700"); got != "b700" {
+		t.Errorf("the plain node: %q, want b700", got)
+	}
+}

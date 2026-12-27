@@ -365,7 +365,7 @@ func (c *cliClient) launchCheckLocal(tool, model string, errOut io.Writer) (int,
 	}
 	found, ctx, loaded, onDemand := false, 0, 0, false
 	for _, d := range r.Data {
-		if d.Ctx > 0 && d.ID != "auto" {
+		if d.Ctx > 0 && d.ID != "auto" && (d.Loaded == nil || *d.Loaded) {
 			loaded++
 		}
 		if d.ID == model {

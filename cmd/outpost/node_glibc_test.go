@@ -69,7 +69,7 @@ func TestCompatVariants(t *testing.T) {
 		{Hello{OS: "linux", Arch: "arm64"}, "linux-arm64-cpu"}, // older node: glibc unknown, the install error decides
 		{Hello{OS: "linux", Arch: "amd64", Glibc: "2.31"}, "linux-x64-cpu"},
 		{Hello{OS: "darwin", Arch: "amd64", NoAVX2: true}, "macos-x64-compat"},
-		{Hello{OS: "darwin", Arch: "amd64"}, "macos-x64"},
+		{Hello{OS: "darwin", Arch: "amd64"}, "macos-x64-compat"}, // upstream has no Intel Mac builds after b13171
 		{Hello{OS: "darwin", Arch: "arm64", NoAVX2: true}, "macos-arm64"},
 	}
 	for _, c := range cases {
@@ -77,7 +77,7 @@ func TestCompatVariants(t *testing.T) {
 			t.Errorf("%+v: got %s want %s", c.h, got, c.want)
 		}
 	}
-	if compatOf("linux-arm64-cpu") != "linux-arm64-cpu-compat" || compatOf("macos-x64") != "macos-x64-compat" ||
+	if compatOf("linux-arm64-cpu") != "linux-arm64-cpu-compat" ||
 		compatOf("linux-arm64-vulkan") != "linux-arm64-cpu-compat" || compatOf("linux-x64-cpu") != "" || compatOf("macos-x64-compat") != "" {
 		t.Fatal("compatOf")
 	}
