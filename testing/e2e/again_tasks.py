@@ -68,7 +68,12 @@ async def file_ticks(pg):
 
 async def answers_kept(pg):
     # Options picked on the planner's questions were the suggested ones again after a look at another page, or a reload.
-    await show(pg, "ask"); await pg.check("#thread input[value=Go]"); await pg.uncheck("#thread input[value=None]"); await pg.check("#thread input[value='Top-N limit']")
+    await show(pg, "ask"); await pg.check("#thread input[value=Go]"); await pg.uncheck("#thread input[value=None]"); 
+    try: await pg.check("#thread input[value='Top-N limit']", timeout=4000)
+    except Exception:
+        print("DIAG", await pg.evaluate("""() => { const i = document.querySelector("#thread input[value='Top-N limit']"), r = i.getBoundingClientRect(), e = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2), b = (x) => { const q = x.getBoundingClientRect(); return [Math.round(q.x), Math.round(q.y), Math.round(q.width), Math.round(q.height)]; };
+          return JSON.stringify({ input: b(i), at: e && e.outerHTML.slice(0, 200), atBox: e && b(e), labels: [...i.closest('fieldset').parentElement.querySelectorAll('label.opt')].map((l) => [l.textContent.trim().slice(0, 30), b(l)]), win: [innerWidth, innerHeight] }); }"""))
+        raise
     want = {"q1": ["Go"], "q2": ["Case-insensitive"], "q3": ["Top-N limit"]}
     await go(pg, "#/nodes"); await show(pg, "ask"); got = await pg.evaluate("collectAnswers()"); assert got == want, f"after another page: {got}"
     await pg.reload(); await until(pg, "!!state && !!document.querySelector('#thread fieldset.q')"); got = await pg.evaluate("collectAnswers()"); assert got == want, f"after a reload: {got}"
