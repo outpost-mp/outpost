@@ -447,20 +447,7 @@ func (n *Node) unloadFromTray() error {
 // the tray, `systemctl start outpost-node` or the next boot starts it.
 func (n *Node) quit() {
 	log.Printf("quit requested from the tray icon")
-	n.mu.Lock()
-	n.updating, n.restarting = true, true // no new jobs, and those that are cut off can go to another node
-	n.mu.Unlock()
-	n.cancelAll()
-	n.waitJobsEnd()
-	n.stopServers(false)
-	n.connMu.Lock()
-	if n.conn != nil {
-		n.conn.CloseNow()
-	}
-	n.connMu.Unlock()
-	n.sweepWorkRoot()
-	os.Remove(controlPath(n.dataDir))
-	stopForGood()
+	n.end(false, endLimit, stopForGood)
 }
 
 // stopForGood exits so that the service does not start the node again by itself.

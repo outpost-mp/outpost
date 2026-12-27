@@ -89,6 +89,9 @@ type Node struct {
 	updating    bool
 	restarting  bool        // updating was set for a plain restart, not an update (only changes what jobs are told)
 	leaving     atomic.Bool // this process is about to be replaced or to end: no server program is started any more (stopServers)
+	endMu       sync.Mutex  // held for good by whoever ends this process, and while it is replaced by another program (node_end.go)
+	sigs        stopSignals // the watch for signals that ask the node to stop (node_end.go)
+	kids        childSet    // the server programs that run (node_end.go)
 	args        []string
 	llama       *llamaMgr
 	sd          *sdMgr     // stable-diffusion.cpp server for image generation (node_sd.go)
@@ -338,6 +341,7 @@ func runNode(args []string) error {
 		_ = writeNodeConfig(cfgPath, cfg) // a config from an older version has no second copy yet, or an outdated one
 	}
 
+	n.watchStopSignals() // before anything is started that would have to be stopped
 	n.leaveOldCluster()
 	n.loadPaused()
 	n.loadRest()
@@ -454,7 +458,7 @@ func (n *Node) trialWatch() {
 			continue
 		}
 		n.stopServers(false)
-		restartInto(target.path, n.args)
+		n.replaceProcess(func() { restartInto(target.path, n.args) })
 		log.Printf("update trial: restart into %s did not happen; exiting so the service manager starts the older version", target.version)
 		os.Exit(1)
 	}

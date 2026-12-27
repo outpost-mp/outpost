@@ -204,9 +204,7 @@ func (c *Controller) runLocalNodeOnce(ctx context.Context, m *localNodeMgr, exe 
 func (n *Node) localNodeWatchStdin() {
 	_, _ = io.Copy(io.Discard, os.Stdin)
 	log.Printf("controller closed the pipe; built-in node stopping")
-	n.cancelAll()
-	n.stopServers(true)
-	os.Exit(0)
+	n.end(true, endLimitLocal, func() { os.Exit(0) })
 }
 
 func (c *Controller) localNodeOn() bool {

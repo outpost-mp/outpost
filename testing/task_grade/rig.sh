@@ -18,7 +18,6 @@ stop() {
   for f in node ctl; do
     if [ -s "$RUN/$f.pid" ]; then
       p=$(cat "$RUN/$f.pid")
-      pkill -TERM -P "$p" 2>/dev/null || true # its model server: a node stopped by a signal leaves it running
       kill "$p" 2>/dev/null || true
       # two model servers at once do not fit in memory: wait for this one to be gone
       for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do kill -0 "$p" 2>/dev/null || break; sleep 1; done

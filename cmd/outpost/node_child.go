@@ -44,13 +44,14 @@ func (n *Node) startChild(cmd *exec.Cmd, how childStop) (*child, error) {
 		return nil, err
 	}
 	cmd.WaitDelay = childWaitDelay // the wait does not hang on an output pipe that something it started keeps open
-	if err := cmd.Start(); err != nil {
+	c := &child{n: n, cmd: cmd, how: how, exited: make(chan struct{})}
+	if err := n.kids.start(c); err != nil {
 		return nil, err
 	}
-	c := &child{n: n, cmd: cmd, how: how, exited: make(chan struct{})}
 	go func() {
 		c.err = cmd.Wait()
 		close(c.exited)
+		n.kids.gone(c)
 	}()
 	return c, nil
 }
@@ -131,10 +132,7 @@ var endingLimit = 90 * time.Second
 
 // kill ends the program without asking and returns once it has ended (see stop).
 func (c *child) kill() bool {
-	if c.how.group {
-		killProcGroup(c.cmd) // also what the program started and left behind
-	}
-	_ = c.cmd.Process.Kill()
+	killProgram(c.cmd, c.how.group) // with a group: also what the program started and left behind
 	if c.how.giveUp == 0 {
 		<-c.exited
 		return true
