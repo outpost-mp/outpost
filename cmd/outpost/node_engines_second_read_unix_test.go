@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -31,6 +32,9 @@ func TestHungPictureServerIsReplaced(t *testing.T) {
 	}
 	client := &http.Client{Timeout: 500 * time.Millisecond}
 	waitFor(t, func() bool { // the signal takes a moment: a server that still answers one question is not replaced
+		if runtime.GOOS == "linux" { // a slow answer on a busy machine looks like none, so ask the kernel
+			return allThreadsStopped(first.cmd.Process.Pid)
+		}
 		resp, err := client.Get(n.sd.baseURL())
 		if err == nil {
 			resp.Body.Close()
@@ -43,6 +47,18 @@ func TestHungPictureServerIsReplaced(t *testing.T) {
 	if !first.ended() {
 		t.Error("the server that hangs still runs")
 	}
+}
+
+// allThreadsStopped says that Linux has stopped every thread of a process (state T in its stat file).
+func allThreadsStopped(pid int) bool {
+	stats, _ := filepath.Glob("/proc/" + strconv.Itoa(pid) + "/task/*/stat")
+	for _, p := range stats {
+		b, err := os.ReadFile(p)
+		if _, state, ok := strings.Cut(string(b), ") "); err != nil || !ok || !strings.HasPrefix(state, "T") {
+			return false
+		}
+	}
+	return len(stats) > 0
 }
 
 // An update replaces this process and leaves what it started: uv would go on downloading for hours into a folder that the new

@@ -434,11 +434,12 @@ func TestReadersOfRealFilesStaySmall(t *testing.T) {
 	}
 	quick := func(what string, f func()) {
 		t.Helper()
-		start := time.Now()
-		if mb := allocMB(f); mb > 900 {
+		var mb int
+		d := workTime(t, func() { mb = allocMB(f) }) // the readers' own work, however busy the machine is
+		if mb > 900 {
 			t.Errorf("%s: %d MB", what, mb)
 		}
-		if d := time.Since(start); d > limit {
+		if d > limit {
 			t.Errorf("%s took %s", what, d)
 		}
 	}
