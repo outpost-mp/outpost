@@ -391,7 +391,7 @@ var nodeFieldGuards = []fieldGuardSet{
 		guard: fieldsOf(map[string]string{
 			gIsLock: "callMu mu",
 			gStart:  "n speech rerank decide",
-			gMu:     "srv port model lastUsed watching key",
+			gMu:     "srv port model lastUsed watching loading started tail key",
 		}),
 	},
 	{

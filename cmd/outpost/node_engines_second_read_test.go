@@ -187,6 +187,36 @@ func TestSmallServerInTroubleIsReplaced(t *testing.T) {
 	}
 }
 
+// A search gives up after half a minute, and a big model on a slow disk takes longer to load. The server goes on loading,
+// and the next request waits for it: started anew each time, it would never be ready.
+func TestSmallServerGoesOnLoadingAfterACancel(t *testing.T) {
+	s, asks := smallAsks(t)
+	sick := filepath.Join(t.TempDir(), "sick")
+	writeAt(t, sick, "")
+	t.Setenv("OUTPOST_FAKE_SICK", sick)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if ei := asks["embed"](ctx); ei == nil || ei.Code != "cancelled" {
+		t.Fatalf("the request that was stopped: %v", ei)
+	}
+	if ei := asks["embed"](ctx); ei == nil || ei.Code != "cancelled" { // was in the row when it was stopped
+		t.Fatalf("the second one: %v", ei)
+	}
+	if s.embed.modelName() != "small" {
+		t.Fatal("the server that was loading was stopped with the request")
+	}
+	ended := make(chan *ErrInfo, 1)
+	go func() { ended <- asks["embed"](context.Background()) }()
+	time.Sleep(time.Second)
+	os.Remove(sick)
+	if ei := <-ended; ei != nil {
+		t.Errorf("the next request: %v", ei)
+	}
+	if b, _ := os.ReadFile(filepath.Join(s.dir, "started")); strings.Count(string(b), "\n") != 1 {
+		t.Errorf("servers started:\n%s", b)
+	}
+}
+
 func genOut(t *testing.T, res JobResult) (out GenOutput) {
 	t.Helper()
 	if err := json.Unmarshal(res.Output, &out); err != nil {

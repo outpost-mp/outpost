@@ -52,10 +52,13 @@ type embedMgr struct {
 	model    string
 	lastUsed time.Time
 	watching bool
-	key      string // LLAMA_API_KEY of the running server (see llamaServerEnv)
-	speech   bool   // a speech-to-text server (node_speech.go): started with the model's audio projector, not --embeddings
-	rerank   bool   // a reranking server (node_rerank.go): started with --reranking, not --embeddings
-	decide   bool   // a decision server (node_decide.go): answers /v1/systemone, not --embeddings
+	loading  bool      // the running server has not answered yet
+	started  time.Time // when it was started
+	tail     *tailBuf  // what it printed
+	key      string    // LLAMA_API_KEY of the running server (see llamaServerEnv)
+	speech   bool      // a speech-to-text server (node_speech.go): started with the model's audio projector, not --embeddings
+	rerank   bool      // a reranking server (node_rerank.go): started with --reranking, not --embeddings
+	decide   bool      // a decision server (node_decide.go): answers /v1/systemone, not --embeddings
 }
 
 func newEmbedMgr(n *Node) *embedMgr { return &embedMgr{n: n} }
@@ -115,13 +118,19 @@ func (e *embedMgr) ensure(ctx context.Context, model string) (int, *ErrInfo) {
 // ensureOnce is one try of ensure. taken: the server ended because another program has its port.
 func (e *embedMgr) ensureOnce(ctx context.Context, model string) (port int, ei *ErrInfo, taken bool) {
 	e.mu.Lock()
-	if e.srv != nil && e.model == model && !e.srv.ended() { // ended: it died since the last call
+	if e.srv != nil && e.model == model && !e.srv.ended() && (!e.loading || time.Since(e.started) < embedStartMax) { // ended: it died since the last call
 		e.lastUsed = time.Now()
-		p := e.port
+		p, loading := e.port, e.loading
 		e.mu.Unlock()
+		if loading { // the request that started it was stopped before it was ready
+			return e.waitUp(ctx)
+		}
 		return p, nil, false
 	}
 	e.mu.Unlock()
+	if ctx.Err() != nil { // stopped while it waited for its turn
+		return 0, errf("cancelled", true, "cancelled"), false
+	}
 	e.stop()
 	if err := e.n.leavingErr(); err != nil {
 		return 0, errf("busy", true, "%v", err), false
@@ -176,13 +185,25 @@ func (e *embedMgr) ensureOnce(ctx context.Context, model string) (port int, ei *
 		return 0, errf("busy", true, "%v", err), false
 	}
 	e.srv, e.port, e.model, e.lastUsed, e.key = srv, port, model, time.Now(), key
+	e.loading, e.started, e.tail = true, time.Now(), tail
 	startWatch := !e.watching
 	e.watching = true
 	e.mu.Unlock()
 	if startWatch {
 		go e.idleLoop()
 	}
-	deadline := time.Now().Add(embedStartMax)
+	return e.waitUp(ctx)
+}
+
+// waitUp waits until the server that was started answers. A request that is stopped meanwhile leaves it loading for the
+// next one: a search gives up after half a minute, and a server that needs longer would never be ready.
+func (e *embedMgr) waitUp(ctx context.Context) (port int, ei *ErrInfo, taken bool) {
+	e.mu.Lock()
+	srv, port, tail, deadline := e.srv, e.port, e.tail, e.started.Add(embedStartMax)
+	e.mu.Unlock()
+	if srv == nil { // stopped on purpose just now
+		return 0, errf("internal", true, "the %s server stopped while starting", e.what()), false
+	}
 	var own ownCheck
 	for time.Now().Before(deadline) {
 		select {
@@ -195,7 +216,7 @@ func (e *embedMgr) ensureOnce(ctx context.Context, model string) (port int, ei *
 			e.mu.Unlock()
 			return 0, errf("internal", true, "the %s server stopped while starting%s", e.what(), exitText(srv.err, tail.String(), 3)), mine && strings.Contains(tail.String(), portTaken)
 		case <-ctx.Done():
-			e.stop()
+			go e.forgetWhenEnded(srv)
 			return 0, errf("cancelled", true, "cancelled"), false
 		case <-time.After(300 * time.Millisecond):
 		}
@@ -209,6 +230,11 @@ func (e *embedMgr) ensureOnce(ctx context.Context, model string) (port int, ei *
 				if srv.ended() { // while it was asked: the next round reports that
 					continue
 				}
+				e.mu.Lock()
+				if e.srv == srv {
+					e.loading = false
+				}
+				e.mu.Unlock()
 				go e.forgetWhenEnded(srv)
 				return port, nil, false
 			}
