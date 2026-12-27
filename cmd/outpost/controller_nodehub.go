@@ -577,6 +577,10 @@ func (c *Controller) handleNodeMessageLocked(nodeID string, env *Envelope, res *
 		if json.Unmarshal(env.Body, &st) == nil {
 			clampFloats(&st)
 			c.recordNodeOpLocked(nodeID, st)
+			if st.Op == "model.adopt" && st.State == "done" && c.peekLiveLocked(nodeID).adopts[st.Target] {
+				delete(c.peekLiveLocked(nodeID).adopts, st.Target)
+				c.recordNodeAdoptLocked(foundModel{Node: nodeID, Name: st.Target})
+			}
 		}
 	case "node.update_status":
 		var us UpdateStatus

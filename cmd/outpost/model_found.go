@@ -165,6 +165,13 @@ func (c *Controller) handleAdoptModel(w http.ResponseWriter, r *http.Request) {
 	}
 	c.mu.Lock()
 	nc := c.peekLiveLocked(fm.Node).conn
+	if nc != nil {
+		lv := c.liveLocked(fm.Node)
+		if lv.adopts == nil {
+			lv.adopts = map[string]bool{}
+		}
+		lv.adopts[fm.Name] = true
+	}
 	c.mu.Unlock()
 	if nc == nil {
 		writeJSON(w, 409, map[string]string{"error": msgNodeOffline})
@@ -209,21 +216,19 @@ func (c *Controller) adoptOnController(fm *foundModel) string {
 	return ""
 }
 
-// finishNodeAdopt waits for the node to write its manifest, then records the model as held by that node.
+// finishNodeAdopt waits for the node to write its manifest, and says so when that fails (recordNodeAdoptLocked does the rest).
 func (c *Controller) finishNodeAdopt(fm foundModel) {
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Hour)
 	defer cancel()
 	if err := c.waitNodeOp(ctx, fm.Node, "model.adopt", fm.Name, 6*time.Hour); err != nil {
 		c.setNodeOp(fm.Node, OpStatus{Op: "model.adopt", Target: fm.Name, State: "failed", Error: explainErr(err)})
-		return
 	}
-	c.recordNodeAdopt(fm)
 }
 
-// recordNodeAdopt adds the model a node took in to the library, from what the node now reports.
-func (c *Controller) recordNodeAdopt(fm foundModel) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
+// recordNodeAdoptLocked adds the model a node took in to the library, from what the node now reports. It is called for the
+// node's own "done" and not by finishNodeAdopt: that wait can be over long before, after a lost connection or a second
+// request, and the model would then be in no list at all. c.mu held.
+func (c *Controller) recordNodeAdoptLocked(fm foundModel) {
 	n := c.nodes[fm.Node]
 	if n == nil || n.Hello == nil || c.models[fm.Name] != nil {
 		return
