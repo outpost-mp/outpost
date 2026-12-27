@@ -291,6 +291,7 @@ async function loadSecurity() {
     if (tl.subject) info += `<br>${tl.self_signed ? 'Self-signed' : 'Issued by ' + esc(tl.issuer)} for ${esc(tl.subject)}; expires ${new Date(tl.expires).toLocaleDateString()}.`;
     if ((tl.needs_repin || []).length) info += `<br><b>Waiting for the new certificate: ${tl.needs_repin.map(esc).join(', ')}.</b> They take it over by themselves when they next connect. Only a node on a version from before that handoff, still offline, needs <code>outpost repin --fingerprint ${esc(tl.fingerprint)}</code> run on it by hand.`;
     setHTML('tls-info', info);
+    tlsAuthorityRender(tl);
     if (settings) {
       ownFill('bk-on', !!settings.backup_enabled); ownFill('bk-dir', settings.backup_dir || '');
       $('bk-pass-state').textContent = settings.has_backup_pass ? '· saved' : '· not set';
@@ -324,6 +325,50 @@ $('tok-create').onclick = async () => {
     loadSecurity();
   } catch (e) { toast(e.message); } finally { $('tok-create').disabled = false; }
 };
+// A certificate other apps trust: the controller's own authority (controller_ca.go). One block, drawn from /api/tls.
+function tlsAuthorityRender(tl) {
+  const a = tl.authority || {}, box = $('tls-ca');
+  const typed = $('tls-names') ? $('tls-names').value : null;
+  const names = (a.in_use ? tl.names : tl.suggested) || [];
+  let h = '<h3 class="tls-h">A certificate other apps trust</h3>';
+  if (a.in_use) {
+    h += `<p class="hint">Issued by this controller's own certificate authority and renewed by Outpost before it ends.</p>
+      <div class="rowline"><span><b>outpost-ca.crt</b> <span class="muted">· add it once to each app, phone or browser that should trust this controller. In Home Assistant: the Additional CA add-on.</span></span><a class="btn" href="/api/tls/authority.crt" download="outpost-ca.crt">Download</a></div>
+      <p class="hint">Its fingerprint, to compare where you add it: <code>${esc(a.fingerprint)}</code>. Valid until ${new Date(a.expires).toLocaleDateString()}.</p>`;
+    if ((a.missing || []).length) h += `<p class="hint"><b>This machine also has the address ${a.missing.map(esc).join(', ')}, which the certificate does not name.</b> An app that uses that address is refused: add it below and issue again.</p>`;
+  } else {
+    h += `<p class="hint">Apps such as Home Assistant refuse the certificate Outpost made for itself. Outpost can issue one from a small certificate authority of its own, whose file you add once to the other app, phone or browser.</p>`;
+    if (a.damaged) h += `<p class="hint"><b>The authority's files are damaged</b> (${esc(a.damaged)}). Make a new authority below, and give its file to every app that had the old one.</p>`;
+    else if (a.present) h += `<p class="hint">The authority made earlier is kept, so apps that have its file trust a certificate issued again from it. <a href="/api/tls/authority.crt" download="outpost-ca.crt">Download outpost-ca.crt</a></p>`;
+  }
+  h += `<label for="tls-names">Names and addresses in the certificate</label><textarea id="tls-names" rows="2" spellcheck="false" placeholder="outpost.example.local, 192.0.2.10"></textarea>
+    <p class="hint">What other apps and browsers type to reach this controller, without <code>https://</code> and the port. Nodes are not affected by this list.</p>
+    <p class="hint">${a.present && !a.damaged ? 'The authority' : 'The new authority'} can only vouch for private network addresses, names ending in <code>.local</code>, <code>.lan</code>, <code>.home.arpa</code> or <code>.internal</code>, this machine's name, and what is listed here when it is made. A copy of its key is then of little use to a thief.</p>
+    <div class="modal-foot">${a.present ? '<button class="link-btn" id="tls-ca-fresh">Make a new authority…</button>' : ''}<button class="${a.in_use ? '' : 'primary'}" id="tls-ca-issue">${a.in_use ? 'Issue again with these names' : a.present && !a.damaged ? 'Issue from the authority' : 'Make a certificate other apps can trust'}</button></div>`;
+  setHTML(box, h);
+  $('tls-names').value = typed !== null && typed.trim() ? typed : names.join(', ');
+  const issue = async (fresh) => {
+    const list = $('tls-names').value.split(/[\s,;]+/).filter(Boolean);
+    if (!list.length) { toast('Give at least one name or address'); return; }
+    const again = ' The page then loads again, and your browser asks you once more to accept the certificate unless it already has outpost-ca.crt.';
+    const q = fresh
+      ? 'Make a new certificate authority? Every app, phone and browser that has the old outpost-ca.crt stops trusting this controller until it gets the new file. Connected nodes keep working.' + again
+      : a.in_use ? 'Issue the certificate again with these names? Connected nodes are told the new fingerprint by themselves, and apps that have outpost-ca.crt notice nothing.' + again
+        : 'Replace the HTTPS certificate with one from the controller\'s own authority? Connected nodes are told the new fingerprint by themselves.' + again;
+    if (!await askConfirm(q, fresh ? { danger: true } : {})) return;
+    const b = $(fresh ? 'tls-ca-fresh' : 'tls-ca-issue'); b.disabled = true;
+    try {
+      const r = await post('/api/tls/authority', { names: list, fresh: !!fresh });
+      $('tls-names').value = '';
+      toast((r.needs_repin || []).length ? 'Certificate issued; some nodes are still waiting for it' : 'Certificate issued', 5000);
+      // A connection made from now on shows the new certificate, which this browser has not accepted yet: asked
+      // for here, in the open, not by a request in the background that just fails.
+      setTimeout(() => location.reload(), 1500);
+    } catch (e) { toast(e.message, 9000); b.disabled = false; }
+  };
+  $('tls-ca-issue').onclick = () => issue(false);
+  if ($('tls-ca-fresh')) $('tls-ca-fresh').onclick = () => issue(true);
+}
 $('tls-save').onclick = async () => {
   if (!await askConfirm('Replace the HTTPS certificate? Connected nodes are re-pinned automatically; the page will reload.')) return;
   try { const r = await post('/api/tls', { cert: $('tls-cert').value, key: $('tls-key').value }); $('tls-cert').value = ''; $('tls-key').value = ''; toast((r.needs_repin || []).length ? 'Certificate changed; some nodes need a re-pin' : 'Certificate changed'); loadSecurity(); return true; } catch (e) { toast(e.message); }

@@ -41,7 +41,7 @@ CTX = ssl._create_unverified_context()
 
 # Requests the robot's clicks may not really make: they would lock it out, or end or replace the programs under test.
 # The page gets a refusal with words, as it could from the controller.
-BLOCKED = re.compile(r"^(POST /api/(password|tls|setup|sessions/logout-all|users/[^/]+|users/[^/]+/invite|controller/(update|rollback)|update-everything|nodes/update|nodes/[^/]+/(update|rollback|restart))"
+BLOCKED = re.compile(r"^(POST /api/(password|tls|tls/authority|setup|sessions/logout-all|users/[^/]+|users/[^/]+/invite|controller/(update|rollback)|update-everything|nodes/update|nodes/[^/]+/(update|rollback|restart))"
                      r"|DELETE /api/(sessions|users|nodes)/[^/]+)$")
 # Findings that are right as they are: (kind, words in it).
 FINE = []  # (kind, words in it): findings that are known and not worth a failed run

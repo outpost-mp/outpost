@@ -23,6 +23,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
@@ -522,8 +523,14 @@ func (c *cliClient) launchCert() (string, error) {
 	if len(certs) == 0 {
 		return "", errors.New("the server showed no certificate: check that the address is an Outpost controller")
 	}
+	trust, issuer := launchRoots(certs)
+	if issuer != "" && c.errOut != nil {
+		fmt.Fprintf(c.errOut, "note: the controller's certificate was issued by %q, and the controller does not send that authority's certificate. A tool that checks certificates the usual way needs it: put the authority's certificate after the controller's own in Settings → Security and tokens → HTTPS certificate, or add it to the tool yourself\n", issuer)
+	}
 	var buf bytes.Buffer
-	pem.Encode(&buf, &pem.Block{Type: "CERTIFICATE", Bytes: certs[0].Raw})
+	for _, x := range trust {
+		pem.Encode(&buf, &pem.Block{Type: "CERTIFICATE", Bytes: x.Raw})
+	}
 	dir, err := os.UserConfigDir()
 	if err != nil {
 		return "", err
@@ -535,6 +542,37 @@ func (c *cliClient) launchCert() (string, error) {
 	name := strings.NewReplacer(":", "_", "[", "", "]", "").Replace(host) + ".pem"
 	p := filepath.Join(dir, name)
 	return p, os.WriteFile(p, buf.Bytes(), 0o644)
+}
+
+// launchRoots is what a tool is told to trust for a controller whose certificate (certs[0]) passed the pin
+// check. A certificate that signed itself is its own root. One issued by an authority, such as the
+// controller's own (controller_ca.go), is believed by Node and most other tools only when they hold the
+// authority's certificate, so the root that the controller sent along comes first; issuer is set when it
+// sent none. Certificates sent for a handoff after a swap never become a root: only what signed the pinned
+// certificate, step by step, is taken.
+func launchRoots(certs []*x509.Certificate) (trust []*x509.Certificate, issuer string) {
+	leaf := certs[0]
+	if bytes.Equal(leaf.RawIssuer, leaf.RawSubject) {
+		return []*x509.Certificate{leaf}, ""
+	}
+	cur := leaf
+	for step := 0; step < 8; step++ {
+		var next *x509.Certificate
+		for _, c := range certs[1:] {
+			if c.IsCA && bytes.Equal(c.RawSubject, cur.RawIssuer) && cur.CheckSignatureFrom(c) == nil {
+				next = c
+				break
+			}
+		}
+		if next == nil {
+			break
+		}
+		cur = next
+		if bytes.Equal(cur.RawIssuer, cur.RawSubject) {
+			return []*x509.Certificate{cur, leaf}, ""
+		}
+	}
+	return []*x509.Certificate{leaf}, leaf.Issuer.CommonName
 }
 
 // systemCABundles are where Linux and macOS keep the trusted roots as one PEM file.

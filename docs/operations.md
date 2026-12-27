@@ -280,6 +280,42 @@ and it picks that up on its next connection attempt. Because the old key vouches
 certificate, replace a certificate whose key may have leaked while every node is connected, or re-pin
 the offline ones by hand.
 
+### A certificate other apps trust
+
+The certificate a controller starts with is signed by itself. Browsers warn about it, and some apps, Home Assistant
+among them, refuse it outright. On the same card, **Make a certificate other apps can trust** has the controller make a
+small certificate authority of its own and issue its HTTPS certificate from it. You then download the authority's
+certificate, `outpost-ca.crt`, from that card and add it once to each app, phone or browser that should trust the
+controller. Nothing changes on a controller where the button is never pressed.
+
+- **Names and addresses.** The certificate holds the names and addresses in the list above the button: what other apps
+  and browsers type to reach the controller. The list starts with the address in your browser, the machine's name and
+  its addresses. To add one later, change the list and press **Issue again with these names**. The card says so when the
+  machine has an address the certificate does not name.
+- **Nodes** are handed over as after a pasted certificate (above): connected ones are told the new fingerprint, and one
+  that was off gets in with its old one. A node never trusts the authority, only the one certificate in use. The
+  certificate keeps the controller's key, so an **Add node** command that was copied earlier still works.
+- **Your browser** asks once more to accept the certificate, until `outpost-ca.crt` is added to it or to the system.
+  The command line client asks for `--trust` again if it did not connect while the handover was still being sent.
+- **Renewal.** An issued certificate lasts 825 days, the longest Apple devices accept. Outpost issues the next one by
+  itself 60 days before the end, from the same authority, so apps that have `outpost-ca.crt` notice nothing. Each
+  renewal is in `audit.log`. A certificate you paste yourself is never renewed or replaced by Outpost.
+- **What the authority may vouch for** is limited, and written into its certificate: private network addresses
+  (`10.x`, `172.16` to `172.31`, `192.168.x`, `100.64.0.0/10`, link-local and loopback, and the IPv6 ranges `fc00::/7`
+  and `fe80::/10`), names ending in `.local`, `.lan`, `.home.arpa` and `.internal`, the machine's own name, and the
+  names and addresses that were in the list when the authority was made. A device that has `outpost-ca.crt` refuses a
+  certificate from it for anything else, so a copy of the authority's key cannot be used to pose as a website. A name
+  outside the limits needs **Make a new authority…**, and the new file on every device that had the old one. Use that
+  too if the key may have been copied.
+- **The files.** `ca.crt` and `ca.key` in the controller's data folder, each with a second copy (`.bak`), and in the
+  encrypted backup. The key never leaves the controller: it needs it to renew. If both copies are damaged the controller
+  runs as before and the card asks for a new authority.
+- **To keep the authority's key off the controller**, make the authority yourself and paste its certificate
+  ([how](integrations.md#home-assistant-uses-your-models)); Outpost then renews nothing.
+
+Checked by tests with Go, OpenSSL, Python and Chromium. Not tried: adding the file on real iPhones, Macs, Android phones
+and Windows, and whether each of those enforces the limits.
+
 **Settings → Storage and backup → Backup.** *Download backup* gives one encrypted `.opb` file (AES-256-GCM, key from your
 passphrase with PBKDF2) holding everything in the controller's data folder: accounts, settings, the encrypted
 Claude key and `secret.key`, node keys, the TLS certificate, API tokens, the spending ledger, all chats, tasks,
@@ -532,7 +568,7 @@ encrypted.
 
 | | Controller (`/var/lib/outpost/controller`) | Node (`~/.outpost/node`) |
 | --- | --- | --- |
-| Config | `tls.crt/key`, `tls_handoff.pem` (only after a certificate swap, until every node has the new fingerprint), `admin.json`, `api_tokens.json`, `settings.json` (secrets encrypted with `secret.key`), `nodes.json`, `spend.json` (cloud spending ledger), `messaging.json` (the Telegram and Discord bots, their tokens encrypted, and who is linked) | `node.json` (node key) |
+| Config | `tls.crt/key`, `tls_handoff.pem` (only after a certificate swap, until every node has the new fingerprint), `ca.crt/key` (only after you had Outpost [make a certificate other apps trust](#a-certificate-other-apps-trust)), `admin.json`, `api_tokens.json`, `settings.json` (secrets encrypted with `secret.key`), `nodes.json`, `spend.json` (cloud spending ledger), `messaging.json` (the Telegram and Discord bots, their tokens encrypted, and who is linked) | `node.json` (node key) |
 | Models | `models/<name>/` (only for models stored on the controller) | `models/<name>/` (from Hugging Face or the controller) |
 | llama.cpp | `runtime/<variant>/` (from GitHub releases) | `llama/<build>-<variant>/` |
 | Work | `tasks/<id>/` (conversation, `result.zip`, `artifacts/`, attachments; `repo/` unless the task is in a project), `projects/<id>/` (`project.json`, `repo/`) | `work/` — deleted after every job |
