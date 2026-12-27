@@ -374,7 +374,10 @@ func (r *codeRunner) exec(ctx context.Context, run *CodeRun, tool, file string) 
 		if (res != nil && res.Status == "timed_out") || strings.Contains(err.Error(), "timeout") || strings.Contains(err.Error(), "timed out") {
 			run.Error = fmt.Sprintf("Stopped after the %d-second limit.", int(chatRunTimeout.Seconds()))
 		}
-		return "Error: the program did not finish on " + run.Node + ": " + run.Error
+		if out != nil { // what it printed until then says where it was
+			run.Stdout, run.Stderr = clipTail(out.StdoutTail, 20000), clipTail(out.StderrTail, 20000)
+		}
+		return "Error: the program did not finish on " + run.Node + ": " + run.Error + printedBefore(out, runOutCap)
 	}
 	r.c.fetchRunFiles(ctx, node, res)
 	return r.report(run, out, res, node)

@@ -86,3 +86,23 @@ func TestRunCodeBringsBackBigFiles(t *testing.T) {
 }
 
 func rawJSON(v any) json.RawMessage { b, _ := json.Marshal(v); return b }
+
+// What a command printed before its time ran out was thrown away: a model that has to mend a hanging test could not see
+// which one hangs.
+func TestTimedOutCommandKeepsItsOutput(t *testing.T) {
+	c, ch := runCtl(t)
+	delete(c.nodes, "win")
+	out := rawJSON(ExecOutput{ExitCode: -1, StdoutTail: "test_a ok\ntest_b ..."})
+	execNodeRig(t, c, "lin", func(JobDispatch, ExecSpec) JobResult { return JobResult{Status: "timed_out", Output: out} })
+	r := c.newCodeRunner(ch, nil)
+	if got := r.run(t.Context(), runCall("sh", "x")); !strings.Contains(got, "60-second limit") || !strings.Contains(got, "test_b ...") {
+		t.Errorf("run_code: %q", got)
+	}
+	if run := r.done()[0]; !strings.Contains(run.Stdout, "test_b") || run.Error == "" {
+		t.Errorf("kept with the answer: %+v", run)
+	}
+	o, res, err := c.runExecJobFiles(t.Context(), "lin", []string{"x"}, nil, nil, nil, "t", 1e9)
+	if err == nil || res.Status != "timed_out" || !strings.Contains(printedBefore(o, 100), "test_b") {
+		t.Errorf("a task's command: %+v %v", o, err)
+	}
+}
