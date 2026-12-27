@@ -456,7 +456,7 @@ model:     auto   (or a model's name, from GET /v1/models)
 `POST /v1/chat/completions` supports streaming, `max_tokens`, `stop`, tools (tool calls stream as the model
 writes them, id and name first, then the arguments in pieces, so editors can show them live; a node that is
 still on an older version sends them in one piece at the end), image parts as `data:` URIs for vision models, and `reasoning_content`
-for thinking models (send `reasoning_effort: "none"`, or `chat_template_kwargs: {"enable_thinking": false}` as llama.cpp takes it, to ask a thinking model not to think). `stream_options: {"include_usage": true}` adds the token counts at the end of a stream. A model from your library that no node has loaded is loaded for the request, see
+for thinking models (send `reasoning_effort: "none"`, or `chat_template_kwargs: {"enable_thinking": false}` as llama.cpp takes it, to ask a thinking model not to think; a program that can only set a model's name can put `:no-think` after it, as in `auto:no-think`). A reply that is only thinking, with no answer and no tool call, is asked for again without thinking, so `content` is not left empty. `stream_options: {"include_usage": true}` adds the token counts at the end of a stream. A model from your library that no node has loaded is loaded for the request, see
 [Models by name](#models-by-name); an unknown name returns 404. When every node is busy a
 request waits for a free slot and returns 503 when the line has not moved for 2 minutes (8 minutes at most). Choose **Chat only** when you create a
 token for a tool: such a token works on `/v1/`, `/anthropic` and `/ollama` and nothing else (not on the image API, `/mcp` or `/api/`). The controller's certificate is

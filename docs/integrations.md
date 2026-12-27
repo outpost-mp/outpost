@@ -8,7 +8,7 @@ Short recipes for wiring Outpost into tools people already run: Open WebUI, Lite
 - The controller's certificate is self-signed unless you installed your own. Tools running in Docker or on another machine must trust it, or be told to skip verification for this one host. Each recipe says where. Installing your own certificate is the cleaner fix ([Sign-in security](operations.md#sign-in-security-api-tokens-certificate-and-backups)).
 - Use model `auto` unless you want one model; `GET /v1/models` lists the names, and a library model that is not loaded yet is [loaded for the request](chat-and-api.md#models-by-name).
 
-**None of these have been tried against the real tools**, except the MCP bridge, Hermes Agent and OpenClaw. The Outpost side of each recipe (the endpoints) is tested; the menus and settings names of the other programs are written from their documentation and may differ in your version. Home Assistant in particular cannot be tested from the build machine.
+**Open WebUI, LiteLLM and n8n have not been tried against the real tools**; the other recipes say what was tried. The Outpost side of each recipe (the endpoints) is tested; the menus and settings names of the other programs are written from their documentation and may differ in your version.
 
 ## Open WebUI
 
@@ -48,13 +48,83 @@ For a self-signed certificate, n8n's HTTP Request node has an *Ignore SSL Issues
 
 ## Home Assistant
 
-Two things work today, one is a best guess.
+Home Assistant runs wherever you already have it; Outpost does not install or host it. It can be connected both ways, and you can do either one alone:
 
-**Notifications from Outpost into Home Assistant (works with any version).** Create an automation with a *Webhook* trigger, copy its URL, and paste it as Outpost's notification webhook. The payload fields (`event`, `title`, `message`, `task_id`, `url`) are available as `trigger.json`. Use it to announce a finished task on a speaker or phone.
+- [Home Assistant thinks with your cluster's models](#home-assistant-uses-your-models): its voice and text assistant controls your devices, and the model runs on your nodes.
+- [An Outpost chat controls your home](#an-outpost-chat-controls-your-home): "turn on the kitchen lights" in a chat.
 
-**Start a saved task from Home Assistant.** Add a `rest_command` that POSTs to `https://192.0.2.10:8443/api/templates/<id>/run` with the header `Authorization: Bearer <token>` (a **Run saved tasks** token), then call it from any automation. Set `verify_ssl: false` on the command if the certificate is self-signed.
+It can also [hear from Outpost and start saved tasks](#notifications-and-saved-tasks).
 
-**Use the cluster as the voice assistant's brain (best guess).** Home Assistant's own *OpenAI Conversation* integration may not let you change the server address; the HACS integration *Extended OpenAI Conversation* does take a base URL and an API key, so give it `https://192.0.2.10:8443/v1`, the token and the model `auto`. The built-in *Ollama* integration asks for a server URL: try `https://192.0.2.10:8443/ollama`, which is Outpost's Ollama-compatible address. Whether Home Assistant accepts a path in that URL, and whether it talks to a self-signed certificate, is **not verified**. Small local models are slow to answer a voice request on a CPU-only node, so check the speed of the loaded model first. Tool calling for controlling devices needs a model that handles tools well.
+**Tried on 2026-12-27** with Home Assistant 2026.12.3 in Docker with its demo devices, one Linux machine, a real llama.cpp and Qwen3.5 2B on 4 CPU cores. Both directions switched lights. **Not tried:** Home Assistant OS, real devices, voice (speech to text and back), a GPU, other models, or installing Additional CA from the Marketplace (its files were copied in by hand).
+
+### Home Assistant uses your models
+
+This uses Home Assistant's own **llama.cpp** integration (in Home Assistant 2026.8 or newer), which works with any OpenAI-compatible server.
+
+**1. Load a model for tools with room to read.** On the **Nodes** page choose **Load model…**, pick a model that is trained for tools and set **Context size** to 16,384 or more. Home Assistant sends its instructions and a description of every action with each request: about 5,700 tokens with six demo lights, and more with more exposed devices.
+
+**2. Give the controller a certificate Home Assistant accepts.** Home Assistant has no "ignore the certificate" switch, so it cannot connect to the certificate Outpost makes for itself. If your controller already has a publicly trusted certificate (for example from Let's Encrypt), skip this step. Otherwise make a small certificate authority of your own. On a machine with OpenSSL 3, with your controller's name and address in place of the examples:
+
+```sh
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 3650 \
+  -subj "/CN=Home CA" -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign" \
+  -keyout home-ca.key -out home-ca.crt
+openssl req -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -subj "/CN=outpost" \
+  -addext "subjectAltName=DNS:controller.example.local,IP:192.0.2.10" \
+  -addext "extendedKeyUsage=serverAuth" -addext "basicConstraints=CA:FALSE" \
+  -keyout outpost.key -out outpost.csr
+openssl x509 -req -in outpost.csr -CA home-ca.crt -CAkey home-ca.key -CAcreateserial \
+  -days 825 -copy_extensions copy -out outpost.crt
+```
+
+- In Outpost, **Settings → Security and tokens → HTTPS certificate** (under Advanced): paste `outpost.crt` and `outpost.key`, then **Use this certificate**. Nodes take over the new one by themselves. It ends after 825 days; make and upload a new one before then with the last two commands.
+- Keep `home-ca.key` somewhere safe. Anyone who has it can make certificates that Home Assistant will believe.
+- In Home Assistant, install **Additional CA** ([hass-additional-ca](https://github.com/Athozs/hass-additional-ca), not part of Home Assistant; from the Marketplace in 2026.11 or newer, through HACS before that). Copy `home-ca.crt` to the folder `additional_ca` in your Home Assistant configuration folder, add this to `configuration.yaml` and restart:
+
+  ```yaml
+  additional_ca:
+    home: home-ca.crt
+  ```
+
+  If the log then says the certificate is missing and Home Assistant needs to be restarted, restart once more.
+
+Additional CA does not work with Outpost's own self-signed certificate: that is not a certificate authority, and Home Assistant leaves it out. A Home Assistant that you run in Docker yourself can instead be given the environment variable `REQUESTS_CA_BUNDLE`, pointing at a file with the usual public certificates followed by Outpost's (this was not tried).
+
+**3. Make a token.** **Settings → Security and tokens**, name it `home-assistant`, choose **Chat only**.
+
+**4. Add the integration.** In Home Assistant, **Settings → Devices & services → Add integration → llama.cpp**:
+
+- URL: `https://192.0.2.10:8443/v1`
+- API key: the token
+- Model: type `auto:no-think`
+
+**5. Choose what it may control** on Home Assistant's exposed entities page (under **Settings → Voice assistants**), and pick the new agent in your Assist pipeline.
+
+**About `:no-think`.** Put `:no-think` after any model name and a thinking model answers without thinking first. On the test machine, thinking made one command take almost 2 minutes; without it commands took 6 to 55 seconds. Plain `auto` works too, and may choose better on harder requests.
+
+### An Outpost chat controls your home
+
+**1. In Home Assistant**, add the **Model Context Protocol Server** integration (**Settings → Devices & services → Add integration**), and expose the entities you want reachable.
+
+**2. In Outpost**, **Settings → Connections → Connectors → Add a connector**:
+
+- Address: `http://homeassistant.example.local:8123/api/mcp/assist` (your Home Assistant's address; use its IP address if the name is not found)
+- Header name `Authorization`, header value `Bearer ` followed by a long-lived access token (in Home Assistant: your profile → **Security** → **Long-lived access tokens**)
+
+Keep the `/assist` at the end. It offers device control only. Without it an administrator's token also offers tools that change Home Assistant's configuration, more than 40 in all, and a chat takes at most 40.
+
+**Signing in instead of a token** also works, but only when Home Assistant's address is `https` (or Home Assistant runs on the controller itself). Switch on **OAuth sign-in** on the Connectors card, add the connector without a header, open **Client ID** under it, enter your Outpost address exactly as in your browser's address bar (for example `https://192.0.2.10:8443`), save and **Sign in**. It was tried with both programs on one machine over `http`.
+
+**3. In a chat**, switch the connector on for that chat and ask. Each tool asks before it runs until you set it to **Always** in the connector's settings. Use a model on your nodes that is good with tools; a very small one may pick the wrong action or miss a room name.
+
+Over `http` the token crosses your network readable. Use `https` for Home Assistant if the network is not one you trust.
+
+### Notifications and saved tasks
+
+Not tried with Home Assistant; the Outpost side is tested.
+
+- **Notifications from Outpost.** Create an automation with a *Webhook* trigger, copy its URL, and paste it as Outpost's notification webhook. The payload fields (`event`, `title`, `message`, `task_id`, `url`) are available as `trigger.json`.
+- **Start a saved task.** Add a `rest_command` that POSTs to `https://192.0.2.10:8443/api/templates/<id>/run` with the header `Authorization: Bearer <token>` (a **Run saved tasks** token). Set `verify_ssl: false` on the command if the certificate is self-signed.
 
 ## MCP servers that run as a program
 
