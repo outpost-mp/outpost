@@ -51,18 +51,21 @@ var mcpIDRE = regexp.MustCompile(`^[a-z0-9]{8,64}$`)
 // nodeMCP is the node's set of programs. A run is in runs from the moment it is asked for until it has ended.
 type nodeMCP struct {
 	mu     sync.Mutex
-	on     bool   // the cluster's switch
-	state  string // "ok", or why this node cannot; "" = not tried yet
+	on     bool          // the cluster's switch
+	off    chan struct{} // closed when the switch goes off; one for each time it was turned on
+	state  string        // "ok", or why this node cannot; "" = not tried yet
 	groups *sandbox.SealedGroups
 	runs   map[string]*nodeRun
 	ended  []string // ids that must not be started again
 	heard  time.Time
 	watch  bool
 
+	tryMu     sync.Mutex // one try of a sealed space at a time; taken before mu
 	installMu sync.Mutex // one install at a time
 	fetching  func()     // ends the install step that runs now
 
 	// tests only
+	waits   []time.Duration // instead of mcpTryWaits
 	send    func(typ string, body any)
 	gateOpt func(*gate.Options)
 	extra   []string // more environment for an install
@@ -86,30 +89,93 @@ type mcpInstalled struct {
 	Bytes    int64  `json:"bytes"`
 }
 
-// mcpSettings takes over the cluster's switch. Turned on, it tries a sealed space once and tells the
-// controller whether this node can.
+// mcpTryWaits are the waits after a try that failed; the last one repeats. A node that was busy when it started
+// can seal off a program a minute later, and one that never can pays for one short process an hour.
+var mcpTryWaits = []time.Duration{30 * time.Second, time.Minute, 2 * time.Minute, 5 * time.Minute, 15 * time.Minute, time.Hour}
+
+// errMCPNever is a reason that stays for as long as this program runs.
+type errMCPNever struct{ error }
+
+// mcpSettings takes over the cluster's switch. Turned on, the node tries a sealed space until one works.
 func (n *Node) mcpSettings(on bool) {
 	m := &n.mcp
 	m.mu.Lock()
 	was := m.on
 	m.on = on
-	try := on && !was
+	if on && !was {
+		m.off, m.state = make(chan struct{}), ""
+		go n.mcpTryUntil(m.off)
+	}
+	if was && !on && m.off != nil {
+		close(m.off)
+		m.off = nil
+	}
 	m.mu.Unlock()
 	if was && !on {
 		go n.mcpStopAll("programs as connectors were switched off")
 	}
-	if try {
-		go func() {
-			err := n.mcpTry()
-			m.mu.Lock()
-			m.state = "ok"
-			if err != nil {
-				m.state = err.Error()
-			}
-			m.mu.Unlock()
-			n.resendHello()
-		}()
+}
+
+// mcpTryUntil tries a sealed space until one works or off is closed, and tells the controller what it found
+// whenever that changes. No program starts before a try has worked (mcpStart).
+func (n *Node) mcpTryUntil(off chan struct{}) {
+	m := &n.mcp
+	waits := m.waits
+	if waits == nil {
+		waits = mcpTryWaits
 	}
+	for i := 0; ; i++ {
+		err, current := n.mcpTryOnce(off)
+		if !current || err == nil || errors.As(err, new(errMCPNever)) {
+			return
+		}
+		select {
+		case <-off:
+			return
+		case <-time.After(waits[min(i, len(waits)-1)]):
+		}
+	}
+}
+
+// mcpTryOnce is one try; current is false when the switch was turned off meanwhile, and its result is dropped then.
+func (n *Node) mcpTryOnce(off chan struct{}) (err error, current bool) {
+	m := &n.mcp
+	m.tryMu.Lock() // a try clears away the groups of an earlier one, which must not be running
+	defer m.tryMu.Unlock()
+	m.mu.Lock()
+	current = m.off == off
+	m.mu.Unlock()
+	if !current {
+		return nil, false
+	}
+	if e := n.leavingErr(); e != nil {
+		return e, true // the groups belong to the next program soon; try again if this one stays
+	}
+	err = n.mcpTry()
+	state := "ok"
+	if err != nil {
+		state = err.Error()
+	}
+	m.mu.Lock()
+	current = m.off == off
+	was := m.state
+	if current {
+		m.state = state
+	}
+	m.mu.Unlock()
+	if !current {
+		return nil, false
+	}
+	if state == was {
+		return err, true // told already
+	}
+	if err != nil {
+		log.Printf("this node cannot run programs as connectors for now: %v", err)
+	} else if was != "" {
+		log.Print("this node can run programs as connectors now")
+	}
+	n.resendHello()
+	return err, true
 }
 
 // mcpState is what the node says about itself in its hello.
@@ -156,7 +222,7 @@ func (m *nodeMCP) isOn() bool {
 
 func (n *Node) mcpTry() error {
 	if runtime.GOOS != "linux" {
-		return errors.New("only a Linux node can seal off a program")
+		return errMCPNever{errors.New("only a Linux node can seal off a program")}
 	}
 	m := &n.mcp
 	if m.start != nil { // a test build

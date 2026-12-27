@@ -76,6 +76,7 @@ var nodeLockKind = map[string]string{
 	"extEngine.mu":       lockState,
 	"extEngine.attachMu": lockTurn, // one attach or detach at a time
 	"nodeMCP.mu":         lockState,
+	"nodeMCP.tryMu":      lockTurn, // one try of a sealed space at a time
 	"nodeMCP.installMu":  lockTurn, // one install of a program at a time
 	"nodeMail.mu":        lockState,
 	"copyTurns.mu":       lockState,

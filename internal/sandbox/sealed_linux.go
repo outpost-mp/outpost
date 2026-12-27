@@ -18,6 +18,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 	"unsafe"
@@ -799,7 +800,14 @@ func trySealed(s *SealedSpec) error {
 	defer p.closeSockets()
 	defer p.Stdout.Close()
 	defer p.Stderr.Close()
-	if code := p.Wait(); code != 0 {
+	var late atomic.Bool
+	stop := time.AfterFunc(sealedStart, func() { late.Store(true); p.Kill() })
+	code := p.Wait()
+	stop.Stop()
+	if late.Load() && code != 0 {
+		return fmt.Errorf("the trial did not end within %v", sealedStart)
+	}
+	if code != 0 {
 		return fmt.Errorf("the trial ended with code %d", code)
 	}
 	return nil
