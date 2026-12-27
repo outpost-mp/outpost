@@ -73,7 +73,13 @@ func (c *Controller) chatDiskUse(limit int) []chatDisk {
 		d.Total = d.Text + d.Images + d.Docs + d.Runs
 		out = append(out, d)
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Total > out[j].Total })
+	// chats of one size keep one order, newest first: they come from a map, and the list moved about on every look
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Total != out[j].Total {
+			return out[i].Total > out[j].Total
+		}
+		return out[i].ID > out[j].ID
+	})
 	if limit > 0 && len(out) > limit {
 		out = out[:limit]
 	}

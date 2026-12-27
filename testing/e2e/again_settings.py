@@ -367,7 +367,9 @@ async def no_false_alarm(r):
     await pg.click("#set-chatkey"); await quiet("changing the key that sends"); await pg.click("#set-chatkey"); await pg.evaluate("() => Guard.settingsReset()")
     await pg.fill("#set-q", "backup"); await quiet("searching the settings"); await pg.fill("#set-q", "")
     st = await r.get("/api/settings")
-    async def allowed(x): await x.fulfill(json={**st, "connector_programs": True})
+    # Only the save says programs are allowed. When a read said so too and arrived before the click, the click switched
+    # them off and the wait below ended before the save was answered.
+    async def allowed(x): await x.fulfill(json={**st, "connector_programs": x.request.method == "POST"})
     await pg.route("**/api/settings", allowed); await r.section(pg, "conn"); await pg.click("#cp-on"); await until(pg, "cpOn", "programs were not allowed"); await quiet("allowing programs")
     await pg.close()
 

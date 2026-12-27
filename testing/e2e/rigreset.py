@@ -53,6 +53,14 @@ if sys.argv[1] == "save":
 else:
     with open(FILE) as f:
         want = json.load(f)
+    # a node a script made fail is marked shaky or unreliable for a week: later scripts would see its line and its place change
+    for n in call("/api/state")["nodes"]:
+        if n.get("health"):
+            print(f"rigreset: health of {n['id']} reset (was {n['health']})")
+            try:
+                call(f"/api/nodes/{n['id']}/health/reset", {})
+            except urllib.error.HTTPError as e:
+                print(f"rigreset: health not reset: {e.code} {e.read().decode()[:200]}")
     have = now()
     for path, a, b in (("/api/settings", want["settings"], have["settings"]), ("/api/placement", {"mode": want["placement"]}, {"mode": have["placement"]}),
                        (f"/api/nodes/{want['node_id']}/settings", want["node"], have["node"])):

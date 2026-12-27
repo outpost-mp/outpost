@@ -409,6 +409,7 @@ class Walker:
             if not await box.is_visible() or not await box.is_enabled() or await self.js("() => __rb.dialogs().length"): return
             text = f"a thought {self.n} not sent yet"
             here = await self.js("() => location.hash")
+            typed_in = await self.js("() => chatWant")   # the conversation the box belongs to
             how = old["how"] if old else r.choice(["page", "reload", "back"])
             if A.no_reload and how == "reload": how = "page"
             self.note(act, how=how, text=text)
@@ -423,7 +424,12 @@ class Walker:
                 await asyncio.sleep(0.25)
                 now = await self.js("() => (document.getElementById('chat-text') || {}).value")
                 if now and text in now: break
-            else: await self.find("typing lost", f"a message not sent yet is gone after {how}, at {re.sub(r'[0-9a-f]{10,}', 'N', here)}: {str(now)[:40]!r}")
+            else:
+                # A project's address can show another conversation the next time: the one used last in a visit, then its
+                # main one. The text is not lost when it is still kept for the conversation it was typed in.
+                kept = await self.js("""([w, t]) => chatWant !== w && Object.entries((JSON.parse(sessionStorage.getItem('outpost.chatBox') || '{}')).boxes || {})
+                    .some(([k, b]) => k.endsWith('/' + w) && b.v.includes(t))""", [typed_in, text])
+                if not kept: await self.find("typing lost", f"a message not sent yet is gone after {how}, at {re.sub(r'[0-9a-f]{10,}', 'N', here)}: {str(now)[:40]!r}")
         elif act == "key":
             k = old["key"] if old else r.choice(KEYS)
             self.note(act, key=k); await pg.keyboard.press(k)
@@ -486,7 +492,7 @@ class Walker:
 
     async def look(self):
         deep = self.n % 6 == 0
-        if not self.pg.url.startswith(U + "/") or re.match(r"/(api|m|t)/", self.pg.url[len(U):]):
+        if not self.pg.url.startswith(U + "/") or re.match(r"/((api|m|t)/|licenses$)", self.pg.url[len(U):]):   # plain answers, not the app
             await self.pg.goto(U + "/#/chat"); return
         s = await self.js("(d) => window.__rb ? __rb.look(d) : null", deep)
         if not s: return
@@ -501,7 +507,13 @@ class Walker:
                 await self.pg.goto(U + "/"); await self.pg.reload()
                 if await self.js("() => document.getElementById('app').classList.contains('hidden')"): await self.sign_in()
                 return
-        if s.get("gone"): await self.find("blank", "the page has no app in it")
+        if s.get("gone"):   # a page that is being loaded anew has no app in it yet: look once more when it has had time
+            try: await self.pg.wait_for_load_state("load", timeout=10000)
+            except PWError: pass
+            await asyncio.sleep(1.5)
+            again = await self.js("() => window.__rb ? __rb.look(false) : null")
+            if again and again.get("gone"): await self.find("blank", "the page has no app in it")
+            return
         self.blank = self.blank + 1 if s["blank"] else 0
         if self.blank:
             await asyncio.sleep(1)
