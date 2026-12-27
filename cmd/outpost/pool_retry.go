@@ -158,7 +158,7 @@ func (c *Controller) poolFreshLocked(main string) {
 // pool keeper does not.
 func (c *Controller) setupHoldsLocked(id string) bool {
 	p := c.pipelines[id]
-	return p != nil && !p.auto
+	return p != nil && !p.auto && !p.gives
 }
 
 // endRetry waits until the pool keeper's cancelled try on a node (nil: there was none) has sent its last message, so what

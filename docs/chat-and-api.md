@@ -481,6 +481,13 @@ one whose node is paused, offline or outside its working hours can be loaded on 
   tried again for 2 minutes, and after that on another node first, if one can run it. A 503 or 529 also says [when to ask again](#when-the-cluster-is-busy).
 - **Two apps naming two models** on a cluster with one suitable node will not swap back and forth: after a switch the
   node keeps its model for 10 minutes and the other app gets 503. Use `auto` for both, or give each model its own node.
+- **The node gets its own model back.** A model that a request (or a chat on Auto) loads in place of the one a node
+  was running is borrowed: when it has not been used for 30 minutes, the node loads the model it ran before, and
+  *Recent model changes* says so. Loading or unloading a model on that node yourself ends this: the node keeps what you
+  chose. A node that ran nothing keeps the requested model.
+- **Your own Load comes first.** A load that a request, a chat or a task started on a node does not block the Load
+  and Unload buttons there: it is cancelled, the request is told that the node's model was changed by hand, and it
+  does not replace your model afterwards.
 - **Lists**: `GET /v1/models`, `/anthropic/v1/models` and `/ollama/api/tags` show the loaded models and the library models
   a request could load. On `/v1/models` each has `loaded` (true or false), and only loaded ones have `context_length`.
   `/ollama/api/ps` shows only what is loaded. vLLM models are listed only while loaded, because they are loaded by hand.
@@ -539,7 +546,7 @@ is free first, so a copy never makes it slower, and later requests are shared be
 - **One at a time.** The cluster loads one copy, then waits 15 seconds to see whether it was enough. A copy that fails to
   load is not tried again for 10 minutes. A sleeping node that already has the model is
   woken instead; if it is not back within 30 seconds, a copy is loaded after all.
-- **Afterwards** the copy is an ordinary loaded model: it leaves memory when idle, and its node takes another model by the usual rules.
+- **Afterwards** the copy is a borrowed model: it leaves memory when idle, its node takes another model by the usual rules, and when the copy was not used for 30 minutes the node is set back to the model it had before.
   *Models → Ready models → Recent model changes* lists it as "second copy: every node with it was busy", with **Undo**.
 - **To turn it off** for a node, set its Model control to Manual; for the cluster, set Placement to *Ask first* or *Loaded
   only* (requests then load no models at all). Chats and tasks use a copy once it is there but do not start one.

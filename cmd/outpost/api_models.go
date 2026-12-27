@@ -182,7 +182,7 @@ type apiFail struct {
 	until time.Time
 }
 
-const apiFailWait = 2 * time.Minute
+var apiFailWait = 2 * time.Minute // a variable so that tests need not wait
 
 // apiMayRemove: may this request remove models from a node's disk to make room? As in chat, only an admin
 // may, signed in or with a full access token: a token limited to the APIs is for tools and does not manage the cluster.
@@ -251,7 +251,7 @@ func (c *Controller) ensureModelReady(ctx context.Context, model string, mayRemo
 		plan.Why = "asked for through the API"
 		l := c.startAPILoadLocked(plan, func(err error) {
 			delete(c.apiFails, model)
-			if err != nil {
+			if err != nil && !noTurn(err) { // a node that was taken away says nothing about the model: the next request plans anew
 				if c.apiFails == nil {
 					c.apiFails = map[string]apiFail{}
 				}
@@ -360,9 +360,13 @@ func (c *Controller) planNamedModelLocked(model string, mayRemove bool) (*chatLo
 			continue
 		}
 		hb := c.peekLiveLocked(id).hb
+		l := c.nodeLookLocked(id, helpers, now) // the rules are in place_rules.go
+		lose, soon := l.mayLose(placeSwitch, false)
 		p, no := c.planOnNodeFilter(id, n, hb, "", model, true, false)
 		if p != nil {
 			p.failed = c.failedThereLocked(id, model)
+			p.borrow = true // no person chose this node: what it runs comes back afterwards
+			p.since = c.peekLiveLocked(p.Node).hand + 1
 		}
 		switch {
 		case p == nil && code == 404:
@@ -379,14 +383,14 @@ func (c *Controller) planNamedModelLocked(model string, mayRemove bool) (*chatLo
 			if code == 404 {
 				why = "making room for it would remove other models, which only an admin's full access token may do"
 			}
-		case hb.Paused || hb.GPUYielding || c.pipelines[id] != nil || c.peekLiveLocked(id).reserved > 0 || c.claimedLocked(id) || !n.Hours.open(now) || c.pictureComing(id):
+		case l.wait() != "":
 			why, code = "every node that can run it is busy, paused, outside its working hours or giving its GPU to a game or another program; try again later", 503
-			if hb.Paused || hb.GPUYielding || !n.Hours.open(now) {
+			if l.long() {
 				soonest(retryMost)
 			} else {
 				soonest(retryBusy)
 			}
-		case hb.LoadedModel != "" && now.Sub(c.chatSw.switchedAt(id)) < chatSwitchCool:
+		case !lose && soon:
 			soonest(max(chatSwitchCool-now.Sub(c.chatSw.switchedAt(id)), time.Second))
 			if code == 404 {
 				why, code = fmt.Sprintf("the node that can run it changed models less than %d minutes ago; try again later", int(chatSwitchCool/time.Minute)), 503
