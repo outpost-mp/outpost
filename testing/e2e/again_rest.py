@@ -1,6 +1,6 @@
 # What a check of the fixes behind the again_*.py scripts found: faults that were beside them or came with them. Each check
 # says what the person saw. Nothing here changes the rig.
-import asyncio, os, sys
+import asyncio, os, re, sys
 from playwright.async_api import async_playwright
 from pwlaunch import launch, console_noise
 E = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
@@ -37,7 +37,21 @@ async def thousands(pg):
         assert got == want, f"{typed} typed for several nodes: {got}"
     await pg.evaluate("closeModal('modal-nset')")
 
-STEPS = [ask_name, thousands]
+async def big_file(pg):
+    # A file over 1 MB that Run command brought back was downloaded as an empty file.
+    node = await pg.evaluate("state.nodes.find((n) => n.online && n.exec_enabled).id")
+    job = await pg.evaluate("""(n) => post(`/api/nodes/${n}/jobs`, { command: "mkdir out; head -c 3000000 /dev/zero > 'out/big #1.bin'; echo small > out/small.txt", collect: 'out/*', timeout_s: 60 }).then((r) => r.job_id)""", node)
+    await pg.evaluate("(id) => openJob(id)", job); await until(pg, "document.querySelectorAll('#job-files a').length === 2", 30000)
+    for name, size in (("big #1.bin", 3000000), ("small.txt", 6), ("big #1.bin", 3000000)):
+        async with pg.expect_download() as d: await pg.click(f"#job-files a >> text={name}")
+        f = await d.value; got = os.path.getsize(await f.path())
+        assert (f.suggested_filename, got) == (name, size), f"{name}: {f.suggested_filename}, {got} bytes"
+    # When it cannot be fetched the reason is shown; the browser itself says only that a download failed.
+    await pg.route(re.compile("/file.*check=1"), lambda r: r.fulfill(status=410, content_type="application/json", body='{"error":"the node has deleted this file"}'))
+    await pg.click("#job-files a >> text=big #1.bin"); await until(pg, "document.body.innerText.includes('The node has deleted this file')")
+    await pg.evaluate("closeModal('modal-job')")
+
+STEPS = [ask_name, thousands, big_file]
 
 async def main():
     bad = []
