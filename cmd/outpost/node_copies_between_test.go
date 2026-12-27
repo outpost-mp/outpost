@@ -66,6 +66,9 @@ func TestAdoptOutlastsACut(t *testing.T) {
 		c.opWake.fire()
 	}
 	conn(&nodeConn{})
+	c.mu.Lock()
+	c.liveLocked("n").adopts = map[string]bool{"m": true} // asked for
+	c.mu.Unlock()
 	c.setNodeOp("n", OpStatus{Op: "model.adopt", Target: "m", State: "checking"})
 	done := make(chan struct{})
 	go func() { defer close(done); c.finishNodeAdopt(foundModel{Node: "n", Name: "m"}) }()
@@ -80,7 +83,7 @@ func TestAdoptOutlastsACut(t *testing.T) {
 	c.mu.Lock()
 	c.nodes["n"].Hello.Models = []ModelInfo{{Name: "m", Bytes: 5, Files: []ModelFile{{Path: "m.gguf", Bytes: 5}}}}
 	c.mu.Unlock()
-	c.setNodeOp("n", OpStatus{Op: "model.adopt", Target: "m", State: "done"})
+	c.handleNodeMessage("n", &Envelope{Type: "node.op_status", Body: []byte(`{"op":"model.adopt","target":"m","state":"done"}`)})
 	waitChan(t, done, "the end of the wait")
 	if c.models["m"] == nil {
 		t.Error("the model is not in the library")
