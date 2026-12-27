@@ -33,4 +33,5 @@ Now:
   not started again.
 - A model server that ends together with the node is not counted as a crash.
 
-Left: a node that is killed outright (`kill -9`, out of memory) or crashes, outside a systemd or Windows service, still leaves its servers.
+Left: a node that is killed outright (`kill -9`, out of memory) or crashes, outside a systemd or Windows service, still leaves its servers. Closed by
+[crashed-node-leftovers](crashed-node-leftovers.md).

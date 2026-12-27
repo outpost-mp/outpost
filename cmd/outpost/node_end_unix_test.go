@@ -25,6 +25,7 @@ func TestNodeEndHelper(t *testing.T) {
 		t.Skip("run by the tests of node_end.go")
 	}
 	n := &Node{dataDir: t.TempDir(), stats: newStatSampler()}
+	n.kids.notes = os.Getenv("OUTPOST_TEST_NODE_NOTES")
 	n.workRoot = filepath.Join(n.dataDir, "work")
 	n.llama, n.embed, n.speech, n.rerank, n.decide = newLlamaMgr(n), newEmbedMgr(n), newSpeechMgr(n), newRerankMgr(n), newDecideMgr(n)
 	n.sd, n.rpc, n.vllm = newSDMgr(n), newRPCMgr(n), newVLLMMgr(n)
@@ -85,12 +86,18 @@ type endingNode struct {
 
 func startEndingNode(t *testing.T, how string, wantLines ...string) *endingNode {
 	t.Helper()
+	return startEndingNodeIn(t, "", how, wantLines...)
+}
+
+// startEndingNodeIn is startEndingNode for a node that keeps its notes of running servers in the folder notes.
+func startEndingNodeIn(t *testing.T, notes, how string, wantLines ...string) *endingNode {
+	t.Helper()
 	r, w, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
 	}
 	cmd := exec.Command(os.Args[0], "-test.run=^TestNodeEndHelper$")
-	cmd.Env = append(os.Environ(), "OUTPOST_TEST_NODE_END="+how)
+	cmd.Env = append(os.Environ(), "OUTPOST_TEST_NODE_END="+how, "OUTPOST_TEST_NODE_NOTES="+notes)
 	cmd.Stdout = w
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := cmd.Start(); err != nil {

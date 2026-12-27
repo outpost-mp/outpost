@@ -258,8 +258,10 @@ async def task(pg, prompt="Build a word counter CLI."):
     await task_is(pg, tid, "awaiting_approval"); return tid
 async def task_is(pg, tid, *want, secs=60):
     async def f():
-        t = await call(pg, "GET", f"/api/tasks/{tid}"); return t if t["status"] in want else None
-    return await until(f"task {want}", f, secs)
+        t = await call(pg, "GET", f"/api/tasks/{tid}"); is_[:] = [t["status"]]; return t if t["status"] in want else None
+    is_ = []
+    try: return await until(f"task {want}", f, secs)
+    except AssertionError as e: raise AssertionError(f"{e}, it is {is_}")
 
 @check
 async def approve_twice(a, b, ph):
@@ -375,7 +377,9 @@ async def shared_project_two_people(a, b, ph):
 
 @check
 async def read_marks_from_two_tabs(a, b, ph):
-    await a.evaluate("() => pjMarkSeen('t-one', new Date().toISOString())"); await b.evaluate("() => pjMarkSeen('t-two', new Date().toISOString())")
+    await a.evaluate("() => pjMarkSeen('t-one', new Date().toISOString())")
+    await shows(b, "what the first tab marked", "() => (localStorage.getItem('outpost.taskSeen') || '').includes('t-one')", 5)  # WebKit hands it over a moment later
+    await b.evaluate("() => pjMarkSeen('t-two', new Date().toISOString())")
     got = json.loads(await a.evaluate("() => localStorage.getItem('outpost.taskSeen')"))["seen"]
     need("t-one" in got and "t-two" in got, f"one tab forgot what the other had marked read: {list(got)}")
 
@@ -402,6 +406,10 @@ async def main():
         br = await launch(p, executable_path=os.environ.get("OUTPOST_CHROMIUM") or None, args=["--no-sandbox"])
         W.update(browser=br, pw=open(E + "pw.txt").read().strip())
         desk = await br.new_context(ignore_https_errors=True, viewport={"width": 1280, "height": 860})
+        # A browser of its own for the second lane. Playwright's WebKit on Linux speaks only HTTP/1.1, with a few
+        # connections for all tabs of one browser, and every tab keeps one or two live streams open: with the tabs of both
+        # lanes in one browser, requests waited for ever (2026-12-27). Chromium, Firefox and a real Safari use HTTP/2.
+        desk2 = await br.new_context(ignore_https_errors=True, viewport={"width": 1280, "height": 860})
         phone = await br.new_context(ignore_https_errors=True, viewport={"width": 390, "height": 800}, has_touch=True)
         samc = await br.new_context(ignore_https_errors=True, viewport={"width": 1280, "height": 860})
         first = await desk.new_page(); await first.goto(U + "/")
@@ -409,7 +417,7 @@ async def main():
         W["sam_name"] = "sam" + RUN
         inv = await call(first, "POST", "/api/users", {"name": W["sam_name"], "role": "user"})
         W["sam_id"] = inv.get("id") or inv.get("user", {}).get("id") or next(u["id"] for u in (await call(first, "GET", "/api/users"))["users"] if u["name"] == W["sam_name"])
-        for ctx, body, path in ((samc, {"password": "sam-password-1"}, "/api/invite/" + inv["invite"].split("/invite/")[1]), (phone, {"password": W["pw"], "name": "admin"}, "/api/login")):
+        for ctx, body, path in ((samc, {"password": "sam-password-1"}, "/api/invite/" + inv["invite"].split("/invite/")[1]), (phone, {"password": W["pw"], "name": "admin"}, "/api/login"), (desk2, {"password": W["pw"], "name": "admin"}, "/api/login")):
             q = await ctx.new_page(); await q.goto(U + "/"); r = await q.evaluate(CALL, ["POST", path, body]); need(r["code"] == 200, r); await q.close()
         tok = await call(first, "POST", "/api/apitokens", {"name": "manytabs " + RUN, "scope": "", "approve_held": True})
         import hashlib, ssl
@@ -418,21 +426,32 @@ async def main():
         await first.close()
         W["sam"] = await tab(samc)
         todo = [f for f in CHECKS if not ONLY or any(w in f.__name__ for w in ONLY)]
-        async def lane():  # each lane has its own two tabs and phone; most of the time goes to waiting for answers
+        async def lane(desk):  # each lane has its own two tabs and phone; most of the time goes to waiting for answers
             a, b, ph = await tab(desk), await tab(desk), await tab(phone)
-            while todo: await one(todo.pop(0), a, b, ph)
+            while todo:
+                if not await one(todo.pop(0), a, b, ph):
+                    print("      the tabs of this lane do not answer any more: going on with new ones", flush=True)
+                    a, b, ph = [await asyncio.wait_for(tab(c), 60) for c in (desk, desk, phone)]
         async def one(f, a, b, ph):
+            """Runs one check. False when a tab stopped answering: a call to such a tab waits for ever, so all of them have a limit."""
             t = time.time()
-            try: await f(a, b, ph); print(f"ok    {f.__name__} ({time.time() - t:.0f} s)", flush=True)
+            try: await asyncio.wait_for(f(a, b, ph), 240); print(f"ok    {f.__name__} ({time.time() - t:.0f} s)", flush=True); return True
             except Exception as e:
-                FAILED.append(f.__name__); print(f"FAIL  {f.__name__}: {str(e).splitlines()[0]}", flush=True)
-                for q in (a, b, ph, W["sam"]):
-                    await q.unroute_all(behavior="ignoreErrors")
-                    await q.evaluate("() => { document.querySelectorAll('.overlay:not(.hidden)').forEach((m) => m.classList.add('hidden')); const t = document.getElementById('chat-text'); if (t) t.value = ''; try { chatEditing = null; } catch (e) {} }")
+                FAILED.append(f.__name__); print(f"FAIL  {f.__name__}: {(str(e).splitlines() or ['no end after 240 s'])[0]}", flush=True)
+            alive = True
+            for name, q in (("a", a), ("b", b), ("phone", ph), ("sam", W["sam"])):
+                try: print(f"      {name}: " + await asyncio.wait_for(tidy(q), 15), flush=True)
+                except Exception as e: alive = False; print(f"      {name}: no answer ({type(e).__name__})", flush=True)
+            return alive
+        async def tidy(q):
+            await q.unroute_all(behavior="ignoreErrors")
+            return await q.evaluate("""() => { const open = [...document.querySelectorAll('.overlay:not(.hidden)')], said = location.hash + ' ' + open.map((m) => m.innerText.slice(0, 200)).join(' | ').replace(/\\s+/g, ' ');
+              open.forEach((m) => m.classList.add('hidden')); const t = document.getElementById('chat-text'); if (t) t.value = ''; try { chatEditing = null; } catch (e) {} return said; }""")
         open(E + "fast", "w").close()  # the stand-in model answers in about two seconds instead of eight
-        try: await asyncio.gather(*[lane() for _ in range(2)])
+        try: await asyncio.gather(*[lane(d) for d in (desk, desk2)])
         finally: os.remove(E + "fast")
-        await br.close()
+        try: await asyncio.wait_for(br.close(), 30)
+        except asyncio.TimeoutError: print("the browser did not close", flush=True)
     if ERRORS: print("page errors:", ERRORS)
     if FAILED or ERRORS: raise SystemExit("failed: " + ", ".join(FAILED or ["page errors"]))
     print("manytabs: all checks passed")
