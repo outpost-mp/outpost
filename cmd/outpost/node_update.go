@@ -101,7 +101,7 @@ func (n *Node) applyUpdate(u NodeUpdate) {
 		n.conn.CloseNow()
 	}
 	n.connMu.Unlock()
-	relaunch(n.agentDir(), n.args)
+	n.replaceProcess(func() { relaunch(n.agentDir(), n.args) })
 	n.stays()
 	fail("the new version is in place but the restart did not happen: restart Outpost on the node by hand") // only reached if exec failed
 }
@@ -177,7 +177,7 @@ func (n *Node) applyRollback(version string) {
 		n.conn.CloseNow()
 	}
 	n.connMu.Unlock()
-	restartInto(target.path, n.args)
+	n.replaceProcess(func() { restartInto(target.path, n.args) })
 	n.stays()
 	n.mu.Lock()
 	n.updating = false
@@ -211,7 +211,7 @@ func (n *Node) restartSelfFor(who string) {
 	n.connMu.Unlock()
 	self, err := os.Executable()
 	if err == nil {
-		restartInto(self, n.args)
+		n.replaceProcess(func() { restartInto(self, n.args) })
 	}
 	log.Printf("could not restart in place (%v); exiting so the service manager starts it again", explainErr(err))
 	os.Exit(1)
