@@ -11,6 +11,7 @@ package main
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -298,6 +299,12 @@ func (c *Controller) handleV1Chat(w http.ResponseWriter, r *http.Request) {
 		oaiError(w, 400, "invalid_request_error", err.Error())
 		return
 	}
+	// "auto:no-think" or "name:no-think": for a program that can set a model's name but not reasoning_effort, such as
+	// Home Assistant, where a voice command should not wait for the model to think.
+	var noThink bool
+	if req.Model, noThink = strings.CutSuffix(strings.TrimSpace(req.Model), ":no-think"); noThink {
+		spec.Params.NoThink = true
+	}
 	owner := ""
 	if u := c.identify(r); u != nil {
 		owner = u.ID
@@ -371,9 +378,16 @@ func (c *Controller) handleV1Chat(w http.ResponseWriter, r *http.Request) {
 		}
 		return finish
 	}
+	// A thinking model sometimes ends its turn with thinking and no answer, most often after a tool result. It is asked
+	// again without thinking, as in chats: a program such as Home Assistant would otherwise say nothing.
+	infer := func(sink *apiSink) (*InferenceOutput, error) {
+		return withAnswerAfterThinking(func(ctx context.Context, s InferenceSpec) (*InferenceOutput, error) {
+			return c.apiInfer(ctx, run, s, "API: chat", sink)
+		})(r.Context(), spec)
+	}
 	if !req.Stream {
 		var out *InferenceOutput
-		hold.during(func() { out, err = c.apiInfer(r.Context(), run, spec, "API: chat", nil) })
+		hold.during(func() { out, err = infer(nil) })
 		if err != nil {
 			f := apiFaultOf(err)
 			fail(f.status, f.openAI())
@@ -394,7 +408,7 @@ func (c *Controller) handleV1Chat(w http.ResponseWriter, r *http.Request) {
 			"choices": []any{map[string]any{"index": 0, "message": msg, "finish_reason": finishOf(out)}}, "usage": usage(out)})
 		return
 	}
-	out, err := c.apiInfer(r.Context(), run, spec, "API: chat", &apiSink{
+	out, err := infer(&apiSink{
 		delta: func(text string, reason bool) {
 			if reason {
 				chunk(map[string]any{"reasoning_content": text})
