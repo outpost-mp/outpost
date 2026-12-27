@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -117,8 +118,22 @@ func (n *notifier) httpClient() *http.Client {
 	if n.client != nil {
 		return n.client
 	}
-	return &http.Client{Timeout: 15 * time.Second}
+	return &http.Client{Timeout: 15 * time.Second, CheckRedirect: func(r *http.Request, via []*http.Request) error {
+		if r.Method != via[0].Method {
+			// After a 301 or 302 a POST goes on as a GET without its text. The start page of an ntfy server answers that
+			// with 200, and the message counted as sent. The usual cause is http:// typed for a server that moved to https://.
+			return http.ErrUseLastResponse
+		}
+		if len(via) >= 10 {
+			return errors.New("the address redirects in a circle")
+		}
+		return nil
+	}}
 }
+
+// noticeMax is how much of a message goes out: Discord refuses more than 2,000 characters, ntfy more than 4,096 bytes, and
+// the title and the link need room too.
+const noticeMax = 1500
 
 // forgetNotices drops what the browser list and the notifications that wait for a connection still hold about a task that was deleted: its title is in each of them.
 func (c *Controller) forgetNotices(taskID string) {
@@ -167,6 +182,10 @@ func (c *Controller) deliverNotification(event, title, message, taskID string) {
 // deliverNotificationTo is deliverNotification for something that belongs to one person ("" = the admin) and
 // has no task yet, such as a saved task that did not start.
 func (c *Controller) deliverNotificationTo(owner, event, title, message, taskID string) {
+	title = clipRunes(title, 200)
+	if short := clipBytes(message, noticeMax); short != message {
+		message = strings.TrimSpace(short) + " …"
+	}
 	c.mu.Lock()
 	ns := c.settings.Notify
 	enc := ns.NtfyTokenEnc

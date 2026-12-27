@@ -212,11 +212,18 @@ func (c *Controller) createTask(req createReq, files []attachedFile, opt createO
 	_, taskInstr, defPlanner := c.prefsFor(owner) // the owner's defaults, else the cluster's (userprefs.go)
 	set.DefaultPlanner, set.Instructions = defPlanner, taskInstr
 	if proj != nil {
+		typed := req.Planner
 		req = proj.applyDefaults(req)
+		if typed == "" && c.plannerGone(req.Planner) {
+			req.Planner = "" // the project's own default was a node that has been removed
+		}
 	}
 	askedPlanner := req.Planner != ""
 	if req.Planner == "" {
 		req.Planner = set.DefaultPlanner
+		if c.plannerGone(req.Planner) {
+			req.Planner = "auto" // the default was a node that has been removed (or is another cluster's, from a config file)
+		}
 		// The stock default is Claude, which cannot plan without a key; until one is saved, behave as Auto (a ready
 		// node first, then any API key that exists) instead of failing on the first task.
 		if (req.Planner == "claude" || req.Planner == "") && c.anthropicKey() == "" {
@@ -410,6 +417,14 @@ func (c *Controller) resolveAutoPlanner(p string) (string, error) {
 	return "", errors.New("Auto (local + API) found nothing usable: no node with a model ready, and no Claude or OpenRouter key (see the order in Settings → Tasks)")
 }
 
+// plannerGone: the planner is a node this cluster does not have.
+func (c *Controller) plannerGone(planner string) bool {
+	id, node := strings.CutPrefix(planner, "node:")
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return node && c.nodes[id] == nil
+}
+
 func isCloudPlanner(p string) bool { return p == "claude" || p == "openrouter" }
 
 // checkPlanner checks a planner can be used; orModel is the OpenRouter model
@@ -433,7 +448,9 @@ func (c *Controller) checkPlanner(p, orModel string) error {
 	id := strings.TrimPrefix(p, "node:")
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if _, ok := c.nodes[id]; !ok || !strings.HasPrefix(p, "node:") {
+	if _, ok := c.nodes[id]; !ok && strings.HasPrefix(p, "node:") {
+		return errors.New("the node picked as the planner has been removed: pick another planner")
+	} else if !ok || !strings.HasPrefix(p, "node:") {
 		return errors.New("pick Claude, OpenRouter or a node as the planner")
 	}
 	return nil

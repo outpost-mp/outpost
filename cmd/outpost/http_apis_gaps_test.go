@@ -214,6 +214,9 @@ func TestAPITestButton(t *testing.T) {
 		}
 		id := v["id"].(string)
 		for st, msg := range map[int]string{200: "", 204: "", 401: "refused the token", 403: "refused the token", 404: "is the address right", 302: "is the address right", 500: "HTTP 500"} {
+			if kind == apiKindOther && st == 404 { // nothing at the bare address says nothing about the token
+				msg = "could not be tried"
+			}
 			mu.Lock()
 			status = st
 			mu.Unlock()

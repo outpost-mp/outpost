@@ -198,7 +198,7 @@ func sshViewOf(s *SSHServer) sshView {
 
 var (
 	sshNameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,39}$`)
-	sshUserRe = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]{0,63}$`)
+	sshUserRe = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._@+\\-]{0,127}$`) // also jo@example.local and EXAMPLE\jo, as accounts of a domain are written
 	sshHostRe = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$`)
 )
 
@@ -291,20 +291,45 @@ func (c *Controller) sshScan(ctx context.Context, s *SSHServer, algos []string) 
 // errSSHHostKey: the server showed a key other than the pinned one.
 var errSSHHostKey = errors.New("the server's host key is not the one you trusted; nothing was sent to it. Check the server, then trust the new key under Settings → Connections → SSH servers")
 
+// sshAnswerPassword answers a server that asks for the password as a question (keyboard-interactive): FreeBSD, and every
+// server where PasswordAuthentication is off and PAM does the asking, take no password any other way. Only one hidden
+// question gets the password, and only once: a second one is either the same question again (it was wrong) or something
+// else, such as a one-time code, and then *asked says so.
+func sshAnswerPassword(pw string, asked *error) ssh.KeyboardInteractiveChallenge {
+	first := ""
+	return func(_, _ string, questions []string, echos []bool) ([]string, error) {
+		switch {
+		case len(questions) == 0: // only a message
+			return nil, nil
+		case len(questions) == 1 && !echos[0] && first == "":
+			first = questions[0] + " "
+			return []string{pw}, nil
+		case len(questions) == 1 && first == questions[0]+" ":
+			*asked = errSSHPassword
+		default:
+			*asked = errors.New("the server asks for more than a password, such as a one-time code, which Outpost cannot give: use a key for this server")
+		}
+		return nil, *asked
+	}
+}
+
+var errSSHPassword = errors.New("the server refused the password")
+
 // sshConnect opens an authenticated connection to a server whose host key is trusted.
 func (c *Controller) sshConnect(ctx context.Context, s *SSHServer) (*ssh.Client, error) {
 	pinned, err := sshParseKeyLine(s.HostKey)
 	if err != nil {
 		return nil, errors.New("the server's host key has not been trusted yet (Settings → Connections → SSH servers)")
 	}
-	var auth ssh.AuthMethod
+	var auth []ssh.AuthMethod
+	var asked error // why the server's questions could not be answered
 	switch s.Auth {
 	case sshAuthPassword:
 		pw, err := c.decrypt(s.PasswordEnc)
 		if err != nil || pw == "" {
 			return nil, errors.New("no password is saved for this server")
 		}
-		auth = ssh.Password(pw)
+		auth = []ssh.AuthMethod{ssh.Password(pw), ssh.KeyboardInteractive(sshAnswerPassword(pw, &asked))}
 	default:
 		pemText, err := c.decrypt(s.KeyEnc)
 		if err != nil || pemText == "" {
@@ -314,10 +339,10 @@ func (c *Controller) sshConnect(ctx context.Context, s *SSHServer) (*ssh.Client,
 		if err != nil {
 			return nil, errors.New("the key for this server cannot be read; remove the server and add it again")
 		}
-		auth = ssh.PublicKeys(signer)
+		auth = []ssh.AuthMethod{ssh.PublicKeys(signer)}
 	}
 	mismatch := false
-	cfg := &ssh.ClientConfig{User: s.User, Auth: []ssh.AuthMethod{auth}, Timeout: sshDialTimeout,
+	cfg := &ssh.ClientConfig{User: s.User, Auth: auth, Timeout: sshDialTimeout,
 		HostKeyAlgorithms: sshHostKeyAlgos(pinned),
 		HostKeyCallback: func(_ string, _ net.Addr, key ssh.PublicKey) error {
 			if key.Type() != pinned.Type() || !bytes.Equal(key.Marshal(), pinned.Marshal()) {
@@ -343,9 +368,12 @@ func (c *Controller) sshConnect(ctx context.Context, s *SSHServer) (*ssh.Client,
 		if strings.Contains(err.Error(), "no common algorithm for host key") {
 			return nil, errSSHHostKey
 		}
+		if asked != nil {
+			return nil, asked
+		}
 		if strings.Contains(err.Error(), "unable to authenticate") {
 			if s.Auth == sshAuthPassword {
-				return nil, errors.New("the server refused the password")
+				return nil, errSSHPassword
 			}
 			return nil, fmt.Errorf("the server refused the key: add Outpost's public key for this server to ~/.ssh/authorized_keys of %s there", s.User)
 		}
