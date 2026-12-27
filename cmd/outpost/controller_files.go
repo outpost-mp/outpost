@@ -256,7 +256,7 @@ func (c *Controller) fetchJobFiles(ctx context.Context, nodeID, jobID string, fi
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			return out, err
 		}
-		if f.Blob {
+		if f.Blob && f.Bytes > 0 { // a node with more files than fit in a message leaves empty ones to be fetched too
 			base := done
 			_, err := transfer.Fetch(ctx, transfer.Request{
 				ID: "art/" + jobID + "/" + f.Path, Dest: p, Size: f.Bytes, SHA256: f.SHA256,
