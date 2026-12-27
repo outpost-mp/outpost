@@ -1415,7 +1415,8 @@ func (n *Node) cancelJob(id string) {
 		c()
 	}
 	n.mu.Unlock()
-	n.dropJobMail(id) // nobody waits for it
+	// Nobody waits for its output. Its end is still told: the controller counts the job as running until it hears of it.
+	n.mail.drop(func(it mailItem) bool { return it.job == id && it.typ == "job.output" })
 }
 
 // loadAsked runs a load the controller asked for, with the ticket taken when the request arrived.
