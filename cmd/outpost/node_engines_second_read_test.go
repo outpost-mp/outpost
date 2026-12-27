@@ -217,6 +217,18 @@ func TestSmallServerGoesOnLoadingAfterACancel(t *testing.T) {
 	}
 }
 
+// After a failed answer a node rests for some seconds. Dictation in that time was told that no node has llama.cpp.
+func TestSpeechOnARestingNode(t *testing.T) {
+	c := bestAllCtl()
+	c.nodes = map[string]*NodeRec{"a": c.nodes["a"]}
+	c.nodes["a"].Hello.Runtime = &RuntimeInfo{Build: "b14000", Variant: "linux-x64-cpu"}
+	c.nodes["a"].Hello.Features = []string{"job.transcribe"}
+	c.liveLocked("a").cooldown = time.Now().Add(5 * time.Second)
+	if _, err := c.auxNode(&ModelRec{Name: "asr"}, "job.transcribe"); err == nil || retryIn(err) == 0 || !strings.Contains(err.Error(), "resting") {
+		t.Errorf("got %v", err)
+	}
+}
+
 func genOut(t *testing.T, res JobResult) (out GenOutput) {
 	t.Helper()
 	if err := json.Unmarshal(res.Output, &out); err != nil {
