@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -10,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -27,6 +29,8 @@ type tgStub struct {
 	msgID   int64
 	fail    map[string]int // method -> status to answer
 	offs    []int64
+	slow    time.Duration // of sendMessage
+	sending atomic.Int32
 }
 
 func newTgStub(t *testing.T) *tgStub {
@@ -83,13 +87,18 @@ func (s *tgStub) serve(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			s.mu.Unlock()
-			if len(out) > 0 || i > 100 || r.Context().Err() != nil {
+			if len(out) > 0 || i > 100 || body["timeout"].(float64) == 0 || r.Context().Err() != nil {
 				answer(200, map[string]any{"ok": true, "result": append([]map[string]any{}, out...)})
 				return
 			}
 			time.Sleep(5 * time.Millisecond)
 		}
 	case "sendMessage", "sendDocument", "editMessageReplyMarkup":
+		s.mu.Lock()
+		slow := s.slow
+		s.mu.Unlock()
+		s.sending.Add(1)
+		time.Sleep(slow)
 		s.mu.Lock()
 		s.msgID++
 		body["method"], body["id"] = method, s.msgID
@@ -479,6 +488,133 @@ func TestMessagingChats(t *testing.T) {
 	}
 }
 
+// A message that comes while the answer before it is being sent gets its own answer too.
+func TestMessagingAnswersBothOfTwoQuickMessages(t *testing.T) {
+	c, s := msgRig(t)
+	var specs []InferenceSpec
+	var mu sync.Mutex
+	fakeInferNode(t, c, "n", &specs, &mu)
+	s.mu.Lock()
+	s.slow = 400 * time.Millisecond
+	s.mu.Unlock()
+	s.text(77, "first")
+	answered := func() (string, int) {
+		c.msgr.mu.Lock()
+		id := c.msgr.st.Links[0].Chat
+		c.msgr.mu.Unlock()
+		ch := c.getChat(id)
+		if ch == nil {
+			return id, 0
+		}
+		ch.mu.Lock()
+		defer ch.mu.Unlock()
+		if ch.Busy != "" {
+			return id, 0
+		}
+		return id, len(ch.Messages)
+	}
+	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		if _, n := answered(); n == 2 {
+			break
+		}
+	}
+	for s.sending.Load() == 0 {
+		time.Sleep(2 * time.Millisecond)
+	}
+	s.text(77, "second")
+	for end := time.Now().Add(10 * time.Second); time.Now().Before(end) && s.count() < 2; time.Sleep(10 * time.Millisecond) {
+	}
+	_, n := answered()
+	c.msgr.mu.Lock()
+	wait := c.msgr.st.Links[0].Wait
+	c.msgr.mu.Unlock()
+	if n != 4 || s.count() != 2 {
+		t.Fatalf("%d messages in the chat, %d sent, still waiting for %q", n, s.count(), wait)
+	}
+}
+
+func TestMessagingRepliesToAForgottenPlanAreNotChat(t *testing.T) {
+	c, s := msgRig(t)
+	task := waitingPlan(c, "task_1")
+	reply := func(m map[string]any) {
+		m["reply_to_message"] = map[string]any{"message_id": 9, "text": "Plan ready: Dice roller\nA small"}
+	}
+	s.text(77, "use rust instead", reply)
+	s.wait(0, "too old to reply to")
+	s.wait(0, "Plan ready: Dice roller")
+	n := s.count()
+	s.text(77, "use rust instead", reply, func(m map[string]any) { m["date"] = time.Now().Add(-time.Hour).Unix() })
+	b := buttons(s.wait(n, "1 hour ago"))
+	s.press(77, b["Yes, go on"])
+	s.wait(n, "too old to reply to")
+	c.chatMu.Lock()
+	defer c.chatMu.Unlock()
+	if len(c.chats) != 0 || approved(task) {
+		t.Fatal("the planner's message went to a chat")
+	}
+}
+
+func TestMessagingButtonsPressedWhileOffAskAgain(t *testing.T) {
+	c, s := msgRig(t)
+	task := waitingPlan(c, "task_1")
+	c.deliverNotification("plan", "Dice roller", "Plan ready.", task.ID)
+	b := buttons(s.wait(0, "Plan ready"))
+	c.msgr.mu.Lock()
+	enc := c.msgr.st.Bots["telegram"].TokenEnc
+	c.msgr.st.Bots["telegram"].TokenEnc = ""
+	c.msgr.stop["telegram"]()
+	c.msgr.mu.Unlock()
+	for off := false; !off; time.Sleep(5 * time.Millisecond) {
+		c.msgr.mu.Lock()
+		off = c.msgr.live["telegram"] == nil
+		c.msgr.mu.Unlock()
+	}
+	s.press(77, b["Approve"])
+	c.msgr.mu.Lock()
+	c.msgr.st.Bots["telegram"].TokenEnc = enc
+	c.msgr.mu.Unlock()
+	c.msgr.wake.fire()
+	s.wait(0, "Press it again")
+	if approved(task) {
+		t.Fatal("an old press approved the plan")
+	}
+	n := s.count()
+	s.press(77, b["Approve"])
+	s.wait(n, "Approved")
+	settle(task)
+}
+
+func TestMessagingLinksEndWithThePassword(t *testing.T) {
+	c, s := msgRig(t)
+	w := asSession(c, adminID, c.handleLogoutAll, "POST", "/x", "")
+	if w.Code != 200 {
+		t.Fatal(w.Code)
+	}
+	s.wait(0, "you signed out everywhere")
+	c.msgr.mu.Lock()
+	n := len(c.msgr.st.Links)
+	c.msgr.mu.Unlock()
+	if n != 0 {
+		t.Fatal("the link outlived the sign-ins")
+	}
+	if r := httptest.NewRequest("POST", "/x", nil); !c.heldPlanBlocked(r.WithContext(context.WithValue(r.Context(), msgUserKey{}, adminID))) {
+		t.Fatal("a messaging app may click a held plan away")
+	}
+}
+
+func TestMessagingUnlinksWhoBlockedTheBot(t *testing.T) {
+	c, s := msgRig(t)
+	s.mu.Lock()
+	s.fail["sendMessage"] = 403
+	s.mu.Unlock()
+	c.msgAlert("", "node_offline", "Node offline", "gpu-box", "")
+	c.msgr.mu.Lock()
+	defer c.msgr.mu.Unlock()
+	if len(c.msgr.st.Links) != 0 || len(c.msgr.late) != 0 {
+		t.Fatal("still linked")
+	}
+}
+
 func TestMessagingSwitchedOffAccountCanDoNothing(t *testing.T) {
 	c, s := msgRig(t)
 	c.msgr.mu.Lock()
@@ -496,7 +632,7 @@ func TestMessagingSwitchedOffAccountCanDoNothing(t *testing.T) {
 	if s.count() != n+1 {
 		t.Fatal("a switched-off account was answered")
 	}
-	c.msgForgetUser("uB")
+	c.msgForgetUser("uB", "gone")
 	c.msgr.mu.Lock()
 	defer c.msgr.mu.Unlock()
 	if len(c.msgr.st.Links) != 1 {

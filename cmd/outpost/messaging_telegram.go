@@ -48,7 +48,8 @@ func newTelegram(token string) *telegram {
 type tgError struct {
 	Code  int
 	Text  string
-	After int // seconds to wait, with 429
+	After int  // seconds to wait, with 429
+	Said  bool // Telegram's own words, not a proxy's page
 }
 
 func (e *tgError) Error() string {
@@ -63,6 +64,11 @@ func (e *tgError) Error() string {
 		return "Telegram asks the bot to slow down: it tries again by itself"
 	}
 	return "Telegram refused the request: " + firstNonEmpty(e.Text, httpSays(e.Code))
+}
+
+// Is tells msgSend and the alerts what to do about it.
+func (e *tgError) Is(target error) bool {
+	return target == errMsgBlocked && e.Code == 403 && e.Said || target == errMsgSlow && e.Code == 429
 }
 
 // tgReply is what every request answers.
@@ -101,7 +107,7 @@ func (t *telegram) do(ctx context.Context, method, ctype string, body io.Reader,
 		if code == 0 {
 			code = resp.StatusCode
 		}
-		return now, &tgError{Code: code, Text: hideSecrets(clipRunes(a.Desc, 300), t.forms), After: a.Params.After}
+		return now, &tgError{Code: code, Text: hideSecrets(clipRunes(a.Desc, 300), t.forms), After: a.Params.After, Said: a.Code != 0}
 	}
 	if out != nil {
 		if err := json.Unmarshal(a.Result, out); err != nil {
@@ -172,7 +178,8 @@ type tgMessage struct {
 	Date  int64  `json:"date"`
 	Text  string `json:"text"`
 	Reply *struct {
-		ID int64 `json:"message_id"`
+		ID   int64  `json:"message_id"`
+		Text string `json:"text"`
 	} `json:"reply_to_message"`
 }
 
@@ -212,30 +219,48 @@ func (u *tgUpdate) in(now time.Time) msgIn {
 	in.Name, in.Handle = strings.TrimSpace(from.First+" "+from.Last), from.Name
 	in.Direct = m.Chat.Type == "private" && from.ID != 0 && from.ID == m.Chat.ID && !from.Bot
 	if m.Reply != nil {
-		in.ReplyTo = strconv.FormatInt(m.Reply.ID, 10)
+		in.ReplyTo, in.ReplyText = strconv.FormatInt(m.Reply.ID, 10), clipRunes(m.Reply.Text, 40)
 	}
 	return in
 }
 
 func (t *telegram) run(ctx context.Context, from int64, up func(), got func(msgIn)) error {
+	// The first request does not wait: what it brings came while the bot was not connected. A message says when it was
+	// sent, a pressed button does not.
+	poll, other, last := 0, 0, time.Now()
 	for {
-		b, _ := json.Marshal(map[string]any{"offset": from, "timeout": tgPoll, "allowed_updates": []string{"message", "callback_query"}})
+		if time.Since(last) > msgNumbersLast {
+			from, last = 0, time.Now()
+		}
+		b, _ := json.Marshal(map[string]any{"offset": from, "timeout": poll, "allowed_updates": []string{"message", "callback_query"}})
 		c, cancel := context.WithTimeout(ctx, (tgPoll+20)*time.Second)
 		var list []tgUpdate
 		now, err := t.do(c, "getUpdates", "application/json", bytes.NewReader(b), &list)
 		cancel()
+		var te *tgError
+		if errors.As(err, &te) && te.Code == 409 && other < 3 { // often this program's own last request, ending
+			other++
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(3 * time.Second):
+			}
+			continue
+		}
 		if err != nil {
 			return err
 		}
 		up()
+		missed := poll == 0
+		poll, other = tgPoll, 0
 		for i := range list {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			if list[i].ID >= from {
-				from = list[i].ID + 1
-			}
-			got(list[i].in(now))
+			from, last = list[i].ID+1, time.Now()
+			in := list[i].in(now)
+			in.Missed = missed
+			got(in)
 		}
 	}
 }
@@ -247,7 +272,7 @@ func tgRows(rows [][]msgBtn, urls bool) any {
 		for _, b := range row {
 			switch {
 			case b.URL == "":
-				r = append(r, map[string]string{"text": b.Label, "callback_data": b.Data})
+				r = append(r, map[string]string{"text": firstNonEmpty(strings.TrimSpace(b.Label), "…"), "callback_data": b.Data})
 			case urls:
 				r = append(r, map[string]string{"text": b.Label, "url": b.URL})
 			}

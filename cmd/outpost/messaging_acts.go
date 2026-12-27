@@ -77,8 +77,9 @@ type msgAsk struct {
 }
 
 type msgHeld struct {
-	key, text string
-	at        time.Time
+	key string
+	in  msgIn
+	at  time.Time
 }
 
 // msgLate is an alert that could not be sent for want of a connection.
@@ -120,6 +121,14 @@ func (c *Controller) msgSend(cl msgClient, l msgLink, o msgOut) (id string, err 
 			m.Rows = o.Rows
 		}
 		if id, err = cl.send(context.Background(), l.To, m); err != nil {
+			if errors.Is(err, errMsgBlocked) {
+				c.msgr.mu.Lock()
+				gone := c.msgr.dropLinksLocked(func(x *msgLink) bool { return x.key() == l.key() && x.User == l.User })
+				c.msgr.mu.Unlock()
+				if len(gone) > 0 {
+					c.auditAs(l.User, "", "", "messaging.unlink", msgAppName(l.App)+" account "+l.Ext+": it blocked the bot")
+				}
+			}
 			return "", err
 		}
 	}
@@ -319,7 +328,7 @@ func (c *Controller) msgSendAlert(a msgLate, late bool) {
 			return
 		}
 	}
-	if err != nil && !netguard.NeverSent(err) {
+	if err != nil && !netguard.NeverSent(err) && !errors.Is(err, errMsgSlow) {
 		log.Printf("%s: notification %q was not sent: %v", msgAppName(a.link.App), a.event, explainErr(err))
 		return
 	}
@@ -449,7 +458,7 @@ func msgPlanTextLocked(t *Task) string {
 	for i, st := range p.Subtasks {
 		line := fmt.Sprintf("%d. %s", i+1, firstLine(st.Title, 200))
 		if len(st.Files) > 0 {
-			line += "\n    " + strings.Join(st.Files, ", ")
+			line += "\n    " + msgOneLine(strings.Join(st.Files, ", "))
 		}
 		steps = append(steps, line)
 	}
@@ -457,7 +466,7 @@ func msgPlanTextLocked(t *Task) string {
 	para(p.Note)
 	var picks []string
 	for _, a := range p.Assumptions {
-		picks = append(picks, "• "+a.Topic+": "+a.Choice)
+		picks = append(picks, "• "+msgOneLine(a.Topic+": "+a.Choice))
 	}
 	if len(picks) > 0 {
 		para("The planner chose:\n" + strings.Join(picks, "\n"))
@@ -467,11 +476,11 @@ func msgPlanTextLocked(t *Task) string {
 		gone = append(gone, r.From+" → "+r.To)
 	}
 	if len(gone) > 0 {
-		para("Deletes or renames: " + strings.Join(gone, ", "))
+		para("Deletes or renames: " + msgOneLine(strings.Join(gone, ", ")))
 	}
 	var cmds []string
 	for _, k := range []string{p.SetupCommand, p.TestCommand, p.BuildCommand, p.PreviewCommand} {
-		if k = strings.TrimSpace(k); k != "" {
+		if k = msgOneLine(k); k != "" {
 			cmds = append(cmds, "• "+k)
 		}
 	}
@@ -484,6 +493,9 @@ func msgPlanTextLocked(t *Task) string {
 	para("These are the steps in short. The full instructions are in Outpost.")
 	return strings.TrimSpace(b.String())
 }
+
+// msgOneLine keeps a value the planner wrote from looking like another part of the message.
+func msgOneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
 
 func (s *msgSess) sendDone(t *Task) error {
 	t.mu.Lock()
@@ -758,6 +770,11 @@ func (s *msgSess) about(in msgIn) (msgRef, bool) {
 	return f.msgRef, ok
 }
 
+// msgForPlanner tells a plan or a question by how its message begins.
+func msgForPlanner(text string) bool {
+	return slices.ContainsFunc([]string{"Plan ready: ", "Question for you: ", "Answered: "}, func(p string) bool { return strings.HasPrefix(text, p) })
+}
+
 // done takes the buttons away from a message whose button was used.
 func (s *msgSess) done(in msgIn) {
 	_ = s.cl.setButtons(context.Background(), s.link.To, in.Msg, nil)
@@ -805,7 +822,8 @@ func (s *msgSess) button(in msgIn) {
 		case !ok:
 			s.say("Outpost no longer has that message. Send it again.")
 		default:
-			s.text(msgIn{Text: h.text, Ext: in.Ext, To: in.To})
+			h.in.Age = 0
+			s.text(h.in)
 		}
 	}
 }
@@ -857,12 +875,13 @@ func (s *msgSess) zip(taskID string) {
 	}
 	m := &s.c.msgr
 	k := "zip\n" + s.link.key()
-	if !m.begin(k) {
+	run := m.begin(k)
+	if run == 0 {
 		s.say("One file is still on its way. Try again when it has arrived.")
 		return
 	}
 	go func() {
-		defer m.end(k)
+		defer m.end(k, run)
 		path, name, err := taskResultZip(t)
 		if err == nil {
 			err = s.file(path, name+".zip")
@@ -891,26 +910,34 @@ func (s *msgSess) file(path, name string) error {
 	return s.cl.sendFile(context.Background(), s.link.To, name, f)
 }
 
-// begin marks one long piece of work, so that it does not run twice at once.
-func (m *messenger) begin(key string) bool {
+// begin marks one long piece of work, so that it does not run twice at once. It returns 0 when it is under way already.
+func (m *messenger) begin(key string) int64 {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.busy[key] {
-		return false
-	}
-	if m.busy == nil {
-		m.busy = map[string]bool{}
-	}
-	m.busy[key] = true
-	return true
+	return m.beginLocked(key)
 }
 
-func (m *messenger) end(key string) {
+func (m *messenger) beginLocked(key string) int64 {
+	if m.busy[key] != 0 {
+		return 0
+	}
+	if m.busy == nil {
+		m.busy = map[string]int64{}
+	}
+	m.runs++
+	m.busy[key] = m.runs
+	return m.runs
+}
+
+func (m *messenger) end(key string, run int64) {
 	if p := recover(); p != nil {
 		defer crashAfterCleanup("a messaging app's work", p)()
 	}
 	m.mu.Lock()
-	delete(m.busy, key)
+	if m.busy[key] == run { // awaited may have let go of it already
+		delete(m.busy, key)
+		delete(m.again, key)
+	}
 	m.mu.Unlock()
 }
 
@@ -952,7 +979,7 @@ func (s *msgSess) text(in msgIn) {
 		return
 	}
 	if in.Age > msgOld { // Outpost was off or offline when it was sent
-		s.holdLate(text, in.Age)
+		s.holdLate(text, in)
 		return
 	}
 	if cmd != "" {
@@ -966,9 +993,14 @@ func (s *msgSess) text(in msgIn) {
 			s.answer(r, text)
 			return
 		}
+		if msgForPlanner(in.ReplyText) { // from before a restart, or long ago
+			s.say("That message is too old to reply to, so yours was not used. Here is what waits for you now; reply to that.")
+			s.tasks()
+			return
+		}
 		s.chat(text)
 	case "new":
-		s.setChat("", "")
+		s.setChat("", s.link.Wait) // an answer on its way still comes
 		s.say("Your next message starts a new chat. The earlier one stays in Outpost.")
 	case "task":
 		if rest == "" {
@@ -998,7 +1030,7 @@ func (s *msgSess) rowsOpen(page string) [][]msgBtn {
 	return nil
 }
 
-func (s *msgSess) holdLate(text string, age time.Duration) {
+func (s *msgSess) holdLate(text string, in msgIn) {
 	m := &s.c.msgr
 	id := randHex(8)
 	m.mu.Lock()
@@ -1012,10 +1044,10 @@ func (s *msgSess) holdLate(text string, age time.Duration) {
 		if m.held == nil {
 			m.held = map[string]msgHeld{}
 		}
-		m.held[id] = msgHeld{key: s.link.key(), text: text, at: time.Now()}
+		m.held[id] = msgHeld{key: s.link.key(), in: in, at: time.Now()}
 	}
 	m.mu.Unlock()
-	what := "“" + firstLine(text, 200) + "”\n\nOutpost was not connected when you sent this " + msgAgo(age) + " ago, so nothing was started."
+	what := "“" + firstLine(text, 200) + "”\n\nOutpost was not connected when you sent this " + msgAgo(in.Age) + " ago, so nothing was started."
 	if full {
 		s.say(what + " Send it again if you still want it.")
 		return
@@ -1187,7 +1219,7 @@ func (s *msgSess) setChat(chat, wait string) {
 	s.link.Chat, s.link.Wait = chat, wait
 	if l := m.linkOfLocked(s.link.App, s.link.Ext); l != nil && l.User == s.link.User {
 		l.Chat, l.Wait = chat, wait
-		m.saveLocked()
+		_ = m.saveLocked()
 	}
 }
 
@@ -1236,12 +1268,25 @@ func (c *Controller) msgResume(app string) {
 // msgAwait sends the answer of the link's chat once it is written.
 func (c *Controller) msgAwait(l msgLink) {
 	k := "chat\n" + l.key() + "\n" + l.Wait
-	if !c.msgr.begin(k) {
+	m := &c.msgr
+	m.mu.Lock()
+	run := m.beginLocked(k)
+	if run == 0 {
+		if m.again == nil {
+			m.again = map[string]bool{}
+		}
+		m.again[k] = true // it may just be sending the answer before this one
+		m.mu.Unlock()
 		return
 	}
+	if x := m.linkOfLocked(l.App, l.Ext); x != nil && x.User == l.User && x.Wait != l.Wait { // cleared by the wait that just ended
+		x.Wait = l.Wait
+		_ = m.saveLocked()
+	}
+	m.mu.Unlock()
 	go func() {
-		defer c.msgr.end(k)
-		asked, typed := "", time.Time{}
+		defer m.end(k, run)
+		asked, typed, sent := "", time.Time{}, ""
 		for {
 			now, cl, ok := c.msgr.linkNow(l)
 			u := c.currentUser(l.User)
@@ -1270,12 +1315,17 @@ func (c *Controller) msgAwait(l msgLink) {
 			}
 			ch.mu.Unlock()
 			if busy == "" {
-				if last.Role == "assistant" && s.sendAnswer(ch.ID, last) != nil {
-					time.Sleep(10 * time.Second)
-					continue
+				if last.Role == "assistant" && last.ID != sent {
+					if s.sendAnswer(ch.ID, last) != nil {
+						time.Sleep(10 * time.Second)
+						continue
+					}
+					sent = last.ID
 				}
-				s.setChat(now.Chat, "")
-				return
+				if m.awaited(k, l) {
+					return
+				}
+				continue
 			}
 			if prompt != "" && prompt != asked {
 				asked = prompt
@@ -1288,6 +1338,23 @@ func (c *Controller) msgAwait(l msgLink) {
 			time.Sleep(700 * time.Millisecond)
 		}
 	}()
+}
+
+// awaited ends the wait for a chat's answer, unless the person has written again meanwhile. The mark and the wait go in
+// one step, so a message that comes now either sees the wait running or starts its own.
+func (m *messenger) awaited(k string, l msgLink) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.again[k] {
+		delete(m.again, k)
+		return false
+	}
+	if x := m.linkOfLocked(l.App, l.Ext); x != nil && x.User == l.User && x.Wait == l.Wait {
+		x.Wait = ""
+		_ = m.saveLocked()
+	}
+	delete(m.busy, k)
+	return true
 }
 
 // sendAnswer sends one answer; the error is only set when nothing arrived.

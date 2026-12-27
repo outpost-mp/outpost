@@ -255,7 +255,7 @@ func (c *Controller) deleteUserData(uid string, o *userOwned) error {
 		refreshCopy(filepath.Join(dir, "project.json")) // the second copy would still name them
 	}
 
-	c.msgForgetUser(uid)
+	c.msgForgetUser(uid, "the account was deleted")
 	c.nt.mu.Lock() // notifications still waiting for this person's browser
 	c.nt.recent = slices.DeleteFunc(c.nt.recent, func(n Notification) bool { return n.Owner == uid })
 	c.nt.mu.Unlock()

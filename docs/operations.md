@@ -483,12 +483,14 @@ or a question goes to the planner. `/task` and a request starts a task with your
 waits for you; `/status` shows the nodes; `/stop` stops the answer or a task; `/unlink` ends the link. Pictures and files are not read. A chat that asks for
 a decision (loading a model, a change to the cluster) says so; the decision is made in Outpost, as are settings, model loads and SSH.
 
-**If Outpost was off.** Telegram keeps messages for a day. A request older than 10 minutes is not started: the bot asks first. Alerts that
+**If Outpost was off.** Telegram keeps messages for a day. A request older than 10 minutes is not started: the bot asks first. A button pressed while
+Outpost was off does nothing either; the bot asks you to press it again. Alerts that
 could not be sent go out when the connection is back, for up to a day, unless the controller restarted in between. A message that was being handled when the controller crashed is not run again.
 
 **Know before you connect it.** Task titles, plans, questions, messages, answers and requested files pass through Telegram's servers and stay
 in that chat; bot chats are not end-to-end encrypted, and deleting something in Outpost does not delete them there. Whoever holds the
 unlocked phone can do what is listed above as that person: if a phone is lost, select **Unlink…** (an admin can, for anyone) or switch the account off.
+Changing your password, **Sign out everywhere** and a reset link from an admin end the link too, and so does blocking the bot in Telegram.
 Whoever has the bot's token can read and write as the bot, so revoke it at @BotFather if it leaks. Link previews are switched off, so Telegram does not open
 addresses in an answer. The **Open in Outpost** button appears only when *Address used in links* is filled in, because the button gives that address to Telegram.
 Local-only mode stops the bot. Links, codes and their use are in the audit log (`messaging.link`, `task.approve` "from Telegram: …").

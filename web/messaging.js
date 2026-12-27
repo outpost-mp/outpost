@@ -39,7 +39,7 @@ function mgCard(a) {
       <p class="hint">One bot serves everyone on this controller. Each person then links their own account.</p>`
       : `<p class="sub">Not set up yet. An admin connects a ${esc(a.name)} bot here first.</p>`;
   } else {
-    h += `<div class="mg-row"><span><b>@${esc(a.bot)}</b> <span class="pill ${a.error ? 'st-failed' : 'st-done'}">${a.error ? 'Not connected' : 'Connected'}</span></span><span class="spacer"></span>${admin ? '<button type="button" class="small danger" data-mg="disconnect">Disconnect…</button>' : ''}</div>${a.error ? `<div class="note bad">${esc(a.error)}</div>` : ''}
+    h += `<div class="mg-row"><span><b>@${esc(a.bot)}</b> <span class="pill ${a.error ? 'st-failed' : a.trying ? '' : 'st-done'}">${a.error ? 'Not connected' : a.trying ? 'Connecting…' : 'Connected'}</span></span><span class="spacer"></span>${admin ? '<button type="button" class="small danger" data-mg="disconnect">Disconnect…</button>' : ''}</div>${a.error ? `<div class="note bad">${esc(a.error)}</div>` : ''}
       <div class="lbl">Your account</div>${mgAccount(a)}`;
     const ppl = a.people || [];
     if (admin && ppl.some((l) => !a.me || l.user !== a.me.user)) {
@@ -49,9 +49,9 @@ function mgCard(a) {
   return h + `<div class="note warn"><b>What ${esc(a.name)} can see.</b> ${how.sees}</div>`;
 }
 function mgRender() {
-  for (const a of mgApps) { const c = $('mg-' + a.id); if (c && mgHow[a.id]) setHTML(c, mgCard(a)); }
+  for (const a of mgApps) { const c = $('mg-' + a.id); if (c && mgHow[a.id] && (a.connected || !($('mg-tok-' + a.id) || {}).value)) setHTML(c, mgCard(a)); } // a token being typed stays
   clearTimeout(mgTimer);
-  if (mgApps.some((a) => a.pending) || Date.now() - mgFresh < 20000) mgTimer = setTimeout(mgPoll, 2500);
+  if (mgApps.some((a) => a.pending || a.trying) || Date.now() - mgFresh < 20000) mgTimer = setTimeout(mgPoll, 2500);
 }
 function mgPoll() {
   if (page !== 'settings') return; // opening Settings again reads it again

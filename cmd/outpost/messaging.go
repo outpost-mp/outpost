@@ -40,6 +40,9 @@ const (
 	msgCodeChars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789" // no 0, O, 1 or I: people type it
 	msgFailMax   = 5                                  // wrong codes from one app account, then it is not listened to for msgFailWait
 	msgFailWait  = time.Hour
+	msgQueueMax  = 20 // messages of one person that wait for the ones before
+	// msgNumbersLast is how long the number of the last message says anything about the next (a week, at Telegram).
+	msgNumbersLast = 6 * 24 * time.Hour
 )
 
 // msgApps are the apps, in the order the page shows them.
@@ -60,6 +63,8 @@ type msgBot struct {
 	ID       string `json:"id"`
 	Name     string `json:"name"`           // the bot's user name, without @
 	Next     int64  `json:"next,omitempty"` // the first message that has not been handled
+	// NextAt is when Next was set. After a week without messages Telegram numbers them anew.
+	NextAt time.Time `json:"next_at,omitempty"`
 }
 
 // msgLink ties one app account to one Outpost account.
@@ -114,9 +119,17 @@ type msgIn struct {
 	Ack          string // what ack needs
 	Msg          string // the message the button is under, or this message
 	ReplyTo      string
+	ReplyText    string        // the start of the message replied to
+	Missed       bool          // pressed while the bot was not connected, so nobody knows how long ago
 	Other        bool          // a picture, a file or something else that is not text
 	Age          time.Duration // by the app's own clock
 }
+
+// What a client's error may mean, for errors.Is.
+var (
+	errMsgBlocked = errors.New("the person blocked the bot")
+	errMsgSlow    = errors.New("the app wants a pause")
+)
 
 type msgBtn struct{ Label, Data, URL string }
 
@@ -142,7 +155,10 @@ type messenger struct {
 	refIDs []string // the keys of refs, oldest first
 	held   map[string]msgHeld
 	late   []msgLate
-	busy   map[string]bool // long work under way (begin)
+	runs   int64
+	busy   map[string]int64 // long work under way (begin)
+	again  map[string]bool  // awaited chats that got another message meanwhile (msgAwait)
+	queue  map[string][]func()
 	wake   wakeup
 	mux    http.Handler // the router behind its gate, for msgCall
 	once   sync.Once
@@ -170,12 +186,12 @@ func (c *Controller) loadMessaging() {
 }
 
 // saveLocked keeps no earlier copy of a removed token or link.
-func (m *messenger) saveLocked() {
+func (m *messenger) saveLocked() error {
 	if m.path == "" {
-		return
+		return nil
 	}
 	b, _ := json.MarshalIndent(m.st, "", " ")
-	_ = keepFile("the messaging apps", m.path, b, 0o600, keepNoOld)
+	return keepFile("the messaging apps", m.path, b, 0o600, keepNoOld)
 }
 
 func (m *messenger) linkOfLocked(app, ext string) *msgLink {
@@ -231,18 +247,34 @@ func (m *messenger) dropLinksLocked(drop func(*msgLink) bool) (gone []msgLink) {
 		return true
 	})
 	if len(gone) > 0 {
-		m.saveLocked()
+		_ = m.saveLocked()
 	}
 	return gone
 }
 
-// msgForgetUser takes a deleted account's links and codes away.
-func (c *Controller) msgForgetUser(uid string) {
+// msgForgetUser takes an account's links and codes away, as its sign-ins end: a link made in a browser somebody else
+// had got into must not outlive the new password. c.mu may be held.
+func (c *Controller) msgForgetUser(uid, why string) {
 	m := &c.msgr
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	m.codes = slices.DeleteFunc(m.codes, func(k *msgCode) bool { return owns(uid, k.user) })
-	m.dropLinksLocked(func(l *msgLink) bool { return owns(uid, l.User) })
+	gone := m.dropLinksLocked(func(l *msgLink) bool { return owns(uid, l.User) })
+	m.mu.Unlock()
+	c.msgFarewell(gone, why)
+}
+
+// msgFarewell tells the people behind ended links, so that nobody is replaced unseen.
+func (c *Controller) msgFarewell(gone []msgLink, why string) {
+	for _, l := range gone {
+		c.msgr.mu.Lock()
+		cl := c.msgr.live[l.App]
+		c.msgr.mu.Unlock()
+		if cl != nil {
+			go func() {
+				_, _ = cl.send(context.Background(), l.To, msgOut{Text: "This account is no longer linked to Outpost: " + why + ". Nothing more is sent here."})
+			}()
+		}
+	}
 }
 
 // ---- the bots ----
@@ -263,7 +295,10 @@ func (c *Controller) msgLoop(app string) {
 		var enc string
 		var next int64
 		if b := m.st.Bots[app]; b != nil {
-			enc, next = b.TokenEnc, b.Next
+			enc = b.TokenEnc
+			if time.Since(b.NextAt) < msgNumbersLast {
+				next = b.Next
+			}
 		}
 		m.mu.Unlock()
 		pause := time.Duration(-1) // until woken
@@ -348,8 +383,12 @@ func (m *messenger) setErr(app, msg string) bool {
 func (c *Controller) msgHandle(app string, cl msgClient, in msgIn) {
 	m := &c.msgr
 	m.mu.Lock()
+	if m.live[app] != cl { // another bot, or none, took this one's place just now
+		m.mu.Unlock()
+		return
+	}
 	if b := m.st.Bots[app]; b != nil && in.Seq > 0 {
-		b.Next = in.Seq + 1
+		b.Next, b.NextAt = in.Seq+1, time.Now()
 	}
 	if !in.Direct {
 		m.mu.Unlock()
@@ -374,15 +413,64 @@ func (c *Controller) msgHandle(app string, cl msgClient, in msgIn) {
 	}
 	l.To, l.Name, l.Handle, l.Last = in.To, firstNonEmpty(in.Name, l.Name), in.Handle, time.Now()
 	link = *l
-	m.saveLocked() // before anything is done
+	err := m.saveLocked() // before anything is done
 	m.mu.Unlock()
-	s := &msgSess{c: c, cl: cl, link: link, u: u}
-	if in.Button != "" {
-		cl.ack(context.Background(), in)
-		s.button(in)
+	c.msgEnqueue(link, func(s *msgSess) {
+		if in.Button != "" {
+			s.cl.ack(context.Background(), in)
+		}
+		switch {
+		case err != nil: // it could run twice after a crash
+			s.say("Outpost cannot save on its disk just now, so nothing was done. Try again later.")
+		case in.Button != "" && in.Missed:
+			s.say("Outpost was not connected when you pressed that, so nothing was done. Press it again if you still want it.")
+		case in.Button != "":
+			s.button(in)
+		default:
+			s.text(in)
+		}
+	})
+}
+
+// msgEnqueue runs one person's messages in order, beside everybody else's: a slow send holds up nobody but them.
+func (c *Controller) msgEnqueue(link msgLink, do func(*msgSess)) {
+	m := &c.msgr
+	k := link.key()
+	run := func() {
+		now, cl, ok := m.linkNow(link)
+		if u := c.currentUser(link.User); ok && cl != nil && u != nil {
+			do(&msgSess{c: c, cl: cl, link: now, u: u})
+		}
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	q, running := m.queue[k]
+	if len(q) >= msgQueueMax {
+		log.Printf("%s: a message was dropped: %d of the same person are still waiting", msgAppName(link.App), len(q))
 		return
 	}
-	s.text(in)
+	if m.queue == nil {
+		m.queue = map[string][]func(){}
+	}
+	m.queue[k] = append(q, run)
+	if running {
+		return
+	}
+	go func() {
+		for {
+			m.mu.Lock()
+			q := m.queue[k]
+			if len(q) == 0 {
+				delete(m.queue, k)
+				m.mu.Unlock()
+				return
+			}
+			next := q[0]
+			m.queue[k] = q[1:]
+			m.mu.Unlock()
+			next()
+		}
+	}()
 }
 
 // msgClaim is all a stranger can do: send a live code. Anything else gets no answer.
@@ -464,6 +552,7 @@ type msgAppView struct {
 	Name      string          `json:"name"`
 	Connected bool            `json:"connected"` // a bot is set up
 	Bot       string          `json:"bot,omitempty"`
+	Trying    bool            `json:"trying,omitempty"` // it has not answered yet
 	Error     string          `json:"error,omitempty"`
 	Me        *msgLinkView    `json:"me,omitempty"`
 	Pending   *msgPendingView `json:"pending,omitempty"`
@@ -493,7 +582,8 @@ func (c *Controller) msgViews(u *User) []msgAppView {
 		v := msgAppView{ID: a.ID, Name: a.Name}
 		b := m.st.Bots[a.ID]
 		if b != nil {
-			v.Connected, v.Bot, v.Error = true, b.Name, m.errs[a.ID]
+			_, heard := m.errs[a.ID]
+			v.Connected, v.Bot, v.Error, v.Trying = true, b.Name, m.errs[a.ID], !heard
 		}
 		for _, l := range m.st.Links {
 			if l.App != a.ID {
@@ -563,7 +653,7 @@ func (c *Controller) handleMsgBot(w http.ResponseWriter, r *http.Request, app st
 		delete(m.st.Bots, app)
 	} else {
 		if was != nil && was.ID == bot.ID {
-			bot.Next = was.Next
+			bot.Next, bot.NextAt = was.Next, was.NextAt
 		}
 		m.st.Bots[app] = bot
 	}
@@ -572,7 +662,8 @@ func (c *Controller) handleMsgBot(w http.ResponseWriter, r *http.Request, app st
 		m.codes = slices.DeleteFunc(m.codes, func(k *msgCode) bool { return k.app == app })
 		m.dropLinksLocked(func(l *msgLink) bool { return l.App == app })
 	}
-	m.saveLocked()
+	_ = m.saveLocked()
+	delete(m.live, app)
 	if stop := m.stop[app]; stop != nil {
 		stop()
 	}
@@ -632,6 +723,7 @@ func (c *Controller) handleMsgConfirm(w http.ResponseWriter, r *http.Request, ap
 	u, m := c.me(r), &c.msgr
 	now := time.Now()
 	var link *msgLink
+	var replaced []msgLink
 	refuse := ""
 	m.mu.Lock()
 	i := slices.IndexFunc(m.codes, func(k *msgCode) bool { return k.app == app && owns(u.ID, k.user) })
@@ -649,16 +741,17 @@ func (c *Controller) handleMsgConfirm(w http.ResponseWriter, r *http.Request, ap
 	default:
 		k := m.codes[i]
 		m.codes = slices.Delete(m.codes, i, i+1)
-		m.dropLinksLocked(func(l *msgLink) bool { return l.App == app && owns(u.ID, l.User) })
+		replaced = m.dropLinksLocked(func(l *msgLink) bool { return l.App == app && owns(u.ID, l.User) })
 		link = &msgLink{App: app, User: u.ID, Ext: k.ext, To: k.to, Name: k.name, Handle: k.handle, Linked: now}
 		m.st.Links = append(m.st.Links, link)
-		m.saveLocked()
+		_ = m.saveLocked()
 	}
 	m.mu.Unlock()
 	if refuse != "" {
 		writeJSON(w, 409, map[string]string{"error": refuse})
 		return
 	}
+	c.msgFarewell(replaced, "another account took its place")
 	if link != nil {
 		c.audit(r, "messaging.link", msgAppName(app)+" account "+link.Ext)
 		go c.msgTell(*link, msgOut{Title: "Linked to Outpost as " + u.Name, Text: msgHelp})
@@ -685,6 +778,7 @@ func (c *Controller) handleMsgUnlink(w http.ResponseWriter, r *http.Request, app
 	m.mu.Lock()
 	gone := m.dropLinksLocked(func(l *msgLink) bool { return l.App == app && owns(who, l.User) })
 	m.mu.Unlock()
+	c.msgFarewell(gone, "it was unlinked in Outpost")
 	for _, l := range gone {
 		c.audit(r, "messaging.unlink", msgAppName(app)+" account "+l.Ext)
 	}
