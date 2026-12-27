@@ -77,6 +77,9 @@ func killedForMemory(err error, before uint64) bool {
 
 // noteCrash counts a model server that ended without being asked to. Call it without n.mu held.
 func (n *Node) noteCrash(what string) {
+	if n.leavingErr() != nil {
+		return // it was stopped together with the node: Ctrl+C and a service manager's stop reach both
+	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	n.crashes++

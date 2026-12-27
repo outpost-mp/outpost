@@ -18,6 +18,7 @@ on:
       - Soak
       - Container image
       - Container image test
+      - Release check
     types: [completed]
 
 permissions:

@@ -684,12 +684,12 @@ func xlsxTextWith(data []byte, formula string) (string, int, error) {
 			rels[x.ID] = t
 		}
 	}
-	var dates xlsxDates
-	if formula == "" { // two versions are compared by their numbers: a date that is only shown in another way is no loss
+	var styled xlsxStyles
+	if formula == "" { // two versions are compared by their numbers: one that is only shown in another way is no loss
 		styles, err := zipPart(zr, "xl/styles.xml")
 		workbook, _ := zipPart(zr, "xl/workbook.xml")
 		if err == nil {
-			dates = xlsxDateStyles(styles, workbook)
+			styled = xlsxNumberStyles(styles, workbook)
 		}
 	}
 	type sheetRef struct{ name, file string }
@@ -736,7 +736,7 @@ func xlsxTextWith(data []byte, formula string) (string, int, error) {
 		xlsxPartsRead.Add(1)
 		fmt.Fprintf(&b, "\n[sheet %s]\n", sh.name)
 		start := b.Len()
-		if xlsxSheetRows(part, shared, sharedCut, formula, dates, &b, &budget) != nil {
+		if xlsxSheetRows(part, shared, sharedCut, formula, styled, &b, &budget) != nil {
 			if len(part) < maxXMLPartBytes {
 				b.Truncate(start) // a sheet that is not well-formed XML gives its heading only
 			} else {
@@ -757,8 +757,8 @@ func xlsxTextWith(data []byte, formula string) (string, int, error) {
 // (rows and cells still allowed for the workbook) runs out. The elements read are the ones the struct decoder
 // read: sheetData > row > c, with v, is > t and is > r > t inside a cell; anything else is skipped.
 // sharedCut says that shared is only the start of the workbook's list of texts; formula is as in xlsxTextWith,
-// and dates says which numbers are dates.
-func xlsxSheetRows(part []byte, shared []string, sharedCut bool, formula string, dates xlsxDates, b *bytes.Buffer, budget *int) error {
+// and styled says how numbers are shown.
+func xlsxSheetRows(part []byte, shared []string, sharedCut bool, formula string, styled xlsxStyles, b *bytes.Buffer, budget *int) error {
 	const (
 		lvTop = iota
 		lvRoot
@@ -895,7 +895,7 @@ func xlsxSheetRows(part []byte, shared []string, sharedCut bool, formula string,
 				case "", "n":
 					v = string(val)
 					if formula == "" {
-						v = dates.show(style, savedNumber(v))
+						v = styled.show(style, savedNumber(v))
 					}
 				default:
 					v = string(val)

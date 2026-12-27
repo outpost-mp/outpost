@@ -121,6 +121,41 @@ A leak is only judged after 8 hours without a restart, so leave it on for at lea
 the controller and node need an older version to go back to (update them once first); without one they are skipped. The breaks
 take turns, but a release newer than the one that runs is installed first.
 
+**Follow the stable releases:** `OUTPOST_SOAK` = `releases` does this by itself. Twice an hour it looks for a new stable release (the
+second cluster's update source must be this repository, on the stable channel). A new one is installed with **Update everything**, gets
+the `smoke`, `inspect` and `features` checks (tiers `read`, `account` and `write`), and is then soaked for one day. After that the
+cluster stays idle until the next release; those runs end within a minute or two. An update that failed is tried again after 6 hours, a
+newer release at once. Runs started by hand are always an ordinary slice.
+
+## Main cluster round
+Stage `round` does a whole update round on the **main** cluster, by hand only: it waits until no files move, snapshots the machines
+you name in Proxmox, presses **Update everything**, checks the steps, the versions and that every node has its model again, then runs
+`smoke`, `inspect` and `features` with the `live` tier, about 2 hours in all. The log ends with a short report. It never rolls back: the
+report names the snapshots. When a setting is missing, a machine to snapshot is not running, or an update is already under way, it
+stops **before changing anything**. Set up once:
+1. In Proxmox, **Datacenter → Permissions → Roles → Create**: name `LabSnapshot`, privileges `VM.Audit` and `VM.Snapshot`. Proxmox has no
+   smaller right: `VM.Snapshot` also allows deleting snapshots and rolling back, but not changing, starting or deleting a machine.
+2. **Permissions → Users → Add**: a user such as `lab-round` in the realm **Proxmox VE authentication server** (it needs no password you
+   keep). **Permissions → API Tokens → Add**: that user, a name such as `gitea`, **Privilege Separation** ticked. Copy the secret; it is shown once.
+3. **Permissions → Add**, once as **User Permission** and once as **API Token Permission**, both with role `LabSnapshot`: the path `/vms/<id>` of each machine, or
+   `/pool/<name>` when just those machines are in one pool. A token with privilege separation has only what both the user and the token have.
+4. In the mirror, **Settings → Actions → Secrets**: `OUTPOST_LAB_PROXMOX_URL` (such as `https://192.0.2.2:8006`),
+   `OUTPOST_LAB_PROXMOX_TOKEN` (`lab-round@pve!gitea=<secret>`), and `OUTPOST_LAB_PROXMOX_FINGERPRINT`, the SHA-256 fingerprint of
+   `pveproxy-ssl.pem` (or `pve-ssl.pem` if there is no such file) under **your Proxmox node → System → Certificates**. One server of a Proxmox cluster is enough.
+   `OUTPOST_LAB_PASSWORD` must be there too, for the live checks.
+5. **Settings → Actions → Variables**: `OUTPOST_LAB_SNAPSHOT_VMS`, the ids of the machines, such as `101,102,103`, controller first.
+6. **Actions → Lab → Run workflow** with stages `round` and nothing else changed.
+Snapshots are named like `pre-v1-6-5-1227-1310` (month, day and UTC time) and their description ends with "Auto delete enabled".
+
+## Failed runs as GitHub issues
+Gitea tells nobody about a red run. With the secret `OUTPOST_GITHUB_ISSUE_TOKEN` the last step of each lab workflow keeps one issue in
+the GitHub repository, "Lab failure: ...", while its runs fail (`testing/lab_issue.py`): the first failed run opens it, later ones change
+its text, and it closes when everything that had failed has passed. The issue is public, so it holds only names of stages, tiers and
+checks, run numbers and times, and nothing from the log. A run that never reached the runner, or was cancelled, says nothing.
+Make the token on GitHub: **Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token**, resource owner
+the owner of the repository, **Only select repositories** with just this one, **Repository permissions → Issues: Read and write**. When it
+expires, the last step of each run turns red and says so.
+
 ## Windows lab runner
 A second runner on a **Windows PC or VM that is also an Outpost node** runs `.gitea/workflows/lab-windows.yml` (the
 **Lab (Windows)** workflow, nightly and by hand). It checks the node service on that same machine, so prefer a VM you

@@ -72,7 +72,7 @@ func (c *Controller) nodeLookLocked(id string, helpers map[string]bool, now time
 		paused:   hb.Paused,
 		yielding: hb.GPUYielding,
 		closed:   !n.Hours.open(now),
-		setup:    c.pipelines[id] != nil,
+		setup:    c.pipelines[id] != nil || c.stillLoadingLocked(id),
 		claimed:  c.claimedLocked(id),
 		back:     c.peekLiveLocked(id).loanBack != nil,
 		inUse:    c.peekLiveLocked(id).reserved > 0,

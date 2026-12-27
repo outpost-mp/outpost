@@ -22,10 +22,11 @@ The sandbox, tool scripts, tools on a node and what tests and Run code get back 
 
 **Found and left**
 
-- The strict sandbox opens the network for `curl https://…` and `mvn test`, but not when an option follows the name (`curl -s`,
-  `npx --yes`, `mvn -q`) nor for `./gradlew` and `./mvnw`. Changing it opens the network for more commands, so it is the owner's choice.
+- The strict sandbox did not open the network for a download command with an option after its name (`curl -s`), nor for `./gradlew`
+  and `./mvnw`. (Fixed since: [strict-sandbox-curl-npx](strict-sandbox-curl-npx.md).)
 - `/tmp` itself stays read-only in the sandbox. A program that ignores `TMPDIR` (.NET) fails there.
 - macOS: a node started by the system does not find Homebrew's or Go's own folder. Whether a root service should run programs
   from folders a user owns is the owner's choice.
 - `go run` in Run code builds the standard library each time, within the 60-second limit.
-- A connector program that failed its first test at a busy start stays off until its switch is used or the node restarts.
+- A node that failed its first test of the sealed space for connector programs at a busy start kept them off until the switch
+  was used or the node restarted. Built since: [connector-check-again.md](connector-check-again.md).

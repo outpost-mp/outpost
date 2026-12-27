@@ -9,6 +9,10 @@ It CHANGES the cluster: it makes and deletes chats, projects and tasks named "la
 and the nodes, and moves them between versions. It refuses to run unless OUTPOST_LAB_CLUSTER is "lab2".
 .gitea/workflows/lab-soak.yml starts a slice every 30 minutes while the repository variable OUTPOST_SOAK is "on".
 
+While OUTPOST_SOAK is "releases" the cluster follows the stable releases instead: a new one is installed and gets the
+smoke, inspect and features checks (testing/lab_smoke.py, tiers read, account and write), and then slices run for one day.
+Until the next release nothing happens. OUTPOST_SOAK_RELEASES=1 is that mode by hand.
+
 One slice (OUTPOST_SOAK_MINUTES, default 20):
   1. gives way at once when another job waits for the same runner, and looks again every 30 s while it works
   2. reads the idle numbers: goroutines, heap, memory and open files of the controller and of each node (GET /metrics),
@@ -30,6 +34,8 @@ Environment, besides OUTPOST_LAB_URL, _TOKEN and _FINGERPRINT (testing/lab_smoke
   OUTPOST_SOAK_MODE       steady, rough or auto (default: by the hour)
   OUTPOST_SOAK_BREAK      rough only: one break by name instead of the next in turn
   OUTPOST_SOAK_SETTLE     seconds to wait before the idle reading at the end (default 75)
+  OUTPOST_LAB_RAN         optional file: what this run tested: "soak", "release", "look" (for a new release), or empty when it gave
+                          way (testing/lab_issue.py reads it)
   OUTPOST_SOAK_ACTIONS_URL, _TOKEN  the runner's own Gitea repository API and job token, to see waiting jobs
 Exit code 0 when all is well or the slice gave way, 1 when a check failed.
 """
@@ -40,6 +46,7 @@ import os
 import random
 import re
 import statistics
+import subprocess
 import sys
 import threading
 import time
@@ -60,6 +67,8 @@ SERIES = {              # metric suffix: least growth that counts, in its own un
     "open_files": 20,
 }
 BREAKS = ["update", "node-restart", "unload", "node-rollback", "ctl-rollback"]
+SOAK_DAY = 24 * 3600    # how long a new release is soaked in "releases" mode
+RETRY = 6 * 3600        # before an update that failed is tried again
 PROMPTS = [
     "Name three uses for a paper clip.",
     "Write a short paragraph about how rain forms.",
@@ -169,6 +178,24 @@ def next_break(asked, st, turn):
     if st and (st.get("controller_update_to") or any(n.get("update_to") for n in st.get("nodes") or [])):
         return "update", turn
     return BREAKS[turn % len(BREAKS)], turn + 1
+
+
+def release_due(slices, version, newer, now):
+    """What a run in "releases" mode does: "update" (to `newer`, the release waiting to be installed), "check" (this version
+    was never checked, or its checks failed: up to three more times), "soak" (its day is not over, or its newest slice
+    failed: up to a second day) or "rest"."""
+    tried = next((s for s in reversed(slices) if "tried" in s), {})
+    if newer and not (tried.get("tried") == newer and now - tried["at"] < RETRY):
+        return "update"
+    last = next((s for s in reversed(slices) if "release" in s), None)
+    if not last or version_key(version) > version_key(last["release"]):
+        return "check"
+    checks = [s for s in slices if s.get("release") == last["release"]]
+    if last.get("failures") and len(checks) < 4 and now - last["at"] >= RETRY:
+        return "check"
+    since, start = now - checks[0]["at"], checks[0]["at"]
+    slice_ = next((s for s in reversed(slices) if "counts" in s and s["at"] >= start), {})
+    return "soak" if since < SOAK_DAY or slice_.get("failures") and since < 2 * SOAK_DAY else "rest"
 
 
 def upgrade_hours(at):
@@ -906,8 +933,59 @@ def rough_now(t):
     return time.gmtime(t).tm_hour < 6
 
 
+def ran(what):
+    """Tells testing/lab_issue.py what this run tested: a run that did nothing must not close an issue."""
+    if os.environ.get("OUTPOST_LAB_RAN"):
+        with open(os.environ["OUTPOST_LAB_RAN"], "w") as f:
+            f.write(what)
+
+
+def follow_release(s, path, old, st):
+    """The first half of a run in "releases" mode. None when a slice should follow, else the exit code."""
+    code, res = s.call("POST", "/api/github-updates/check", {}, timeout=900)  # it downloads the programs too
+    if code != 200:
+        s.fail(f"the controller could not look for a new release ({code}: {str((res or {}).get('error', res))[:200]})")
+        return finish(path, s, {"at": time.time()}, old)
+    st = s.until(lambda: (lambda x: x if x and waiting_release(x) else None)(s.state()), 60, 5) or s.state() or st
+    newer = waiting_release(st)
+    due = release_due(old, st.get("version"), newer, time.time())
+    if due == "soak":
+        return None
+    if due == "rest":
+        s.lab.say("info", f"{st.get('version')} has been checked and soaked; nothing to do until the next release")
+        return 0
+    ran("look release")
+    if due == "update":
+        s.update_all(st)
+        for n in st.get("nodes") or []:
+            model = (n.get("heartbeat") or {}).get("loaded_model") or ""
+            if n.get("online") and not s.failures and not s.ready(n["id"], model, 600):
+                s.fail(f"update: a node was not back with {model or 'its model'} within 10 minutes")
+        if s.failures:
+            return finish(path, s, {"at": time.time(), "tried": newer}, old)
+    version = (s.state() or {}).get("version") or newer
+    s.lab.say("info", f"checking {version}")
+    # The schedule started this run, and lab_smoke.py refuses tier write on a schedule. That rule protects the main cluster;
+    # this script runs only against the throwaway one.
+    env = {k: v for k, v in os.environ.items() if k != "GITHUB_EVENT_NAME"}
+    env.update(OUTPOST_LAB_STAGES="smoke,inspect,features", OUTPOST_LAB_TIERS="read,account,write", OUTPOST_LAB_ROWS="")
+    try:
+        code = subprocess.run([sys.executable, os.path.join(HERE, "lab_smoke.py")], env=env, timeout=45 * 60).returncode
+    except subprocess.TimeoutExpired:
+        code = "45 minutes without an end"
+    if code != 0:
+        s.fail(f"the checks on {version} failed ({code}); the reasons are above")
+    return finish(path, s, {"at": time.time(), "release": version}, old)
+
+
+def waiting_release(st):
+    return st.get("controller_update_to") or next((n["update_to"] for n in st.get("nodes") or [] if n.get("online") and n.get("update_to")), "")
+
+
 def run(path):
     import lab_smoke as lab
+    releases = os.environ.get("OUTPOST_SOAK_RELEASES") == "1"
+    ran("")
     lab.pin_certificate()
     old = load_state(path)
     last = next((s for s in reversed(old) if "counts" in s), {})
@@ -920,10 +998,11 @@ def run(path):
         save(path, old, {"at": time.time(), "skipped": why})
         # A queue that never empties would otherwise stop the soak without anyone noticing.
         idle_h = (time.time() - last["at"]) / 3600 if last else 0
-        if idle_h > 24:
+        if idle_h > 24 and not releases:
             lab.say("FAIL", f"no slice has run for {idle_h:.0f} hours: every one gave way")
             return 1
         return 0
+    ran("soak")
     t0 = time.time()
     minutes = number("OUTPOST_SOAK_MINUTES", 20)
     st = s.until(s.state, 60, 5)
@@ -931,13 +1010,19 @@ def run(path):
         s.fail("the controller does not answer")
         return finish(path, s, {"at": t0, "counts": {}, "idle": {}, **{k: last[k] for k in ("kept", "seen", "turn", "version") if k in last}}, old)
     rough = rough_now(t0)
-    lab.say("info", f"{'rough' if rough else 'steady'} slice of {minutes:g} min on controller {st.get('version')}, "
-                    f"{len(st.get('nodes') or [])} node(s)")
     kept, seen = last.get("kept") or {}, dict.fromkeys(last.get("seen") or [])
     if os.path.exists(s.pending):
         lab.say("info", "the last slice was cut off after a rollback; going back to the newer version first")
         s.expected.update(["controller"] + ["node " + (n.get("name") or "") for n in st.get("nodes") or []])
         s.put_back()
+    if releases:
+        ran("look")
+        code = follow_release(s, path, old, st)
+        if code is not None:
+            return code
+        ran("look soak")
+    lab.say("info", f"{'rough' if rough else 'steady'} slice of {minutes:g} min on controller {st.get('version')}, "
+                    f"{len(st.get('nodes') or [])} node(s)")
     s.sweep(set(kept))
     idle = s.read_idle()
     trouble = s.trouble

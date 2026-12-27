@@ -735,6 +735,7 @@ func (c *Controller) handleNewJob(w http.ResponseWriter, r *http.Request) {
 	}
 	job.Spec, _ = json.Marshal(ExecSpec{Argv: argv, Stream: true, Network: "allow"}) // typed by the owner: trusted
 	rec := c.newJobLocked(id, job, req.Command)
+	rec.bring = true
 	c.mu.Unlock()
 
 	if err := nc.send("job.dispatch", job); err != nil {

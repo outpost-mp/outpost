@@ -35,10 +35,11 @@ var runtimeAssets = map[string]string{
 	"win-x64-cuda":       cudaAssetSuffix, // NVIDIA, tried by the GPU speed check (cuda.go)
 	"win-arm64-cpu":      "-bin-win-cpu-arm64.zip",
 	"macos-arm64":        "-bin-macos-arm64.tar.gz",
-	"macos-x64":          "-bin-macos-x64.tar.gz",
+	"macos-x64":          "-bin-macos-x64.tar.gz", // not published after b13171; no node gets it any more (nodeVariant)
 	// Compatible builds made by Outpost's own CI (.github/workflows/llama-compat.yml) for
 	// machines the upstream releases cannot run on: Ubuntu arm64 older than 24.04 (glibc below
-	// 2.38, e.g. a Jetson on JetPack 6) and Intel Macs without AVX2 (Mac Pro 2013 and older).
+	// 2.38, e.g. a Jetson on JetPack 6) and Intel Macs, which upstream has no builds for since b13171.
+	// The Mac builds need only AVX, so they also run on a Mac Pro 2013 and older.
 	// (Only a CPU build for arm64: an older Ubuntu has no usable Vulkan toolchain in CI.)
 	"linux-arm64-cpu-compat": "-bin-ubuntu22-arm64.tar.gz",
 	"macos-x64-compat":       "-bin-macos-x64-noavx2.tar.gz",
@@ -55,8 +56,6 @@ func compatOf(variant string) string {
 	switch variant {
 	case "linux-arm64-cpu", "linux-arm64-vulkan":
 		return "linux-arm64-cpu-compat"
-	case "macos-x64":
-		return "macos-x64-compat"
 	}
 	return ""
 }
@@ -99,7 +98,7 @@ func nodeVariant(h *Hello) (variant, note string) {
 		}
 		return "win-" + arch + "-cpu", ""
 	case "darwin":
-		if arch == "x64" && h.NoAVX2 {
+		if arch == "x64" { // with AVX2 or without: upstream stopped publishing builds for Intel Macs
 			if len(h.GPUs) > 0 && h.MetalFailed == "" {
 				return "macos-x64-compat-metal", ""
 			}

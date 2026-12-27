@@ -43,6 +43,9 @@ const (
 var nodeLockKind = map[string]string{
 	"Node.mu":            lockState,
 	"gpuMemory.mu":       lockState,
+	"Node.endMu":         lockTurn, // whoever ends or replaces this process
+	"stopSignals.mu":     lockState,
+	"childSet.mu":        lockState,
 	"Node.fpMu":          lockState, // who this node is (cfg, otherCfg)
 	"Node.specMu":        lockState, // speccheck.json and specHelp
 	"Node.moeMu":         lockState, // moecheck.json and moeHelp
@@ -76,6 +79,7 @@ var nodeLockKind = map[string]string{
 	"extEngine.mu":       lockState,
 	"extEngine.attachMu": lockTurn, // one attach or detach at a time
 	"nodeMCP.mu":         lockState,
+	"nodeMCP.tryMu":      lockTurn, // one try of a sealed space at a time
 	"nodeMCP.installMu":  lockTurn, // one install of a program at a time
 	"nodeMail.mu":        lockState,
 	"copyTurns.mu":       lockState,
@@ -336,11 +340,11 @@ var nodeFieldGuards = []fieldGuardSet{
 	{
 		typ: "Node",
 		guard: fieldsOf(map[string]string{
-			gIsLock: "toolMu specMu moeMu fpMu mu connMu fetchMu verifyMu kvMu kvOnce kvDropMu storeMu roomMu pauseMu helloMu beatMu",
+			gIsLock: "toolMu specMu moeMu fpMu mu connMu fetchMu verifyMu kvMu kvOnce kvDropMu storeMu roomMu pauseMu helloMu beatMu endMu",
 			// Set before the node connects and not changed after: who it is on disk, and its managers.
 			gStart: "pickPort local dataDir workRoot args storageKick llama sd embed speech ext vllm rerank decide rpc",
 			// A type with its own lock, or an atomic.
-			gOwn:       "tune mail copies stats leaving sleep tools mcp pyLibs peer keepVRAM keepRAM netLock relocking rest games gpuStop gpus beatNo",
+			gOwn:       "tune mail copies stats leaving sleep tools mcp pyLibs peer keepVRAM keepRAM netLock relocking rest games gpuStop gpus beatNo sigs kids",
 			"beatMu":   "beatSent",
 			"specMu":   "specHelp",
 			"moeMu":    "moeHelp",

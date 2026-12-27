@@ -70,6 +70,9 @@ func (c *Controller) dropJobsLocked(item string) {
 }
 
 func (c *Controller) dropJobLocked(id string) {
+	if j := c.jobs[id]; j != nil {
+		c.dropJobFilesLocked(j, "")
+	}
 	delete(c.jobs, id)
 	if i := slices.Index(c.jobOrder, id); i >= 0 {
 		c.jobOrder = slices.Delete(c.jobOrder, i, i+1)
