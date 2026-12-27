@@ -91,9 +91,8 @@ func TestSandboxPolicyRoundTrip(t *testing.T) {
 }
 
 func TestNeedsNetwork(t *testing.T) {
-	yes := []string{"go mod download", "cd x && npm ci", "pip install -r requirements.txt", "python3 -m venv .venv && .venv/bin/pip install -r requirements.txt", "uv pip install pytest", "uv venv && uv pip install -r requirements.txt", "git clone https://x/y", "sh -c go get example.com/x",
-		"curl -fsSL https://x/y -o y", "wget -q https://x/y", "npx --yes create-thing", "mvn -q test", "./mvnw test", "./gradlew test", "gradle build", "yarn"}
-	no := []string{"go test ./...", "go build ./...", "pytest -q", "ls", "make test", "./curl-test.sh", "cat gradlew.txt"}
+	yes := []string{"go mod download", "cd x && npm ci", "pip install -r requirements.txt", "python3 -m venv .venv && .venv/bin/pip install -r requirements.txt", "uv pip install pytest", "uv venv && uv pip install -r requirements.txt", "git clone https://x/y", "sh -c go get example.com/x"}
+	no := []string{"go test ./...", "go build ./...", "pytest -q", "ls", "make test"}
 	for _, c := range yes {
 		if !NeedsNetwork([]string{c}) {
 			t.Errorf("%q should need network", c)

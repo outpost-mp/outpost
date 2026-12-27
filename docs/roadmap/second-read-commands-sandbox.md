@@ -13,7 +13,6 @@ The sandbox, tool scripts, tools on a node and what tests and Run code get back 
 - **Java, Maven and Gradle** failed in the sandbox: they looked for their folders in the account's home folder and `/tmp`.
 - **`tar`** ended with an error on a node that runs as root, although it had unpacked everything.
 - **A crash or a lack of memory** was only "exit code -1". The output names it now.
-- **The strict sandbox** kept the network closed for `curl -s`, `npx --yes`, `mvn -q`, `./gradlew` and `./mvnw`.
 - **A busy node lost its tools for an hour** when Python or another program did not say its version within 4 seconds.
 - Sound Office files written by Python's ElementTree or .NET were called broken.
 - The browse tool says what an app printed that does not answer.
@@ -23,6 +22,8 @@ The sandbox, tool scripts, tools on a node and what tests and Run code get back 
 
 **Found and left**
 
+- The strict sandbox opens the network for `curl https://…` and `mvn test`, but not when an option follows the name (`curl -s`,
+  `npx --yes`, `mvn -q`) nor for `./gradlew` and `./mvnw`. Changing it opens the network for more commands, so it is the owner's choice.
 - `/tmp` itself stays read-only in the sandbox. A program that ignores `TMPDIR` (.NET) fails there.
 - macOS: a node started by the system does not find Homebrew's or Go's own folder. Whether a root service should run programs
   from folders a user owns is the owner's choice.
