@@ -287,9 +287,11 @@ func (m *sdMgr) ensureOnce(ctx context.Context, spec GenSpec, modelDir string) e
 	loading, since := !m.answered, time.Since(m.started)
 	m.mu.Unlock()
 	if same && !loading {
-		return m.waitReady(ctx, sdAnswerLimit)
-	}
-	if same { // the picture that started it was stopped before it was ready: it has what is left of its time
+		if err := m.waitReady(ctx, sdAnswerLimit); !errors.Is(err, errSDNotReady) {
+			return err
+		}
+		log.Printf("sd-server runs but has not answered for %s; starting a new one", sdAnswerLimit)
+	} else if same { // the picture that started it was stopped before it was ready: it has what is left of its time
 		return m.waitLoaded(ctx, max(sdReadyLimit-since, min(sdAnswerLimit, sdReadyLimit)))
 	}
 	m.stop()
@@ -379,7 +381,7 @@ func (m *sdMgr) waitLoaded(ctx context.Context, timeout time.Duration) error {
 var sdReadyLimit = 15 * time.Minute
 
 // sdAnswerLimit is how long one that has its model loaded may take.
-const sdAnswerLimit = 30 * time.Second
+var sdAnswerLimit = 30 * time.Second
 
 // errSDNotReady: sd-server runs but did not answer within the time it was given.
 var errSDNotReady = errors.New("timed out waiting for sd-server to load the model: it may be too big for this node, so try a smaller one")
