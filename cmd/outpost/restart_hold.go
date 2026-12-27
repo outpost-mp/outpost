@@ -129,6 +129,13 @@ func (c *Controller) transfersLocked() []string {
 	return out
 }
 
+// restartSoon: work that starts by itself and would be cut off waits until the controller is back.
+func (c *Controller) restartSoon() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.restartHold.active()
+}
+
 func (c *Controller) transfers() []string {
 	c.mu.Lock()
 	defer c.mu.Unlock()

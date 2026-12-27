@@ -595,6 +595,7 @@ func (h *sealedApp) startInTurn(uid string, now bool) (*sealedBox, error) {
 		return nil, errors.New("the controller's disk is nearly full, so " + h.kind.Name + " is not started")
 	}
 	b := newSealedBox(h.kind, uid, a.N, a.Token)
+	b.version = v.ID
 	if old != nil {
 		old.mu.Lock()
 		b.fails = old.fails
@@ -614,7 +615,6 @@ func (h *sealedApp) startInTurn(uid string, now bool) (*sealedBox, error) {
 // launchBox brings a box up and has it watched until it is ready. A unit of the same version that already runs (the
 // controller was updated or restarted) is taken over as it is.
 func (h *sealedApp) launchBox(b *sealedBox, v *sealedVersion) error {
-	b.version = v.ID
 	if err := h.prepareBox(b); err != nil {
 		return err
 	}

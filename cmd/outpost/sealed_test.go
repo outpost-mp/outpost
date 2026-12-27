@@ -22,6 +22,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -803,7 +804,7 @@ func TestSealedUpdateIsNotJudgedByAPerson(t *testing.T) {
 	}
 	for name, press := range press {
 		t.Run(name, func(t *testing.T) {
-			h, _ := sealedFixture(t)
+			h, host := sealedFixture(t)
 			h.st.Version = nil
 			set := sealedRegistry(t)
 			set("1.0")
@@ -812,6 +813,16 @@ func TestSealedUpdateIsNotJudgedByAPerson(t *testing.T) {
 			}
 			sealedReady(t, h, "u1")
 			one := h.st.Version.ID
+			var hold atomic.Bool // sam's page does not get ready until the press
+			token, page := h.st.Accounts["u1"].Token, host.page
+			host.page = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if hold.Load() && strings.Contains(r.Header.Get("Authorization"), token) {
+					w.WriteHeader(503)
+					return
+				}
+				page.ServeHTTP(w, r)
+			})
+			hold.Store(true)
 			set("1.1")
 			done := make(chan error, 1)
 			go func() { done <- h.install(t.Context()) }()
@@ -824,6 +835,7 @@ func TestSealedUpdateIsNotJudgedByAPerson(t *testing.T) {
 			if err := press(h); err != nil {
 				t.Fatal(err)
 			}
+			hold.Store(false)
 			if err := <-done; err != nil {
 				t.Fatal(err)
 			}
@@ -857,6 +869,11 @@ func TestSealedLooksEveryNight(t *testing.T) {
 		{"noted while the clock was ahead", night.Add(1000 * time.Hour), night, true},
 	} {
 		h.st.Checked, h.st.CheckErr = x.checked, ""
+		h.c.restartHold = &restartHold{State: "waiting"}
+		if h.nightly(x.now); h.st.CheckErr != "" {
+			t.Errorf("%s: looked although the controller is about to restart", x.name)
+		}
+		h.c.restartHold = nil
 		h.nightly(x.now)
 		if (h.st.CheckErr != "") != x.look {
 			t.Errorf("%s: looked %v", x.name, !x.look)

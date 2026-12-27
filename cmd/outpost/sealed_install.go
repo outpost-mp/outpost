@@ -179,6 +179,7 @@ func (h *sealedApp) prepareRoot(rootfs string, v *sealedVersion, im *ociimage.Im
 func (h *sealedApp) trial(v *sealedVersion) error {
 	h.turn.Lock()
 	b := newSealedBox(h.kind, "", 0, strings.Repeat("0", 64)) // number 0, which no account has
+	b.version = v.ID
 	clean := func() error {
 		b.close()
 		return errors.Join(h.host.stop(h.kind.unit(0)), os.RemoveAll(sealedHome(h.dir, 0)), os.RemoveAll(sealedBoxDir(h.dir, 0)))
@@ -349,7 +350,7 @@ func (h *sealedApp) nightly(now time.Time) {
 	looked := !h.st.Checked.Before(tonight) && !h.st.Checked.After(now.Add(time.Hour)) // after: the clock was wrong then
 	due := h.st.On && !h.st.NoAuto && h.st.Version != nil && !h.working && now.Hour() >= 2 && now.Hour() < 5 && !looked
 	h.mu.Unlock()
-	if !due || netguard.On() {
+	if !due || netguard.On() || h.c.restartSoon() {
 		return
 	}
 	_, im, err := h.look(context.Background())

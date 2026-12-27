@@ -410,8 +410,11 @@ func (h *sealedApp) handleRemove(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 409, map[string]string{"error": h.kind.Name + " is being installed or updated: wait until that is done"})
 		return
 	}
-	err := h.remove()
-	h.end(err)
+	err := errors.New("it was cut off")
+	func() {
+		defer func() { h.end(err) }() // also after a crash: a restart of the controller waits for it
+		err = h.remove()
+	}()
 	if err != nil {
 		writeJSON(w, 500, map[string]string{"error": "not everything could be removed: " + explainErr(err) + ". Remove it again"})
 		return
