@@ -53,8 +53,17 @@ trap 'exit 130' INT TERM
 start=$(date +%s)
 if [ -n "$race" ]; then export CGO_ENABLED=1; fi
 go list -f '{{.Dir}}' "$pkg" >"$dir/pkgdir"
-# shellcheck disable=SC2086 # race is one flag or nothing
-go test $race -c -o "$dir/pkg.test" "$pkg"
+check=""
+case "$(cat "$dir/pkgdir"):${GOFLAGS:-}" in
+*-overlay=*) ;; # late_writes.sh or leftovers.sh changed the testing package already, and Go takes one overlay
+"$ROOT/cmd/outpost":*) # a test that leaves shared state changed fails (state_check.sh)
+	mkdir "$dir/state"
+	flags=$(sh "$ROOT/testing/state_check.sh" "$dir/state")
+	check="$flags -vet=off" # go vet runs by itself in run_all.sh
+	;;
+esac
+# shellcheck disable=SC2086 # race and check are flags or nothing
+go test $race $check -c -o "$dir/pkg.test" "$pkg"
 (cd "$(cat "$dir/pkgdir")" && "$dir/pkg.test" -test.list . >"$dir/list")
 grep -E '^(Test|Fuzz|Example)' "$dir/list" | awk -v p="$part" -v n="$parts" 'NR % n == p - 1' >"$dir/mine"
 total=$(grep -c . "$dir/mine") || { echo "no tests found in $pkg" >&2; exit 1; }

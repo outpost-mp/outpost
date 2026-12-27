@@ -288,7 +288,7 @@ func TestNewBuildTimesTheCardAgain(t *testing.T) {
 func TestNewBuildWhoseCardRunFails(t *testing.T) {
 	fakeDRM(t, []map[string]string{{"vendor": "0x1002", "mem_info_vram_total": "17179869184"}})
 	s := newStartNode(t)
-	recordNodeSends(t, s.Node)
+	sent := recordNodeSends(t, s.Node)
 	s.script("llama-bench", `echo '[{"n_gen":32,"avg_ts":'$(cat "$d/speed$4")'}]'`) // -m model -ngl N
 	s.write("speed0", "20")
 	s.write("speed99", "x")
@@ -319,6 +319,15 @@ func TestNewBuildWhoseCardRunFails(t *testing.T) {
 	if tr := trialFor(s.gpuTrials(gpus), "win-x64-cuda"); tr == nil || tr.Failed == "" {
 		t.Errorf("failed twice, and the picker is not told: %+v", tr)
 	}
+	waitUntil(t, "both checks have told the controller", func() bool { // saying hello writes into the node's folder
+		n := 0
+		for _, e := range sent() {
+			if e.Type == "node.hello_update" {
+				n++
+			}
+		}
+		return n >= 2
+	})
 }
 
 // A model without experts that is bigger than the graphics card: a load keeps some layers in RAM, and llama-bench, told to put

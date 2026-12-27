@@ -314,7 +314,8 @@ func (c *Controller) planTask(ctx context.Context, t *Task) {
 	t.Plan = plan
 	if t.Title == "" && plan.Title != "" {
 		t.Title = plan.Title
-		go c.spendRename(t.ID, plan.Title) // the Spending page shows the same name as the sidebar
+		// The Spending page shows the same name as the sidebar. Saved once t.mu is free, and before this run counts as ended.
+		defer c.spendRename(t.ID, plan.Title)
 	}
 	t.Subtasks = make([]*SubtaskState, len(plan.Subtasks))
 	for i, s := range plan.Subtasks {

@@ -24,11 +24,18 @@ var safe = map[string]string{
 	"watchdog":           "every name that starts so: the tests that change them wait for the watchdogs of earlier tests first (waitWatchdogs)",
 }
 
+// emptied names caches that a test may replace with an empty one: no later test reads what was in them.
+var emptied = map[string]string{
+	"webCache": "pages read lately (weblookup.go)",
+}
+
 func main() {
-	files, err := filepath.Glob(filepath.Join(os.Args[1], "*.go"))
+	state := len(os.Args) > 2 && os.Args[1] == "-state" // the check split_test.sh adds: see stateCheck below
+	files, err := filepath.Glob(filepath.Join(os.Args[len(os.Args)-1], "*.go"))
 	must(err)
 	fset := token.NewFileSet()
 	vars := map[string]bool{}
+	var swappables, flags []string // flags: the atomic.Bool variables, which the program sets as well as the tests
 	var tests []*ast.File
 	for _, f := range files {
 		ok, err := build.Default.MatchFile(filepath.Dir(f), filepath.Base(f))
@@ -45,8 +52,20 @@ func main() {
 		for _, d := range a.Decls {
 			if g, ok := d.(*ast.GenDecl); ok && g.Tok == token.VAR {
 				for _, s := range g.Specs {
-					for _, n := range s.(*ast.ValueSpec).Names {
+					v := s.(*ast.ValueSpec)
+					t, _ := v.Type.(*ast.SelectorExpr)
+					for i, n := range v.Names {
+						if t != nil && t.Sel.Name == "Bool" && fmt.Sprint(t.X) == "atomic" {
+							flags = append(flags, n.Name)
+						}
 						vars[n.Name] = n.Name != "_"
+						if i < len(v.Values) {
+							if c, ok := v.Values[i].(*ast.CallExpr); ok {
+								if f, ok := c.Fun.(*ast.Ident); ok && f.Name == "swappableOf" {
+									swappables = append(swappables, n.Name)
+								}
+							}
+						}
 					}
 				}
 			}
@@ -70,11 +89,96 @@ func main() {
 			})
 		}
 	}
+	if state {
+		vars := slices.DeleteFunc(slices.Sorted(maps.Keys(changed)), func(n string) bool { return emptied[n] != "" })
+		stateCheck(vars, slices.Sorted(slices.Values(swappables)), slices.Sorted(slices.Values(flags)))
+		return
+	}
 	fmt.Print("package main\n\nimport \"testing\"\n\n//go:noinline\nfunc leftoverRead[T any](p *T) T { return *p }\n\n//go:noinline\nfunc leftoverWrite[T any](p *T, v T) { *p = v }\n\nfunc init() {\n\ttesting.AfterEach = func() {\n")
 	for _, n := range slices.Sorted(maps.Keys(changed)) {
 		fmt.Printf("\t\tleftoverWrite(&%s, leftoverRead(&%s))\n", n, n)
 	}
 	fmt.Print("\t}\n}\n")
+}
+
+// stateCheck writes the test file of testing/state_check.sh: before and after every test it notes what the next test
+// would inherit, and names what differs.
+func stateCheck(vars, swappables, flags []string) {
+	os.Stdout.WriteString(`package main
+
+import (
+	"fmt"
+	"log"
+	"net/http"
+	"os"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+
+	"outpost/internal/netguard"
+)
+
+// stateOf is a value in a form that can be compared: what a function, pointer or map is, not what is in it.
+func stateOf(v reflect.Value) string {
+	switch v.Kind() {
+	case reflect.Func, reflect.Chan, reflect.Map, reflect.Pointer, reflect.UnsafePointer:
+		return fmt.Sprint(v.Pointer())
+	case reflect.Slice:
+		return fmt.Sprint(v.Pointer(), v.Len())
+	case reflect.Interface:
+		if v.IsNil() {
+			return "nil"
+		}
+		return v.Elem().Type().String() + " " + stateOf(v.Elem())
+	}
+	return fmt.Sprintf("%v", v)
+}
+
+func sharedState() map[string]string {
+	dir, _ := os.Getwd()
+	env := os.Environ()
+	slices.Sort(env)
+	m := map[string]string{
+		"local-only mode (netguard.SetOn)": fmt.Sprint(netguard.On()),
+		"the working folder":               dir,
+		"the environment":                  strings.Join(env, "\n"),
+		"where the log goes":               stateOf(reflect.ValueOf(log.Writer())),
+		"http.DefaultTransport":            stateOf(reflect.ValueOf(&http.DefaultTransport).Elem()),
+`)
+	for _, n := range vars {
+		fmt.Printf("\t\t%q: stateOf(reflect.ValueOf(&%s).Elem()),\n", n, n)
+	}
+	for _, n := range swappables {
+		fmt.Printf("\t\t%q: stateOf(reflect.ValueOf(%s.p.Load()).Elem()),\n", n, n)
+	}
+	for _, n := range flags {
+		fmt.Printf("\t\t%q: fmt.Sprint(%s.Load()),\n", n, n)
+	}
+	fmt.Print(`	}
+	return m
+}
+
+func init() {
+	testing.StateCheck = func() func() string {
+		was := sharedState()
+		return func() string {
+			var left []string
+			for name, is := range sharedState() {
+				if is != was[name] {
+					left = append(left, name)
+				}
+			}
+			if len(left) == 0 {
+				return ""
+			}
+			slices.Sort(left)
+			return "left changed for the tests that run after it: " + strings.Join(left, ", ") +
+				"\nput it back with t.Cleanup (testing/README.md, \"Tests that fail at random\")"
+		}
+	}
+}
+`)
 }
 
 func isSafe(name string) bool {

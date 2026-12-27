@@ -34,6 +34,7 @@ type starts struct {
 func catchStarts(t *testing.T) *starts {
 	t.Helper()
 	s := &starts{}
+	t.Setenv(replacedRunningEnv, "") // a restart in place sets it for the process it starts
 	old := execProgram
 	execProgram = func(path string, argv, _ []string) error {
 		s.mu.Lock()
@@ -42,7 +43,10 @@ func catchStarts(t *testing.T) *starts {
 		runtime.Goexit()
 		return nil
 	}
-	t.Cleanup(func() { execProgram = old })
+	t.Cleanup(func() {
+		execProgram = old
+		noChatCopies.Store(false) // a rollback sets it for the rest of the process, which would have been replaced
+	})
 	return s
 }
 
