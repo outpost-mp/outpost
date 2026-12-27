@@ -54,6 +54,11 @@ GET /api/me/connectors
 GET /api/memory
 GET /api/models
 GET /api/node-history
+GET /api/messaging
+POST /api/messaging/{app}/confirm
+POST /api/messaging/{app}/link
+POST /api/messaging/{app}/test
+POST /api/messaging/{app}/unlink
 GET /api/notifications
 GET /api/openrouter/models
 GET /api/placement

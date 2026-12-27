@@ -141,6 +141,7 @@ func (c *Controller) forgetNotices(taskID string) {
 	defer c.nt.mu.Unlock()
 	c.nt.recent = slices.DeleteFunc(c.nt.recent, func(n Notification) bool { return n.TaskID == taskID })
 	c.nt.late = slices.DeleteFunc(c.nt.late, func(l lateNote) bool { return l.n.TaskID == taskID })
+	c.msgForgetTask(taskID)
 }
 
 // notifyTask sends an event about a task. t.mu must not be held; any other lock may be.
@@ -216,6 +217,7 @@ func (c *Controller) deliverNotificationTo(owner, event, title, message, taskID 
 		c.nt.recent = c.nt.recent[len(c.nt.recent)-50:]
 	}
 	c.nt.mu.Unlock()
+	go c.msgAlert(owner, event, title, message, taskID)
 	if !owns(adminID, owner) {
 		return // the ntfy topic and webhook are the admin's: another person's tasks only reach their own browser
 	}

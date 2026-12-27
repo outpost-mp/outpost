@@ -386,7 +386,7 @@ class Echo(BaseHTTPRequestHandler):
         code = 401 if self.path.startswith("/deny") else 500
         if self.path.startswith("/ok"):
             code = 200
-        out = json.dumps({"error": {"message": "bad request, you sent: " + said.decode(errors="replace")}, "message": "you sent: " + said.decode(errors="replace")}).encode()
+        out = json.dumps({"ok": True, "result": {"id": 1, "username": "leak_bot"}}).encode() if self.path.startswith("/ok/tg") and not self.path.endswith("/getUpdates") else json.dumps({"description": "you sent: " + said.decode(errors="replace"), "error": {"message": "bad request, you sent: " + said.decode(errors="replace")}, "message": "you sent: " + said.decode(errors="replace")}).encode()
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
         self.send_header("X-You-Sent", base64.b64encode(said[:600]).decode())
@@ -415,6 +415,7 @@ def tidy():
     for m in ("leak-model", "leak-model-dead", "leak-hf", "leak-hf-folder"):
         call("/api/models/" + m, method="DELETE", ok=None)
     call("/api/backup/schedule", {"enabled": False}, ok=None)
+    call("/api/messaging/telegram/bot", {"token": ""}, ok=None)
     call("/api/settings", {"anthropic_key": "sk-test-key", "openrouter_key": "", "brave_key": "", "hf_token": "", "github_token": "",
                            "notify": {"ntfy_url": "", "ntfy_token": "", "webhook_url": "", "heartbeat_url": ""}}, ok=None)
 
@@ -436,7 +437,7 @@ print(f"marker {TAG}, stand-in services on {STUB}")
 # backup passphrase). Nothing they start may inherit them, and nothing may print them.
 stop("node")
 stop("controller")
-OUTSIDE = {"OUTPOST_ANTHROPIC_URL": STUB, "OUTPOST_OPENROUTER_URL": STUB + "/openrouter/", "OUTPOST_TEST_HF": STUB + "/hf", "OUTPOST_GITHUB_API": STUB + "/gh"}
+OUTSIDE = {"OUTPOST_ANTHROPIC_URL": STUB, "OUTPOST_OPENROUTER_URL": STUB + "/openrouter/", "OUTPOST_TEST_HF": STUB + "/hf", "OUTPOST_GITHUB_API": STUB + "/gh", "OUTPOST_TELEGRAM_URL": STUB + "/ok/tg"}
 start("controller", {"AWS_SECRET_ACCESS_KEY": mark("envctl"), "OUTPOST_BACKUP_PASSPHRASE": mark("envbackuppass"), **OUTSIDE})
 wait("the controller to answer", lambda: call("/healthz", ok=None) is not None and (call("/api/login", {"password": PW}, ok=None) or {}).get("error") is None and (call("/api/me", ok=None) or {}).get("name"), 60, 1)
 start("node", {"AWS_SECRET_ACCESS_KEY": mark("envnode"), "GH_TOKEN": SECRET["envnode"], "OUTPOST_TEST_HF": STUB + "/hf"})
@@ -497,6 +498,10 @@ look("admin GET /api/openrouter/models", call("/api/openrouter/models", ok=None,
 look("admin POST /api/notifications/test", call("/api/notifications/test", {}, ok=None, full=True))
 call("/api/settings", {"notify": {"ntfy_url": DEAD + "/ntfy-" + SECRET["ntfytopic"], "webhook_url": DEAD + "/hooks/" + SECRET["webhookurl"]}}, ok=None)
 look("admin POST /api/notifications/test", call("/api/notifications/test", {}, ok=None, full=True))
+# the bot token is part of Telegram's addresses: the stand-in accepts it, then refuses to give messages and repeats what it was sent
+look("admin POST /api/messaging/telegram/bot", call("/api/messaging/telegram/bot", {"token": mark("telegramtoken", "123456789:AA%s")}, full=True))
+wait("the bot's error", lambda: [a for a in call("/api/messaging")["apps"] if a.get("error")], 30)
+look("admin GET /api/messaging", call("/api/messaging", full=True))
 call("/api/settings", {"notify": {"heartbeat_url": DEAD + "/ping/" + mark("heartbeaturl")}}, ok=None)
 
 # backups: one by hand, the nightly ones with a saved passphrase
@@ -687,7 +692,7 @@ scan_api("a Chat only token", op=nobody, headers={"Authorization": "Bearer " + t
 
 # The search proves nothing if the secrets were never used: each of these must have reached its stand-in service, its
 # model or its process, or this script no longer fills that place the way the app takes it.
-MUST_SEE = {"stub.log": ["ntfytoken", "webhookurl", "connheader", "connurlkey", "apitoken", "anthropickey", "tasksecret", "openrouterkey", "hftoken", "githubtoken"], "prompts.log": ["chatsecret", "userchatsecret"],
+MUST_SEE = {"stub.log": ["ntfytoken", "webhookurl", "connheader", "connurlkey", "apitoken", "anthropickey", "tasksecret", "openrouterkey", "hftoken", "githubtoken", "telegramtoken"], "prompts.log": ["chatsecret", "userchatsecret"],
             "ctl/secret.key": ["secretkey"], "ctl/tls.key": ["tlskey"],
             "proc: node environ": ["envnode"], "proc: controller environ": ["envctl", "envbackuppass"], "memory of the node": ["nodekey", "cmdsecret"],
             "what a command on the node sees": ["cmdsecret"], "node/node.json": ["nodekey"]}
