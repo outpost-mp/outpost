@@ -550,6 +550,13 @@ has it report on another node's job, ask for its files, use its key as a sign-in
 says it has a model loaded that nobody put there and reports (as a warning, not a failure) how many chats it was then sent: an
 accepted risk in `docs/threat-model.md`. The rig version is `testing/e2e/attack.py`.
 
+**Stage `round`** (`testing/lab_round.py`) **updates the whole main cluster**: snapshots through the Proxmox API, Update everything,
+then the stages `smoke`, `inspect` and `features` with the live checks, and one short report. By hand only; without its settings it stops
+before it changes anything. Setup: `testing/LAB.md`, "Main cluster round".
+
+**Failed lab runs** open one GitHub issue per lab workflow and close it when what failed has passed (`testing/lab_issue.py`, the last step of
+every `.gitea/workflows/` job; secret `OUTPOST_GITHUB_ISSUE_TOKEN`). Nothing from the log goes into it, because the repository is public.
+
 **The soak** (`testing/lab_soak.py`, workflow `.gitea/workflows/lab-soak.yml`) is not a stage: it runs by itself in 20-minute slices for days
 on the second, throwaway cluster, and refuses the main one. `testing/LAB.md`, "Soak", says how to start, pause and read it; the
 script's header lists what a slice does and its variables. What counts as a leak, a restart or a crash is tested in
