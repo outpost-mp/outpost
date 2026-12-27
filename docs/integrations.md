@@ -1,6 +1,6 @@
 # Integration recipes
 
-Short recipes for wiring Outpost into tools people already run: Open WebUI, LiteLLM, n8n, Home Assistant, Hermes Agent and OpenClaw, and for using MCP servers that run as a local program. They use only what Outpost already has: the OpenAI-compatible API, the Ollama API, saved-task run addresses and the notification webhook (see [Chat, the API and cloud planners](chat-and-api.md) and [Operations](operations.md#notifications)). Nothing here needs a change on the cluster.
+Short recipes for wiring Outpost into tools people already run: Open WebUI, LiteLLM, n8n, Home Assistant, Hermes Agent and OpenClaw (which Outpost can also [install](#hermes-in-outpost) [itself](#openclaw-in-outpost)), and for using MCP servers that run as a local program. They use only what Outpost already has: the OpenAI-compatible API, the Ollama API, saved-task run addresses and the notification webhook (see [Chat, the API and cloud planners](chat-and-api.md) and [Operations](operations.md#notifications)). Nothing here needs a change on the cluster.
 
 **Before you start.**
 - Make an API token under Settings → Security and tokens → API tokens. **Chat only** is right for anything that just asks a model questions; use **Run saved tasks** for a script that starts a saved task. Make one token per tool, so you can revoke one without touching the others.
@@ -188,6 +188,33 @@ By default the bridge starts the program again for every connection. A server th
 
 **Untested:** the real cluster, arm64 controllers, and controllers on another Linux than Debian 13.
 
+## OpenClaw in Outpost
+
+[OpenClaw](https://openclaw.ai) is a personal assistant that runs commands, works on a schedule and can answer you in messaging apps. Outpost can install it on the controller and give every account its own, in the same way as [Hermes](#hermes-in-outpost); you can have either, both or none. To run OpenClaw on your own computer instead, see [below](#openclaw).
+
+**Set it up (admin).**
+1. Open **Settings → Integrations → OpenClaw** and choose **Install OpenClaw**. Outpost downloads the makers' own release from GitHub (about 0.7 GB, no Docker needed), unpacks it (about 2 GB), starts it once to see that it works, and switches it on. The controller needs about 5 GB of free disk while it installs.
+2. [Load a model](models.md) with a context of 64,000 or more. OpenClaw's own instructions take about 10,000 tokens of every question, and small models get lost in its many tools: take the largest you have.
+3. If the controller has a firewall, open TCP port **8447** beside 8443: OpenClaw's page has a port of its own.
+
+**Use it.** **OpenClaw** in the sidebar opens your OpenClaw in a new tab, signed in as you. The first time takes up to a minute.
+
+**What it does with your cluster.** The model provider **outpost** and the MCP server **outpost** are filled in, as with Hermes: the controller picks a node with room for 64,000 tokens, and what OpenClaw starts is yours. Outpost writes those two, the way in to its page and the way out to the internet again at every start; everything else in OpenClaw's settings is yours to change and stays. Models of other makers can be added in OpenClaw with your own keys, but after a restart it starts with your cluster's again.
+
+**What it can reach.** The same as [Hermes](#hermes-in-outpost): its own files and the public internet by web addresses, not Outpost's keys and data, other accounts, or your home network. In there it runs commands without asking, which is OpenClaw's own default. You can have it ask first, per chat, beside the message box in OpenClaw (**Ask me**).
+
+**Messaging apps.** You connect OpenClaw to Telegram, Discord and others inside OpenClaw, each person for themselves. That is another thing than [Outpost's own Telegram and Discord](operations.md#telegram), which bring Outpost's alerts, chats and tasks to your phone. Use a bot of its own for each: two programs cannot share one Telegram bot. Apps that need more than web addresses (IRC, email over IMAP), or a web address of yours that they can call, do not work from in there.
+
+**Good to know.**
+- Once opened, an OpenClaw stays running (about 1.2 GB of memory each), because its schedules and messaging apps need it.
+- Its **own updater** is switched off: Outpost updates it at night, tries the new version first and goes back when it does not start, as with Hermes. OpenClaw's makers release often; the switch **Update OpenClaw at night** stops that.
+- It has no web browser of its own in there, so its browser tool is switched off. Reading web pages works.
+- **Backups**, **Delete data…** and **Remove OpenClaw…** work as with Hermes. Its data is in `openclaw/home/` in the controller's data folder.
+
+**Not available** when the controller runs in a container, on Windows or on a Mac, or was not installed as a service.
+
+**Untested:** the real cluster, arm64 controllers, its messaging apps, and controllers on another Linux than Debian 13.
+
 ## Hermes Agent
 
 This is about Hermes on your own computer. For one that Outpost installs and runs, see [above](#hermes-in-outpost).
@@ -256,6 +283,8 @@ Then run `hermes`. `auto` uses whatever is loaded; a model's name instead of `au
 **Tried on 2026-12-27** with Hermes Agent from its main branch (commit `95e707d`), one Linux machine, a real llama.cpp and Qwen3.5 2B: a plain question, a task of four tool steps (write a file, run a command, read it back), a long answer, and a model named while it was not loaded. Not tried: Windows, macOS, a GPU, the chat platforms Hermes connects to (Telegram and the rest), its interactive setup, or pictures. `outpost launch hermes --local` was tried the same day with Hermes 0.19.0 and its main branch (commit `95dbb62`) on the test rig's stand-in model: a first run, a one-off and a chat message. Not tried with it: a real model, Windows or macOS.
 
 ## OpenClaw
+
+This is OpenClaw on your own computer. Outpost can also run it for you: [OpenClaw in Outpost](#openclaw-in-outpost).
 
 [OpenClaw](https://github.com/openclaw/openclaw) is a personal assistant that runs on your own machine: it reads and writes files, runs commands, keeps notes about you and can answer in messaging apps. It can do its thinking on your cluster's models.
 

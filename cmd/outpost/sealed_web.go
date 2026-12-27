@@ -1,19 +1,21 @@
 package main
 
-// The web page of each person's Hermes, on a port of its own (hermesPort). The Outpost sign-in decides whose Hermes a
-// request goes to: the browser sends Outpost's cookie to every port of the controller's address. Hermes itself knows
-// only the token that is added here.
+// The web page of each person's copy of an app, on a port of the app's own. The Outpost sign-in decides whose copy a
+// request goes to: the browser sends Outpost's cookie to every port of the controller's address. The app
+// itself knows only what is added here (sealedKind.sign).
 //
 // The page is not Outpost's: a model fills it, and a program in the box can put anything there. So
 //   - it gets another port, which to a browser is another origin: its scripts cannot read Outpost's pages, and
 //     Outpost refuses what they try to change there (crossSiteSessionWrite);
-//   - Hermes never sees a cookie. Its scripts can set some, because cookies do not know ports, but not the one Outpost
+//   - the app never sees a cookie. Its scripts can set some, because cookies do not know ports, but not the one Outpost
 //     goes by (sessionCookie);
-//   - only Hermes's own page may talk to it: anything that changes something, and every WebSocket, must come from it.
+//   - only the app's own page may talk to it: anything that changes something, and every WebSocket, must come from it.
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
+	"encoding/hex"
 	"fmt"
 	"html"
 	"log"
@@ -26,16 +28,13 @@ import (
 	"time"
 )
 
-var hermesPublic, _ = url.Parse(hermesPublicURL)
-
-// hermesKeepWeb opens the port while Hermes is on and closes it when it is off.
-func (c *Controller) hermesKeepWeb() {
-	h := &c.herm
+// keepWeb opens the port while the app is on and closes it when it is off.
+func (h *sealedApp) keepWeb() {
 	on := h.onNow()
 	switch {
 	case on && h.web == nil:
-		host, _, _ := net.SplitHostPort(c.listen)
-		ln, err := net.Listen("tcp", net.JoinHostPort(host, strconv.Itoa(hermesPort())))
+		host, _, _ := net.SplitHostPort(h.c.listen)
+		ln, err := net.Listen("tcp", net.JoinHostPort(host, strconv.Itoa(h.port())))
 		h.mu.Lock()
 		h.webErr = ""
 		if err != nil {
@@ -46,8 +45,8 @@ func (c *Controller) hermesKeepWeb() {
 			return // tried again by the loop
 		}
 		srv := &http.Server{
-			Handler:           c.crashGuard(http.HandlerFunc(c.handleHermesWeb)),
-			TLSConfig:         &tls.Config{GetCertificate: c.getCertificate, MinVersion: tls.VersionTLS12},
+			Handler:           h.c.crashGuard(http.HandlerFunc(h.serveWeb)),
+			TLSConfig:         &tls.Config{GetCertificate: h.c.getCertificate, MinVersion: tls.VersionTLS12},
 			ReadHeaderTimeout: 10 * time.Second,
 			IdleTimeout:       2 * time.Minute,
 			ErrorLog:          log.New(quietTLS{}, "", 0),
@@ -65,8 +64,8 @@ type quietTLS struct{}
 
 func (quietTLS) Write(b []byte) (int, error) { return len(b), nil }
 
-// hermesVisitor is the account that is signed in to Outpost in this browser. API tokens do not count here.
-func (c *Controller) hermesVisitor(r *http.Request) *User {
+// sealedVisitor is the account that is signed in to Outpost in this browser. API tokens do not count here.
+func (c *Controller) sealedVisitor(r *http.Request) *User {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if k, found := c.liveSessionLocked(r); found {
@@ -75,8 +74,8 @@ func (c *Controller) hermesVisitor(r *http.Request) *User {
 	return nil
 }
 
-func (c *Controller) handleHermesWeb(w http.ResponseWriter, r *http.Request) {
-	if !hermesOwnRequest(r) {
+func (h *sealedApp) serveWeb(w http.ResponseWriter, r *http.Request) {
+	if !sealedOwnRequest(r) {
 		http.Error(w, "this request came from another web page", http.StatusForbidden)
 		return
 	}
@@ -84,16 +83,16 @@ func (c *Controller) handleHermesWeb(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "no service workers here", http.StatusForbidden)
 		return
 	}
-	u := c.hermesVisitor(r)
+	u := h.c.sealedVisitor(r)
 	if u == nil {
 		w.Header().Set("Clear-Site-Data", `"storage"`)
-		c.hermesPage(w, r, http.StatusUnauthorized, "Sign in to Outpost first", "Open Outpost in this browser and sign in. Then open Hermes again.", false)
+		h.page(w, r, http.StatusUnauthorized, "Sign in to Outpost first", "Open Outpost in this browser and sign in. Then open "+h.kind.Name+" again.", false)
 		return
 	}
-	h := &c.herm
-	if hermesNavigation(r) {
-		if _, err := c.hermesStart(u.ID, true); err != nil {
-			c.hermesPage(w, r, http.StatusServiceUnavailable, "Hermes could not be started", explainErr(err), false)
+	if sealedNavigation(r) {
+		h.forgetLastPerson(w, r, u)
+		if _, err := h.start(u.ID, true); err != nil {
+			h.page(w, r, http.StatusServiceUnavailable, h.kind.Name+" could not be started", explainErr(err), false)
 			return
 		}
 		h.mu.Lock()
@@ -112,22 +111,34 @@ func (c *Controller) handleHermesWeb(w http.ResponseWriter, r *http.Request) {
 	}
 	switch state {
 	case "running":
-		c.hermesProxyWeb(w, r, b)
+		h.proxyWeb(w, r, b)
 	case "failed":
-		c.hermesPage(w, r, http.StatusServiceUnavailable, "Hermes did not start", why+"\nReload this page to try again. An admin finds Hermes under Settings → Integrations.", false)
+		h.page(w, r, http.StatusServiceUnavailable, h.kind.Name+" did not start", why+"\nReload this page to try again. An admin finds "+h.kind.Name+" under Settings → Integrations.", false)
 	default:
-		c.hermesPage(w, r, http.StatusServiceUnavailable, "Starting your Hermes…", "This takes about half a minute. The page opens by itself.", true)
+		h.page(w, r, http.StatusServiceUnavailable, "Starting your "+h.kind.Name+"…", "This takes about half a minute. The page opens by itself.", true)
 	}
 }
 
-// hermesNavigation is a person opening the page, as opposed to something the page asks for.
-func hermesNavigation(r *http.Request) bool {
+// forgetLastPerson empties what the app's page keeps in this browser when somebody else used it last: these apps keep
+// drafts and chats there. Whose it is stands in a cookie that a page's script cannot change.
+func (h *sealedApp) forgetLastPerson(w http.ResponseWriter, r *http.Request, u *User) {
+	name, sum := "__Host-outpost_"+h.kind.ID, sha256.Sum256([]byte(h.kind.ID+"/"+u.ID))
+	mark := hex.EncodeToString(sum[:8])
+	if k, err := r.Cookie(name); err == nil && k.Value == mark {
+		return
+	}
+	w.Header().Set("Clear-Site-Data", `"storage"`)
+	http.SetCookie(w, &http.Cookie{Name: name, Value: mark, Path: "/", MaxAge: 400 * 24 * 3600, Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode})
+}
+
+// sealedNavigation is a person opening the page, as opposed to something the page asks for.
+func sealedNavigation(r *http.Request) bool {
 	return r.Method == http.MethodGet && r.Header.Get("Upgrade") == "" && strings.Contains(r.Header.Get("Accept"), "text/html")
 }
 
-// hermesOwnRequest reports whether the browser says this came from Hermes's own page, or is a person opening it. The
+// sealedOwnRequest reports whether the browser says this came from the app's own page, or is a person opening it. The
 // headers are the browser's own: a page's script cannot set them.
-func hermesOwnRequest(r *http.Request) bool {
+func sealedOwnRequest(r *http.Request) bool {
 	if r.Header.Get("Origin") != "" && foreignOrigin(r) {
 		return false
 	}
@@ -137,31 +148,30 @@ func hermesOwnRequest(r *http.Request) bool {
 	case "": // an older browser, or a program: a change or a WebSocket must at least name its page
 		return r.Header.Get("Origin") != "" || (r.Method == http.MethodGet || r.Method == http.MethodHead) && r.Header.Get("Upgrade") == ""
 	}
-	return hermesNavigation(r) && r.Header.Get("Sec-Fetch-Mode") == "navigate" && r.Header.Get("Sec-Fetch-Dest") == "document" // a link, such as the button
+	return sealedNavigation(r) && r.Header.Get("Sec-Fetch-Mode") == "navigate" && r.Header.Get("Sec-Fetch-Dest") == "document" // a link, such as the button
 }
 
-// hermesProxyWeb passes a request on to the person's Hermes and its answer back.
-func (c *Controller) hermesProxyWeb(w http.ResponseWriter, r *http.Request, b *hermesBox) {
+// proxyWeb passes a request on to the person's copy and its answer back.
+func (h *sealedApp) proxyWeb(w http.ResponseWriter, r *http.Request, b *sealedBox) {
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
-	go c.hermesWhileSignedIn(ctx, cancel, r, b)
+	go h.whileSignedIn(ctx, cancel, r, b)
 	p := &httputil.ReverseProxy{
 		Transport:     b.web,
 		FlushInterval: -1, // answers are streamed
 		ErrorLog:      log.New(quietTLS{}, "", 0),
 		Rewrite: func(pr *httputil.ProxyRequest) {
-			pr.Out.URL.Scheme, pr.Out.URL.Host, pr.Out.Host = "http", hermesPublic.Host, hermesPublic.Host
+			pr.Out.URL.Scheme, pr.Out.URL.Host, pr.Out.Host = "http", h.kind.Host, h.kind.Host
+			own := http.CanonicalHeaderKey("x-" + h.kind.ID + "-")
 			for k := range pr.Out.Header {
-				if k == "Cookie" || k == "Authorization" || k == "Forwarded" || k == "Referer" || strings.HasPrefix(k, "X-Forwarded-") || strings.HasPrefix(k, "X-Hermes-") || k == "X-Real-Ip" {
+				if k == "Cookie" || k == "Authorization" || k == "Forwarded" || k == "Referer" || strings.HasPrefix(k, "X-Forwarded-") || strings.HasPrefix(k, own) || strings.HasPrefix(k, "X-Outpost-") || k == "X-Real-Ip" {
 					delete(pr.Out.Header, k)
 				}
 			}
-			if pr.Out.Header.Get("Origin") != "" { // checked in hermesOwnRequest
-				pr.Out.Header.Set("Origin", hermesPublicURL)
+			if pr.Out.Header.Get("Origin") != "" { // checked in sealedOwnRequest
+				pr.Out.Header.Set("Origin", "https://"+h.kind.Host)
 			}
-			pr.Out.Header.Set("Authorization", "Bearer "+b.token)
-			pr.Out.Header.Set("X-Forwarded-Proto", "https")
-			pr.Out.Header.Set("X-Forwarded-Host", hermesPublic.Host)
+			h.kind.sign(pr.Out.Header, b.token)
 		},
 		ModifyResponse: func(res *http.Response) error {
 			for k := range res.Header {
@@ -169,7 +179,7 @@ func (c *Controller) hermesProxyWeb(w http.ResponseWriter, r *http.Request, b *h
 					delete(res.Header, k)
 				}
 			}
-			if to, err := url.Parse(res.Header.Get("Location")); err == nil && to.Host == hermesPublic.Host {
+			if to, err := url.Parse(res.Header.Get("Location")); err == nil && to.Host == h.kind.Host {
 				to.Scheme, to.Host = "", ""
 				res.Header.Set("Location", to.String())
 			}
@@ -180,16 +190,16 @@ func (c *Controller) hermesProxyWeb(w http.ResponseWriter, r *http.Request, b *h
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			if r.Context().Err() == nil {
-				c.hermesPage(w, r, http.StatusBadGateway, "Hermes does not answer", "It may be restarting. The page tries again by itself.", true)
+				h.page(w, r, http.StatusBadGateway, h.kind.Name+" does not answer", "It may be restarting. The page tries again by itself.", true)
 			}
 		},
 	}
 	p.ServeHTTP(w, r.WithContext(ctx))
 }
 
-// hermesWhileSignedIn cuts a long connection (a WebSocket, a stream) once the person signed out, the account was
+// whileSignedIn cuts a long connection (a WebSocket, a stream) once the person signed out, the account was
 // switched off, or the box is gone.
-func (c *Controller) hermesWhileSignedIn(ctx context.Context, cancel func(), r *http.Request, b *hermesBox) {
+func (h *sealedApp) whileSignedIn(ctx context.Context, cancel func(), r *http.Request, b *sealedBox) {
 	t := time.NewTicker(15 * time.Second)
 	defer t.Stop()
 	for {
@@ -200,7 +210,7 @@ func (c *Controller) hermesWhileSignedIn(ctx context.Context, cancel func(), r *
 			cancel()
 			return
 		case <-t.C:
-			if u := c.hermesVisitor(r); u == nil || u.ID != b.uid {
+			if u := h.c.sealedVisitor(r); u == nil || u.ID != b.uid {
 				cancel()
 				return
 			}
@@ -208,11 +218,11 @@ func (c *Controller) hermesWhileSignedIn(ctx context.Context, cancel func(), r *
 	}
 }
 
-// hermesPage is one of the few pages Outpost shows in Hermes's place.
-func (c *Controller) hermesPage(w http.ResponseWriter, r *http.Request, code int, title, text string, again bool) {
+// page is one of the few pages Outpost shows in the app's place.
+func (h *sealedApp) page(w http.ResponseWriter, r *http.Request, code int, title, text string, again bool) {
 	hd := w.Header()
 	hd.Set("Cache-Control", "no-store")
-	if !hermesNavigation(r) {
+	if !sealedNavigation(r) {
 		http.Error(w, title, code)
 		return
 	}

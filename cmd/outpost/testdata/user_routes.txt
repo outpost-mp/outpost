@@ -43,7 +43,7 @@ GET /api/chats/{id}/run-file
 GET /api/cluster/check
 GET /api/compare/{id}
 GET /api/groups
-GET /api/hermes
+GET /api/apps/{app}
 GET /api/images
 GET /api/images/models
 GET /api/images/settings
@@ -136,7 +136,7 @@ POST /api/chats/{id}/version
 POST /api/compare
 POST /api/groups
 POST /api/groups/{id}
-POST /api/hermes/restart
+POST /api/apps/{app}/restart
 POST /api/images
 POST /api/images/{id}/cancel
 POST /api/images/{id}/keep

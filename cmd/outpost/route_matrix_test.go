@@ -91,7 +91,7 @@ var publicOtherRoutes = map[string]bool{
 	"GET /share/{token}": true, "GET /share/{token}/file": true, "GET /share/{token}/download": true,
 	"GET /preview/frame": true, "GET /preview/boot.js": true, "GET /preview/mermaid.js": true, // static
 	"GET /ollama/{$}": true, "GET /ollama/api/version": true, "GET /mcp": true, "DELETE /mcp": true, // fixed answers that clients probe for
-	"GET /start":         true, // hermes_run.go: only on the socket of one account's sealed Hermes, never on a port
+	"GET /start":         true, // sealed_run.go: only on the socket of one account's sealed app, never on a port
 	"POST /v1/node/join": true, // the join code in the body is the proof: 403 without one
 }
 

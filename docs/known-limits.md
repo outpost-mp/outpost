@@ -109,6 +109,8 @@ Most of Outpost is built and tested against stand-ins (a stub cloud model, a fak
 
 **Hermes in Outpost.** Needs a controller installed as a service on Linux with systemd. Tried with the real Hermes 1.1.1 on one Debian 13 virtual machine; not on the real cluster, other Linux versions or arm64. Hermes reaches web addresses only (http and https), not mail servers, SSH or anything on the home network. An update that changes a person's Hermes data cannot be undone by going back to the version before.
 
+**OpenClaw in Outpost.** The same needs and limits as Hermes above. Tried with the real OpenClaw 2026.12.21 on one Debian 13 virtual machine. Its messaging apps, voice and plugins that need more than web addresses were not tried. It has no browser in there. Outpost's settings for it are written for this version: when its makers rename one, a new version fails its trial and the old one stays.
+
 ## Languages
 
 The interface is in English; what people type, upload and search can be in any language ([what was tried](roadmap/every-language.md)). Known gaps:

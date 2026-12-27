@@ -45,9 +45,9 @@ type copyState struct {
 // acquireAPINode reserves a slot for an API request: on a node with this model, or for "" on the strongest free
 // node. While it waits because all of them are busy, it may have another copy loaded.
 func (c *Controller) acquireAPINode(ctx context.Context, model string) (string, error) {
-	if least, _ := ctx.Value(minCtxKey{}).(int); least > 0 && model == "" { // Hermes, which any model will not do for
-		return c.acquireNodeWhere(ctx, "auto", func(id string) bool { return c.nodeCtx(id) >= least },
-			fmt.Errorf("no loaded model has room for %d tokens, which Hermes needs: load a model with a context of %d or more on the Models page", least, least), apiWait)
+	if need, _ := ctx.Value(minCtxKey{}).(minCtx); need.tokens > 0 && model == "" { // Hermes or OpenClaw, which any model will not do for
+		return c.acquireNodeWhere(ctx, "auto", func(id string) bool { return c.nodeCtx(id) >= need.tokens },
+			fmt.Errorf("no loaded model has room for %d tokens, which %s needs: load a model with a context of %d or more on the Models page", need.tokens, need.who, need.tokens), apiWait)
 	}
 	watch, stop := context.WithCancel(ctx)
 	defer stop()

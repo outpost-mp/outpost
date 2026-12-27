@@ -362,7 +362,7 @@ func (c *Controller) stateViewLocked(snaps map[string]tplTaskSnap, disk stateDis
 		"fingerprint": c.fingerprint, "advertise": c.advertise,
 		"nodes": nodes, "jobs": jobs, "node_jobs": older, "releases": releases, "ops": c.opsViewLocked(), "tool_recs": c.toolRecsLocked(), "vllm": c.vllmViewLocked(),
 		"speech_ready":   c.speechReadyLocked(),
-		"has_claude_key": c.settings.AnthropicKeyEnc != "", "default_planner": c.settings.DefaultPlanner, "local_only": c.settings.LocalOnly, "hermes": c.hermesForStateLocked(),
+		"has_claude_key": c.settings.AnthropicKeyEnc != "", "default_planner": c.settings.DefaultPlanner, "local_only": c.settings.LocalOnly, "apps": c.sealedForStateLocked(),
 		"default_cap_usd": c.settings.DefaultCapUSD, "claude_model": c.settings.ClaudeModel,
 		"default_fix_rounds": maxFixRounds, "default_test_minutes": int(testTimeout / time.Minute),
 		"has_openrouter_key": c.settings.OpenRouterKeyEnc != "", "openrouter_model": c.settings.OpenRouterModel,

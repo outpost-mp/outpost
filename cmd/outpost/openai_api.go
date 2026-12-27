@@ -61,8 +61,8 @@ func (c *Controller) authAPI(h http.HandlerFunc) http.HandlerFunc {
 		ok := false
 		var who *User
 		c.mu.Lock()
-		if who = c.hermesUserLocked(r); who != nil {
-			ok = true // from the account's own Hermes, which holds no key (hermes_run.go)
+		if who = c.sealedUserLocked(r); who != nil {
+			ok = true // from the account's own Hermes or OpenClaw, which holds no key (sealed_run.go)
 		} else if k, found := c.liveSessionLocked(r); found {
 			who = c.sessionUserLocked(k) // nil for an account that is gone or disabled
 			ok = who != nil

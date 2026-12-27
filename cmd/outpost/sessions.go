@@ -37,7 +37,7 @@ func cookieSession(r *http.Request) sessKey {
 }
 
 // The session cookie's name starts with __Host- because cookies ignore the port: a script on another port of this host,
-// such as Hermes's page, could set one of the same name for a longer path, which the browser would then send first.
+// such as Hermes's or OpenClaw's page, could set one of the same name for a longer path, which the browser would then send first.
 // With this name a browser takes it for the path "/" only, where the HttpOnly one stands in the way.
 const (
 	sessionCookie    = "__Host-outpost_session"
