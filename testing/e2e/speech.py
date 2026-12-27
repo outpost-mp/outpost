@@ -1,12 +1,12 @@
 # Dictation and audio files: POST /api/speech/transcribe through the real controller and a node running the stub
 # llama-server (the speech model and its projector are pushed, the speech server starts), the microphone button
-# in Chromium with a fake microphone, and a 70 second audio file attached as a transcript document.
+# with a fake microphone (Chromium and Firefox), and a 70 second audio file attached as a transcript document.
 import asyncio, base64, json, math, os, ssl, struct, urllib.request, http.cookiejar
 E_ = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
 S = E_ + "shots/speech/"
 os.makedirs(S, exist_ok=True)
 from playwright.async_api import async_playwright
-from pwlaunch import launch, permissions, console_noise
+from pwlaunch import BROWSER, launch, permissions, console_noise
 U = "https://127.0.0.1:18460"
 pw = open(E_ + "pw.txt").read().strip()
 op = urllib.request.build_opener(urllib.request.HTTPSHandler(context=ssl._create_unverified_context()), urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
@@ -48,16 +48,17 @@ async def main():
             await pg.goto(U + "/#/chat"); await pg.wait_for_selector("#chat-text", state="visible"); await pg.wait_for_timeout(2500)
             mic = pg.locator("#chat-mic")
             assert await mic.is_visible(), "the microphone shows when a speech model is ready"
-            await pg.fill("#chat-text", "Note:")
-            await mic.click(); await pg.wait_for_selector("#chat-mic.rec"); await pg.wait_for_timeout(1500)
-            await pg.screenshot(path=S + f"recording-{scheme}-{vp[0]}.png")
-            await mic.click()
-            for _ in range(240):
-                if "hello from the stub" in await pg.input_value("#chat-text"): break
-                await pg.wait_for_timeout(250)
-            v = await pg.input_value("#chat-text"); assert v.startswith("Note: hello from the stub"), v
-            assert not await pg.locator("#chat-mic.rec").count(), "recording stopped"
-            await pg.screenshot(path=S + f"dictated-{scheme}-{vp[0]}.png")
+            if BROWSER != "webkit":  # no fake microphone there
+                await pg.fill("#chat-text", "Note:")
+                await mic.click(); await pg.wait_for_selector("#chat-mic.rec"); await pg.wait_for_timeout(1500)
+                await pg.screenshot(path=S + f"recording-{scheme}-{vp[0]}.png")
+                await mic.click()
+                for _ in range(240):
+                    if "hello from the stub" in await pg.input_value("#chat-text"): break
+                    await pg.wait_for_timeout(250)
+                v = await pg.input_value("#chat-text"); assert v.startswith("Note: hello from the stub"), v
+                assert not await pg.locator("#chat-mic.rec").count(), "recording stopped"
+                await pg.screenshot(path=S + f"dictated-{scheme}-{vp[0]}.png")
             if scheme == "light":
                 # an audio file becomes a transcript document: 70 s is three pieces
                 await pg.fill("#chat-text", "Summarise this.")
