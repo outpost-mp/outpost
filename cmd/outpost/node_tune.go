@@ -365,6 +365,21 @@ func slotLimit(shape *gguf.Shape, ctx int, cacheType string, mem uint64) int {
 	return min(max(int(float64(mem)/3/per), 1), tuneSlotMax)
 }
 
+// tuneLayers is how many layers the timing runs put on the graphics card: all of them ("99") when the model fits it. For
+// a load llama-server works this out itself, but llama-bench takes the number as it is and ends when the card is full, so
+// a model without experts that is bigger than the card could not be timed at all. Experts go to RAM instead (autoMoE).
+func tuneLayers(shape *gguf.Shape, weights int64, vram uint64) string {
+	if shape == nil || shape.Layers <= 0 || shape.ExpertBytes > 0 || vram == 0 {
+		return "99"
+	}
+	need := float64(gpuWeights(shape, weights) + shape.KVBytes(tunePromptMax+256)) // with the cache of the test prompt
+	free := max(float64(vram)*0.9-float64(600<<20), 0)
+	if need <= free {
+		return "99"
+	}
+	return strconv.Itoa(int(float64(shape.Layers) * free / need))
+}
+
 // ---- node side ----
 
 type tuneState struct {
@@ -525,6 +540,10 @@ func (n *Node) tuneModel(args TuneArgs) (*TuneResult, error) {
 	}
 	moeBase, layers := "", 0
 	tw := tuneHW{GPU: ngl != "0", GPUs: len(discreteGPUs(gpus)), F8: n.f8CacheOK(rt)}
+	if ngl != "0" && !integratedOnly(gpus) {
+		ngl = tuneLayers(shape, weights, vram)
+		tw.GPU = ngl != "0"
+	}
 	if shape != nil && shape.ExpertBytes > 0 && vram > 0 && ngl != "0" {
 		moeBase, layers = autoMoE(shape, weights, base, vram), shape.Layers
 		if moeBase != "" && moeBase != "all" {

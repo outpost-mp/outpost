@@ -225,6 +225,7 @@ func (c *Controller) cancelJob(jobID string) {
 	var nc *nodeConn
 	if j != nil {
 		nc = c.peekLiveLocked(j.NodeID).conn
+		j.stop = true
 		j.srcs = nil // whoever wanted the result has gone, and may remove the files
 	}
 	c.mu.Unlock()

@@ -199,7 +199,7 @@ program keeps the network there; so does a node still on an older version; and a
 `files/`: each file as it was uploaded (a CSV keeps its commas, a Word or Excel file is the real file, so code can edit it and write the result to `out/`), and for files other than CSV and plain text also the text Outpost read from it as `files/<name>.txt`. The uploaded file is kept with the chat (up to 8 MB a file; documents fetched from a link, larger files and documents sent before this change go as text only). The model sees the output (and its errors, so it can fix the program and run it again), up to
 6 programs per answer. A Word, Excel or PowerPoint file a program writes is checked for a sound structure (the parts every such file needs, each only once, well-formed XML, text inside the document body, cell types Excel knows); when something is wrong the model is told what, so it can write the file again. The file is still handed back, and if the last version still has the fault, a line under it says that it may not open. The files one program writes to `out/` are in `out/` again for later programs in the same chat (the newest version of each, up to 16 MB), so a fix can open what the program before it wrote, and "now add another row" in a later message goes on from the file the last answer made. See **Edited files** below. Files the program writes to `out/` come back: images (PNG, JPEG, GIF, WebP, SVG)
 show under the answer and every file has a download link, up to 12 files; files over 8 MB are left
-out (the model is told which). Each run is a card in the answer's **Details** (language, node, exit
+out (the model is told which), and so are files over 1 MB when the controller cannot reach the node's port 8444. A program that ran into the time limit shows what it printed until then. Each run is a card in the answer's **Details** (language, node, exit
 code, time; open it for the code and output). Files are kept with the chat (`chats/<id>-runs/`) and
 deleted with it; the node keeps nothing. Later messages see a one-line summary of each run (a model that copies such a summary instead of running code is told once that nothing ran and asked to call the tool, and a copied summary is taken out of the answer). Models of
 about 3B and smaller, and servers without tool calling, answer without running anything and the note
@@ -630,7 +630,8 @@ and are never offered as chat or task models. When a request arrives, Outpost pi
 llama.cpp (preferring one that already has the model, then the one with the most CPU threads), copies the
 model there if needed, and starts a second llama-server on the CPU just for embeddings, so the chat model
 keeps the GPU. That server stops after 5 minutes without a request; nothing is kept on the node but the
-model file. With no embedding model in the library the API answers 404 and says what to add. The catalog
+model file. If it is stopped in the middle of a request (a new llama.cpp build), crashes or loses the graphics card, the
+node starts a new one and asks it once more, as it does for speech, reranking and decisions. With no embedding model in the library the API answers 404 and says what to add. The catalog
 files of Nomic Embed Text and Qwen3 Embedding 0.6B were downloaded and tried; if a download fails, use the **Hugging Face** tab of *Add a model* instead.
 
 ### Artifacts: files your chats can search

@@ -516,7 +516,8 @@ func TestWaitingForAYesToACommandIsNotTheAgentsTime(t *testing.T) {
 	if !strings.HasPrefix(got, "exit code 0") {
 		t.Fatalf("%q", got)
 	}
-	if a.waited < 1500*time.Millisecond || a.active >= a.waited {
+	if a.waited < 1400*time.Millisecond || // the answer's clock starts a moment before the wait
+		a.active >= a.waited {
 		t.Errorf("counted %v of work for a run that waited %v for the person", a.active, a.waited)
 	}
 }

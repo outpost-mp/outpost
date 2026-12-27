@@ -14,7 +14,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"mime"
+	"net"
 	"net/http"
 	"os"
 	"path"
@@ -373,9 +375,93 @@ func (r *codeRunner) exec(ctx context.Context, run *CodeRun, tool, file string) 
 		if (res != nil && res.Status == "timed_out") || strings.Contains(err.Error(), "timeout") || strings.Contains(err.Error(), "timed out") {
 			run.Error = fmt.Sprintf("Stopped after the %d-second limit.", int(chatRunTimeout.Seconds()))
 		}
-		return "Error: the program did not finish on " + run.Node + ": " + run.Error
+		if out != nil { // what it printed until then says where it was
+			run.Stdout, run.Stderr = clipTail(out.StdoutTail, 20000), clipTail(out.StderrTail, 20000)
+		}
+		return "Error: the program did not finish on " + run.Node + ": " + run.Error + printedBefore(out, runOutCap)
 	}
+	r.fetchRunFiles(ctx, node, res)
 	return r.report(run, out, res, node)
+}
+
+var (
+	runFetchDial = 5 * time.Second // to reach the node's file server at all
+	runFetchMax  = time.Minute     // for all of a run's files: somebody waits for the answer
+)
+
+// fetchRunFiles gets the files that are too big for the job's own message (over 1 MiB), up to the size a chat keeps.
+// One that is here already is not fetched again. One that cannot be fetched stays marked as it was, and report says so.
+func (r *codeRunner) fetchRunFiles(ctx context.Context, node string, res *JobResult) {
+	var big []FileEntry
+	blobs := *res // releaseJobFiles looks for what came as a blob
+	blobs.Files = slices.Clone(res.Files)
+	at := map[string]int{} // path: its place in res.Files. The node chose that list, so nothing in it is taken twice.
+	for i, f := range res.Files {
+		if !f.Blob || f.Bytes > maxRunFile || len(at) >= maxRunFiles {
+			continue
+		}
+		if _, twice := at[f.Path]; twice {
+			continue
+		}
+		at[f.Path] = i
+		if data := r.held(runFileName(path.Base(f.Path)), f); data != nil {
+			res.Files[i].Blob, res.Files[i].InlineB64 = false, base64.StdEncoding.EncodeToString(data)
+			continue
+		}
+		big = append(big, f)
+	}
+	if len(big) == 0 {
+		r.c.releaseJobFiles(node, &blobs) // nothing more is taken from the node
+		return
+	}
+	failed := func(err error) { log.Printf("chat: the files of a program were not fetched: %v", explainErr(err)) }
+	peer, _, err := r.c.peerFor(node)
+	if err != nil {
+		failed(err)
+		return
+	}
+	conn, err := net.DialTimeout("tcp", peer.Addr, runFetchDial) // a fetch tries a closed port for a minute and a half
+	if err != nil {
+		failed(err)
+		return
+	}
+	conn.Close()
+	tmp, err := os.MkdirTemp(r.c.dataDir, ".inputs-run-") // dropOldPacks removes it after a crash
+	if err != nil {
+		failed(err)
+		return
+	}
+	defer os.RemoveAll(tmp)
+	ctx, cancel := context.WithTimeout(ctx, runFetchMax)
+	defer cancel()
+	if _, err := r.c.fetchJobFiles(ctx, node, res.JobID, big, tmp, nil); err != nil {
+		failed(err)
+	}
+	for _, f := range big {
+		p, err := safeJoin(tmp, f.Path)
+		if err != nil {
+			continue
+		}
+		data, err := os.ReadFile(p)
+		if err != nil {
+			continue // not fetched: it stays marked
+		}
+		i := at[f.Path]
+		res.Files[i].Blob, res.Files[i].InlineB64 = false, base64.StdEncoding.EncodeToString(data)
+	}
+}
+
+// held is a file of an earlier run when the one the node has is the same, nil otherwise.
+func (r *codeRunner) held(name string, f FileEntry) []byte {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.loadMade()
+	for _, data := range [][]byte{r.carry[name], r.made[name]} {
+		if data != nil && int64(len(data)) == f.Bytes && strings.EqualFold(sha256Hex(data), f.SHA256) {
+			return data
+		}
+	}
+	return nil
 }
 
 // report keeps the run's output and files and writes what the model sees.
@@ -393,7 +479,11 @@ func (r *codeRunner) report(run *CodeRun, out *ExecOutput, res *JobResult, node 
 			}
 			if f.Blob || f.InlineB64 == "" && f.Bytes > 0 { // an empty file comes back inline, with nothing in it
 				blobs = true
-				skipped = append(skipped, name+" (too big to return)")
+				why := " (too big to return)"
+				if f.Blob && f.Bytes <= maxRunFile {
+					why = " (over 1 MB, and the controller could not fetch it from the node within a minute: is the node's port 8444 open to it?)"
+				}
+				skipped = append(skipped, name+why)
 				continue
 			}
 			data, err := base64.StdEncoding.DecodeString(f.InlineB64)

@@ -10,6 +10,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"io"
 	"path"
@@ -155,12 +156,20 @@ func officeWalkText(f *zip.File, total *int, visit func(stack []string, t xml.St
 	defer func() { *total += int(budget + 1 - lr.N) }()
 	dec := newXMLWalker(lr)
 	dec.Strict = true
+	unread := false // in an encoding that is not read here; Office reads more of them
+	dec.dec.CharsetReader = func(charset string, in io.Reader) (io.Reader, error) {
+		if strings.EqualFold(charset, "us-ascii") || strings.EqualFold(charset, "ascii") { // what Python's ElementTree writes
+			return in, nil
+		}
+		unread = true
+		return nil, errors.New(charset)
+	}
 	var stack []string
 	roots := 0
 	for {
 		tok, err := dec.Token()
-		if lr.N <= 0 {
-			return "" // too large to check to the end: say nothing
+		if lr.N <= 0 || unread {
+			return "" // too large, or not readable here: say nothing
 		}
 		if err == io.EOF {
 			break
@@ -186,7 +195,7 @@ func officeWalkText(f *zip.File, total *int, visit func(stack []string, t xml.St
 				stack = stack[:len(stack)-1]
 			}
 		case xml.CharData:
-			if len(stack) == 0 && strings.TrimSpace(string(t)) != "" {
+			if len(stack) == 0 && strings.TrimSpace(strings.TrimPrefix(string(t), "\ufeff")) != "" { // .NET starts a part with this mark
 				return "the part " + f.Name + " has text outside its root element"
 			}
 			if text != nil && len(stack) > 0 {

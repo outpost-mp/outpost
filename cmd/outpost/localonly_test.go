@@ -16,6 +16,7 @@ import (
 // program, outside http.DefaultTransport (which internal/netguard guards for local-only mode).
 // A new match fails the test until someone decides whether local-only mode must cover it and adds it here.
 var outboundReviewed = map[string]string{
+	"cmd/outpost/chat_run.go":         "dials a node's peer port from the controller (own network)",
 	"cmd/outpost/cli.go":              "talks to the controller the user names (own network)",
 	"cmd/outpost/cli_launch.go":       "reads the certificate of the controller the user names (own network); the coding tool it starts runs on the user's own machine, outside Outpost",
 	"cmd/outpost/clustercheck.go":     "dials a node's peer port from the controller (own network)",

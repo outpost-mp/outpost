@@ -337,16 +337,14 @@ func (n *Node) pruneOldBuildsAtStart() {
 	pruneLlamaBuilds(root, curDir, prev, n.runningBuildDirs()...)
 }
 
-// fetchModel downloads a model straight from Hugging Face (resumable, verified
-// by SHA-256 when Hugging Face provides one).
-func (n *Node) fetchModel(mf ModelFetch) {
+// fetchModelUntil downloads a model straight from Hugging Face (resumable, verified
+// by SHA-256 when Hugging Face provides one), until ctx is cancelled (node_fetch_stop.go).
+func (n *Node) fetchModelUntil(ctx context.Context, mf ModelFetch) {
 	op := "model.fetch"
 	var total int64
 	for _, f := range mf.Files {
 		total += f.Bytes
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
 	var doneBytes int64
 	fail := func(format string, a ...any) {
 		if ctx.Err() != nil { // paused by the controller (model.fetch.stop): the partial files stay for the next try
@@ -363,7 +361,6 @@ func (n *Node) fetchModel(mf ModelFetch) {
 		return
 	}
 	defer n.markModelBusy(mf.Name)()
-	defer n.registerFetch(mf.Name, cancel)()
 	if _, err := n.modelManifest(mf.Name); err == nil {
 		n.opStatus(op, mf.Name, "done", total, total, "")
 		return
@@ -377,6 +374,11 @@ func (n *Node) fetchModel(mf ModelFetch) {
 	for _, f := range mf.Files {
 		have += storedBytes(filepath.Join(dir, f.Path))
 	}
+	if doneBytes = have; ctx.Err() != nil { // stopped while it waited for its turn
+		fail("stopped")
+		return
+	}
+	doneBytes = 0
 	release, err := n.reserveRoom(total-have, total, mf.Name, mf.Reclaim)
 	if err != nil {
 		fail("%v", err)

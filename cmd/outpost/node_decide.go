@@ -136,9 +136,14 @@ func parseDecide(raw []byte, options map[string]bool) (*DecideOutput, error) {
 func (e *embedMgr) decideOne(ctx context.Context, spec DecideSpec) (*DecideOutput, *ErrInfo) {
 	e.callMu.Lock()
 	defer e.callMu.Unlock()
+	return askTwice(ctx, e.what(), func() (*DecideOutput, *ErrInfo, bool) { return e.decideTry(ctx, spec) })
+}
+
+// decideTry is one try of decideOne. lost: the server went away without an answer. callMu is held.
+func (e *embedMgr) decideTry(ctx context.Context, spec DecideSpec) (out *DecideOutput, ei *ErrInfo, lost bool) {
 	port, ei := e.ensure(ctx, spec.Model)
 	if ei != nil {
-		return nil, ei
+		return nil, ei, false
 	}
 	// criteria is written by hand to keep the options in order (a Go map would be sorted by key).
 	var crit bytes.Buffer
@@ -171,35 +176,30 @@ func (e *embedMgr) decideOne(ctx context.Context, spec DecideSpec) (*DecideOutpu
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {
-			return nil, errf("cancelled", true, "cancelled")
+			return nil, errf("cancelled", true, "cancelled"), false
 		}
-		e.stop() // restart on the next try
-		return nil, errf("internal", true, "decision request failed: %v", err)
+		e.stop()                                                                                  // restart on the next try
+		return nil, errf("internal", true, "decision request failed: %v", err), cctx.Err() == nil // else it was too slow
 	}
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, decideMaxReply))
 	if resp.StatusCode != 200 {
-		var er struct {
-			Error struct {
-				Message string `json:"message"`
-			} `json:"error"`
-		}
-		_ = json.Unmarshal(raw, &er)
-		msg := firstNonEmpty(er.Error.Message, strings.TrimSpace(string(raw)))
+		ei, lost = e.refused("question", resp.StatusCode, raw)
 		if resp.StatusCode == 501 || resp.StatusCode == 404 {
-			return nil, errf("bad_request", false, "%s is not a decision model for this llama.cpp build (it needs b13209 or newer): %s", spec.Model, clip(msg, 200))
+			_, msg, _ := strings.Cut(ei.Message, ": ")
+			return nil, errf("bad_request", false, "%s is not a decision model for this llama.cpp build (it needs b13209 or newer): %s", spec.Model, clip(msg, 200)), false
 		}
-		return nil, errf("bad_request", false, "the decision model refused the question: %s", clip(msg, 300))
+		return nil, ei, lost
 	}
 	out, perr := parseDecide(raw, spec.keys())
 	if perr != nil {
-		return nil, errf("internal", true, "%v", perr)
+		return nil, errf("internal", true, "%v", perr), false
 	}
 	out.Model = spec.Model
 	e.mu.Lock()
 	e.lastUsed = time.Now()
 	e.mu.Unlock()
-	return out, nil
+	return out, nil, false
 }
 
 // runDecide handles a job with kind "decide".

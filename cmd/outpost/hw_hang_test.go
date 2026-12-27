@@ -3,8 +3,12 @@
 package main
 
 import (
+	"bytes"
+	"encoding/binary"
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -186,4 +190,92 @@ func TestSkippedGPUCheckRunsOnceItCan(t *testing.T) {
 		_, n := lastHello(t, sent())
 		return n == 2
 	})
+}
+
+// Re-check on the node's page promises a new timing at the next load. The timings kept for the choice between Vulkan and CUDA
+// answered in its place.
+func TestRecheckTimesTheCardAgain(t *testing.T) {
+	fakeDRM(t, []map[string]string{{"vendor": "0x1002", "mem_info_vram_total": "17179869184"}})
+	s := newStartNode(t)
+	sent := recordNodeSends(t, s.Node)
+	s.rt.Variant = "linux-x64-vulkan"
+	s.script("llama-bench", `echo '[{"n_gen":32,"avg_ts":'$(cat "$d/speed$4")'}]'`) // -m model -ngl N
+	s.write("speed0", "20")
+	s.write("speed99", "5")
+	s.model("little", "little.gguf")
+	s.manifest("little", ModelFile{Path: "little.gguf", Bytes: 9 << 30})
+	s.recordGPUTrial(detectHardware().checkGPUs(), GPUTrial{Variant: "win-x64-cuda", GPUTPS: 70, CPUTPS: 10})
+	if c := s.ensureGPUCheck(s.rt, "little", false); c == nil || !c.Slower || c.GPUTPS != 5 {
+		t.Fatalf("the card is slow: %+v", c)
+	}
+	s.write("speed99", "100") // a better driver
+	b, _ := json.Marshal(s.rt)
+	if err := os.WriteFile(filepath.Join(s.llamaDir(), "current.json"), b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s.clearGPUCheck()
+	if c := s.ensureGPUCheck(s.rt, "little", false); c == nil || c.Slower || c.GPUTPS != 100 {
+		t.Errorf("after Re-check: %+v", c)
+	}
+	if trialFor(s.gpuTrials(detectHardware().checkGPUs()), "win-x64-cuda") == nil {
+		t.Error("the timing of the other build is gone: the node would fetch that build again")
+	}
+	waitUntil(t, "the node to tell of its results", func() bool {
+		_, n := lastHello(t, sent())
+		return n == 3
+	})
+}
+
+// A model without experts that is bigger than the graphics card: a load keeps some layers in RAM, and llama-bench, told to put
+// every layer on the card, ended with an error, so such a model could not be tuned at all.
+func TestTuneModelBiggerThanTheCard(t *testing.T) {
+	fakeDRM(t, []map[string]string{{"vendor": "0x1002", "mem_info_vram_total": "8589934592"}})
+	s := tuneNode(t)
+	fits := `
+echo "$4" >> "$d/layers"
+if [ "$4" -gt 20 ]; then echo "failed to load model" >&2; exit 1; fi` // -m model -ngl N
+	s.script("llama-bench", fits+`
+echo '[{"n_prompt":128,"n_gen":0,"avg_ts":3000},{"n_prompt":0,"n_gen":32,"avg_ts":20}]'`)
+	s.script("llama-batched-bench", fits+`
+echo '{"pl":1,"speed_tg":30}'
+echo '{"pl":2,"speed_tg":50}'`)
+	writeDenseGGUF(t, filepath.Join(s.modelsDir(), "m", "m.gguf"), 40)
+	s.manifest("m", ModelFile{Path: "m.gguf", Bytes: 13 << 30})
+	res, err := s.tuneModel(TuneArgs{Model: "m"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(res.SlotsNote, "30 tok/s") || res.Load.GPULayers != "" {
+		t.Errorf("slots=%d (%s) load=%+v", res.Slots, res.SlotsNote, res.Load)
+	}
+	b, _ := os.ReadFile(filepath.Join(s.dir, "layers"))
+	if n, _ := strconv.Atoi(strings.Fields(string(b))[0]); n < 15 {
+		t.Errorf("%d of 40 layers on the card, and more fit", n)
+	}
+}
+
+// writeDenseGGUF writes the header of a model without experts.
+func writeDenseGGUF(t *testing.T, path string, layers uint32) {
+	t.Helper()
+	var b bytes.Buffer
+	b.WriteString("GGUF")
+	str := func(s string) { binary.Write(&b, binary.LittleEndian, uint64(len(s))); b.WriteString(s) }
+	num := func(v any) { binary.Write(&b, binary.LittleEndian, v) }
+	num(uint32(3))
+	num(uint64(0))
+	num(uint64(4))
+	str("general.architecture")
+	num(uint32(8))
+	str("llama")
+	for _, kv := range []struct {
+		k string
+		v uint32
+	}{{"block_count", layers}, {"embedding_length", 4096}, {"attention.head_count", 32}} {
+		str("llama." + kv.k)
+		num(uint32(4))
+		num(kv.v)
+	}
+	if err := os.WriteFile(path, b.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
 }

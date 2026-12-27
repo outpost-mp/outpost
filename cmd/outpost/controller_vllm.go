@@ -183,7 +183,7 @@ func (c *Controller) handleInstallEngine(w http.ResponseWriter, r *http.Request)
 		c.mu.Unlock()
 		writeJSON(w, 409, map[string]string{"error": "this node cannot run vLLM: " + ei.Why})
 		return
-	case ei.Installing || (op != nil && op.Op == "engine" && op.State == "preparing"):
+	case ei.Installing || c.peekLiveLocked(id).engineAsk || (op != nil && op.Op == "engine" && op.State == "preparing" && op.conn == nc): // on an earlier connection it was lost with that, or the hello since then says Installing
 		c.mu.Unlock()
 		writeJSON(w, 409, map[string]string{"error": "vLLM is already being installed on this node"})
 		return
@@ -198,8 +198,19 @@ func (c *Controller) handleInstallEngine(w http.ResponseWriter, r *http.Request)
 	}
 	// Claimed in the same locked section as the check above, so two requests cannot both pass.
 	c.recordNodeOpLocked(id, OpStatus{Op: "engine", Target: engineVLLM, State: "preparing"})
+	c.liveLocked(id).engineAsk = true
 	c.mu.Unlock()
 	go func() {
+		defer func() {
+			if p := recover(); p != nil { // running after a fault (crash.go)
+				defer crashAfterCleanup("handleInstallEngine", p)()
+			}
+			c.mu.Lock()
+			if c.nodes[id] != nil { // it can have been removed meanwhile
+				c.liveLocked(id).engineAsk = false
+			}
+			c.mu.Unlock()
+		}()
 		if err := c.installEngineOn(context.Background(), id, version); err != nil {
 			c.setNodeOp(id, OpStatus{Op: "engine", Target: engineVLLM, State: "failed", Error: explainErr(err)})
 		}

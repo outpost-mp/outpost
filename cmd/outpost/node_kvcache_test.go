@@ -29,10 +29,21 @@ type fakeSlots struct {
 	mem   []*os.File
 	slots map[int]string
 	calls []string
+	busy  map[int]bool  // what GET /slots calls busy
 	gate  chan struct{} // when set, a save waits here after writing its file
 }
 
 func (f *fakeSlots) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == "/slots" {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		var list []map[string]any
+		for i := range f.mem {
+			list = append(list, map[string]any{"id": i, "is_processing": f.busy[i]})
+		}
+		json.NewEncoder(w).Encode(list)
+		return
+	}
 	slot, _ := strconv.Atoi(strings.TrimPrefix(r.URL.Path, "/slots/"))
 	var body struct {
 		Filename string `json:"filename"`
@@ -905,5 +916,23 @@ func TestKVSlowSaveIsMeasuredAgain(t *testing.T) {
 	st.saveNs.Store(int64(time.Second / 8000))
 	if !st.keepNow(8000) {
 		t.Error("a quick save again, and still refused")
+	}
+}
+
+// Stop in the middle of a first answer, or an answer cut off while it was still thinking, reports no token counts. The chat
+// has been read all the same, and its cache is worth keeping when another chat takes the slot.
+func TestKVKeepsAChatThatWasStoppedWhileItAnswered(t *testing.T) {
+	for name, out := range map[string]*InferenceOutput{"stopped": nil, "thinking cut off": {FinishReason: "think_limit"}} {
+		t.Run(name, func(t *testing.T) {
+			n, f := kvNode(t, 1)
+			a := kvRef(0xa1)
+			st, slot := n.llama.kvAcquire(context.Background(), a)
+			f.set(slot, "a long document")
+			n.llama.kvRelease(st, slot, out, promptProgress{Total: 9000, Processed: 9000, TimeMs: 60000})
+			turn(t, n, f, kvRef(0xb2), "b", 5000)
+			if _, err := os.Stat(n.kvPath(a.ID, false)); err != nil {
+				t.Errorf("the chat has to be read from the start again: %v (%s)", err, f.called())
+			}
+		})
 	}
 }

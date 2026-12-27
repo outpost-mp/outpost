@@ -150,6 +150,16 @@ func TestWatcherPassesOnHowTheCommandEnded(t *testing.T) {
 	}
 }
 
+// A test program that crashed, or that the kernel ended for want of memory, came back as "exit code -1" and nothing else.
+func TestWatcherNamesTheSignal(t *testing.T) {
+	needLandlock(t)
+	for script, want := range map[string]string{"kill -SEGV $$": "segmentation fault", "kill -KILL $$": "memory"} {
+		if r, _ := runSandboxed(t, Basic, sh(script)); r.err != nil || !strings.Contains(r.stderr, want) {
+			t.Errorf("%s: %+v, want %q on stderr", script, r, want)
+		}
+	}
+}
+
 // SB-10: without a /dev/shm of its own, what a command leaves in shared memory goes when it ends.
 func TestSharedMemoryIsCleaned(t *testing.T) {
 	k := &shmKeeper{dir: t.TempDir()}
