@@ -133,3 +133,19 @@ func TestOfficeFilesInOtherEncodings(t *testing.T) {
 		}
 	}
 }
+
+// The browse tool said only that the app did not answer: what it printed went with the job's folder.
+func TestAppLogEnd(t *testing.T) {
+	f := filepath.Join(t.TempDir(), "preview.log")
+	if got := appLogEnd(f); got != "" {
+		t.Errorf("no log: %q", got)
+	}
+	_ = os.WriteFile(f, nil, 0o600)
+	if got := appLogEnd(f); !strings.Contains(got, "printed nothing") {
+		t.Errorf("empty: %q", got)
+	}
+	_ = os.WriteFile(f, []byte(strings.Repeat("é", 5000)+"\nModuleNotFoundError: No module named 'flask'\n"), 0o600)
+	if got := appLogEnd(f); !strings.HasSuffix(got, "é\nModuleNotFoundError: No module named 'flask'") || len(got) > 1100 {
+		t.Errorf("%q", got)
+	}
+}
