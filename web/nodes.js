@@ -63,6 +63,9 @@ function spanWords(secs) {
   return `${Math.round(n)} ${u}${Math.round(n) === 1 ? '' : 's'}`;
 }
 
+// nodeAddr is a node's address without the port. An IPv6 one has colons of its own: [fd00::12]:40312.
+const nodeAddr = (n) => n.addr.replace(/:\d+$/, '').replace(/^\[|\]$/g, '');
+
 // nodeFacts gathers what the list views show for one node.
 function nodeFacts(n) {
   const h = n.hello || {}, hb = n.online ? n.heartbeat : null;
@@ -88,7 +91,8 @@ function nodeFacts(n) {
     else if (hb && hb.paused) issues.push({ lvl: 'warn', short: 'Paused', text: pauseText(n), ...(canPause(n) ? { act: 'node-resume', fix: 'Resume' } : {}) });
     if (h.os === 'linux' && ((h.gpus || []).some((x) => x.vendor !== 'apple') || (h.integrated_gpus || []).length) && !h.vulkan_available) issues.push({ lvl: 'warn', short: 'No Vulkan', text: 'GPU found, but no Vulkan driver, so models run on CPU.' });
     if ((h.missing_drivers || []).length) issues.push({ lvl: 'warn', short: 'GPU driver', text: `${h.missing_drivers.map((g) => g.name || 'A GPU').join(', ')} found, but no Vulkan driver for it, so it is not used.` });
-    if (h.models_free_bytes && h.models_free_bytes < 10 * 1024 ** 3) issues.push({ lvl: 'warn', short: 'Low disk', text: `${bytes(h.models_free_bytes)} free for models. The next model copy may need a cleanup.`, act: 'clean', fix: 'Clean up…' });
+    const st = (hb && hb.storage) || {}, left = h.models_free_bytes || (st.disk_total ? st.disk_free : null); // 0 is a full disk as well as an unknown one
+    if (left != null && left < 10 * 1024 ** 3) issues.push({ lvl: 'warn', short: 'Low disk', text: `${bytes(left)} free for models. The next model copy may need a cleanup.`, act: 'clean', fix: 'Clean up…' });
     const sf = storageFacts(n);
     if (sf && sf.full) issues.push({ lvl: 'warn', short: 'At limit', text: `Outpost uses ${bytes(sf.u.total)} of its ${bytes(sf.lim)} storage limit. New models are ${n.storage_full === 'refuse' ? 'refused' : 'only copied after old ones are removed'}.`, act: 'clean', fix: 'Clean up…' });
     const gap = n.version_gap, fixGap = h.container ? 'It runs in a container: start it from the newer image.' : n.update_to ? 'Update it.' : 'Check for updates.';
@@ -139,12 +143,12 @@ function nodeRow(n, dense) {
       <span class="r dn-tps">${f.tps != null ? Math.round(f.tps) + ' tok/s' : '<span class="muted">—</span>'}</span>
       <span class="nv-acts">${act}</span></div>`;
   }
-  const sub = first ? `${nvChips({ issues })} ${esc(first.text)}` : opActive(n) ? opView(n).replace(/<[^>]+>/g, ' ').trim() : n.online
+  const sub = first ? `${nvChips({ issues })} ${esc(first.text)}` : opActive(n) ? opView(n).replace(/<button.*?<\/button>|<[^>]+>/g, ' ').trim() : n.online
     ? `${n.running_jobs}/${n.max_jobs} jobs${n.pool_names && n.pool_names.length ? ' · pooled with ' + n.pool_names.map(esc).join(', ') : ''} · commands ${n.exec_enabled ? (n.sandbox ? 'allowed, sandbox ' + n.sandbox : 'allowed') : 'off'}` : '';
   const action = fixIssue ? `<button class="small primary" data-act="${fixIssue.act}" data-id="${n.id}">${esc(fixIssue.fix)}</button>`
-    : n.online && !n.lending_to ? `${bestBtn(n)}<button class="small" data-act="load" data-id="${n.id}">${f.loaded ? 'Change…' : 'Load model…'}</button>` : '';
+    : n.online && !n.lending_to && !(f.hb && f.hb.engine && !f.hb.engine_managed) ? `${bestBtn(n)}<button class="small" data-act="load" data-id="${n.id}">${f.loaded ? 'Change…' : 'Load model…'}</button>` : '';
   return `<div class="nv-row nv-s-${f.worst}${open ? ' open' : ''}" data-act="node-detail" data-id="${n.id}">
-    <div class="nv-c1">${nkBox(n)}<span class="dot ${f.dot}"></span><div class="nv-min"><b>${esc(nodeName(n))}</b>${uc.chip}<div class="sub nv-sub">${esc(sysName(h.os, h.arch))}${h.agent_version ? ' · v' + esc(h.agent_version) : ''}${n.addr ? ' · ' + esc(n.addr.split(':')[0]) : ''}</div>${labelChips(n)}</div></div>
+    <div class="nv-c1">${nkBox(n)}<span class="dot ${f.dot}"></span><div class="nv-min"><b>${esc(nodeName(n))}</b>${uc.chip}<div class="sub nv-sub">${esc(sysName(h.os, h.arch))}${h.agent_version ? ' · v' + esc(h.agent_version) : ''}${n.addr ? ' · ' + esc(nodeAddr(n)) : ''}</div>${labelChips(n)}</div></div>
     <div class="nv-min"><div class="nv-ell">${f.model}</div><div class="sub nv-sub nv-wrap">${sub}</div></div>
     <div>${n.online ? `<div class="nv-bars"><span>CPU</span>${bar(f.cpu)}<span>RAM</span>${bar(f.ram)}${f.vram != null ? `<span>VRAM</span>${bar(f.vram)}` : ''}${f.disk ? `<span title="${esc(f.disk.text)}">DISK</span><span title="${esc(f.disk.text)}">${bar(f.disk.pct, f.disk.full ? 'hot' : '')}</span>` : ''}</div>` : `<span class="sub">${n.asleep_since ? (n.waking || n.wake_failed ? asleepWord(n) : 'Asleep since ' + ago(n.asleep_since)) : n.last_seen ? 'Last seen ' + ago(n.last_seen) : 'Never connected'}</span>`}</div>
     <div class="r">${nvTps(f, true)}</div>
@@ -281,11 +285,14 @@ function renderNodes() {
 // List details panel: clicking a row opens its full node card in a panel on the right, so the list stays in view.
 // Not modal: clicking another row switches the panel to that node.
 function openNodeDrawer(id) {
-  const was = nodeDrawer;
+  const was = nodeDrawer, step = stepLabel('node-drawer');
   nodeDrawer = nodeDrawer === id ? null : id;
   renderNodes();
-  if (nodeDrawer && nodeDrawer !== was) { const d = $('node-drawer'); d.scrollTop = 0; const x = d.querySelector('.nd-x'); if (x) x.focus({ preventScroll: true }); }
+  if (nodeDrawer && nodeDrawer !== was) { const d = $('node-drawer'); d.scrollTop = 0; const x = stepButton(d, step) || d.querySelector('.nd-x'); if (x) x.focus({ preventScroll: true }); }
 }
+// ‹ and › keep the keyboard focus when they show another node, so they can be pressed again.
+function stepLabel(box) { const a = document.activeElement, b = a && a.closest('[data-act=node-drawer-go], [data-act=nset-go]'); return b && $(box).contains(b) ? b.getAttribute('aria-label') : ''; }
+function stepButton(box, label) { return label ? box.querySelector(`[aria-label="${label}"]:not(:disabled)`) : null; }
 function closeNodeDrawer() {
   const id = nodeDrawer;
   if (!id) return;
@@ -417,6 +424,13 @@ async function editLabels(id) {
   try { await post(`/api/nodes/${id}/settings`, { labels: v.split(',').map((x) => x.trim()).filter(Boolean) }); toast('Labels saved'); } catch (e) { toast(e.message); }
   refresh();
 }
+// The Load, Hours and Clean up dialogs can be closed and opened for another node while an answer is on its way. That answer
+// belongs to an earlier opening (nodeDlg counts them): it must not close the dialog or put its error there.
+let nodeDlg = 0;
+function nodeDlgErr(seq, name, id, e) {
+  if (seq !== nodeDlg || $(id).closest('.overlay').classList.contains('hidden')) { toast(`${name}: ${e.message}`, 6000); return; }
+  $(id).textContent = e.message; $(id).classList.remove('hidden');
+}
 let hoursNode = null;
 function openHours(id) {
   const n = nodeById(id); hoursNode = id;
@@ -425,15 +439,16 @@ function openHours(id) {
   $('hours-days')._h = null; setHTML('hours-days', [1, 2, 3, 4, 5, 6, 0].map((d) => `<label class="toggle"><input type="checkbox" value="${d}" ${!w.days || !w.days.length || w.days.includes(d) ? 'checked' : ''}> ${DAYS[d]}</label>`).join(''));
   $('hours-from').value = w.from; $('hours-to').value = w.to;
   $('hours-err').classList.add('hidden');
-  openModal('modal-hours');
+  nodeDlg++; openModal('modal-hours');
 }
 async function saveHours(clear) {
-  const days = [...document.querySelectorAll('#hours-days input:checked')].map((i) => +i.value);
+  const days = [...document.querySelectorAll('#hours-days input:checked')].map((i) => +i.value), seq = nodeDlg, name = $('hours-node').textContent;
   try {
     if (!clear && !days.length) throw new Error('Pick at least one day, or choose Work any time.');
     await post(`/api/nodes/${hoursNode}/settings`, clear ? { clear_hours: true } : { hours: { days, from: $('hours-from').value, to: $('hours-to').value } });
-    closeModal('modal-hours'); toast(clear ? 'Works any time' : 'Working hours saved'); refresh();
-  } catch (e) { $('hours-err').textContent = e.message; $('hours-err').classList.remove('hidden'); }
+    if (seq === nodeDlg) closeModal('modal-hours');
+    toast(clear ? 'Works any time' : 'Working hours saved'); refresh();
+  } catch (e) { nodeDlgErr(seq, name, 'hours-err', e); }
 }
 $('hours-go').onclick = () => saveHours(false);
 $('hours-clear').onclick = () => saveHours(true);
@@ -606,7 +621,7 @@ function nodeCard(n, simple) {
     ${igpuLines(h)}
     ${simple ? histFold(n) : histBox(n)}
     ${paused ? `<div class="note ${restWhy(n) ? '' : 'warn '}u17 nv-note"><span class="nv-grow">${esc(pauseText(n))}</span>${canPause(n) ? `<button class="small" data-act="node-resume" data-id="${n.id}">${restWhy(n) ? 'Work anyway' : 'Resume'}</button>` : ''}</div>` : ''}${n.online && hb && hb.battery && hb.battery.bypass && !paused ? `<div class="note u17 nv-note">${esc(bypassText(hb.battery))}</div>` : ''}
-    <div class="sub u17">${status}${hb && hb.swap_used_bytes ? ` · swap ${bytes(hb.swap_used_bytes)}` : ''}${n.addr ? ` · ${esc(n.addr.split(':')[0])}` : ''}${!n.online && n.can_wake ? ` · <a href="#" data-act="wake" data-id="${n.id}">Wake</a>` : ''}</div>`;
+    <div class="sub u17">${status}${hb && hb.swap_used_bytes ? ` · swap ${bytes(hb.swap_used_bytes)}` : ''}${n.addr ? ` · ${esc(nodeAddr(n))}` : ''}${!n.online && n.can_wake ? ` · <a href="#" data-act="wake" data-id="${n.id}">Wake</a>` : ''}</div>`;
   // The model comes first: what runs here, why it failed and the buttons for it are what the details are opened for.
   if (simple) return `<div class="card">${modelBox}${paneTop}</div>`;
   return `<div class="card">
@@ -638,20 +653,24 @@ ${paneTop}
 // them every 30 s and draws sparklines in the full card.
 // The details can also show 24 hours or 7 days (5-minute averages the controller saves to disk) or 90 days (one point a
 // day, UTC days); the choice lasts until the page is reloaded.
-let nodeHist = {}, nodeHistAt = 0, nodeHistBusy = false, histRange = '1h', histStep = 30;
+let nodeHist = {}, nodeHistErr = '', nodeHistAt = 0, nodeHistBusy = false, histRange = '1h', histStep = 30;
 function loadNodeHistory(force) {
   if (nodeHistBusy || (!force && Date.now() - nodeHistAt < (histRange === '1h' ? 30000 : 120000))) return;
   nodeHistBusy = true; nodeHistAt = Date.now();
   const asked = histRange;
   api('/api/node-history?range=' + asked).then((r) => {
     if (asked !== histRange) return; // the switch moved on while this loaded
-    nodeHist = r.nodes || {}; histStep = r.step || 30;
+    nodeHist = r.nodes || {}; nodeHistErr = ''; histStep = r.step || 30;
     if (page === 'nodes') renderNodes();
-  }).catch(() => {}).finally(() => { nodeHistBusy = false; });
+  }).catch((e) => {
+    if (asked !== histRange) return;
+    nodeHistErr = e.message; nodeHistAt = Date.now() - (histRange === '1h' ? 20000 : 110000); // again in 10 seconds
+    if (page === 'nodes') renderNodes();
+  }).finally(() => { nodeHistBusy = false; });
 }
 function setHistRange(r) {
   if (r === histRange) return;
-  histRange = r; nodeHist = {}; histStep = r === '1h' ? 30 : r === '90d' ? 86400 : 300;
+  histRange = r; nodeHist = {}; nodeHistErr = ''; histStep = r === '1h' ? 30 : r === '90d' ? 86400 : 300;
   nodeHistBusy = false; loadNodeHistory(true);
   if (page === 'nodes') renderNodes();
 }
@@ -743,7 +762,7 @@ function histBox(n) {
   const pts = nodeHist[n.id] || [];
   if (!n.online) return '';
   const sw = `<span class="hist-range" role="group" aria-label="Chart range">${[['1h', '1h'], ['24h', '24h'], ['7d', '7d'], ['90d', '90d']].map(([v, l]) => `<button type="button" class="pill${v === histRange ? ' on' : ''}" data-hist-range="${v}" aria-pressed="${v === histRange}">${l}</button>`).join('')}</span>`;
-  if (pts.length < (histRange === '90d' ? 1 : 2)) return `<div class="hist-box" data-hist-node="${esc(n.id)}"><div class="sub">${sw} The charts start after a minute of heartbeats (the last hour is kept in memory; longer ranges build up over time).</div></div>`;
+  if (pts.length < (histRange === '90d' ? 1 : 2)) return `<div class="hist-box" data-hist-node="${esc(n.id)}"><div class="sub">${sw} ${nodeHistErr ? `The charts could not be read: ${esc(nodeHistErr)}` : 'The charts start after a minute of heartbeats (the last hour is kept in memory; longer ranges build up over time).'}</div></div>`;
   const span = Math.round((pts[pts.length - 1].t - pts[0].t) / 60);
   const lead = histRange === '1h' ? `Last ${span < 59 ? span + ' min' : 'hour'} · 30-second averages` : histRange === '24h' ? 'Last 24 hours · 5-minute averages' : histRange === '7d' ? 'Last 7 days · 5-minute averages' : `Last ${pts.length} days · daily averages`;
   const rows = Object.keys(HIST_SERIES).filter((k) => histHas(pts, k)).map((k) => {
@@ -1042,7 +1061,7 @@ function openClean(id) {
   $('clean-list').querySelectorAll('.clean-cb').forEach((cb) => cb.addEventListener('change', updateClean));
   $('clean-partial').onchange = updateClean;
   updateClean();
-  openModal('modal-clean');
+  nodeDlg++; openModal('modal-clean');
 }
 function updateClean() {
   const sel = [...document.querySelectorAll('.clean-cb:checked')];
@@ -1051,14 +1070,15 @@ function updateClean() {
   $('clean-go').disabled = !sel.length && !$('clean-partial').checked;
 }
 $('clean-go').onclick = async () => {
-  const names = [...document.querySelectorAll('.clean-cb:checked')].map((cb) => cb.value);
-  try { await post(`/api/nodes/${cleanNodeId}/models/cleanup`, { names, incomplete: $('clean-partial').checked }); closeModal('modal-clean'); toast('Cleaning up'); refresh(); }
-  catch (e) { $('clean-err').textContent = e.message; $('clean-err').classList.remove('hidden'); }
+  const names = [...document.querySelectorAll('.clean-cb:checked')].map((cb) => cb.value), seq = nodeDlg, name = $('clean-node').textContent;
+  try { await post(`/api/nodes/${cleanNodeId}/models/cleanup`, { names, incomplete: $('clean-partial').checked }); if (seq === nodeDlg) closeModal('modal-clean'); toast('Cleaning up'); refresh(); }
+  catch (e) { nodeDlgErr(seq, name, 'clean-err', e); }
 };
 
 // Load-model dialog
 function openLoad(id, prefOverride) {
   if (loadNodeId !== id) { tuneStop(); $('load-tune-panel').classList.add('hidden'); }
+  const ticked = prefOverride && loadNodeId === id ? [...document.querySelectorAll('.pool-cb:checked')].map((cb) => cb.value) : null; // saved settings name no helpers: the ones ticked stay
   loadNodeId = id;
   if (!tuneTimer) tunePoll(); // a run started before a reload or in another tab shows here too
   const n = nodeById(id);
@@ -1081,7 +1101,7 @@ function openLoad(id, prefOverride) {
   $('load-threads').value = pref.threads || 0;
   $('load-extra').value = (pref.extra_args || []).join(' ');
   $('load-cache').value = pref.cache_type || '';
-  $('load-slots').value = String(pref.parallel > 1 ? pref.parallel : 0);
+  $('load-slots').value = String(pref.parallel > 1 ? Math.min(pref.parallel, 4) : 0);
   $('load-fa').value = pref.flash_attn || '';
   const gpus2 = ((n.hello && n.hello.gpus) || []).filter((g) => g.vendor !== 'apple' && g.backend && !g.integrated).length >= 2;
   $('load-split-wrap').classList.toggle('hidden', !gpus2);
@@ -1092,7 +1112,7 @@ function openLoad(id, prefOverride) {
   loadDraftPref = pref.draft || '';
   $('load-draft').innerHTML = ''; $('load-draft')._h = null;
   const helpers = state.nodes.filter((x) => x.id !== id && !(x.pool_names && x.pool_names.length));
-  const inPool = new Set(n.pool || []);
+  const inPool = new Set(ticked || n.pool || []);
   $('load-pool').innerHTML = helpers.length ? helpers.map((x) => {
     const hx = x.hello || {}, vram = (hx.gpus || []).filter((g) => g.vendor !== 'apple').reduce((a, g) => a + g.vram_bytes, 0);
     const busy = x.lending_to && x.lending_to !== nodeName(n);
@@ -1103,13 +1123,14 @@ function openLoad(id, prefOverride) {
   $('load-pool-wrap').classList.toggle('hidden', !state.pooling_enabled);
   $('load-pool-wrap').open = inPool.size > 0;
   $('load-pool').querySelectorAll('.pool-cb').forEach((cb) => cb.addEventListener('change', () => { onLoadModelChange(parseInt($('load-ctx').value, 10)); renderPoolPreview(); }));
-  poolLinks = []; renderPoolPreview(); if (inPool.size) fetchPoolLinks();
+  poolLinks = []; renderPoolPreview(); if (state.pooling_enabled && helpers.length) fetchPoolLinks(); // for the helpers ticked later, too
   onLoadModelChange(pref.ctx);
   const tgt = n.target_tps || 8;
   tpsSet('load-tps', tgt);
   setHTML('load-tps-hint', '');
-  api(`/api/nodes/${id}/load-options`).then((r) => { if (id === loadNodeId) setHTML('load-tps-hint', tpsHint(r.options, r.target_tps || tgt)); }).catch(() => {});
-  openModal('modal-load');
+  const seq = ++tpsSeq;
+  api(`/api/nodes/${id}/load-options`).then((r) => { if (id === loadNodeId && seq === tpsSeq) setHTML('load-tps-hint', tpsHint(r.options, r.target_tps || tgt)); }).catch(() => {});
+  nodeDlg++; openModal('modal-load');
 }
 // Pool preview (controller_links.go): who holds what share of the model, what loading copies over each
 // link, and a plain warning when a link is slow. Link numbers are measured by "Test links", never automatically.
@@ -1362,13 +1383,14 @@ $('load-ctx').addEventListener('input', () => { syncCtxRange(); updateCtxHint();
 // Target speed slider (Load dialog and Pick best dialog): the tok/s the owner wants from a node. It steers which
 // model is recommended (best_fit.go) and is saved per node. Stops mirror the mockup; the number box keeps exact values.
 const TPS_STOPS = [2, 4, 6, 8, 12, 16, 24, 32];
+let tpsSeq = 0; // the newest question about a target speed in the Load dialog: an older answer that arrives later is dropped
 const tpsFmt = (v) => v < 10 ? v.toFixed(1) : String(Math.round(v));
 function tpsWire(id, onChange) {
   const r = $(id + '-r'), num = $(id + '-n');
   let t = null;
   const fire = () => { clearTimeout(t); t = setTimeout(() => onChange(parseFloat(num.value) || 8), 250); };
   r.oninput = () => { num.value = TPS_STOPS[+r.value]; fire(); };
-  num.oninput = () => { tpsSet(id, parseFloat(num.value) || 8, true); fire(); };
+  num.oninput = () => { if (!(parseFloat(num.value) > 0)) { clearTimeout(t); return; } tpsSet(id, parseFloat(num.value), true); fire(); }; // emptied to type another number: nothing to save yet
   $(id + '-reset').onclick = () => { tpsSet(id, 8); onChange(8); };
 }
 function tpsSet(id, v, keepBox) {
@@ -1391,9 +1413,9 @@ async function tpsSave(id, v) {
   try { await post(`/api/nodes/${id}/settings`, { target_tps: v }); } catch (e) { toast(e.message); }
 }
 function loadTpsRefresh(target, save = true) {
-  const nid = loadNodeId;
+  const nid = loadNodeId, seq = ++tpsSeq;
   api(`/api/nodes/${nid}/load-options?target_tps=${target}`).then((r) => {
-    if (nid !== loadNodeId) return;
+    if (nid !== loadNodeId || seq !== tpsSeq) return;
     const sel = (r.options || []).find((o) => o.name === $('load-model').value);
     const own = sel && sel.est_tok_s ? ` The selected model is estimated at ~${tpsFmt(sel.est_tok_s)} tok/s.` : '';
     setHTML('load-tps-hint', tpsHint(r.options, target) + own);
@@ -1402,16 +1424,24 @@ function loadTpsRefresh(target, save = true) {
 }
 tpsWire('load-tps', loadTpsRefresh);
 $('load-model').addEventListener('change', () => { onLoadModelChange(); renderPoolPreview(); loadTpsRefresh(parseFloat($('load-tps-n').value) || 8, false); });
+// A number box answers '' for text it cannot read ("32k"), which would load the model with another number than the one on screen.
+function loadUnread() {
+  const bad = [['load-ctx', 'Context size'], ['load-moe-n', 'Layers whose experts move to RAM'], ['load-threads', 'CPU threads']].find(([id]) => $(id).validity.badInput && !$(id).closest('.row2.hidden') && !(loadIsVLLM() && id !== 'load-ctx'));
+  $('load-err').classList.toggle('hidden', !bad);
+  if (bad) $('load-err').textContent = `${bad[1]}: write a whole number, like ${bad[0] === 'load-ctx' ? '32768' : '8'}.`;
+  return !!bad;
+}
 $('load-go').onclick = async () => {
-  $('load-err').classList.add('hidden');
+  if (loadUnread()) return;
+  const seq = nodeDlg, node = $('load-node').textContent;
   const body = { name: $('load-model').value, ctx: parseInt($('load-ctx').value, 10) || 0, gpu_layers: $('load-ngl').value,
     threads: parseInt($('load-threads').value, 10) || 0, extra_args: $('load-extra').value, cpu_moe: moeMode(),
     cache_type: $('load-cache').value, flash_attn: $('load-fa').value, draft: $('load-draft').value, parallel: parseInt($('load-slots').value, 10) || 0, split_mode: $('load-split').value,
     pool: [...document.querySelectorAll('.pool-cb:checked')].map((cb) => cb.value) };
   if (!body.name) return;
   if (loadIsVLLM()) for (const k of Object.keys(body)) if (!['name', 'ctx'].includes(k)) delete body[k]; // llama.cpp settings mean nothing to vLLM
-  try { await post(`/api/nodes/${loadNodeId}/load`, body); closeModal('modal-load'); toast('Setting up the model; progress shows in the node\'s details'); refresh(); }
-  catch (e) { $('load-err').textContent = e.message; $('load-err').classList.remove('hidden'); }
+  try { await post(`/api/nodes/${loadNodeId}/load`, body); if (seq === nodeDlg) closeModal('modal-load'); toast('Setting up the model; progress shows in the node\'s details'); refresh(); }
+  catch (e) { nodeDlgErr(seq, node, 'load-err', e); }
 };
 
 async function resetHealth(id) {
@@ -1431,8 +1461,13 @@ function tuneRows(res) {
 async function tunePoll() {
   const id = loadNodeId, panel = $('load-tune-panel');
   let run = null;
-  try { run = (await (await fetch(`/api/nodes/${id}/tune`, { credentials: 'same-origin' })).json()).run; } catch (e) { return; }
-  if (!run || loadNodeId !== id) return;
+  try { run = (await api(`/api/nodes/${id}/tune`)).run; } catch (e) { return; }
+  if (loadNodeId !== id) return;
+  if (!run && tuneTimer) { // it was running a moment ago
+    tuneStop(); panel.classList.remove('hidden', 'warn', 'good'); panel.classList.add('bad');
+    panel.textContent = 'Tuning did not finish: the controller was restarted.';
+  }
+  if (!run) return;
   if (run.state === 'running') { if (!tuneTimer) tuneTimer = setInterval(tunePoll, 3000); } else if (!tuneTimer && srvNow() - new Date(run.ended) > 3600000) return; // an old result is no news
   panel.classList.remove('hidden', 'warn', 'bad', 'good');
   if (run.state === 'running') {
@@ -1454,7 +1489,7 @@ async function tunePoll() {
 }
 $('load-tune').onclick = async () => {
   const model = $('load-model').value;
-  if (!model) return;
+  if (!model || loadUnread()) return;
   if (!await askConfirm('Tune this model on this node? It tests a few settings for about 10 minutes. The node\'s loaded model is unloaded meanwhile and loaded again after, and nothing else can use the node.')) return;
   try {
     await post(`/api/nodes/${loadNodeId}/tune`, { model, ctx: parseInt($('load-ctx').value, 10) || 0 });
@@ -1478,6 +1513,7 @@ $('load-prof-del').onclick = async () => {
   try { await api(`/api/nodes/${loadNodeId}/profiles/${encodeURIComponent(name)}`, { method: 'DELETE' }); await refresh(); fillProfiles(nodeById(loadNodeId)); toast('Deleted'); } catch (e) { toast(e.message); }
 };
 $('load-prof-save').onclick = async () => {
+  if (loadUnread()) return;
   const name = await askText('Name for these settings', '', { body: 'For example "32K, experts in RAM".' });
   if (!name || !name.trim()) return;
   const body = { name: name.trim(), model: $('load-model').value, ctx: parseInt($('load-ctx').value, 10) || 0, gpu_layers: $('load-ngl').value,
@@ -1512,7 +1548,7 @@ async function bestLoad(id, target) {
   $('best-err').classList.add('hidden');
   $('best-go').disabled = true;
   let r;
-  try { r = await api(`/api/nodes/${id}/load-options${target ? '?target_tps=' + target : ''}`); } catch (e) { if (seq === bestSeq) { $('best-err').textContent = e.message; $('best-err').classList.remove('hidden'); } return; }
+  try { r = await api(`/api/nodes/${id}/load-options${target ? '?target_tps=' + target : ''}`); } catch (e) { if (seq === bestSeq) { setHTML('best-list', ''); $('best-err').textContent = e.message; $('best-err').classList.remove('hidden'); } return; }
   if (id !== bestNode || seq !== bestSeq) return;
   setHTML('best-tps-hint', tpsHint(r.options, target || r.target_tps || 8));
   bestOpts = (r.options || []).filter((o) => o.rank > 0).sort((a, b) => a.rank - b.rank);
@@ -1580,7 +1616,7 @@ $('ball-go').onclick = async () => {
 
 // Filter bar controls (static markup in index.html).
 $('nf-q').addEventListener('input', () => { nodeQuery = $('nf-q').value; renderNodes(); });
-$('nf-q').addEventListener('keydown', (e) => { if (e.key === 'Escape' && nodeQuery) { nodeQuery = ''; $('nf-q').value = ''; renderNodes(); } });
+$('nf-q').addEventListener('keydown', (e) => { if (e.key === 'Escape' && nodeQuery) { e.preventDefault(); nodeQuery = ''; $('nf-q').value = ''; renderNodes(); } });
 $('nf-sort').addEventListener('change', () => {
   nodeSort = $('nf-sort').value;
   try { localStorage.setItem('outpost.nodeSort', nodeSort); } catch (e) { /* storage blocked */ }

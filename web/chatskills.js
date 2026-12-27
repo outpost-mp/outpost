@@ -11,7 +11,7 @@ let userSkills = null, chatUserSkill = null;
 const BUILTIN_SKILL_KIND = { 'image-generation': 'image', '3d-modeling': 'cad' };
 const skillIcon = (s) => (s.builtin ? ({ image: '✦', cad: '◇' }[BUILTIN_SKILL_KIND[s.name]] || '▣') : s.mine ? '✎' : '▤');
 async function userSkillsLoad() {
-  try { userSkills = (await api('/api/skills')).skills || []; } catch (e) { userSkills = userSkills || []; return; }
+  try { userSkills = (await api('/api/skills')).skills || []; } catch (e) { return; } // still null when there is no list yet: it is asked for again the next time
   if (chatUserSkill && !userSkills.some((x) => x.id === chatUserSkill.id && x.enabled)) chatUserSkill = null;
   // Each enabled skill is also a slash command (/release-notes text), unless a command already has that name.
   for (let i = CHAT_COMMANDS.length - 1; i >= 0; i--) if (CHAT_COMMANDS[i].skill) CHAT_COMMANDS.splice(i, 1);
@@ -22,9 +22,14 @@ async function userSkillsLoad() {
   }
   if (typeof skillRender === 'function') skillRender();
 }
+// A card that goes away for another one, or for a skill, gives its text back to the box, as ✕ does.
+function skillCardDrop() {
+  const c = skillCardState; skillCardState = null;
+  if (c && c.typed && !c.done && c.prompt.trim()) chatBoxAdd(c.prompt);
+}
 function chatUserSkillSet(sk, sent) { // sent: its message went out, which can be long after the person went on to type somewhere else
   chatUserSkill = sk ? { id: sk.id, name: sk.name, builtin: false, mine: sk.mine } : null;
-  if (sk) { chatSkill = null; skillCardState = null; }
+  if (sk) { chatSkill = null; skillCardDrop(); }
   skillRender();
   const at = document.activeElement;
   if (!sent || !at || at === document.body || at === $('chat-send')) $('chat-text').focus();
@@ -32,9 +37,11 @@ function chatUserSkillSet(sk, sent) { // sent: its message went out, which can b
 // /name text: a built-in opens its card with the text; another skill is picked and the text is sent with it.
 function skillSlash(sk, arg) {
   const kind = sk.builtin && BUILTIN_SKILL_KIND[sk.name];
-  if (kind) { skillSet(kind); $('chat-text').value = arg; return; }
-  chatUserSkillSet(sk);
-  if (arg) { $('chat-text').value = arg; setTimeout(chatSend, 0); } // the send that ran this command ends first
+  $('chat-text').value = '';
+  if (kind) skillSet(kind); else chatUserSkillSet(sk);
+  const kept = $('chat-text').value; // the text of a card that was open
+  if (kind) { $('chat-text').value = arg; if (kept) chatBoxAdd(kept); return; }
+  if (arg) { $('chat-text').value = arg; setTimeout(() => { chatSend(); if (kept) chatBoxAdd(kept); }, 0); } // the send that ran this command ends first
 }
 // The Skills part of the ＋ menu: the image and 3D cards (not in project conversations, which have no such card),
 // then the person's own and shared skills, then Manage skills…. The other built-ins (15 of them) would make the menu
@@ -82,7 +89,7 @@ function cadChatOnlyAdd(id) {
 }
 
 function skillSet(k) {
-  chatSkill = k; skillCardState = null; if (k) chatUserSkill = null; skillRender();
+  chatSkill = k; skillCardDrop(); if (k) chatUserSkill = null; skillRender();
   const t = $('chat-text'); if (k) t.placeholder = SKILLS[k].hint; else if (typeof chatPlaceholder === 'function') chatPlaceholder();
   t.focus();
 }
@@ -186,7 +193,7 @@ function cadInstallNote(c) {
   const rec = ((state && state.tool_recs) || []).find((r) => r.tool === 'openscad');
   if (rec && rec.nodes && rec.nodes.length) {
     return `<div class="sk-note"><b>No node can render 3D yet.</b> OpenSCAD is needed, ${esc(rec.size)}.${failed}
-      <div class="sk-opts"><select id="sk-inst-node" class="chip-select" aria-label="Node to install OpenSCAD on">${rec.nodes.map((n, i) => `<option value="${esc(n.id)}">${esc(n.name)}${i ? '' : ' (recommended)'}</option>`).join('')}</select>
+      <div class="sk-opts"><select id="sk-inst-node" class="chip-select" aria-label="Node to install OpenSCAD on">${rec.nodes.map((n, i) => `<option value="${esc(n.id)}"${n.id === c.instNode ? ' selected' : ''}>${esc(n.name)}${i ? '' : ' (recommended)'}</option>`).join('')}</select>
       <button type="button" class="small primary" data-sk="install">Install OpenSCAD</button></div></div>`;
   }
   if (rec) return `<div class="sk-note"><b>No node can render 3D yet.</b> ${esc(rec.reason || '')}${failed}</div>`;
@@ -206,6 +213,7 @@ function cadWatch() {
   }, 4000);
 }
 async function skillOpenCard(kind, prompt, routed, typed) { // typed: the person's own words, taken from the box
+  skillCardDrop();
   const c = skillCardState = { kind, prompt, typed };
   if (kind === 'cad') {
     const links = /https?:\/\//i.test(prompt);
@@ -267,7 +275,7 @@ $('chat-skill').addEventListener('click', async (e) => {
   const b = e.target.closest('[data-sk]'); if (!b) return;
   const c = skillCardState; if (!c) return;
   const a = b.dataset.sk;
-  if (a === 'cancel') { skillCardState = null; skillRender(); if (c.typed && !c.done && c.prompt.trim()) { chatBoxAdd(c.prompt); $('chat-text').focus(); } return; }
+  if (a === 'cancel') { const back = c.typed && !c.done && c.prompt.trim(); skillCardDrop(); skillRender(); if (back) $('chat-text').focus(); return; }
   if (a === 'chat') { // put the text back and send it to the chat as normal
     const text = (($('sk-prompt') || {}).value || c.prompt).trim();
     if (chatCur) cadChatOnlyAdd(chatCur.id); else cadChatOnlyNew = true;
@@ -311,6 +319,7 @@ $('chat-skill').addEventListener('change', (e) => {
   if (e.target.id === 'sk-size') c.size = e.target.value;
   if (e.target.id === 'sk-count') c.count = +e.target.value;
   if (e.target.id === 'sk-links') c.readLinks = e.target.checked;
+  if (e.target.id === 'sk-inst-node') c.instNode = e.target.value;
   if (e.target.id === 'sk-lookup') c.lookup = e.target.checked;
 });
 // Keep the typed prompt when the card draws again (the install check redraws it).

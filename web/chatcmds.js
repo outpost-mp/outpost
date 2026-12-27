@@ -111,11 +111,17 @@ chatCommand('load', 'Load a model on a node (asks first before a download or a r
 // Cluster commands (cluster_tools.go, chat_commands.go): the server runs them as you, with no model and no ask card.
 // The command and its result stay in the conversation, so the model sees them on the next turn.
 async function chatServerCommand(name, arg) {
-  const text = '/' + name + (arg ? ' ' + arg : '');
+  const text = '/' + name + (arg ? ' ' + arg : ''), from = chatWant || '', proj = chatProject;
+  const here = () => (chatWant || '') === from && chatProject === proj;
   try {
+    if (!chatCur && from) { // the chat on this page has not loaded: never start another one instead
+      await chatLoad(from);
+      if (!chatCur || !here()) throw new Error('This chat has not loaded yet, so nothing was run. Try again in a moment.');
+    }
     if (!chatCur) {
-      const proj = chatProject, drops = chatDrops, r = await post('/api/chats', { text, command: true, ...chatNewOptions() });
-      if (drops === chatDrops) chatAlong = proj + '/' + r.id; // files and a skill picked for the first message are still for it
+      const r = await post('/api/chats', { text, command: true, ...chatNewOptions() });
+      chatBoxDone('', from, r.id, proj); // what was typed since, and files and a skill picked for the first message, are for it
+      if (!chatVisible() || !here()) { toast('The new chat has started. It is in the list.', 4000); chatListChanged(); return; } // something else was opened meanwhile
       if (EMBED) { location.replace(`#/projects/${chatProject}/chats/${r.id}`); embedTell({ thread: r.id }); return; }
       location.hash = chatProject ? `#/projects/${chatProject}/chats/${r.id}` : '#/chat/' + r.id;
       return;
@@ -126,7 +132,7 @@ async function chatServerCommand(name, arg) {
     if (chatProject) chatListChanged();
   } catch (e) { // refused, for example while another command runs: what was typed goes back in the box
     toast(e.message);
-    if (!$('chat-text').value) $('chat-text').value = text;
+    if (!here()) BoxKeep.add(proj + '/' + from, text); else if (!$('chat-text').value) $('chat-text').value = text;
   }
 }
 chatCommand('status', 'Nodes, loaded models, running tasks', (a) => chatServerCommand('status', a));

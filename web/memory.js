@@ -19,7 +19,10 @@ function memScopeOptions(sel, keep) { // keep: a project that is gone stays in t
 }
 
 async function loadMemory() {
+  // Opened by its address, this page is here before the projects are: without them each fact of one says "(deleted)".
+  const need = projects.length ? null : api('/api/projects').then(setProjects).catch(() => {});
   try { memData = await api('/api/memory'); } catch (e) { return; }
+  await need;
   if (settings) {
     $('set-mem-on').checked = settings.memory_on !== false;
     $('set-mem-suggest').checked = settings.memory_suggest !== false;
@@ -48,12 +51,14 @@ function renderMemory() {
   $('mem-count').textContent = list.length ? `${list.length} ${list.length === 1 ? 'memory' : 'memories'} · about ${memData.tokens} tokens per message` : '';
 }
 
+const memEditDirty = () => !!$('mem-edit-text') && !!memWas && memWas.id === memEditing && ($('mem-edit-text').value !== memWas.text || $('mem-edit-scope').value !== (memWas.project || ''));
 async function memAdd() {
-  const text = $('mem-new').value.trim();
+  const was = $('mem-new').value, text = was.trim();
   if (!text) { $('mem-new').focus(); return; }
   try {
     await post('/api/memory', { text, project: $('mem-new-scope').value });
-    $('mem-new').value = ''; toast('Remembered'); loadMemory();
+    if ($('mem-new').value === was) $('mem-new').value = ''; // not what was typed since
+    toast('Remembered'); loadMemory();
   } catch (e) { toast(e.message); }
 }
 $('mem-add').onclick = memAdd;
@@ -89,12 +94,16 @@ async function memAnswer(card, text, target) {
   const body = { msg: card.dataset.memMsg, text: text || '' };
   body[kind] = id;
   if (target) body.target = target;
+  const acts = [...card.querySelectorAll('button')];
+  acts.forEach((b) => { b.disabled = true; });
   try {
     await post('/api/memory/suggestion', body);
     card.remove();
+    const m = chatCur && chatCur.messages.find((x) => x.id === body.msg);
+    if (m) delete m.suggest; // or the card is back when the answer is drawn again
     toast(target ? 'Added to the instructions' : text ? 'Remembered. Settings → Memory lists everything.' : 'Not remembered');
     if (page === 'settings') loadMemory();
-  } catch (e) { toast(e.message); }
+  } catch (e) { toast(e.message); acts.forEach((b) => { b.disabled = false; }); }
 }
 
 document.addEventListener('click', async (e) => {
@@ -113,7 +122,10 @@ document.addEventListener('click', async (e) => {
     }
     if (t.hasAttribute('data-mem-keepedit')) { const v = card.querySelector('input').value.trim(); if (v) memAnswer(card, v); return; }
   }
-  if (t.dataset.memEdit) { memEditing = t.dataset.memEdit; memWas = (memData.memories || []).find((x) => x.id === memEditing); renderMemory(); $('mem-edit-text').focus(); return; }
+  if (t.dataset.memEdit) {
+    if (memEditDirty() && !await askConfirm(`Drop your changes to “${memWas.text}”?`, { ok: 'Drop them', danger: true })) return;
+    memEditing = t.dataset.memEdit; memWas = (memData.memories || []).find((x) => x.id === memEditing); renderMemory(); $('mem-edit-text').focus(); return;
+  }
   if (t.hasAttribute('data-mem-cancel')) { memEditing = null; renderMemory(); return; }
   if (t.dataset.memSave) {
     try {

@@ -160,7 +160,8 @@ document.addEventListener('click', async (e) => {
         $('img-prompt').value = g.prompt; $('img-neg').value = g.negative || '';
         imgSetKind(g.kind === 'video' ? 'video' : 'image');
         if (imgModels.some((m) => m.id === g.model)) $('img-model').value = g.model;
-        $('img-size').value = g.width + 'x' + g.height; if (g.frames) $('img-len').value = String(g.frames);
+        const pickOr = (id, v, text) => { const l = $(id); if (![...l.options].some((o) => o.value === v)) l.add(new Option(text, v)); l.value = v; }; // made through the API: a size that is not in the list
+        pickOr('img-size', g.width + 'x' + g.height, `${g.width} × ${g.height}`); if (g.frames) pickOr('img-len', String(g.frames), `${g.frames} frames`);
         // A number that is only the model's own default stays out of the box, or it would follow to the next model chosen.
         const m = imgSel() || {};
         $('img-steps').value = g.steps && g.steps !== m.steps ? g.steps : ''; $('img-cfg').value = g.cfg && g.cfg !== m.cfg ? g.cfg : '';
@@ -186,6 +187,8 @@ $('img-go').onclick = async () => {
   const err = $('img-err'); err.classList.add('hidden');
   const prompt = $('img-prompt').value.trim();
   if (!prompt) { $('img-prompt').focus(); return; }
+  const odd = [['img-steps', 'steps'], ['img-cfg', 'cfg'], ['img-seed', 'seed']].find(([id]) => $(id).validity.badInput); // its value reads as empty
+  if (odd) { err.textContent = `What is typed under ${odd[1]} is not a number. Change it, or leave it empty.`; err.classList.remove('hidden'); $(odd[0]).focus(); return; }
   const [w, h] = $('img-size').value.split('x').map(Number);
   const body = { model: $('img-model').value, prompt, negative: $('img-neg').value.trim(), width: w, height: h, count: +$('img-count').value };
   if (imgKind === 'video') { body.frames = +$('img-len').value; const m = imgSel(); if (m && m.fps) body.fps = m.fps; }
@@ -214,6 +217,7 @@ async function imgLoadSettings() {
   $('set-img-used').textContent = `Using ${bytes(imgSet.used_bytes)} now.`;
 }
 $('set-img-save').onclick = async () => {
+  if ($('set-img-days').validity.badInput || $('set-img-gb').validity.badInput) { toast('Days and GB are numbers. 0 means no limit.', 4000); return; } // it would be saved as 0
   try {
     imgSet = await post('/api/images/settings', { retention_days: +$('set-img-days').value || 0, max_gb: +$('set-img-gb').value || 0, api_enabled: $('set-img-api').checked, pause_for_tasks: $('set-img-pause').checked });
     toast('Image limits saved'); imgLoadSettings();

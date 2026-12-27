@@ -101,7 +101,7 @@ function pvShow(list, i) {
 }
 function pvClose() { // does nothing when the panel is not open
   if (!pvCur) return;
-  pvCur = null;
+  pvCur = null; pvSend = null;
   closeModal('modal-pv-save');
   $('pv-panel').classList.add('hidden');
   document.body.classList.remove('pv-open');
@@ -120,7 +120,7 @@ function pvDraw() {
   $('pv-tab-code').setAttribute('aria-pressed', String(pvTab === 'code'));
   $('pv-code').classList.toggle('hidden', pvTab !== 'code');
   $('pv-frame').classList.toggle('hidden', pvTab !== 'preview');
-  $('pv-save').classList.toggle('hidden', !(projects || []).length);
+  $('pv-save').classList.toggle('hidden', !pvProjects().length);
   if (pvTab === 'code') { setHTML('pv-code', numbered(it.text, it.name)); return; }
   pvLoad(it);
 }
@@ -139,17 +139,20 @@ function pvMsg(it) {
   return { kind: 'page', css, body: `<main>${md(it.text)}</main>` };
 }
 
+// The frame says when it is ready. It says so for every document it opens: when the panel changes quickly, the one that was
+// just replaced may still say it, and the one that comes next must get its text too.
+let pvSend = null;
+window.addEventListener('message', (e) => {
+  const w = $('pv-frame').contentWindow;
+  if (pvSend && e.source === w && e.data && e.data.outpostPreview === 'ready') w.postMessage(pvSend, '*'); // the frame's origin is opaque, so '*'
+});
 function pvLoad(it) {
-  const f = $('pv-frame');
-  const seq = ++pvSeq;
-  const msg = pvMsg(it);
-  const onMsg = (e) => {
-    if (e.source !== f.contentWindow || !e.data || e.data.outpostPreview !== 'ready') return;
-    window.removeEventListener('message', onMsg);
-    if (seq === pvSeq) f.contentWindow.postMessage(msg, '*'); // the frame's origin is opaque, so '*'
-  };
-  window.addEventListener('message', onMsg);
-  f.src = '/preview/frame?n=' + seq; // a fresh document for every show
+  pvSend = pvMsg(it);
+  // A fresh frame for every show: the text of the one before, written while its frame was already leaving, stopped the
+  // frame from going on in Firefox, and the older version stayed on screen. It also leaves nothing for Back to step through.
+  const old = $('pv-frame'), f = old.cloneNode(false);
+  f.src = '/preview/frame?n=' + ++pvSeq;
+  old.replaceWith(f);
 }
 
 function pvDownload() {
@@ -161,17 +164,19 @@ function pvDownload() {
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }
 
+const pvProjects = () => (projects || []).filter(pjCanEdit); // one shared for use only takes no files
 function pvSaveOpen() {
   const it = pvCur.list[pvCur.i];
-  setHTML('pv-save-proj', (projects || []).map((p) => `<option value="${esc(p.id)}" ${page === 'project' && pageArg === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join(''));
-  if (page === 'project' && projectById(pageArg)) $('pv-save-proj').value = pageArg; // the same list is not drawn again, and would keep the last choice
+  setHTML('pv-save-proj', pvProjects().map((p) => `<option value="${esc(p.id)}" ${page === 'project' && pageArg === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join(''));
+  if (page === 'project' && pvProjects().some((p) => p.id === pageArg)) $('pv-save-proj').value = pageArg; // the same list is not drawn again, and would keep the last choice
   $('pv-save-path').value = it.name;
   openModal('modal-pv-save');
   $('pv-save-path').focus();
 }
 async function pvSave() {
   const it = pvCur.list[pvCur.i], id = $('pv-save-proj').value, path = $('pv-save-path').value.trim();
-  if (!id || !path) return;
+  if (!path) { toast('Write a file name first'); $('pv-save-path').focus(); return; }
+  if (!id) return;
   try {
     const r = await post(`/api/projects/${encodeURIComponent(id)}/file`, { path, content: it.text });
     closeModal('modal-pv-save');

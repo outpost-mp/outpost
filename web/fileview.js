@@ -213,6 +213,7 @@ document.addEventListener('click', (e) => {
 
 document.addEventListener('keydown', (e) => {
   if (!fv.el || loginFor !== null) return; // under the sign-in page it takes no keys
+  if (e.altKey || e.ctrlKey || e.metaKey) return; // the browser's own: Alt+← is Back
   if (e.key === 'Escape') { e.preventDefault(); fvClose(); }
   else if (e.key === 'ArrowLeft' && !/^(VIDEO|AUDIO)$/.test(document.activeElement && document.activeElement.tagName)) fvStep(-1);
   else if (e.key === 'ArrowRight' && !/^(VIDEO|AUDIO)$/.test(document.activeElement && document.activeElement.tagName)) fvStep(1);
