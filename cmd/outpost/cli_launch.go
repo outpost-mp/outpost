@@ -1,6 +1,6 @@
 package main
 
-// `outpost launch claude|codex|opencode`: start a coding tool on this machine with the cluster already
+// `outpost launch claude|codex|opencode|hermes`: start a coding tool or agent on this machine with the cluster already
 // attached, instead of copying settings by hand.
 //
 //   - Default: the tool runs on its own models (Claude Code with the person's Claude login) and gets
@@ -9,6 +9,8 @@ package main
 //   - --local: the tool runs on a cluster model instead, through the Anthropic-style API (Claude Code), the
 //     OpenAI-style one (opencode) or the Responses API (Codex). It warns when no model is loaded or the
 //     context is too small for the tool's long prompt.
+//
+// Hermes Agent works with --local only, in a Hermes home of its own (cli_launch_hermes.go).
 //
 // The token is read from the environment only, narrowest first (OUTPOST_MCP_TOKEN, or OUTPOST_CHAT_TOKEN
 // for --local, then OUTPOST_TOKEN), and reaches the tool as the environment variable OUTPOST_LAUNCH_TOKEN
@@ -55,6 +57,7 @@ const launchNote = "The outpost MCP server runs work on the user's own machines 
 	"follow it with task_status and fetch files with get_files. The local models cannot see your files: put what they need in the request."
 
 var launchTools = map[string]string{
+	"hermes":   "Hermes Agent (https://github.com/NousResearch/hermes-agent)",
 	"claude":   "Claude Code (https://docs.claude.com/en/docs/claude-code)",
 	"codex":    "OpenAI Codex CLI (https://github.com/openai/codex)",
 	"opencode": "opencode (https://opencode.ai)",
@@ -65,6 +68,8 @@ type launchPlan struct {
 	Args  []string
 	Env   map[string]string
 	Unset []string
+	// Hermes is the settings file of a Hermes run (cli_launch_hermes.go); nil for the other tools.
+	Hermes map[string]any
 }
 
 // buildLaunchPlan is the pure part of launch: the tool's arguments and environment for a controller base
@@ -132,8 +137,17 @@ func buildLaunchPlan(tool, base string, local bool, model string, extra []string
 		}
 		b, _ := json.Marshal(cfg)
 		p.Env["OPENCODE_CONFIG_CONTENT"] = string(b)
+	case "hermes":
+		if !local {
+			return p, errHermesNeedsLocal
+		}
+		p.Hermes = hermesConfig(base, model)
+		// Also as flags: a Hermes too old for the file then stops instead of using another model.
+		p.Args = []string{"--provider", "custom:" + hermesProvider, "-m", model}
+		// Each would take the run away from the home and the model launch gives it.
+		p.Unset = []string{"HERMES_PROFILE", "HERMES_TUI_GATEWAY_URL", "HERMES_INFERENCE_PROVIDER", "HERMES_INFERENCE_MODEL"}
 	default:
-		return p, fmt.Errorf("launch works with claude, codex or opencode, not %q", tool)
+		return p, fmt.Errorf("launch works with claude, codex, opencode or hermes, not %q", tool)
 	}
 	p.Args = append(p.Args, extra...)
 	return p, nil
@@ -144,12 +158,12 @@ func tomlStr(s string) string { b, _ := json.Marshal(s); return string(b) }
 
 func cliLaunch(args []string, out, errOut io.Writer) int {
 	usage := func() int {
-		fmt.Fprintln(errOut, "usage: outpost launch claude|codex|opencode [--local] [--model M] [--dry-run] [-- TOOL ARGS...]")
+		fmt.Fprintln(errOut, "usage: outpost launch claude|codex|opencode|hermes [--local] [--model M] [--dry-run] [-- TOOL ARGS...]")
 		return 2
 	}
 	if len(args) == 0 || launchTools[args[0]] == "" {
 		if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
-			fmt.Fprintf(errOut, "error: launch works with claude, codex or opencode, not %q\n", args[0])
+			fmt.Fprintf(errOut, "error: launch works with claude, codex, opencode or hermes, not %q\n", args[0])
 		}
 		return usage()
 	}
@@ -166,12 +180,16 @@ func cliLaunch(args []string, out, errOut io.Writer) int {
 	local := fs.Bool("local", false, "run the tool on a cluster model instead of its own (Claude Code through the Anthropic-style API)")
 	model := fs.String("model", "auto", "with --local: the loaded `model` to use (outpost models), or auto")
 	dry := fs.Bool("dry-run", false, "check the token and cluster and print the command and settings, but start nothing")
-	pos, ok, code := cliParse("launch", "claude|codex|opencode [--local] [--model M] [--dry-run] [-- TOOL ARGS...]", fs, &cc, rest, 0, -1, out, errOut)
+	pos, ok, code := cliParse("launch", "claude|codex|opencode|hermes [--local] [--model M] [--dry-run] [-- TOOL ARGS...]", fs, &cc, rest, 0, -1, out, errOut)
 	if !ok {
 		return code
 	}
 	if len(pos) > 0 {
 		fmt.Fprintf(errOut, "error: put the tool's own arguments after --, e.g. outpost launch %s -- %s\n", tool, strings.Join(pos, " "))
+		return 2
+	}
+	if tool == "hermes" && !*local {
+		fmt.Fprintln(errOut, "error:", errHermesNeedsLocal)
 		return 2
 	}
 	tokVars := []string{"OUTPOST_MCP_TOKEN", "OUTPOST_TOKEN"}
@@ -194,13 +212,21 @@ func cliLaunch(args []string, out, errOut io.Writer) int {
 		fmt.Fprintln(errOut, "error:", explainErr(err))
 		return 2
 	}
+	if tool == "hermes" {
+		if err := hermesScopeTaken(); err != nil {
+			fmt.Fprintln(errOut, "error:", err)
+			return cliFailed
+		}
+	}
 	// Check the token and the cluster before starting the tool, so a mistake shows here and not as a
 	// confusing error inside it.
+	localCtx := 0
 	if *local {
 		ctx, code := c.launchCheckLocal(tool, *model, errOut)
 		if code != 0 {
 			return code
 		}
+		localCtx = ctx
 		if tool == "codex" && ctx > 0 { // so Codex compacts before the local model's context is full
 			plan.Args = append([]string{"-c", fmt.Sprintf("model_context_window=%d", ctx)}, plan.Args...)
 		}
@@ -216,13 +242,27 @@ func cliLaunch(args []string, out, errOut io.Writer) int {
 			fmt.Fprintf(errOut, "note: OUTPOST_TOKEN has full access, and %s can use all of it. A narrower token is safer: make a %q token in Settings → Security and tokens and put it in %s.\n", tool, want, tokVars[0])
 		}
 	}
-	if pemPath, err := c.launchCert(); err != nil {
+	pemPath, err := c.launchCert()
+	if err != nil {
 		fmt.Fprintln(errOut, "warning: could not save the controller's certificate for the tool:", err)
-	} else if pemPath != "" {
+	} else if pemPath != "" && plan.Hermes == nil {
 		launchTrust(tool, pemPath, &plan, errOut)
+	}
+	var hermesFile []byte
+	if plan.Hermes != nil {
+		hermesComplete(plan.Hermes, pemPath, localCtx)
+		home, dir, body, err := hermesWrite(c.base, plan.Hermes)
+		if err != nil {
+			fmt.Fprintln(errOut, "error: could not write the settings for Hermes:", explainErr(err))
+			return cliFailed
+		}
+		plan.Env["HERMES_HOME"], plan.Env["HERMES_MANAGED_DIR"], hermesFile = home, dir, body
 	}
 	if *dry {
 		printLaunch(out, tool, plan)
+		if hermesFile != nil {
+			fmt.Fprintf(out, "settings file %s:\n%s\n", filepath.Join(plan.Env["HERMES_MANAGED_DIR"], "config.yaml"), hermesFile)
+		}
 		return cliOK
 	}
 	bin, err := exec.LookPath(tool)
@@ -371,6 +411,20 @@ func (c *cliClient) launchCheckLocal(tool, model string, errOut io.Writer) (int,
 		if d.ID == model {
 			found, ctx, onDemand = true, d.Ctx, d.ID != "auto" && d.Loaded != nil && !*d.Loaded
 		}
+	}
+	if tool == "hermes" && ctx > 0 && ctx < hermesMinCtx {
+		what := fmt.Sprintf("%q is loaded with a %d token context", model, ctx)
+		switch {
+		case onDemand:
+			what = fmt.Sprintf("%q is not loaded, and a request would load it with a %d token context", model, ctx)
+		case loaded == 0:
+			what = fmt.Sprintf("no model is loaded, and a request would load one with a %d token context", ctx)
+		case model == "auto":
+			what = fmt.Sprintf("with auto the answer may come from a model with a %d token context", ctx)
+		}
+		fmt.Fprintf(errOut, "error: %s, and Hermes needs at least %d. Load a model with more (outpost models load MODEL --ctx 65536)%s, then run this again.\n",
+			what, hermesMinCtx, map[bool]string{true: " or name one with --model", false: ""}[model == "auto" && loaded > 1])
+		return ctx, cliFailed
 	}
 	switch {
 	case onDemand:
