@@ -61,11 +61,26 @@ async def pane_task(pg, a, b):
     th = (await pg.evaluate(CALL, ["/api/chats", {"text": "a thread", "project_id": a, "parent_id": main}, None]))["id"]
     await opened(pg, a); await pg.evaluate("(h) => { location.hash = h; }", f"#/projects/{a}/pane/new")
     await until(pg, "$('pj-frame').contentWindow.location.search.includes('embed=1') && $('pj-frame').contentDocument.readyState === 'complete'")
-    f = next(x for x in pg.frames if "embed=1" in x.url)  # frame_locator finds nothing in Firefox once the frame has held another page
-    await f.locator("#pj-mode [data-mode=task]").click(); await f.locator("#chat-text").fill("write a poem")
-    await pg.route("**/api/chats/task", answer({"task": "task_x", "chat": th})); await f.locator("#chat-send").click()
+    # Through the page itself: Playwright's Firefox stops hearing from a frame whose page was replaced twice.
+    await until(pg, "$('pj-frame').contentDocument.body.innerText.includes('Here are a few ways')")
+    await pg.evaluate("""() => { const d = $('pj-frame').contentDocument, t = d.getElementById('chat-text'); d.querySelector('#pj-mode [data-mode=task]').click();
+      t.value = 'write a poem'; t.dispatchEvent(new t.ownerDocument.defaultView.Event('input', { bubbles: true })); }""")
+    await pg.route("**/api/chats/task", answer({"task": "task_x", "chat": th})); await pg.evaluate("$('pj-frame').contentDocument.getElementById('chat-send').click()")
     try: await until(pg, f"location.hash === '#/projects/{a}/pane/{th}'", 5000)
     finally: await pg.unroute("**/api/chats/task")
+
+async def pane_parent(pg, a, b):
+    # The page loaded again with a new thread open in the pane: the thread no longer knew its project chat, and that chat was not told what became of it.
+    await pg.evaluate(CALL, [f"/api/projects/{a}/chat", {"text": "hello"}, None])
+    l = await pg.evaluate(CALL, ["/api/chats?project=" + a, None, "GET"]); main = next(c["id"] for c in l if c.get("main"))
+    async def slow(route): await asyncio.sleep(1); await route.continue_()
+    await pg.route("**/api/chats?project=*", slow)
+    try:
+        await pg.goto("about:blank"); await pg.goto(U + f"/#/projects/{a}/pane/new")
+        await until(pg, "$('pj-frame').contentWindow.location.search.includes('embed=1')", 15000)
+        got = await pg.evaluate("$('pj-frame').contentWindow.location.search")
+    finally: await pg.unroute("**/api/chats?project=*")
+    assert got.endswith("parent=" + main), "the new thread's address: " + got
 
 async def cards(pg, a, b):
     # The card of a thread the project chat started stood still: "Thread", done, while the thread had a name and was working.
@@ -260,7 +275,7 @@ async def late_lists(pg, a, b):
     there = await pg.evaluate(f"pjConvs.some((x) => x.id === '{c}')"); await pg.unroute("**/api/chats?project=*")
     assert not there, "the deleted thread is back in the list"
 
-ALL = (starter, late_task, cards, settings, too_long, new_project, duplicate, remember, pr_draft, member, groups, tryout, plan_after, late_lists, pane_task, moved)
+ALL = (starter, late_task, cards, settings, too_long, new_project, duplicate, remember, pr_draft, member, groups, tryout, plan_after, late_lists, pane_task, pane_parent, moved)
 
 async def main():
     async with async_playwright() as p:

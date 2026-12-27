@@ -834,6 +834,7 @@ function pjFrame(id) {
   if (!id) { if (f.dataset.chat) { f.dataset.chat = ''; f.contentWindow.location.replace('about:blank'); } return; }
   const key = pageArg + '/' + id;
   if (f.dataset.chat === key) return;
+  if (id === 'new' && pjConvsFor !== pageArg) return; // it is told which chat is the project chat: drawn again when the list is here
   f.dataset.chat = key;
   pjFrameGo(f);
 }

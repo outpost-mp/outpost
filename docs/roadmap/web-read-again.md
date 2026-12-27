@@ -75,6 +75,7 @@ A second read of every file in `web/`, by fresh eyes, a day after the first one 
 
 **Projects and groups** (`again_project.py`)
 
+- The page was loaded again with a new thread open in the pane: the thread no longer knew its project chat, so it was started as a loose chat.
 - A starter on the empty project page threw away the message that was being written.
 - A task was started, another project opened before the answer came: the answer took the person to a chat that is not in that project.
 - A new thread in the pane that starts with a task: the page around it went on naming an empty new thread, and a reload lost it.
