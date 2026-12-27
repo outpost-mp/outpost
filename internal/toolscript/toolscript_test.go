@@ -553,3 +553,11 @@ func TestFstringNumberFormatOnText(t *testing.T) {
 		t.Errorf("got %q %s, want %q", res.Output, res.Err, want)
 	}
 }
+
+// A tool's JSON result works like the list or dict it holds, but isinstance said it was neither, so scripts skipped it.
+func TestIsinstanceOnAResult(t *testing.T) {
+	res, _ := runT(t, "r = list_tasks()\nprint(isinstance(r, list), isinstance(r, str), isinstance(r, dict), isinstance(r, (dict, list)))")
+	if want := "True True False True\n"; res.Err != "" || res.Output != want {
+		t.Errorf("got %q %s, want %q", res.Output, res.Err, want)
+	}
+}
