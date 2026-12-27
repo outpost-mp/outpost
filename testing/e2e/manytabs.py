@@ -258,8 +258,10 @@ async def task(pg, prompt="Build a word counter CLI."):
     await task_is(pg, tid, "awaiting_approval"); return tid
 async def task_is(pg, tid, *want, secs=60):
     async def f():
-        t = await call(pg, "GET", f"/api/tasks/{tid}"); return t if t["status"] in want else None
-    return await until(f"task {want}", f, secs)
+        t = await call(pg, "GET", f"/api/tasks/{tid}"); is_[:] = [t["status"]]; return t if t["status"] in want else None
+    is_ = []
+    try: return await until(f"task {want}", f, secs)
+    except AssertionError as e: raise AssertionError(f"{e}, it is {is_}")
 
 @check
 async def approve_twice(a, b, ph):
@@ -420,19 +422,30 @@ async def main():
         todo = [f for f in CHECKS if not ONLY or any(w in f.__name__ for w in ONLY)]
         async def lane():  # each lane has its own two tabs and phone; most of the time goes to waiting for answers
             a, b, ph = await tab(desk), await tab(desk), await tab(phone)
-            while todo: await one(todo.pop(0), a, b, ph)
+            while todo:
+                if not await one(todo.pop(0), a, b, ph):
+                    print("      the tabs of this lane do not answer any more: going on with new ones", flush=True)
+                    a, b, ph = [await asyncio.wait_for(tab(c), 60) for c in (desk, desk, phone)]
         async def one(f, a, b, ph):
+            """Runs one check. False when a tab stopped answering: a call to such a tab waits for ever, so all of them have a limit."""
             t = time.time()
-            try: await f(a, b, ph); print(f"ok    {f.__name__} ({time.time() - t:.0f} s)", flush=True)
+            try: await asyncio.wait_for(f(a, b, ph), 240); print(f"ok    {f.__name__} ({time.time() - t:.0f} s)", flush=True); return True
             except Exception as e:
-                FAILED.append(f.__name__); print(f"FAIL  {f.__name__}: {str(e).splitlines()[0]}", flush=True)
-                for q in (a, b, ph, W["sam"]):
-                    await q.unroute_all(behavior="ignoreErrors")
-                    await q.evaluate("() => { document.querySelectorAll('.overlay:not(.hidden)').forEach((m) => m.classList.add('hidden')); const t = document.getElementById('chat-text'); if (t) t.value = ''; try { chatEditing = null; } catch (e) {} }")
+                FAILED.append(f.__name__); print(f"FAIL  {f.__name__}: {(str(e).splitlines() or ['no end after 240 s'])[0]}", flush=True)
+            alive = True
+            for name, q in (("a", a), ("b", b), ("phone", ph), ("sam", W["sam"])):
+                try: print(f"      {name}: " + await asyncio.wait_for(tidy(q), 15), flush=True)
+                except Exception as e: alive = False; print(f"      {name}: no answer ({type(e).__name__})", flush=True)
+            return alive
+        async def tidy(q):
+            await q.unroute_all(behavior="ignoreErrors")
+            return await q.evaluate("""() => { const open = [...document.querySelectorAll('.overlay:not(.hidden)')], said = location.hash + ' ' + open.map((m) => m.innerText.slice(0, 200)).join(' | ').replace(/\\s+/g, ' ');
+              open.forEach((m) => m.classList.add('hidden')); const t = document.getElementById('chat-text'); if (t) t.value = ''; try { chatEditing = null; } catch (e) {} return said; }""")
         open(E + "fast", "w").close()  # the stand-in model answers in about two seconds instead of eight
         try: await asyncio.gather(*[lane() for _ in range(2)])
         finally: os.remove(E + "fast")
-        await br.close()
+        try: await asyncio.wait_for(br.close(), 30)
+        except asyncio.TimeoutError: print("the browser did not close", flush=True)
     if ERRORS: print("page errors:", ERRORS)
     if FAILED or ERRORS: raise SystemExit("failed: " + ", ".join(FAILED or ["page errors"]))
     print("manytabs: all checks passed")
