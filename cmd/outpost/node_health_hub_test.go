@@ -29,7 +29,7 @@ func hubController(t *testing.T) (*Controller, string) {
 // then drops the connection and waits until the controller's handler for it has
 // returned: its last act is to record the drop in the data folder, which must
 // not happen while the test's folder is being removed.
-func connectAndDrop(t *testing.T, c *Controller, key string, before func(conn *websocket.Conn), code websocket.StatusCode) {
+func connectAndDrop(t *testing.T, c *Controller, key string, before func(conn *websocket.Conn), code websocket.StatusCode, ops ...string) {
 	t.Helper()
 	done := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -59,7 +59,7 @@ func connectAndDrop(t *testing.T, c *Controller, key string, before func(conn *w
 			t.Fatal(err)
 		}
 	}
-	send("node.hello", Hello{Protocol: []int{ProtocolVersion}, Hostname: "n1", AgentVersion: Version})
+	send("node.hello", Hello{Protocol: []int{ProtocolVersion}, Hostname: "n1", AgentVersion: Version, Ops: ops})
 	if _, _, err := conn.Read(ctx); err != nil { // node.welcome
 		t.Fatal(err)
 	}

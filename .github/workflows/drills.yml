@@ -1,0 +1,76 @@
+name: Drill round
+
+# By hand, for one commit: the drills a stable release should pass before it goes out by hand (docs/BUILDING.md). Each runs
+# on a machine of its own, against controllers and nodes it starts itself, never against a real cluster:
+#   crash     40 kills of the controller and nodes at random moments; nothing Outpost confirmed may be lost
+#   power     the same as power cuts (testing/crash_drill.py --power)
+#   actions   120 random whole-cluster actions (testing/cluster_drill.py)
+#   upgrade   updates and rollbacks from the newest three stable releases, then mixed versions and releases that crash
+#             (testing/e2e/upgrade_drill.py runs mixed_drill.py and bad_release.py at its end)
+# It runs the drill scripts of that commit. No secrets beyond the run's own token, which can only read, and no build cache that a release or another run could pick up.
+on:
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: Full sha of the commit to drill
+        required: true
+      seed:
+        description: "Seed for crash, power and actions, to repeat a round (empty: a new one, printed in the log)"
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  drill:
+    name: ${{ matrix.drill }}
+    strategy:
+      fail-fast: false
+      matrix:
+        drill: [crash, power, actions, upgrade]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      COMMIT: ${{ inputs.commit }}
+      SEED: ${{ inputs.seed }}
+    steps:
+      - name: Check the inputs
+        run: |
+          [ "$(printf '%s\n' "$COMMIT$SEED" | wc -l)" = 1 ] || { echo "::error::one line only"; exit 1; }
+          echo "$COMMIT" | grep -Eqx '[0-9a-f]{40}' || { echo "::error::commit must be a full sha of 40 characters"; exit 1; }
+          echo "$SEED" | grep -Eqx '[0-9]{0,9}' || { echo "::error::seed must be a number"; exit 1; }
+          echo "SEED=${SEED:-$GITHUB_RUN_ID}" | cut -c1-14 >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.commit }}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Build
+        if: matrix.drill != 'upgrade' # it builds its own, stamped as the next version
+        run: go build -tags e2e -o "$RUNNER_TEMP/outpost" ./cmd/outpost
+      - name: Crashes
+        if: matrix.drill == 'crash'
+        run: python3 testing/crash_drill.py "$RUNNER_TEMP/outpost" --crashes 40 --seed "$SEED"
+      - name: Power cuts
+        if: matrix.drill == 'power'
+        run: sudo python3 testing/crash_drill.py "$RUNNER_TEMP/outpost" --crashes 40 --power --seed "$SEED"
+      - name: Random actions
+        if: matrix.drill == 'actions'
+        run: python3 testing/cluster_drill.py --bin "$RUNNER_TEMP/outpost" --steps 120 --seed "$SEED"
+      - name: Upgrades, mixed versions, releases that crash
+        if: matrix.drill == 'upgrade'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}   # only to read the public releases without the anonymous rate limit
+        run: |
+          three=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '[.[] | select((.draft or .prerelease)|not) | .tag_name | ltrimstr("v")][:3] | join(" ")')
+          echo "from: $three"
+          python3 testing/e2e/upgrade_drill.py $three
+      - name: Logs
+        if: failure()
+        run: |
+          for f in testing/e2e/run-drill/*/ctl.log testing/e2e/run-drill/*/node.log testing/e2e/run-badrelease/*/*.log testing/drill-run/rig/*.log; do
+            [ -f "$f" ] && { echo "== $f"; grep -v "catalog model" "$f" | tail -n 120; }
+          done || true

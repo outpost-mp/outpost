@@ -88,6 +88,11 @@ func (c *Controller) transfersLocked() []string {
 			out = append(out, m.Name+" uploading from a browser")
 		}
 	}
+	for _, j := range c.jobs {
+		if j.Files == jobFilesComing {
+			out = append(out, "files of a command being copied from "+j.NodeName)
+		}
+	}
 	for id, lv := range c.lives {
 		u := lv.update
 		if u == nil {

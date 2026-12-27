@@ -21,6 +21,12 @@ name: Lab
 #                            controller runs as lab/update = success, which promote.yml requires when the GitHub repository
 #                            variable OUTPOST_REQUIRE_LAB is "true". Every run also marks that commit lab/features = success or
 #                            failure (report only). Without the token nothing is posted.
+#   OUTPOST_GITHUB_ISSUE_TOKEN   optional, used by all lab workflows: a fine-grained GitHub token for this repository only with
+#                            "Issues: Read and write". A failed run opens or updates one issue per workflow and a later pass
+#                            closes it (testing/lab_issue.py; names of stages and checks only, nothing from the log).
+#   OUTPOST_LAB_PROXMOX_URL, OUTPOST_LAB_PROXMOX_TOKEN, OUTPOST_LAB_PROXMOX_FINGERPRINT
+#                            only for the round stage, which snapshots the machines named in the VARIABLE
+#                            OUTPOST_LAB_SNAPSHOT_VMS first. Without them the round stops before it changes anything.
 #   OUTPOST_LAB2_URL, OUTPOST_LAB2_TOKEN, OUTPOST_LAB2_FINGERPRINT, OUTPOST_LAB2_PASSWORD (optional)
 #                            the same four for a second, separate test cluster. A run started with cluster "lab2" uses only
 #                            these, stops if the first three are missing, and never posts GitHub statuses. Scheduled
@@ -33,7 +39,7 @@ on:
         description: "Cluster to test: main (OUTPOST_LAB_* secrets) or lab2 (OUTPOST_LAB2_* secrets, the separate test cluster for disruptive runs)"
         default: "main"
       stages:
-        description: "Stages: smoke, inspect, features (read-only by default); uipass clicks every button of the web UI with all writes blocked in the browser (read-only, about 1 hour); update restarts one node three times; pool tests memory pooling on two nodes; benchmark times loads and answers on bench_nodes (docs/BENCHMARK.md); share downloads a model into the network model folder and loads it on load_node"
+        description: "Stages: smoke, inspect, features (read-only by default); uipass clicks every button of the web UI with all writes blocked in the browser (read-only, about 1 hour); update restarts one node three times; pool tests memory pooling on two nodes; benchmark times loads and answers on bench_nodes (docs/BENCHMARK.md); share downloads a model into the network model folder and loads it on load_node; round (alone, main cluster only) snapshots the cluster, updates everything and runs the smoke, inspect, core and live checks, about 2 hours (testing/LAB.md)"
         default: "smoke,inspect,features"
       tiers:
         description: "For the features stage: read and account (default, safe; account signs in as the disabled test user lab-test-user and needs the OUTPOST_LAB_PASSWORD secret), write (makes and deletes throwaway chats, projects, saved tasks, one disabled test user), cluster (loads a model on one node; snapshot it first), live (real chats, file edits, 3D models, skills and tasks on the loaded models; 1 to 2 hours; snapshot first), prompts (scores the built-in prompts on every loaded model, read-only, 30 to 60 minutes per model; use rows prompt-quality-checks), tasks (grades about 30 project tasks on the loaded models with hidden checks, several hours in parts; use rows project-task-grades)"
@@ -124,6 +130,13 @@ jobs:
           OUTPOST_LAB_LOAD_NODE: ${{ github.event.inputs.load_node }}
           OUTPOST_LAB_LOAD_MODEL: ${{ github.event.inputs.load_model }}
           OUTPOST_LAB_REPORT: feature-report.md
+          OUTPOST_LAB_FAILED: failed-checks.txt
+          OUTPOST_LAB_ROUND_REPORT: round-report.md
+          # Only a hand-started round on the main cluster gets the Proxmox token.
+          OUTPOST_LAB_PROXMOX_URL: ${{ github.event_name == 'workflow_dispatch' && contains(github.event.inputs.stages, 'round') && github.event.inputs.cluster != 'lab2' && secrets.OUTPOST_LAB_PROXMOX_URL || '' }}
+          OUTPOST_LAB_PROXMOX_TOKEN: ${{ github.event_name == 'workflow_dispatch' && contains(github.event.inputs.stages, 'round') && github.event.inputs.cluster != 'lab2' && secrets.OUTPOST_LAB_PROXMOX_TOKEN || '' }}
+          OUTPOST_LAB_PROXMOX_FINGERPRINT: ${{ github.event_name == 'workflow_dispatch' && contains(github.event.inputs.stages, 'round') && github.event.inputs.cluster != 'lab2' && secrets.OUTPOST_LAB_PROXMOX_FINGERPRINT || '' }}
+          OUTPOST_LAB_SNAPSHOT_VMS: ${{ vars.OUTPOST_LAB_SNAPSHOT_VMS }}
           OUTPOST_LAB_UPDATE_NODE: ${{ github.event.inputs.update_node }}
           OUTPOST_LAB_POOL_MAIN: ${{ github.event.inputs.pool_main }}
           OUTPOST_LAB_POOL_HELPER: ${{ github.event.inputs.pool_helper }}
@@ -135,6 +148,9 @@ jobs:
       - name: Feature report
         if: always()
         run: cat feature-report.md 2>/dev/null || true
+      - name: Round report
+        if: always() && contains(github.event.inputs.stages, 'round')
+        run: cat round-report.md 2>/dev/null || true
       - name: Benchmark results (add them with testing/bench_history.py add)
         if: always() && contains(github.event.inputs.stages, 'benchmark')
         run: cat bench-results.jsonl 2>/dev/null || true
@@ -162,3 +178,14 @@ jobs:
           OUTPOST_LAB_CONTEXT: lab/features
           OUTPOST_LAB_STATE: ${{ job.status }}
         run: python3 testing/lab_status.py
+      - name: Open, update or close the GitHub issue
+        if: always()
+        env:
+          OUTPOST_GITHUB_ISSUE_TOKEN: ${{ secrets.OUTPOST_GITHUB_ISSUE_TOKEN }}
+          OUTPOST_LAB_JOB: ${{ github.event.inputs.cluster == 'lab2' && 'Lab (lab2)' || 'Lab' }}
+          OUTPOST_LAB_STATE: ${{ job.status }}
+          OUTPOST_LAB_STAGES: ${{ github.event.inputs.stages || 'smoke,inspect,features' }}
+          OUTPOST_LAB_TIERS: ${{ github.event.inputs.tiers || 'read,account' }}
+          OUTPOST_LAB_ROWS: ${{ github.event.inputs.rows }}
+          OUTPOST_LAB_FAILED: failed-checks.txt
+        run: python3 testing/lab_issue.py

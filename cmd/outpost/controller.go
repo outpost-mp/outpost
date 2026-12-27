@@ -162,6 +162,11 @@ type JobRec struct {
 	ExecOutput *ExecOutput      `json:"exec_output,omitempty"`
 	Inference  *InferenceOutput `json:"inference,omitempty"`
 	Cleaned    *WSClosed        `json:"cleaned,omitempty"`
+	Files      string           `json:"files_state,omitempty"` // where the files over 1 MB of a Run command are: jobFilesComing | jobFilesHere | jobFilesGone (job_files.go)
+	FilesNote  string           `json:"files_note,omitempty"`  // why they are gone
+	bring      bool             // Run command: its files over 1 MB are kept here for the owner to download
+	filesBytes int64            // what they take on this disk, from when the copy starts
+	filesUntil int64            // monoNow when they are deleted
 	workspace  string
 	due        int64  // monoNow after which the controller stops waiting for the node's report (jobDueAfter); c.mu
 	item       string // the chat, task, picture or 3D model the job worked for (forget.go)

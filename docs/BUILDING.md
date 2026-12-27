@@ -46,6 +46,12 @@ replaced by the next run. `TestSigningKeyOnlyInReleaseJob` and `TestBuildJobHasN
 a fork, create the environment and add your own key the same way; a repository-wide secret can be read by a workflow
 on any branch.
 
+After each stable release the workflow **Release check** (`.github/check-release.sh`) downloads it as anyone would, checks the
+signature, the checksums and the version in all five programs, and lists at the end of its log what is still only on `dev`, changes
+that speak of security first. Before a release goes out by hand, start **Drill round** with the full sha of the commit: crashes, power
+cuts, random cluster actions, upgrades and rollbacks from the newest three releases, mixed versions and releases that crash, side by
+side on GitHub's machines. `gh api -X POST repos/<owner>/<repo>/actions/workflows/drills.yml/dispatches -f ref=main -f 'inputs[commit]=<full sha>'`
+
 The same key signs the compatible llama.cpp builds (`llama-compat.yml`, `SHA256SUMS` and `SHA256SUMS.sig` next to the
 archives of each `llama-compat-<tag>` release). Its `publish` job signs only the archives that the same run built: the
 `upload` job hands it their checksums and the draft's id, and `.github/sign-llama-compat.sh` refuses a draft that holds

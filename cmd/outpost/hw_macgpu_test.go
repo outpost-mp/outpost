@@ -21,17 +21,19 @@ func TestParseMacGPUs(t *testing.T) {
 }
 
 func TestNodeVariantIntelMacGPU(t *testing.T) {
-	h := &Hello{OS: "darwin", Arch: "amd64", NoAVX2: true, GPUs: []GPUInfo{{Vendor: "amd", Name: "D700", VRAMBytes: 6 << 30}}}
-	if v, _ := nodeVariant(h); v != "macos-x64-compat-metal" {
-		t.Errorf("with a GPU: %s", v)
-	}
-	h.MetalFailed = "did not start"
-	if v, _ := nodeVariant(h); v != "macos-x64-compat" {
-		t.Errorf("after the Metal build failed: %s", v)
-	}
-	h.MetalFailed, h.GPUs = "", nil
-	if v, _ := nodeVariant(h); v != "macos-x64-compat" {
-		t.Errorf("no GPU: %s", v)
+	for _, noAVX2 := range []bool{true, false} {
+		h := &Hello{OS: "darwin", Arch: "amd64", NoAVX2: noAVX2, GPUs: []GPUInfo{{Vendor: "amd", Name: "D700", VRAMBytes: 6 << 30}}}
+		if v, _ := nodeVariant(h); v != "macos-x64-compat-metal" {
+			t.Errorf("with a GPU (no AVX2: %v): %s", noAVX2, v)
+		}
+		h.MetalFailed = "did not start"
+		if v, _ := nodeVariant(h); v != "macos-x64-compat" {
+			t.Errorf("after the Metal build failed (no AVX2: %v): %s", noAVX2, v)
+		}
+		h.MetalFailed, h.GPUs = "", nil
+		if v, _ := nodeVariant(h); v != "macos-x64-compat" {
+			t.Errorf("no GPU (no AVX2: %v): %s", noAVX2, v)
+		}
 	}
 	if runtimeAssets["macos-x64-compat-metal"] == runtimeAssets["macos-x64-compat"] {
 		t.Error("asset suffixes must differ")

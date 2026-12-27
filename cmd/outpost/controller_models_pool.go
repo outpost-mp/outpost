@@ -435,7 +435,7 @@ func (c *Controller) compatPoolBuild(ctx context.Context, rels []ghRelease, vari
 	b := commonBuild(usable, variants)
 	if mixed {
 		if b == "" {
-			return "", fmt.Errorf("these nodes cannot share a model: every node in a pool must run the same llama.cpp build, and no build has files for all of: %s. A node that needs Outpost's compatible build (an Intel Mac without AVX2, or Linux arm64 with a glibc below %s) can only pool with others that need it", strings.Join(variants, ", "), upstreamGlibcArm64)
+			return "", fmt.Errorf("these nodes cannot share a model: every node in a pool must run the same llama.cpp build, and no build has files for all of: %s. A node that needs Outpost's compatible build (an Intel Mac, or Linux arm64 with a glibc below %s) can only pool with others that need it", strings.Join(variants, ", "), upstreamGlibcArm64)
 		}
 		return b, nil
 	}
@@ -650,7 +650,7 @@ func (c *Controller) checkPoolLocked(main string, pool []string) error {
 			return fmt.Errorf("%s is serving a vLLM model, which takes its whole graphics card; unload it first", displayName(n))
 		case len(n.Pool) > 0:
 			return fmt.Errorf("%s runs its own pool; unload it first", displayName(n))
-		case c.pipelines[h] != nil && !c.pipelines[h].release || n.Benching: // its memory is about to be used, or being measured
+		case c.pipelines[h] != nil && !c.pipelines[h].release || c.stillLoadingLocked(h) || n.Benching: // its memory is about to be used, or being measured
 			return fmt.Errorf("%s is setting up or measuring a model; try again when it has finished", displayName(n))
 		}
 		if other := c.lendingToLocked(h); other != "" && other != main {

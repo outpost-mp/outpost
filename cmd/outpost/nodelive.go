@@ -43,6 +43,7 @@ type nodeLive struct {
 	loanBack   []string   // while its previous model is being put back after a task: the tasks it was on loan to (task_loans.go)
 	hand       int        // how often a person changed its model in this run of the controller (place_rules.go)
 	setupEnd   time.Time  // when a model setup last ended here (endPipeline): a report older than this may still name the model from before
+	loading    string     // the model it said, as it connected, that it is still loading (stillLoadingLocked)
 
 	turnedDown map[string]turnedDown // by model: what the lineup does not load there for now (placement_skip.go)
 	adopts     map[string]bool       // models found there that it was asked to take into the library, until it reports them done (model_found.go)
