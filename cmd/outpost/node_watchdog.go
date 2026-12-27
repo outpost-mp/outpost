@@ -244,6 +244,13 @@ func (l *llamaMgr) afterComputeError(e *ErrInfo, st *kvState, slot int) *ErrInfo
 	ctx, cancel := context.WithTimeout(context.Background(), watchdogTick)
 	defer cancel()
 	spec := InferenceSpec{Messages: []ChatMessage{{Role: "user", Content: "Say OK."}}, Params: InferenceParams{MaxTokens: 1}}
+	if slot >= 0 {
+		// From here on the slot holds the test question. Kept as the chat's cache, it would replace the file of the chat.
+		l.mu.Lock()
+		s := &st.slots[slot]
+		s.owner, s.key, s.rp, s.dirty, s.tokens = "", nil, nil, false, 0
+		l.mu.Unlock()
+	}
 	_, again := l.chatSlot(ctx, spec, func(bool, string) {}, nil, nil, st, slot)
 	if again == nil || again.Code == "inference_failed" && !computeFailed(again) {
 		return e

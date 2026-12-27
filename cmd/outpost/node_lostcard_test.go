@@ -1,7 +1,9 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"os"
 	"testing"
 	"time"
 )
@@ -50,5 +52,28 @@ func TestServerThatLostItsCardIsStartedAgain(t *testing.T) {
 	}
 	if now := fakeAlive(t, pids); len(now) != 1 || len(first) != 1 || now[0] == first[0] {
 		t.Errorf("the server was not started again: %v, before %v", now, first)
+	}
+}
+
+// The test question after a compute error goes to the slot of the chat that failed. What the slot holds then is not that chat,
+// and must not take the place of the cache the chat has on the disk.
+func TestTestQuestionIsNotKeptAsTheChat(t *testing.T) {
+	n, f := kvNode(t, 1)
+	a := kvRef(0xa1)
+	turn(t, n, f, a, "a long document", 9000)
+	turn(t, n, f, kvRef(0xb2), "b", 100) // takes the slot, so a's cache is saved
+	saved, err := os.ReadFile(n.kvPath(a.ID, false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, slot := n.llama.kvAcquire(context.Background(), a)
+	if err := n.llama.afterComputeError(errf("inference_failed", false, "model server: Compute error."), st, slot); err == nil {
+		t.Fatal("the error is gone")
+	}
+	f.set(slot, "Say OK.")
+	n.llama.kvRelease(st, slot, nil, promptProgress{Total: 9000, Processed: 9000, TimeMs: 60000})
+	turn(t, n, f, kvRef(0xc3), "c", 100)
+	if now, err := os.ReadFile(n.kvPath(a.ID, false)); err != nil || !bytes.Equal(now, saved) {
+		t.Errorf("the chat's cache on the disk was replaced by the test question (%v): %s", err, f.called())
 	}
 }
