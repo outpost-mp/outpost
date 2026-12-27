@@ -60,6 +60,7 @@ another user's password; with `--clear` it prints a one-time link instead (add y
   disabling them) ends their access at once, also through the tasks and conversations they made in the project: those stay theirs to read, stop and delete, their running tasks there stop, and they no longer show or reach the project's files. Only the owner makes a public link to a task in the project. While a project is shared with someone who is not an admin, every task in it runs its commands only on nodes that confine files. The full list of who can do what is in [Who can do what](access.md). Deleting the project deletes
   everyone's conversations in it. Admins can still open any item by its address.
 - **Usage**: a user sees only the cloud cost of their own tasks; admins see the whole ledger.
+- **Telegram**: each person can link their own account and gets their own tasks' events there ([Telegram](operations.md#telegram)).
 - **Notifications**: the ntfy topic and the webhook are the admin's, so only admin-owned events go there. Other people's task events
   reach their own browser tabs.
 - **API and tokens**: a token acts as the person who made it; disabling that person removes it. The MCP server is for

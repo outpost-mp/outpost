@@ -95,6 +95,7 @@ async function loadSettings() {
   if (autosaves.size) { revWaits = true; return; } // a switch was just ticked and is not sent yet: read again after it is
   settings = got;
   loadPrefs();
+  if (typeof mgLoad === 'function') mgLoad(); // messaging.js
   if (typeof ssLoad === 'function') ssLoad(); // sshservers.js: also after a sign-in on this page
   if (settings.limited) { // a plain user: only their own memory, password, sessions and tokens
     loadMemory(); loadSecurity();

@@ -62,6 +62,9 @@ func (c *Controller) heldPlanBlocked(r *http.Request) bool {
 	if r.Context().Value(mcpCallKey{}) != nil {
 		return true // made for an MCP client (mcpLocal): never the owner's click
 	}
+	if r.Context().Value(msgUserKey{}) != nil {
+		return true // made for a messaging app (msgCall): a held plan is read and approved in Outpost
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if k, found := c.liveSessionLocked(r); found && c.sessionUserLocked(k) != nil { // as identify judges it
@@ -331,7 +334,9 @@ func (c *Controller) authCheck(h http.HandlerFunc, allowToken, adminOnly bool) h
 		ok := false
 		var who *User
 		c.mu.Lock()
-		if k, found := c.liveSessionLocked(r); found {
+		if who = c.inAppUserLocked(r); who != nil {
+			ok = true // a request the controller made itself for a messaging app (messaging_acts.go)
+		} else if k, found := c.liveSessionLocked(r); found {
 			if who = c.sessionUserLocked(k); who != nil {
 				ok = true
 			}
@@ -513,6 +518,7 @@ func (c *Controller) handleLogoutAll(w http.ResponseWriter, r *http.Request) {
 	c.mu.Lock()
 	c.endSessionsLocked(func(_ sessKey, s savedSession) bool { return s.owner() == me.ID })
 	c.mu.Unlock()
+	c.msgForgetUser(me.ID, "you signed out everywhere")
 	c.signInsSavedNow()
 	http.SetCookie(w, &http.Cookie{Name: "outpost_session", Value: "", Path: "/", MaxAge: -1})
 	writeJSON(w, 200, map[string]bool{"ok": true})

@@ -2953,3 +2953,12 @@ button.upd-chip:hover { background: color-mix(in srgb, var(--accent) 24%, var(--
 .pj-panel > .page-task.in-pane .task-bar { padding-left: 48px; padding-right: 76px; min-height: 47px; }
 .pj-panel:has(> .page-task.in-pane:not(.hidden)) .pj-back-w { display: none; }
 .pj-panel:has(> .page-task.in-pane:not(.hidden)) .pj-back { margin-left: 0; min-width: 30px; }
+
+/* Settings → Display and alerts: messaging apps (messaging.js) */
+.mg-row, .mg-box { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 8px 0; }
+.mg-row > span:first-child, .mg-box > span:first-child { min-width: 0; overflow-wrap: anywhere; }
+.mg-box { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+.mg-box.mg-ask { border-color: var(--accent); background: var(--tint); }
+.mg-code { font-size: 14px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; user-select: all; }
+.mg-wide { flex-basis: 100%; margin: 0; }
+.mg-tok input { flex: 1; min-width: 0; }

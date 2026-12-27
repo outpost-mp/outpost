@@ -19,6 +19,7 @@ does not defend against, see [the threat model](threat-model.md).
 | Admin | Role *admin*. Runs the cluster, and can open any item by its address |
 | API token | Acts as the person who made it. **Chat only**, **Chat and images**, **MCP only**, **Full access**, or a saved-task token |
 | Link | An invite link, a notification button link or a task's public link: whoever has the address |
+| Linked messaging account | A Telegram account a person linked: it can do a few things as that person (below) |
 | Node | A machine that joined with a join code and holds a node key |
 | MCP client | A tool connected to `/mcp` with an MCP only or Full access token |
 
@@ -32,6 +33,10 @@ when the account is switched off. A notification button link approves one plan o
 2 hours, and never a plan held for a click. A task's public link shows that task's conversation and files, read only,
 until it expires or is removed. A wrong, used, expired or removed link gets the same "not found" as an address that
 never existed.
+
+**A linked messaging account** chats, starts, lists and stops the person's own tasks, answers the planner, approves a plan that is not
+held for a click, and gets a finished task's zip, with that person's rights at that moment. An account that is not linked gets no answer.
+Everyone can link and unlink their own; an admin connects the bot and can end anyone's link.
 
 **An ordinary account** reads and changes its own things. Somebody else's item answers "not found", in exactly the
 words an address nobody has would get, so an answer never tells which items exist. The cluster (nodes, models,
