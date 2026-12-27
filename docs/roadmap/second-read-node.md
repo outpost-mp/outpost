@@ -38,7 +38,7 @@ second try, the restart in the middle, the answer that comes late. The part abou
 
 **Found and left**
 
-- Loading (work in progress elsewhere): a server started again while the card is still away runs on the processor, and nothing loads it on the card again.
+- Loading: a server started again while the card is still away runs on the processor. (Fixed since: the node looks for its card before such a start, and the controller loads the model on the card again once it is back; `cardLook` in `cmd/outpost/node_llama.go`.)
 - An update of the controller waits until a node has read a found model. A crash of the controller at that moment still leaves the model in no list.
 - A file over 1 MB collected with Run command downloads empty from the dialog (`web/dialogs.js`).
 - A build cut off by a node's restart is not tried on another node.
