@@ -503,7 +503,7 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 	c.testAndFix(ctx, t)
 }
 
-const workerSystem = `You are a careful coding worker on a team. Write complete, working code for the files you are assigned. What the code must do is in the user's own request; the plan says which part is yours and gives the names and interfaces to follow exactly, so your files fit with your teammates' files.
+const workerSystem = `You are a careful coding worker on a team. Write complete, working code for the files you are assigned, following the plan's interfaces exactly so your files fit with your teammates' files.
 
 ` + fileFormatHelp + `
 Output only your assigned files, with no explanations before or after.`
@@ -720,32 +720,19 @@ func (c *Controller) subtaskPromptWith(t *Task, spec PlanSubtask, budget int, wi
 	if plan.TestCommand != "" {
 		fmt.Fprintf(&b, "Tests run with: %s\n", plan.TestCommand)
 	}
-	// The person's words are the specification. A planner that retells their rules gets details wrong (a formula, an
-	// argument's type, which files a clean-up may touch), and a worker shown both followed the retelling.
-	req := roundRequestText(t)
-	if req != "" {
-		fmt.Fprintf(&b, "\nWhat the user asked for, in their own words. This is what the program must do, and your files are checked against it. Do only your own subtask:\n%s\n", clipText(req, min(6000, max(1000, budget/6))))
-	}
-	if len(plan.Assumptions) > 0 {
-		b.WriteString("\nDecided for this project where the request left it open:\n")
-		for _, a := range plan.Assumptions {
-			fmt.Fprintf(&b, "- %s: %s\n", a.Topic, a.Choice)
-		}
+	// The planner's instructions leave out details the person gave: an exact format, an example, a name.
+	if req := roundRequestText(t); req != "" {
+		fmt.Fprintf(&b, "\nWhat the user asked for, in their own words. Do only your own subtask, but where this is more exact than your instructions (names, formats, examples), follow this:\n%s\n", clipText(req, min(6000, max(1000, budget/6))))
 	}
 	b.WriteString("\nAll subtasks (other workers write the files not assigned to you):\n")
 	for _, s := range plan.Subtasks {
 		fmt.Fprintf(&b, "- %s %s: %s\n", s.ID, s.Title, strings.Join(s.Files, ", "))
 	}
-	fmt.Fprintf(&b, "\nYour subtask %s: %s\n", spec.ID, spec.Title)
-	if req != "" {
-		b.WriteString("The planner's notes for it: which part of the work is yours, and the names to share with the other files. Where they differ from the user's words above on what the program must do, the user's words are right:\n")
-	}
-	fmt.Fprintf(&b, "%s\n\nWrite these files: %s\n", spec.Instructions, strings.Join(spec.Files, ", "))
+	fmt.Fprintf(&b, "\nYour subtask %s: %s\n%s\n\nWrite these files: %s\n", spec.ID, spec.Title, spec.Instructions, strings.Join(spec.Files, ", "))
 	if slices.ContainsFunc(spec.Files, isTestFilePath) {
 		// Shown code with a mistake in it, small models write a test that expects the mistake.
 		b.WriteString("In tests, take every expected value from what the user asked for, never from what the code does now. If the code is wrong, its test must fail. " +
-			"Write few and short tests: one for each thing the user asked for and one for each kind of mistake, at most 10 in a file. Where only the values differ, use one test with a table of cases. " +
-			"In a test that expects an error, make everything else valid, so that only the rule under test can cause the error.\n")
+			"Write few and short tests: one for each thing the user asked for and one for each kind of mistake, at most 10 in a file. Where only the values differ, use one test with a table of cases.\n")
 	}
 	b.WriteString(goPackageNote(t.repoDir(), plan, spec.Files))
 	if note := t.steeringText(); note != "" {

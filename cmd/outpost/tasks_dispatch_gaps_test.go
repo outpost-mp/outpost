@@ -91,13 +91,12 @@ func TestSubtasksRunInOrderAndSeeEarlierFiles(t *testing.T) {
 	r.task.Plan.TestCommand = ""
 	r.task.addMsgLocked(TaskMessage{Role: "user", Kind: "text", Text: "Fair dice only", Round: 1})
 	r.task.Steering = []string{"no emoji"}
-	r.task.Plan.Assumptions = []Assumption{{Topic: "Sides", Choice: "six"}}
 	writeAt(t, filepath.Join(r.task.repoDir(), "main.py"), "print('old')\n")
 	r.c.executeTask(shortCtx(t), r.task)
 	if got := r.states(); got != "done s2=done s1=done" || !slices.Equal(r.calls, []string{"n1 s1", "n1 s2"}) {
 		t.Fatalf("%s, calls %v\n%s", got, r.calls, r.logs())
 	}
-	for _, w := range []string{"Project: Dice\nRolls dice.\nLanguage: python\n", "Fair dice only", "- s1 Part s1: dice.py", "Your subtask s2: Part s2\nThe planner's notes for it", "the user's words are right:\ndo s2", "checked against it", "Decided for this project where the request left it open:\n- Sides: six\n", "only the rule under test",
+	for _, w := range []string{"Project: Dice\nRolls dice.\nLanguage: python\n", "Fair dice only", "- s1 Part s1: dice.py", "Your subtask s2: Part s2\ndo s2",
 		"take every expected value from what the user asked for", "no emoji", "Current content of the existing files", "print('old')",
 		"Files you depend on (already written):\n<<<FILE dice.py>>>\nfrom n1\n<<<END>>>"} {
 		if !strings.Contains(r.asks["s2"], w) {

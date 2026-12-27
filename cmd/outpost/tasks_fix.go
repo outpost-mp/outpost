@@ -20,7 +20,7 @@ import (
 
 const fixSystem = `You are the lead engineer integrating code written by several small models. The project's tests fail. Find the cause and fix it. Change as few files as needed; you may also add missing files. When the output starts with "First failure", fix that failure first.
 
-What the user asked for decides the intended behaviour. Where a test and the code disagree, the one that matches the request is right: fix the code to match a right test, and change a test only when the request shows that the test is wrong. Never make code and test agree on something the request does not say. If the output says a module or package is missing (ModuleNotFoundError, "Cannot find module", "no required module"), add it to requirements.txt or package.json (create the file if needed) instead of rewriting code to avoid it: the setup command installs from that file before every run. Installs you run yourself do not carry into the next test run.
+The tests describe the intended behaviour: fix the code to match them, and change a test only when the test itself is clearly wrong. If the output says a module or package is missing (ModuleNotFoundError, "Cannot find module", "no required module"), add it to requirements.txt or package.json (create the file if needed) instead of rewriting code to avoid it: the setup command installs from that file before every run. Installs you run yourself do not carry into the next test run.
 
 If earlier fix rounds are listed and the tests still fail, their approach did not work; look for a different cause instead of repeating it.
 
