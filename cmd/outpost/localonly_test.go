@@ -45,6 +45,9 @@ var outboundReviewed = map[string]string{
 	"transfer/link.go":                 "link test between cluster nodes, pinned peers on the local network",
 	"transfer/stream.go":               "peer-to-peer model transfer, pinned peers on the local network",
 	"transfer/transfer.go":             "peer-to-peer model transfer, pinned peers on the local network",
+
+	// after a blank line, so that its long name does not realign the table
+	"cmd/outpost/cli_launch_openclaw.go": "the person's own command line: looks whether OpenClaw's gateway answers on 127.0.0.1",
 }
 
 // netPrograms are programs that reach the network when they are started.

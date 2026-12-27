@@ -1,6 +1,6 @@
 package main
 
-// `outpost launch claude|codex|opencode|hermes`: start a coding tool or agent on this machine with the cluster already
+// `outpost launch claude|codex|opencode|hermes|openclaw`: start a coding tool or agent on this machine with the cluster already
 // attached, instead of copying settings by hand.
 //
 //   - Default: the tool runs on its own models (Claude Code with the person's Claude login) and gets
@@ -10,7 +10,8 @@ package main
 //     OpenAI-style one (opencode) or the Responses API (Codex). It warns when no model is loaded or the
 //     context is too small for the tool's long prompt.
 //
-// Hermes Agent works with --local only, in a Hermes home of its own (cli_launch_hermes.go).
+// Hermes Agent and OpenClaw work with --local only, each in a home of its own (cli_launch_hermes.go,
+// cli_launch_openclaw.go).
 //
 // The token is read from the environment only, narrowest first (OUTPOST_MCP_TOKEN, or OUTPOST_CHAT_TOKEN
 // for --local, then OUTPOST_TOKEN), and reaches the tool as the environment variable OUTPOST_LAUNCH_TOKEN
@@ -20,7 +21,9 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"crypto/tls"
+	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
@@ -61,6 +64,7 @@ var launchTools = map[string]string{
 	"claude":   "Claude Code (https://docs.claude.com/en/docs/claude-code)",
 	"codex":    "OpenAI Codex CLI (https://github.com/openai/codex)",
 	"opencode": "opencode (https://opencode.ai)",
+	"openclaw": "OpenClaw (https://docs.openclaw.ai/install)",
 }
 
 // launchPlan is what launch runs: the program's arguments and the environment it adds or removes.
@@ -70,6 +74,16 @@ type launchPlan struct {
 	Unset []string
 	// Hermes is the settings file of a Hermes run (cli_launch_hermes.go); nil for the other tools.
 	Hermes map[string]any
+}
+
+// launchToolDir is the folder of a tool that launch gives a home of its own, one per controller.
+func launchToolDir(tool, base string) (string, error) {
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256([]byte(base))
+	return filepath.Join(dir, "outpost", tool, hex.EncodeToString(sum[:6])), nil
 }
 
 // buildLaunchPlan is the pure part of launch: the tool's arguments and environment for a controller base
@@ -146,8 +160,18 @@ func buildLaunchPlan(tool, base string, local bool, model string, extra []string
 		p.Args = []string{"--provider", "custom:" + hermesProvider, "-m", model}
 		// Each would take the run away from the home and the model launch gives it.
 		p.Unset = []string{"HERMES_PROFILE", "HERMES_TUI_GATEWAY_URL", "HERMES_INFERENCE_PROVIDER", "HERMES_INFERENCE_MODEL"}
+	case "openclaw":
+		if !local {
+			return p, errOpenclawNeedsLocal
+		}
+		p.Unset = openclawUnset
+		if len(extra) == 0 {
+			p.Args = []string{"gateway"} // the web page; launch prints its sign-in link (openclawLink)
+			// After an update OpenClaw restarts as a program of its own otherwise, which Ctrl+C no longer reaches.
+			p.Env["OPENCLAW_NO_RESPAWN"] = "1"
+		}
 	default:
-		return p, fmt.Errorf("launch works with claude, codex, opencode or hermes, not %q", tool)
+		return p, fmt.Errorf("launch works with claude, codex, opencode, hermes or openclaw, not %q", tool)
 	}
 	p.Args = append(p.Args, extra...)
 	return p, nil
@@ -158,12 +182,12 @@ func tomlStr(s string) string { b, _ := json.Marshal(s); return string(b) }
 
 func cliLaunch(args []string, out, errOut io.Writer) int {
 	usage := func() int {
-		fmt.Fprintln(errOut, "usage: outpost launch claude|codex|opencode|hermes [--local] [--model M] [--dry-run] [-- TOOL ARGS...]")
+		fmt.Fprintln(errOut, "usage: outpost launch claude|codex|opencode|hermes|openclaw [--local] [--model M] [--dry-run] [-- TOOL ARGS...]")
 		return 2
 	}
 	if len(args) == 0 || launchTools[args[0]] == "" {
 		if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
-			fmt.Fprintf(errOut, "error: launch works with claude, codex, opencode or hermes, not %q\n", args[0])
+			fmt.Fprintf(errOut, "error: launch works with claude, codex, opencode, hermes or openclaw, not %q\n", args[0])
 		}
 		return usage()
 	}
@@ -180,7 +204,7 @@ func cliLaunch(args []string, out, errOut io.Writer) int {
 	local := fs.Bool("local", false, "run the tool on a cluster model instead of its own (Claude Code through the Anthropic-style API)")
 	model := fs.String("model", "auto", "with --local: the loaded `model` to use (outpost models), or auto")
 	dry := fs.Bool("dry-run", false, "check the token and cluster and print the command and settings, but start nothing")
-	pos, ok, code := cliParse("launch", "claude|codex|opencode|hermes [--local] [--model M] [--dry-run] [-- TOOL ARGS...]", fs, &cc, rest, 0, -1, out, errOut)
+	pos, ok, code := cliParse("launch", "claude|codex|opencode|hermes|openclaw [--local] [--model M] [--dry-run] [-- TOOL ARGS...]", fs, &cc, rest, 0, -1, out, errOut)
 	if !ok {
 		return code
 	}
@@ -190,6 +214,10 @@ func cliLaunch(args []string, out, errOut io.Writer) int {
 	}
 	if tool == "hermes" && !*local {
 		fmt.Fprintln(errOut, "error:", errHermesNeedsLocal)
+		return 2
+	}
+	if tool == "openclaw" && !*local {
+		fmt.Fprintln(errOut, "error:", errOpenclawNeedsLocal)
 		return 2
 	}
 	tokVars := []string{"OUTPOST_MCP_TOKEN", "OUTPOST_TOKEN"}
@@ -249,6 +277,7 @@ func cliLaunch(args []string, out, errOut io.Writer) int {
 		launchTrust(tool, pemPath, &plan, errOut)
 	}
 	var hermesFile []byte
+	var claw openclawRun
 	if plan.Hermes != nil {
 		hermesComplete(plan.Hermes, pemPath, localCtx)
 		home, dir, body, err := hermesWrite(c.base, plan.Hermes)
@@ -258,8 +287,23 @@ func cliLaunch(args []string, out, errOut io.Writer) int {
 		}
 		plan.Env["HERMES_HOME"], plan.Env["HERMES_MANAGED_DIR"], hermesFile = home, dir, body
 	}
+	if tool == "openclaw" {
+		claw, err = openclawPrepare(c.base, *model, localCtx)
+		if err == nil && !*dry {
+			err = claw.save()
+		}
+		if err != nil {
+			fmt.Fprintln(errOut, "error: could not write the settings for OpenClaw:", explainErr(err))
+			return cliFailed
+		}
+		plan.Env["OPENCLAW_STATE_DIR"], plan.Env["OPENCLAW_CONFIG_PATH"] = claw.State, claw.File
+	}
 	if *dry {
 		printLaunch(out, tool, plan)
+		if tool == "openclaw" { // only launch's own part: the person may keep keys of other services there
+			own, _ := json.MarshalIndent(openclawSettings(map[string]any{}, c.base, *model, "", localCtx), "", "  ")
+			fmt.Fprintf(out, "settings that launch writes into %s:\n%s\n", claw.File, own)
+		}
 		if hermesFile != nil {
 			fmt.Fprintf(out, "settings file %s:\n%s\n", filepath.Join(plan.Env["HERMES_MANAGED_DIR"], "config.yaml"), hermesFile)
 		}
@@ -277,7 +321,14 @@ func cliLaunch(args []string, out, errOut io.Writer) int {
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, os.Interrupt)
 	defer signal.Stop(sig)
-	if err := cmd.Run(); err != nil {
+	err = cmd.Start()
+	if err == nil {
+		if tool == "openclaw" && len(extra) == 0 {
+			defer openclawGateway(cmd, claw.Body, errOut)()
+		}
+		err = cmd.Wait()
+	}
+	if err != nil {
 		var ee *exec.ExitError
 		if errors.As(err, &ee) {
 			return ee.ExitCode()
@@ -426,6 +477,10 @@ func (c *cliClient) launchCheckLocal(tool, model string, errOut io.Writer) (int,
 			what, hermesMinCtx, map[bool]string{true: " or name one with --model", false: ""}[model == "auto" && loaded > 1])
 		return ctx, cliFailed
 	}
+	if tool == "openclaw" && ctx > 0 && ctx < openclawMinCtx {
+		fmt.Fprintf(errOut, "error: %q answers with a %d token context, and OpenClaw's instructions and tools alone take about 10,000. Load a model with more (outpost models load MODEL --ctx 65536), then run this again.\n", model, ctx)
+		return ctx, cliFailed
+	}
 	switch {
 	case onDemand:
 		fmt.Fprintf(errOut, "warning: %q is not loaded yet: %s's first request loads it, which can take minutes, with its default context. To choose the context, load it first: outpost models load MODEL --ctx 65536\n", model, tool)
@@ -433,6 +488,8 @@ func (c *cliClient) launchCheckLocal(tool, model string, errOut io.Writer) (int,
 		fmt.Fprintf(errOut, "warning: no model is loaded on the cluster; %s's first request waits for one or fails. Load one first: outpost models load MODEL --ctx 65536\n", tool)
 	case !found:
 		fmt.Fprintf(errOut, "warning: %q is not loaded on any node now (outpost models lists the library; outpost status shows what is loaded)\n", model)
+	case tool == "openclaw" && ctx > 0 && ctx < openclawWantCtx:
+		fmt.Fprintf(errOut, "warning: %q answers with a %d token context; OpenClaw works best with %d or more: outpost models load MODEL --ctx 65536\n", model, ctx, openclawWantCtx)
 	case ctx > 0 && ctx < launchMinCtx:
 		fmt.Fprintf(errOut, "warning: the model is loaded with a %d token context; %s's own prompt and tools take about 20K tokens, so use %d or more: outpost models load MODEL --ctx 65536\n", ctx, tool, launchMinCtx)
 	}

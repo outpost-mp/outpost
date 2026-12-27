@@ -14,8 +14,6 @@ package main
 // that needs the person's home. They add the MCP server there themselves.
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -81,12 +79,10 @@ func hermesWrite(base string, cfg map[string]any) (home, settings string, body [
 	if err != nil {
 		return "", "", nil, err
 	}
-	dir, err := os.UserConfigDir()
+	dir, err := launchToolDir("hermes", base)
 	if err != nil {
 		return "", "", nil, err
 	}
-	sum := sha256.Sum256([]byte(base))
-	dir = filepath.Join(dir, "outpost", "hermes", hex.EncodeToString(sum[:6]))
 	home, settings = filepath.Join(dir, "home"), filepath.Join(dir, "settings")
 	for _, d := range []string{home, settings} {
 		if err := os.MkdirAll(d, 0o700); err != nil {

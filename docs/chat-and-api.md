@@ -604,7 +604,7 @@ with `--jinja`; `tool_choice`, `top_p`, `seed`, penalties, `response_format` and
 cluster makes an agent wait until the line has not moved for 2 minutes (8 at most) and then answers 503 with a [time to ask again](#when-the-cluster-is-busy). Not offered yet:
 per-token rate or spend limits. The API is plain HTTPS
 with a self-signed certificate by default; keep it on your LAN, or put a trusted certificate in front
-before exposing it. For Hermes Agent, which needs a large context and the certificate, see [the recipe](integrations.md#hermes-agent). Not tested on the real cluster.
+before exposing it. For Hermes Agent, which needs a large context and the certificate, see [the recipe](integrations.md#hermes-agent); [OpenClaw](integrations.md#openclaw) has one too. Not tested on the real cluster.
 
 ### Documents in API requests
 
@@ -827,8 +827,8 @@ models:
     apiKey: <chat-only token>
 ```
 
-**Claude Code, Codex, opencode and Hermes Agent.** `outpost launch claude` (or `codex`, `opencode`, `hermes`) starts the tool with the
-MCP server already attached, or with `--local` on a cluster model (Hermes: `--local` only); see [Start a coding tool on the
+**Claude Code, Codex, opencode, Hermes Agent and OpenClaw.** `outpost launch claude` (or `codex`, `opencode`, `hermes`, `openclaw`) starts the tool with the
+MCP server already attached, or with `--local` on a cluster model (Hermes and OpenClaw: `--local` only); see [Start a coding tool on the
 cluster](#start-a-coding-tool-on-the-cluster-outpost-launch). The `claude mcp add` line above does the same by hand.
 
 **JetBrains IDEs.** In the AI Assistant settings add an OpenAI-compatible model with the `/v1` address, the
@@ -1117,6 +1117,7 @@ outpost launch claude --local [--model qwen]   # Claude Code running on a cluste
 outpost launch codex              # Codex with the cluster's tools
 outpost launch opencode [--local] # opencode, with the tools or on a cluster model
 outpost launch hermes --local     # Hermes Agent on a cluster model (there is no other mode)
+outpost launch openclaw --local   # OpenClaw on a cluster model (there is no other mode)
 outpost launch claude --dry-run   # print what would run, start nothing
 outpost launch claude -- --resume # the tool's own arguments go after --
 ```
@@ -1152,7 +1153,14 @@ them for web search or pictures. Hermes needs a model with at least 64,000 token
 it has less. Because `HERMES_MANAGED_DIR` is Hermes's place for an administrator's settings, launch refuses on a
 machine that already has them (that variable, or `/etc/hermes`).
 
-**Untested:** real Claude Code, Codex and opencode (Hermes Agent was tried, see [its page](integrations.md#hermes-agent)). The settings follow each tool's documentation (Claude Code's
+**OpenClaw** ([setup](integrations.md#openclaw)) gets a folder of its own too, `outpost/openclaw/` in your user config
+folder, because one OpenClaw folder belongs to one running copy; your `~/.openclaw` is not touched. The settings file
+there names the token without holding it, and OpenClaw does not save it either. Launch writes the cluster's address and the model into it each time and
+leaves the rest as you set it; a new one starts with OpenClaw asking before it runs a command you have not allowed yet. With nothing after `--`
+it runs OpenClaw's gateway and prints a one-time sign-in link for its web page (port 19089, this computer only).
+Launch stops when the model's context is under 16,384 tokens and warns under 64,000.
+
+**Untested:** real Claude Code, Codex and opencode (Hermes Agent and OpenClaw were tried, see [their](integrations.md#hermes-agent) [pages](integrations.md#openclaw)). The settings follow each tool's documentation (Claude Code's
 `--mcp-config` with `${VAR}` in headers, Codex's `-c mcp_servers...`, `bearer_token_env_var` and `model_providers` with `wire_api = "responses"`, opencode's
 `OPENCODE_CONFIG_CONTENT` with `{env:VAR}`), checked with `--dry-run` and Go tests only; Windows and macOS terminals.
 
