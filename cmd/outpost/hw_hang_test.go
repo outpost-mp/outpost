@@ -226,6 +226,101 @@ func TestRecheckTimesTheCardAgain(t *testing.T) {
 	})
 }
 
+// A new llama.cpp build was never timed: the figures of the build before it were taken as its own. Until it is timed those
+// figures still count, for a load that a request waits for and when the timing cannot be made.
+func TestNewBuildTimesTheCardAgain(t *testing.T) {
+	fakeDRM(t, []map[string]string{{"vendor": "0x1002", "mem_info_vram_total": "17179869184"}})
+	s := newStartNode(t)
+	sent := recordNodeSends(t, s.Node)
+	s.script("llama-bench", `echo '[{"n_gen":32,"avg_ts":'$(cat "$d/speed$4")'}]'`) // -m model -ngl N
+	s.write("speed0", "20")
+	s.write("speed99", "100")
+	s.model("little", "little.gguf")
+	s.manifest("little", ModelFile{Path: "little.gguf", Bytes: 9 << 30})
+	gpus := detectHardware().checkGPUs()
+	install := func(build, variant string) {
+		s.rt.Build, s.rt.Variant = build, variant
+		b, _ := json.Marshal(s.rt)
+		if err := os.WriteFile(filepath.Join(s.llamaDir(), "current.json"), b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	is := func(what string, c *GPUCheck, gpu float64) {
+		t.Helper()
+		if c == nil || c.Skipped != "" || c.GPUTPS != gpu || c.Slower != (gpu < 20) {
+			t.Errorf("%s: %+v, want %v tok/s on the card", what, c, gpu)
+		}
+	}
+	install("b100", "linux-x64-vulkan")
+	is("the first build", s.ensureGPUCheck(s.rt, "little", false), 100)
+
+	s.write("speed99", "5") // the next build is slow on this card
+	install("b200", "linux-x64-vulkan")
+	is("what the node tells before the next load", s.currentGPUCheck(gpus), 100)
+	is("a request waits for the load", s.ensureGPUCheck(s.rt, "little", true), 100)
+	is("the next ordinary load", s.ensureGPUCheck(s.rt, "little", false), 5)
+	is("what the node tells then", s.currentGPUCheck(gpus), 5)
+
+	s.write("speed99", "70") // another kind of the same build, and back
+	install("b200", "win-x64-cuda")
+	is("the other kind", s.ensureGPUCheck(s.rt, "little", false), 70)
+	install("b200", "linux-x64-vulkan")
+	is("back on the first kind: it was timed at this build", s.ensureGPUCheck(s.rt, "little", false), 5)
+
+	s.write("speed0", "x") // a build that cannot be timed
+	install("b300", "linux-x64-vulkan")
+	is("the timing fails", s.ensureGPUCheck(s.rt, "little", false), 5)
+	is("and what the node tells", s.currentGPUCheck(gpus), 5)
+	is("the next load does not try at once", s.ensureGPUCheck(s.rt, "little", false), 5)
+	waitUntil(t, "the node to tell of its results", func() bool {
+		_, n := lastHello(t, sent())
+		return n == 5
+	})
+
+	install("b200", "win-x64-cuda") // back on an earlier build: not timed again
+	s.write("speed0", "20")
+	s.write("speed99", "999")
+	is("an earlier build", s.ensureGPUCheck(s.rt, "little", false), 70)
+}
+
+// The card can be taken by a game for the minute in which a new build is timed. That one failure threw the good figures of
+// the build before away: models ran on the processor, and a Windows node left CUDA for good.
+func TestNewBuildWhoseCardRunFails(t *testing.T) {
+	fakeDRM(t, []map[string]string{{"vendor": "0x1002", "mem_info_vram_total": "17179869184"}})
+	s := newStartNode(t)
+	recordNodeSends(t, s.Node)
+	s.script("llama-bench", `echo '[{"n_gen":32,"avg_ts":'$(cat "$d/speed$4")'}]'`) // -m model -ngl N
+	s.write("speed0", "20")
+	s.write("speed99", "x")
+	s.model("little", "little.gguf")
+	s.manifest("little", ModelFile{Path: "little.gguf", Bytes: 9 << 30})
+	gpus := detectHardware().checkGPUs()
+	s.rt.Build, s.rt.Variant = "b200", "win-x64-cuda"
+	s.recordGPUTrial(gpus, GPUTrial{Variant: "win-x64-cuda", Build: "b100", GPUTPS: 70, CPUTPS: 10})
+
+	yesterday := func() {
+		c := s.savedGPUCheck(gpuCheckKey(s.rt, gpus))
+		c.At = c.At.Add(-25 * time.Hour)
+		b, _ := json.Marshal(c)
+		if err := os.WriteFile(s.gpuCheckFile(), b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if c := s.ensureGPUCheck(s.rt, "little", false); c.Slower || c.GPUTPS != 70 {
+		t.Errorf("after one failure: %+v", c)
+	}
+	if tr := trialFor(s.gpuTrials(gpus), "win-x64-cuda"); tr == nil || tr.Failed != "" {
+		t.Errorf("the node leaves CUDA after one failure: %+v", tr)
+	}
+	yesterday()
+	if c := s.ensureGPUCheck(s.rt, "little", false); !c.Slower || c.GPUTPS != 0 {
+		t.Errorf("it failed again a day later: %+v", c)
+	}
+	if tr := trialFor(s.gpuTrials(gpus), "win-x64-cuda"); tr == nil || tr.Failed == "" {
+		t.Errorf("failed twice, and the picker is not told: %+v", tr)
+	}
+}
+
 // A model without experts that is bigger than the graphics card: a load keeps some layers in RAM, and llama-bench, told to put
 // every layer on the card, ended with an error, so such a model could not be tuned at all.
 func TestTuneModelBiggerThanTheCard(t *testing.T) {

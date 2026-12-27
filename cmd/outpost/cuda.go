@@ -223,14 +223,22 @@ func (n *Node) gpuTrials(gpus []GPUInfo) []GPUTrial {
 	return f.Trials
 }
 
-// recordGPUTrial stores one build's timing (replacing an older one of the same variant).
+// recordGPUTrial stores one build's timing, the newest last: pickWinGPUVariant goes by the last one of a variant. The one
+// before it is kept, for a node that goes back and forth between two builds (a pool's and its own, or a rollback).
 func (n *Node) recordGPUTrial(gpus []GPUInfo, t GPUTrial) {
 	trials := n.gpuTrials(gpus)
-	out := trials[:0:0]
-	for _, o := range trials {
-		if o.Variant != t.Variant {
+	var out []GPUTrial
+	var older *GPUTrial
+	for i, o := range trials {
+		switch {
+		case o.Variant != t.Variant:
 			out = append(out, o)
+		case o.Build != t.Build:
+			older = &trials[i]
 		}
+	}
+	if older != nil {
+		out = append(out, *older)
 	}
 	out = append(out, t)
 	b, err := json.Marshal(gpuTrialFile{Key: gpuTrialKey(gpus), Trials: out})
@@ -257,12 +265,21 @@ func (n *Node) dropGPUTrial(variant string) {
 	}
 }
 
-// trialFor returns the saved timing of a variant, if any.
+// trialFor returns the newest saved timing of a variant, if any.
 func trialFor(trials []GPUTrial, variant string) *GPUTrial {
-	for i := range trials {
+	for i := len(trials) - 1; i >= 0; i-- {
 		if trials[i].Variant == variant {
 			return &trials[i]
 		}
 	}
 	return nil
+}
+
+// trialOfBuild returns the timing of a variant at one llama.cpp build, if any.
+func trialOfBuild(trials []GPUTrial, variant, build string) *GPUTrial {
+	i := slices.IndexFunc(trials, func(t GPUTrial) bool { return t.Variant == variant && t.Build == build })
+	if i < 0 {
+		return nil
+	}
+	return &trials[i]
 }

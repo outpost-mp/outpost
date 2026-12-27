@@ -673,7 +673,9 @@ appears as a chat model). With one in the library, every Artifacts search (a cha
 search*, the API) asks for up to three times as many candidates, has a node score them against the question
 on its CPU, and keeps the best ones. There is no setting. The first search after adding the model copies it to a
 node in the background and uses the normal order; later searches wait at most 25 seconds for scores. If no node
-can run it, or it is slow, the search answers in its usual order, so a reranker can only help.
+can run it, or it is slow, the search answers in its usual order, so a reranker can only help. After a slow search,
+searches skip the reranker for 2 minutes while the node finishes loading it; after a second slow one soon after, or a
+failure, for 10 minutes.
 
 **Routing model (optional).** A decision model (*Nemotron 3.5 Decision 8B*, marked *Routing* on the Models page) checks which thread a project chat message belongs to; it is never a chat model. See using-tasks.md, *Routing model*.
 
