@@ -103,7 +103,21 @@ A larger context needs more memory on the node; the Load dialog shows how much.
 
 **2. Make a token.** **Settings → Security and tokens**, name it `hermes`, choose **Chat only**, create, copy.
 
-**3. Get the controller's certificate** (skip this if you installed your own trusted one). On the machine that runs Hermes:
+**3. Start Hermes through Outpost**, on the machine that has Hermes and the `outpost` program:
+
+```sh
+export OUTPOST_CONTROLLER=https://controller.example.local:8443
+export OUTPOST_CHAT_TOKEN=YOUR-TOKEN
+outpost launch hermes --local --trust      # --trust only the first time, for a controller with its own certificate
+```
+
+That is all: launch hands Hermes the address, the token, the certificate and the context size for that run, and leaves `~/.hermes` as it was, so a plain `hermes` still uses your own model. `--model NAME` picks a loaded model instead of `auto`, and Hermes's own arguments go after `--` (`outpost launch hermes --local -- chat -q "hello"`). It stops with the reason if the model's context is under 64,000. See [outpost launch](chat-and-api.md#start-a-coding-tool-on-the-cluster-outpost-launch) for how it works, and for the other mode (Hermes on its own model, with the cluster's tools).
+
+### By hand instead
+
+For Hermes without the `outpost` program, for its gateway running as a service, or to make the cluster Hermes's own default.
+
+**Get the controller's certificate** (skip this if you installed your own trusted one). On the machine that runs Hermes:
 
 ```sh
 openssl s_client -connect controller.example.local:8443 </dev/null 2>/dev/null | openssl x509 > ~/.hermes/outpost.crt
@@ -111,7 +125,7 @@ openssl s_client -connect controller.example.local:8443 </dev/null 2>/dev/null |
 
 This takes the certificate from whatever answers at that address, so compare it once with `openssl x509 -noout -fingerprint -sha256 -in ~/.hermes/outpost.crt` against the controller's own `tls.crt` if you do not trust the network in between.
 
-**4. Point Hermes at the cluster** in `~/.hermes/config.yaml`:
+**Point Hermes at the cluster** in `~/.hermes/config.yaml`:
 
 ```yaml
 model:
@@ -131,11 +145,11 @@ Then run `hermes`. `auto` uses whatever is loaded; a model's name instead of `au
 
 - **The first answer of a session is the slowest.** Hermes sends about 10,000 tokens of instructions and tool descriptions before your question. Later turns reuse what the model has read.
 - **A small model on a CPU is slow.** On the test machine (4 CPU cores, Qwen3.5 2B) the first answer took over 3 minutes and later tool steps 30 to 60 seconds. One answer may take up to an hour. An answer also stops at 4,096 tokens, and Hermes then asks for the rest by itself; the long test answer took 34 minutes to reach that.
-- **Load the model before you start Hermes.** A request that names a model which is not loaded does load it, but with the library's context size. Hermes then refuses it as too small (on screen it may only say "This conversation has grown too long"; `~/.hermes/logs/agent.log` has the reason). With `auto` and nothing loaded, Hermes cannot know the size in advance, and the first request can fail.
+- **Load the model before you start Hermes.** (`outpost launch` checks this for you.) A request that names a model which is not loaded does load it, but with the library's context size. Hermes then refuses it as too small (on screen it may only say "This conversation has grown too long"; `~/.hermes/logs/agent.log` has the reason). With `auto` and nothing loaded, Hermes cannot know the size in advance, and the first request can fail.
 - **"Context window … below the minimum 64,000"** or **"grown too long"** on your first message means step 1: load the model again with a larger context.
 - **Unused models may be changed.** If requests or chats load other models on the same node, check the context again after it comes back.
 
-**Tried on 2026-12-27** with Hermes Agent from its main branch (commit `95e707d`), one Linux machine, a real llama.cpp and Qwen3.5 2B: a plain question, a task of four tool steps (write a file, run a command, read it back), a long answer, and a model named while it was not loaded. Not tried: Windows, macOS, a GPU, the chat platforms Hermes connects to (Telegram and the rest), its interactive setup, or pictures.
+**Tried on 2026-12-27** with Hermes Agent from its main branch (commit `95e707d`), one Linux machine, a real llama.cpp and Qwen3.5 2B: a plain question, a task of four tool steps (write a file, run a command, read it back), a long answer, and a model named while it was not loaded. Not tried: Windows, macOS, a GPU, the chat platforms Hermes connects to (Telegram and the rest), its interactive setup, or pictures. `outpost launch hermes` was tried the same day with Hermes 0.19.0 and its main branch (commit `95dbb62`) on the test rig's stand-in model: a first run and one with other settings in place, a one-off and a chat message, and the MCP tools. Not tried with it: a real model or Windows and macOS.
 
 ## Other tools
 
