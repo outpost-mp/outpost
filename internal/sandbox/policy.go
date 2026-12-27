@@ -270,6 +270,14 @@ func LooksDenied(exit int, stdout, stderr string) bool {
 	return exit != 0 && sandboxDeniedRe.MatchString(stdout+"\n"+stderr)
 }
 
+// SignalText says how a command ended that has no exit code, which is all the person would see otherwise.
+func SignalText(signal string) string {
+	if signal == "killed" {
+		return "the command was killed from outside, most often because the machine ran out of memory"
+	}
+	return "the command crashed or was stopped by a signal: " + signal
+}
+
 // networkCommandRe finds commands that need to download something. Used by the
 // controller to turn the network on for those steps only.
 var networkCommandRe = regexp.MustCompile(`(?i)\b(go (get|mod download|mod tidy|install|work sync)|npm (i|install|ci|add|update)|pnpm (i|install|add)|yarn( install| add)?|pip3? (install|download)|uv (pip|sync|add|venv|run|python)|python3? -m pip|poetry install|cargo (fetch|build|install|add)|git (clone|fetch|pull|ls-remote)|bundle install|composer install|dotnet restore)\b|\b(npx|apt(-get)?|curl|wget|mvnw?|gradlew?)(\s|$)`)
