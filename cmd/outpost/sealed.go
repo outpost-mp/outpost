@@ -412,7 +412,12 @@ func (h *sealedApp) handleRemove(w http.ResponseWriter, r *http.Request) {
 	}
 	err := errors.New("it was cut off")
 	func() {
-		defer func() { h.end(err) }() // also after a crash: a restart of the controller waits for it
+		defer func() { // a restart of the controller waits for the end
+			if p := recover(); p != nil { // running after a fault (crash.go)
+				defer crashAfterCleanup("the end of removing an app", p)()
+			}
+			h.end(err)
+		}()
 		err = h.remove()
 	}()
 	if err != nil {
