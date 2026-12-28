@@ -452,11 +452,6 @@ func (c *Controller) mcpTool(ctx context.Context, name string, a map[string]any)
 		return "Sent to the task. Poll task_status.", false
 	case "approve_plan":
 		id := argStr(a, "task_id")
-		if fromSealedApp(ctx) {
-			// Whatever the setting says: approving starts commands on the nodes, which are outside the app's seal and
-			// inside the home network, and what the app asks for may come from a web page it read.
-			return "Plans started from here wait for the person's approval in Outpost: " + c.mcpLink("/tasks/"+id) + ". Tell them, then poll task_status.", true
-		}
 		if !allowApprove {
 			return "Plans started from MCP wait for the owner's approval in the web UI: " + c.mcpLink("/tasks/"+id) + " (Settings can let MCP approve). Poll task_status.", true
 		}

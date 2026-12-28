@@ -82,7 +82,7 @@ every person's), under the same rules as in the web UI; its chat tools reach onl
 APIs, and it never approves a plan held for a click.
 
 **Hermes** and **OpenClaw** ([installed by Outpost](integrations.md#hermes-in-outpost)) act as the account they belong to and reach the model
-APIs and `/mcp` only. There an admin's copy reaches the admin's own tasks, not every person's, and no copy approves a plan. Their pages, on ports 8446 and 8447, need that account's browser sign-in; no API token opens it, and an admin cannot open
+APIs and `/mcp` only. There an admin's copy reaches the admin's own tasks, not every person's, and a copy approves a plan of its account only where **Let MCP approve plans** is on. Their pages, on ports 8446 and 8447, need that account's browser sign-in; no API token opens it, and an admin cannot open
 somebody else's.
 
 **A node** fetches model files, llama.cpp builds, tools and Outpost releases, the input files of jobs that were sent

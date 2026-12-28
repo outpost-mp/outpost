@@ -11,7 +11,7 @@ import (
 
 // An admin's Hermes or OpenClaw runs commands that a model thought up after reading web pages, and it can reach the
 // internet. So it gets the admin's own tasks and nothing of anybody else's: what an admin's token reaches over the MCP
-// server (every person's tasks) is not handed to it. And it approves no plan, whatever the settings let MCP do.
+// server (every person's tasks) is not handed to it. Its own plans it approves only where the settings let MCP approve.
 func TestAdminsSealedAppReachesOnlyTheAdminsOwnTasks(t *testing.T) {
 	h, _ := sealedFixture(t)
 	h.c.settings.MCPAllowApprove = true
@@ -42,13 +42,15 @@ func TestAdminsSealedAppReachesOnlyTheAdminsOwnTasks(t *testing.T) {
 			t.Errorf("%s on somebody else's task: %s", tool, got)
 		}
 	}
-	// Approving starts commands on the nodes, outside the seal: never from in there, also where MCP may approve.
-	if got := call("approve_plan", `{"task_id":"admins"}`); !strings.Contains(got, `"isError":true`) || !strings.Contains(got, "approval in Outpost") {
-		t.Errorf("approve_plan from a sealed app: %s", got)
+	// Its own plan follows "Let MCP approve plans", as for any MCP client (the owner's choice, 2026-12-28).
+	h.c.settings.MCPAllowApprove = false
+	if got := call("approve_plan", `{"task_id":"admins"}`); !strings.Contains(got, `"isError":true`) {
+		t.Errorf("approve_plan with the setting off: %s", got)
 	}
 	if st := h.c.tasks["admins"]; st.Status != "awaiting_approval" {
-		t.Errorf("the admin's Hermes approved a plan: status %s", st.Status)
+		t.Errorf("approved with the setting off: status %s", st.Status)
 	}
+	h.c.settings.MCPAllowApprove = true
 	if st := h.c.tasks["sams"]; st.Status != "awaiting_approval" || st.MCPSteered || len(st.Messages) != 0 {
 		t.Errorf("somebody else's task was changed: status %s, steered %v, %d messages", st.Status, st.MCPSteered, len(st.Messages))
 	}

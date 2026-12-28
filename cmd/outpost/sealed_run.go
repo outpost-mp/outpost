@@ -217,7 +217,7 @@ description: Hand work to the Outpost cluster this assistant belongs to - coding
 ---
 This assistant runs inside Outpost, which has other machines with their own models. The tools of the MCP server "outpost" send work there; Outpost picks the machine.
 
-- A coding job with more than one file, or anything that should be built and tested: start_task with the whole request, then task_status until it is done, answer_task when it asks something, get_files for the result. The plan waits for the person's approval in Outpost: tell them, with the link the tool gives.
+- A coding job with more than one file, or anything that should be built and tested: start_task with the whole request, then task_status until it is done, answer_task when it asks something, get_files for the result. A plan may wait for the person's approval in Outpost: tell them, with the link the tool gives.
 - Several independent pieces of work, a review or a second opinion: start_chat for each, so that they run side by side, then chat_reply for each answer.
 - One short question: ask_local_model.
 - list_models and cluster_status show what is loaded and what is busy.
