@@ -13,8 +13,8 @@ import (
 // not be able to put programs or keys where the controller starts or uses them.
 func TestRestoreLeavesOutWhatABackupNeverHolds(t *testing.T) {
 	files := []string{"settings.json", "agent/outpost-linux-amd64", "Agent/other", "agent./dot", "agent /blank", "local-node/config.json", "git-keys/k", "chats/c1.json"}
-	if runtime.GOOS == "windows" { // two more spellings of the same folder
-		files = append(files, "agent::$INDEX_ALLOCATION/x", "agent:$I30:$INDEX_ALLOCATION/x")
+	if runtime.GOOS == "windows" { // other spellings of the same folders
+		files = append(files, "agent::$INDEX_ALLOCATION/x", "agent:$I30:$INDEX_ALLOCATION/x", "LOCAL-~1/x")
 	}
 	var hdr []*tar.Header
 	for _, f := range files { // made by hand: Windows cannot have all of these names in a folder
@@ -33,7 +33,7 @@ func TestRestoreLeavesOutWhatABackupNeverHolds(t *testing.T) {
 		if err != nil || n != 2 {
 			t.Fatalf("staged %v: restored %d files, %v", staged, n, err)
 		}
-		for _, gone := range []string{"agent", "Agent", "agent.", "agent ", "local-node", "git-keys"} {
+		for _, gone := range []string{"LOCAL-~1", "agent", "Agent", "agent.", "agent ", "local-node", "git-keys"} {
 			if _, err := os.Lstat(filepath.Join(dst, gone)); err == nil {
 				t.Errorf("staged %v: %s was restored", staged, gone)
 			}

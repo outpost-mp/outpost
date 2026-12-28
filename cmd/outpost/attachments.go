@@ -106,8 +106,8 @@ func readCreateRequest(w http.ResponseWriter, r *http.Request) (createReq, []att
 				return req, nil, errors.New("write what the task should do first")
 			}
 		case "files":
-			name := path.Base(strings.ReplaceAll(part.FileName(), "\\", "/"))
-			if name == "." || name == "/" || name == "" {
+			name := filepath.Base(strings.ReplaceAll(part.FileName(), "\\", "/"))
+			if name == "." || name == "/" || name == `\` || name == "" { // Base("/") is \ on Windows
 				continue
 			}
 			data, err := io.ReadAll(io.LimitReader(part, maxAttachBytes+1-total))

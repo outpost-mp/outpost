@@ -13,7 +13,8 @@ Faults in the program that the tests showed, all on Windows:
 
 - **Saving a file somebody reads.** Windows refuses to replace a file that is open, so a save of a chat, a task or the settings that met a reader failed, and was made up for later or reported as an error. It now waits up to half a second (`store.RenameOver`).
 - **Two downloads of a task's files at once** could fail with "being used by another process". One zip is made at a time per task.
-- **Restoring a backup**: a path that begins with `/` was written into the data folder instead of refused, and the folders a backup never holds could be named in another way (`agent::$INDEX_ALLOCATION`).
+- **Restoring a backup** that somebody made by hand: a path such as `C:../../x` could be written outside the data folder, one that begins with `/` was written into it instead of refused, and the folders a backup never holds could be named in another way (`agent::$INDEX_ALLOCATION`, `LOCAL-~1`). The first was found by the review of this change, not by a test.
+- **Finishing a round while the last round's zip is being downloaded** failed the task. The new zip is now made at the next download.
 - **Starting with a file in the place of `chats`, `projects` or `tasks`** was taken for a first start instead of refused.
 - **Keeping a deleted project's files**: a file in the way in the archive was replaced without a word. The project now stays, as on Linux.
 - **Copying a package cache**: a target that could not be written was not reported.

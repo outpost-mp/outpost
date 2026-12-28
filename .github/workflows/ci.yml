@@ -139,8 +139,12 @@ jobs:
       - name: Does this change what the tests run?
         id: go
         run: |
-          git diff --name-only HEAD^1 HEAD >"$RUNNER_TEMP/changed" # a failure here fails the job, so nothing is let through by accident
-          if grep -qvE '^(docs/|testing/e2e/|[^/]*\.md$)' "$RUNNER_TEMP/changed"; then echo "run=yes" >> "$GITHUB_OUTPUT"; else echo "run=no" >> "$GITHUB_OUTPUT"; fi
+          echo "run=yes" >"$RUNNER_TEMP/answer"
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            git diff --name-only HEAD^1 HEAD >"$RUNNER_TEMP/changed"
+            if ! grep -qvE '^(docs/|testing/e2e/|[^/]*\.md$)' "$RUNNER_TEMP/changed"; then echo "run=no" >"$RUNNER_TEMP/answer"; fi
+          fi
+          cat "$RUNNER_TEMP/answer" >>"$GITHUB_OUTPUT"
       - if: steps.go.outputs.run == 'yes'
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -152,7 +156,9 @@ jobs:
         run: sh testing/split_test.sh ./cmd/outpost
       - if: steps.go.outputs.run == 'yes' && !cancelled() && matrix.part == '2/2'
         name: Go tests of the other packages
-        run: go test $(go list ./... | grep -v '/cmd/outpost$')
+        run: |
+          pkgs=$(go list ./... | grep -v '/cmd/outpost$')
+          go test $pkgs
 
   staticcheck:
     # Fable review job J-8: staticcheck's bug checks (SA*, without deprecation notices), simplifications (S*) and unused
