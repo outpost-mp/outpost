@@ -52,10 +52,13 @@ function appAdmin(a, t, job, v) {
     ${a.newer ? `<button type="button" class="primary" data-app-act="install" ${busy}>Update now</button>` : `<button type="button" data-app-act="check" ${busy}>Check now</button>`}</div>
     <label class="toggle"><input type="checkbox" data-app-set="auto" ${a.auto ? 'checked' : ''}> <span>Update ${t.name} at night</span></label>
     <p class="hint">A new version is tried first. If it does not start, Outpost goes back to the one before.</p>
-    <div class="lbl">Accounts</div>`;
-  h += `<table class="us-table hz-table"><thead><tr><th>Account</th><th>State</th><th>Last opened</th><th>Disk</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>${a.accounts.map((x) => `<tr data-id="${esc(x.id)}" data-name="${esc(x.name)}"><td><b>${esc(x.name)}</b></td><td>${appState(x)}${x.error ? `<div class="sub">${esc(x.error)}</div>` : ''}</td><td class="sub">${x.opened ? esc(ago(x.opened)) : ''}</td><td class="sub">${x.bytes ? bytes(x.bytes) : ''}</td>
-    <td class="us-act">${x.opened ? `${a.on ? '<button type="button" class="small" data-app-act="restart">Restart</button> ' : ''}<button type="button" class="small danger" data-app-act="forget">Delete data…</button>` : ''}</td></tr>`).join('')}</tbody></table>
-    <p class="hint">Outpost's backups do not hold what each ${t.name} remembers.${t.more ? ' ' + esc(t.more) : ''}</p>
+    <div class="lbl">Who has a copy</div>
+    <p class="hint">A person's own ${t.name} is made when they first open it, not before.</p>`;
+  const has = a.accounts.filter((x) => x.opened || x.state), not = a.accounts.filter((x) => !has.includes(x)).map((x) => x.name);
+  if (has.length) h += `<table class="us-table hz-table"><thead><tr><th>Account</th><th>State</th><th>Last opened</th><th>Disk</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>${has.map((x) => `<tr data-id="${esc(x.id)}" data-name="${esc(x.name)}"><td><b>${esc(x.name)}</b></td><td>${appState(x)}${x.error ? `<div class="sub">${esc(x.error)}</div>` : ''}</td><td class="sub">${x.opened ? esc(ago(x.opened)) : ''}</td><td class="sub">${x.bytes ? bytes(x.bytes) : ''}</td>
+    <td class="us-act">${x.opened ? `${a.on ? '<button type="button" class="small" data-app-act="restart">Restart</button> ' : ''}<button type="button" class="small danger" data-app-act="forget">Delete data…</button>` : ''}</td></tr>`).join('')}</tbody></table>`;
+  if (not.length) h += `<p class="hint" data-app-not>Not opened yet: ${esc(not.slice(0, 12).join(', '))}${not.length > 12 ? ` and ${not.length - 12} more` : ''}.</p>`;
+  h += `<p class="hint">Outpost's backups do not hold what each ${t.name} remembers.${t.more ? ' ' + esc(t.more) : ''}</p>
     <div class="modal-foot"><button type="button" class="danger" data-app-act="remove" ${busy}>Remove ${t.name}…</button></div>`;
   return h;
 }
