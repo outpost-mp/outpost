@@ -174,7 +174,7 @@ can snapshot over a PC you use: jobs run as SYSTEM without isolation.
    at boot from a scheduled task. **Restart Windows once** afterwards so the runner sees the new tools. Delete the token file.
 4. It uses the same secrets as the Lab workflow; nothing more to add. Take a snapshot.
 5. **Actions → Lab (Windows) → Run workflow.** Stages: `node` (the Windows node check without prompts: service, folder
-   locks, firewall, Defender, `node.log`), `gotest` (`go vet` and `go test ./...` on Windows), and by hand only `update`
+   locks, firewall, Defender, `node.log`), `gotest` (`go vet` and all Go tests on Windows, those of `cmd/outpost` in several processes with `testing/split_test.sh`, which needs Git for Windows in its usual folder), and by hand only `update`
    (update, roll back and update this node, then the node check again; restarts the node three times, so snapshot
    first; the controller needs two releases, as for the Linux update stage). `update_node` defaults to the computer name.
 On **Windows Server** the results differ from a desktop Windows a user runs: Defender has server defaults (no

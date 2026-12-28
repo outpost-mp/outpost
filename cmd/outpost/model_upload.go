@@ -277,7 +277,7 @@ func (c *Controller) handleUploadChunk(w http.ResponseWriter, r *http.Request) {
 	}
 	n, cerr := io.Copy(dstW, io.LimitReader(http.MaxBytesReader(w, untilQuiet(w, r.Body), maxUploadChunk), f.Bytes-offset+1))
 	// The page goes on after what is answered here, also when the connection dropped, so it must still be there after a power cut.
-	if serr := out.Sync(); serr == nil && offset+n <= f.Bytes {
+	if serr := flushFile(out); serr == nil && offset+n <= f.Bytes {
 		markPart(part, offset+n)
 	} else if cerr == nil {
 		cerr = serr

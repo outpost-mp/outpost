@@ -657,7 +657,7 @@ func (c *Controller) writeAuditLocked(p string) {
 		}
 		return
 	}
-	_ = f.Sync() // who changed an account must be known after a power cut too
+	_ = flushFile(f) // who changed an account must be known after a power cut too
 	c.auditHeld = nil
 }
 

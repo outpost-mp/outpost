@@ -13,6 +13,16 @@ import (
 	"strings"
 )
 
+// Flush returns once what was written to f is on disk. Every flush of saved data goes through it, so that tests can leave it
+// out: only a power cut shows a missing one, which no test makes, and one flush can hold a save up for half a minute on a
+// machine whose disk is busy.
+func Flush(f *os.File) error { return flush(f) }
+
+var flush = (*os.File).Sync
+
+// NoFlushInTests is for a TestMain, before any test runs.
+func NoFlushInTests() { flush = func(*os.File) error { return nil } }
+
 // SyncFile returns once what was written to path is on disk.
 func SyncFile(path string) error {
 	mode := os.O_RDONLY
@@ -23,7 +33,7 @@ func SyncFile(path string) error {
 	if err != nil {
 		return err
 	}
-	err = f.Sync()
+	err = Flush(f)
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}

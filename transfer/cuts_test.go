@@ -169,7 +169,6 @@ func TestSilentPeerLosesItsChunkAtOnce(t *testing.T) {
 	src, data, sum := makeFile(t, 2*testChunk)
 	good := newPeer(t, "good", src, "tok")
 	release := make(chan struct{})
-	start := time.Now()
 	var asked atomic.Int64
 	silent := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !strings.HasPrefix(r.URL.Path, "/v1/file/") {
@@ -177,7 +176,6 @@ func TestSilentPeerLosesItsChunkAtOnce(t *testing.T) {
 			return
 		}
 		asked.Add(1)
-		t.Logf("%s: the silent peer is asked for %s", time.Since(start), r.Header.Get("Range"))
 		w.WriteHeader(http.StatusPartialContent)
 		if strings.HasPrefix(r.Header.Get("Range"), "bytes=0-") || strings.HasPrefix(r.Header.Get("Range"), "bytes=65536-") {
 			w.Write([]byte("x")) // only the first time: later tries bring nothing
@@ -188,15 +186,15 @@ func TestSilentPeerLosesItsChunkAtOnce(t *testing.T) {
 	defer silent.Close()
 	defer close(release)
 	dest := filepath.Join(t.TempDir(), "o.gguf")
-	start = time.Now()
 	if _, err := Fetch(t.Context(), req(dest, len(data), sum, Peer{Name: "silent", Addr: silent.Listener.Addr().String(), Fingerprint: Fingerprint(silent.Certificate().Raw)}, good.Peer)); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := os.ReadFile(dest); !bytes.Equal(got, data) {
 		t.Fatal("the file differs from the original")
 	}
-	if took := time.Since(start); took > 2*stallLimit {
-		t.Errorf("the silent peer held the copy up for %s", took)
+	// Counted and not timed: a busy disk can hold the copy up for longer than the silent peer does.
+	if n := asked.Load(); n > 2 {
+		t.Errorf("the silent peer was asked %d times", n)
 	}
 }
 
@@ -219,21 +217,27 @@ func TestLastPeerMayComeBack(t *testing.T) {
 		t.Fatal("the file differs from the original")
 	}
 
-	// An answer that says no is not waited out, and neither is another machine in the peer's place.
-	for name, change := range map[string]func(*Peer, *Request){
-		"token":       func(_ *Peer, r *Request) { r.Token = "wrong" },
-		"certificate": func(p *Peer, r *Request) { r.Peers[0].Fingerprint = otherFP(p.Fingerprint) },
+	// An answer that says no is not waited out, and neither is another machine in the peer's place: once for the list of
+	// hashes and three times for a chunk. Waited out, it would be asked twice as often. Counted and not timed, as above.
+	var asked atomic.Int64
+	refuses := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		asked.Add(1)
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer refuses.Close()
+	for name, r := range map[string]struct {
+		peer  Peer
+		asked *atomic.Int64
+	}{
+		"token":       {Peer{Name: "p", Addr: refuses.Listener.Addr().String(), Fingerprint: Fingerprint(refuses.Certificate().Raw)}, &asked},
+		"certificate": {Peer{Name: "p", Addr: p.Addr, Fingerprint: otherFP(p.Fingerprint)}, &c.came},
 	} {
-		r := req(filepath.Join(t.TempDir(), "x.gguf"), size, sum, p.Peer)
-		change(&p.Peer, &r)
-		start, before := time.Now(), c.came.Load()
-		_, err := Fetch(t.Context(), r)
-		if err == nil {
+		before := r.asked.Load()
+		if _, err := Fetch(t.Context(), req(filepath.Join(t.TempDir(), "x.gguf"), size, sum, r.peer)); err == nil {
 			t.Errorf("wrong %s: no error", name)
 		}
-		t.Logf("wrong %s: %s, %d connections, %v", name, time.Since(start), c.came.Load()-before, err)
-		if took := time.Since(start); took > 10*time.Second {
-			t.Errorf("wrong %s: failed only after %s", name, took)
+		if n := r.asked.Load() - before; n < 1 || n > 4 {
+			t.Errorf("wrong %s: asked %d times", name, n)
 		}
 	}
 	var no refusal
