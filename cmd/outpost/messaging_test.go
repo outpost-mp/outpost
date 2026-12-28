@@ -192,7 +192,7 @@ func msgRig(t *testing.T) (*Controller, *tgStub) {
 		t.Fatal(err)
 	}
 	m := &c.msgr
-	m.path = filepath.Join(c.dataDir, "messaging.json")
+	m.path, m.files = filepath.Join(c.dataDir, "messaging.json"), &c.files
 	m.st.Bots = map[string]*msgBot{"telegram": {TokenEnc: enc, ID: "123456789", Name: "my_outpost_bot"}}
 	m.st.Links = []*msgLink{{App: "telegram", User: adminID, Ext: "77", To: "77", Name: "Sam"}}
 	c.startMessaging()

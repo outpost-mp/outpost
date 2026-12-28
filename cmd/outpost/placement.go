@@ -646,26 +646,28 @@ func (c *Controller) handleSavePlacement(w http.ResponseWriter, r *http.Request)
 		writeJSON(w, 400, map[string]string{"error": bad})
 		return
 	}
-	c.mu.Lock()
-	if req.Mode != nil {
-		c.settings.Placement = *req.Mode
-		if *req.Mode == placeAuto {
-			c.settings.Placement = ""
+	for i := range req.Roles {
+		req.Roles[i].Fallbacks = cleanFallbacks(req.Roles[i].Role, req.Roles[i].Model, req.Roles[i].Fallbacks)
+	}
+	if err := c.saveSettings(func(s *Settings) error {
+		if req.Mode != nil {
+			s.Placement = *req.Mode
+			if *req.Mode == placeAuto {
+				s.Placement = ""
+			}
 		}
-	}
-	if req.AutoGB != nil {
-		c.settings.PlacementAutoGB = *req.AutoGB
-	}
-	if req.Roles != nil {
-		for i := range req.Roles {
-			req.Roles[i].Fallbacks = cleanFallbacks(req.Roles[i].Role, req.Roles[i].Model, req.Roles[i].Fallbacks)
+		if req.AutoGB != nil {
+			s.PlacementAutoGB = *req.AutoGB
 		}
-		c.settings.Roles = req.Roles
-		c.forgetTurnedDownLocked()
-	}
-	err := c.saveSettingsLocked()
-	c.mu.Unlock()
-	if err != nil {
+		if req.Roles != nil {
+			s.Roles = req.Roles
+		}
+		return nil
+	}, func() {
+		if req.Roles != nil {
+			c.forgetTurnedDownLocked()
+		}
+	}); err != nil {
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
 		return
 	}

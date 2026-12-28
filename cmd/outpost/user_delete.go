@@ -325,6 +325,7 @@ func (c *Controller) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
 	c.revokeUserLocked(id)
 	c.saveUsersLocked()
 	c.mu.Unlock()
+	c.usersSavedNow() // before anything is deleted: a crash halfway must not leave the account working
 
 	// Twice or more: a request of theirs that was already under way can still have saved something.
 	var o *userOwned
@@ -358,6 +359,8 @@ func (c *Controller) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	c.localUsage().forgetTokenOwner(id)
+	c.usersSavedNow()
+	c.templatesSavedNow()
 	c.signInsSavedNow() // "deleted" is only answered once the sign-ins, tokens and share links are gone from the disk too
 	c.sharesSavedNow()
 	c.audit(r, "user.delete", name)

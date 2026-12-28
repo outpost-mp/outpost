@@ -30,6 +30,7 @@ import (
 	"slices"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"outpost/internal/netguard"
@@ -105,7 +106,9 @@ type sealedApp struct {
 	dir     string // "" until load
 	st      sealedState
 	job     *sealedJob
-	working bool // an installation, update or removal is under way
+	working bool                   // an installation, update or removal is under way
+	doing   atomic.Pointer[string] // the two above in words (underWay), for those who must not wait for mu
+	on      atomic.Bool            // onNow as last saved, likewise
 	boxes   map[string]*sealedBox
 	sizes   map[string]int64 // what each account's home holds, as last measured (measure)
 	webErr  string           // why the web page's port could not be opened
@@ -161,6 +164,7 @@ func (h *sealedApp) load() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.dir, h.st, h.boxes, h.sizes = dir, st, map[string]*sealedBox{}, map[string]int64{}
+	h.shownLocked()
 	if h.host == nil {
 		h.host = systemdHost{}
 	}
@@ -170,6 +174,7 @@ func (h *sealedApp) saveLocked() error {
 	if err := os.MkdirAll(h.dir, 0o700); err != nil {
 		return err
 	}
+	defer h.shownLocked()
 	b, _ := json.MarshalIndent(h.st, "", " ")
 	return keepFile(h.kind.Name, filepath.Join(h.dir, "state.json"), b, 0o600, keepNoOld)
 }
@@ -203,12 +208,16 @@ func (h *sealedApp) onNow() bool {
 	return h.st.On && h.st.Version != nil
 }
 
+// shownLocked notes what sealedForStateLocked tells, which must not wait for h.mu: it is held while the app's state is
+// saved. h.mu must be held.
+func (h *sealedApp) shownLocked() { h.on.Store(h.st.On && h.st.Version != nil) }
+
 // sealedForStateLocked is what every signed-in page is told: which buttons to show, and where they lead. c.mu must be held.
 func (c *Controller) sealedForStateLocked() []map[string]any {
 	most := -1
 	out := []map[string]any{}
 	for _, h := range c.sealed {
-		if !h.onNow() {
+		if !h.on.Load() {
 			continue
 		}
 		if most < 0 {
@@ -346,6 +355,7 @@ func (h *sealedApp) handleSettings(w http.ResponseWriter, r *http.Request) {
 	err := h.saveLocked()
 	if err != nil {
 		h.st.On, h.st.NoAuto = was.On, was.NoAuto
+		h.shownLocked()
 	}
 	h.mu.Unlock()
 	if err != nil {
@@ -466,37 +476,44 @@ func (h *sealedApp) begin(step string) bool {
 	if h.working {
 		return false
 	}
-	h.working, h.job = true, &sealedJob{Step: step}
+	h.jobLocked(true, &sealedJob{Step: step})
 	return true
 }
 
 func (h *sealedApp) end(err error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.working = false
 	if err == nil {
-		h.job = nil
+		h.jobLocked(false, nil)
 		return
 	}
 	log.Printf(h.kind.Name+": %v", explainErr(err))
-	h.job = &sealedJob{Err: explainErr(err)}
+	h.jobLocked(false, &sealedJob{Err: explainErr(err)})
 }
 
 // underWay is what an installation, update or removal is doing, "" when there is none.
+// Every page asks for it with c.mu held, and h.mu is held while the app's state is saved, so it takes no lock.
 func (h *sealedApp) underWay() string {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if !h.working || h.job == nil {
-		return ""
+	if s := h.doing.Load(); s != nil {
+		return *s
 	}
-	if h.job.Total > 0 {
-		return fmt.Sprintf("%s: %s (%d%%)", h.kind.Name, h.job.Step, 100*h.job.Done/h.job.Total)
+	return ""
+}
+
+// jobLocked sets what is under way. h.mu must be held.
+func (h *sealedApp) jobLocked(working bool, job *sealedJob) {
+	h.working, h.job = working, job
+	s := ""
+	if working && job != nil {
+		if s = h.kind.Name + ": " + job.Step; job.Total > 0 {
+			s += fmt.Sprintf(" (%d%%)", 100*job.Done/job.Total)
+		}
 	}
-	return h.kind.Name + ": " + h.job.Step
+	h.doing.Store(&s)
 }
 
 func (h *sealedApp) step(s string, done, total int64) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.job = &sealedJob{Step: s, Done: done, Total: total}
+	h.jobLocked(h.working, &sealedJob{Step: s, Done: done, Total: total})
 }

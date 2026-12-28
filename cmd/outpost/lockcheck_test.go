@@ -56,6 +56,21 @@ var lockCheckNever = []struct {
 var lockedGuard = map[string]string{
 	"Controller.beginAnswerLocked": "Chat.mu",      // called with ch.mu held
 	"vllmMgr.stopLocked":           "vllmMgr.opMu", // needs opMu
+
+	"Controller.beginProjectResearchLocked": "Chat.mu",
+	"Controller.saveCadLocked":              "Controller.cad.mu",
+	"Controller.saveGenSettingsLocked":      "Controller.gens.mu",
+	"Controller.connLoadLocked":             "Controller.conn.mu",
+	"Controller.connSaveLocked":             "Controller.conn.mu",
+	"Controller.apiLoadLocked":              "Controller.apis.mu",
+	"Controller.apiSaveLocked":              "Controller.apis.mu",
+	"Controller.sshLoadLocked":              "Controller.sshs.mu",
+	"Controller.sshSaveLocked":              "Controller.sshs.mu",
+	"Controller.saveGroupsLocked":           "Controller.groupMu",
+	"Controller.kvLoadLocked":               "Controller.kvMu",
+	"Controller.kvSaveLocked":               "Controller.kvMu",
+	"Controller.settledSaveLocked":          "runtimeCache.stMu",
+	"Controller.writeAuditLocked":           "Controller.auditMu",
 }
 
 // lockTypes are the types whose locks are tracked, with the getter that returns each.

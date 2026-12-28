@@ -274,10 +274,10 @@ func (c *Controller) handleStorageSettings(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	save := func() error {
-		c.mu.Lock()
-		defer c.mu.Unlock()
-		c.settings.CleanupDays, c.settings.CleanupBuilds = req.Days, req.Builds
-		return c.saveSettingsLocked()
+		return c.saveSettings(func(s *Settings) error {
+			s.CleanupDays, s.CleanupBuilds = req.Days, req.Builds
+			return nil
+		}, nil)
 	}
 	err := save()
 	freed := int64(0)

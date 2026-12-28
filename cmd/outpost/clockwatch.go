@@ -48,6 +48,7 @@ var clockSteadyFor = 10 * time.Minute
 type clockWatch struct {
 	mu       sync.Mutex
 	path     string
+	files    asyncFiles
 	wall     time.Time     // the clock at the last look; zero = not watching
 	mono, up time.Duration // the seconds counted by the program and by the machine then
 	stepped  time.Duration // the last jump, or the start (as mono counts)
@@ -93,7 +94,7 @@ func (w *clockWatch) start(dir string, now time.Time) {
 func (w *clockWatch) saveLocked(now time.Time) {
 	w.saved = w.count()
 	b, _ := json.Marshal(clockFile{now.UTC(), int64(max(0, w.hold-w.saved).Seconds())})
-	_ = writeFileAtomic(w.path, b, 0o600) // lost when the disk is full: the next start then trusts the clock
+	w.files.write(w.path, b, 0o600, keepPlain) // not here: w.mu is taken with c.mu held
 }
 
 // lookLocked notices a jump since the last look and returns the seconds counted so far.

@@ -1219,6 +1219,7 @@ func (s *msgSess) ownChat(id string) *Chat {
 // setChat saves the chat plain messages go to and the one whose answer is awaited.
 func (s *msgSess) setChat(chat, wait string) {
 	m := &s.c.msgr
+	defer s.c.messagingSavedNow() // once m.mu is free
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	s.link.Chat, s.link.Wait = chat, wait
@@ -1348,6 +1349,8 @@ func (c *Controller) msgAwait(l msgLink) {
 // awaited ends the wait for a chat's answer, unless the person has written again meanwhile. The mark and the wait go in
 // one step, so a message that comes now either sees the wait running or starts its own.
 func (m *messenger) awaited(k string, l msgLink) bool {
+	var save *saveResult
+	defer func() { _ = save.wait() }() // once m.mu is free, and before the answer is sent: it would go twice after a crash
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.again[k] {
@@ -1356,7 +1359,7 @@ func (m *messenger) awaited(k string, l msgLink) bool {
 	}
 	if x := m.linkOfLocked(l.App, l.Ext); x != nil && x.User == l.User && x.Wait == l.Wait {
 		x.Wait = ""
-		_ = m.saveLocked()
+		save = m.saveLocked()
 	}
 	delete(m.busy, k)
 	return true

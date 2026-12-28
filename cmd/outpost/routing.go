@@ -675,6 +675,7 @@ func (c *Controller) handleGPURecheck(w http.ResponseWriter, r *http.Request) {
 
 // handleSetModelTier sets a model's tier ("small", "medium", "large") or clears it ("").
 func (c *Controller) handleSetModelTier(w http.ResponseWriter, r *http.Request) {
+	defer c.modelSavedNow(r.PathValue("name")) // before the answer leaves, once c.mu is free (asyncwrite.go)
 	var req struct {
 		Tier string `json:"tier"`
 	}

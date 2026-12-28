@@ -83,6 +83,10 @@ standing preferences. It is checked into the repository and worth a read.
 - Never take `t.mu`, `ch.mu`, `p.mu` or `c.chatMu` while holding `c.mu`. The order is
   `convCreateMu`, then `chatMu`, then `ch.mu`, then `p.mu` and `c.mu`.
   `TestLockOrder` (`lockcheck_test.go`) reads the source and fails on a violation.
+- Never save a file while holding `c.mu`, or a lock that is taken while `c.mu` is held: a disk can stall for half a
+  minute. Hand the contents to `c.files.write` and, once `c.mu` is free, wait for them (`settle`, `usersSavedNow` and the
+  like) before you answer. Settings are changed with `saveSettings`. `TestNoSavingUnderMainLock` (`saveguard_test.go`)
+  fails otherwise.
 - A panic in the controller ends the program with a report (`crash.go`); do not `recover` and carry on, because
   the code that failed may still hold a lock. A deferred clean-up that takes a lock begins with
   `if p := recover(); p != nil { defer crashAfterCleanup("what", p)() }` (for `defer c.x()`, at the top of `x`):

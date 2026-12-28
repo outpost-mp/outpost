@@ -747,13 +747,15 @@ func resetUser(c *Controller, name string, clear bool) (save func() error, err e
 		if clear {
 			tok, hash := newInvite()
 			c.mu.Lock()
-			defer c.mu.Unlock()
 			u := c.userByNameLocked(name)
 			if u == nil {
+				c.mu.Unlock()
 				return fmt.Errorf("there is no user called %q", name)
 			}
 			u.InviteHash, u.InviteExp = hash, time.Now().Add(inviteLife)
 			c.saveUsersLocked()
+			c.mu.Unlock()
+			c.usersSavedNow() // the command ends right after this
 			fmt.Printf("One-time link for %s (valid 24 hours): open  https://<controller address>/#/invite/%s\n", u.Name, tok)
 		} else {
 			if err := c.setUserPassword(name, pw); err != nil {

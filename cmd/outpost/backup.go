@@ -190,23 +190,22 @@ func (c *Controller) handleBackupSchedule(w http.ResponseWriter, r *http.Request
 		old, err := c.decrypt(was)
 		anew = was != "" && (err != nil || old != req.Passphrase)
 	}
-	c.mu.Lock()
-	if enc != "" {
-		c.settings.BackupPassEnc = enc
-	}
-	if req.Enabled && c.settings.BackupPassEnc == "" {
-		c.mu.Unlock()
-		writeJSON(w, 400, map[string]string{"error": "set a passphrase for the scheduled backups"})
-		return
-	}
-	c.settings.BackupEnabled, c.settings.BackupDir = req.Enabled, req.Dir
-	err := c.saveSettingsLocked()
-	if err == nil && anew {
-		c.backupAnew = true // the copies there are open only with the passphrase before
-	}
-	c.mu.Unlock()
+	code := 500
+	err := c.saveSettings(func(s *Settings) error {
+		if enc != "" {
+			s.BackupPassEnc = enc
+		}
+		if req.Enabled && s.BackupPassEnc == "" {
+			code = 400
+			return errors.New("set a passphrase for the scheduled backups")
+		}
+		s.BackupEnabled, s.BackupDir = req.Enabled, req.Dir
+		return nil
+	}, func() {
+		c.backupAnew = c.backupAnew || anew // the copies there are open only with the passphrase before
+	})
 	if err != nil {
-		writeJSON(w, 500, map[string]string{"error": err.Error()})
+		writeJSON(w, code, map[string]string{"error": err.Error()})
 		return
 	}
 	if req.Enabled {

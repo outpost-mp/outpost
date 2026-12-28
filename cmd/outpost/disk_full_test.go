@@ -51,20 +51,20 @@ func diskFullController(t *testing.T) *Controller {
 
 func TestSettingsThatWereNotSavedAreNotInEffect(t *testing.T) {
 	c := diskFullController(t)
-	c.settings.DefaultCapUSD = 3
-	if err := c.saveSettingsLocked(); err != nil {
+	setCap := func(usd float64) error {
+		return c.saveSettings(func(s *Settings) error { s.DefaultCapUSD = usd; return nil }, nil)
+	}
+	if err := setCap(3); err != nil {
 		t.Fatal(err)
 	}
 	repair := breakDisk(t, c)
-	c.settings.DefaultCapUSD = 9
-	if err := c.saveSettingsLocked(); err == nil || c.settings.DefaultCapUSD != 3 {
+	if err := setCap(9); err == nil || c.settings.DefaultCapUSD != 3 {
 		t.Fatalf("err %v, cap %v", err, c.settings.DefaultCapUSD)
 	}
 	// A change nobody waits for stays, is saved later, and a refused one after it falls back to it.
 	c.settings.GitHubHoldVersion = "1.2.3"
 	c.saveSettingsKeptLocked()
-	c.settings.DefaultCapUSD = 9
-	if err := c.saveSettingsLocked(); err == nil || c.settings.DefaultCapUSD != 3 || c.settings.GitHubHoldVersion != "1.2.3" {
+	if err := setCap(9); err == nil || c.settings.DefaultCapUSD != 3 || c.settings.GitHubHoldVersion != "1.2.3" {
 		t.Fatalf("err %v, cap %v, hold %q", err, c.settings.DefaultCapUSD, c.settings.GitHubHoldVersion)
 	}
 	repair()
@@ -248,7 +248,7 @@ func TestRefusedProxiesAreNotTrusted(t *testing.T) {
 	c := diskFullController(t)
 	t.Cleanup(func() { setTrustedProxies("") })
 	c.settings.TrustedProxies = setTrustedProxies("192.0.2.1")
-	if err := c.saveSettingsLocked(); err != nil {
+	if err := saveSettingsNow(c); err != nil {
 		t.Fatal(err)
 	}
 	breakDisk(t, c)

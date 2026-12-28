@@ -11,14 +11,29 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync/atomic"
 )
 
 // Flush returns once what was written to f is on disk. Every flush of saved data goes through it, so that tests can leave it
 // out: only a power cut shows a missing one, which no test makes, and one flush can hold a save up for half a minute on a
 // machine whose disk is busy.
-func Flush(f *os.File) error { return flush(f) }
+func Flush(f *os.File) error {
+	if h := onFlush.Load(); h != nil {
+		(*h)(f.Name())
+	}
+	return flush(f)
+}
 
 var flush = (*os.File).Sync
+
+var onFlush atomic.Pointer[func(path string)]
+
+// OnFlushInTests has h called before every flush, with the name of the file (a temporary one that begins with the name of
+// the file it will replace), until undo is called. A test makes a disk that stalls of it.
+func OnFlushInTests(h func(path string)) (undo func()) {
+	onFlush.Store(&h)
+	return func() { onFlush.Store(nil) }
+}
 
 // NoFlushInTests is for a TestMain, before any test runs.
 func NoFlushInTests() { flush = func(*os.File) error { return nil } }

@@ -578,9 +578,7 @@ func (c *Controller) applyShareState() {
 		}
 	}
 	if forgot {
-		if err := c.saveSettingsLocked(); err != nil {
-			log.Printf("network folders: removed models not saved: %v", explainErr(err))
-		}
+		c.saveSettingsKeptLocked()
 	}
 	c.mu.Unlock()
 	for _, m := range recheck {
@@ -649,9 +647,7 @@ func (c *Controller) unskipShareModelLocked(m *ModelRec) {
 
 func (c *Controller) setSkipLocked(sh *ModelShare, skip []string) {
 	sh.Skip = skip
-	if err := c.saveSettingsLocked(); err != nil {
-		log.Printf("network folders: removed models not saved: %v", explainErr(err))
-	}
+	c.saveSettingsKeptLocked()
 }
 
 // sharePlace is the key of one model file in a network folder, for knownModelPlacesLocked.
@@ -743,6 +739,8 @@ func (c *Controller) adoptFromShare(fm *foundModel) string {
 	c.saveModelLocked(m)
 	c.unskipShareModelLocked(m)
 	c.mu.Unlock()
+	c.modelSavedNow(m.Name)
+	c.settingsSavedNow() // that it may be added again
 	go c.checkShareModel(m)
 	return ""
 }
@@ -1131,29 +1129,28 @@ func (c *Controller) handleShareUpdate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	c.mu.Lock()
-	for i := range c.settings.ModelShares {
-		sh := &c.settings.ModelShares[i]
-		if req.Downloads != nil && *req.Downloads && sh.ID != id {
-			sh.Downloads = false // one download folder at most
-		}
-		if sh.ID != id {
-			continue
-		}
-		if req.AutoAdd != nil {
-			if *req.AutoAdd && !sh.AutoAdd {
-				sh.Skip = nil // switched on anew: every model in the folder is wanted
+	var list []ModelShare
+	if err := c.saveSettings(func(s *Settings) error {
+		for i := range s.ModelShares {
+			sh := &s.ModelShares[i]
+			if req.Downloads != nil && *req.Downloads && sh.ID != id {
+				sh.Downloads = false // one download folder at most
 			}
-			sh.AutoAdd = *req.AutoAdd
+			if sh.ID != id {
+				continue
+			}
+			if req.AutoAdd != nil {
+				if *req.AutoAdd && !sh.AutoAdd {
+					sh.Skip = nil // switched on anew: every model in the folder is wanted
+				}
+				sh.AutoAdd = *req.AutoAdd
+			}
+			if req.Downloads != nil {
+				sh.Downloads = *req.Downloads
+			}
 		}
-		if req.Downloads != nil {
-			sh.Downloads = *req.Downloads
-		}
-	}
-	err := c.saveSettingsLocked()
-	list := append([]ModelShare{}, c.settings.ModelShares...)
-	c.mu.Unlock()
-	if err != nil {
+		return nil
+	}, func() { list = append([]ModelShare{}, c.settings.ModelShares...) }); err != nil {
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
 		return
 	}
@@ -1191,23 +1188,22 @@ func (c *Controller) handleShares(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, 400, map[string]string{"error": msgBadRequest})
 			return
 		}
-		c.mu.Lock()
-		sh, err := cleanShare(req.Path, req.Name, c.dataDir, c.settings.ModelShares)
-		if err != nil {
-			c.mu.Unlock()
-			writeJSON(w, 400, map[string]string{"error": err.Error()})
-			return
-		}
-		if i := slices.IndexFunc(c.settings.ModelSharesGone, func(g ModelShare) bool { return g.Path == sh.Path }); i >= 0 {
-			sh.ID = c.settings.ModelSharesGone[i].ID // its models in the library name the folder by its ID
-			c.settings.ModelSharesGone = slices.Delete(slices.Clone(c.settings.ModelSharesGone), i, i+1)
-		}
-		c.settings.ModelShares = append(c.settings.ModelShares, sh)
-		err = c.saveSettingsLocked()
-		list := append([]ModelShare{}, c.settings.ModelShares...)
-		c.mu.Unlock()
-		if err != nil {
-			writeJSON(w, 500, map[string]string{"error": err.Error()})
+		var sh ModelShare
+		var list []ModelShare
+		code := 500
+		if err := c.saveSettings(func(s *Settings) (err error) {
+			if sh, err = cleanShare(req.Path, req.Name, c.dataDir, s.ModelShares); err != nil {
+				code = 400
+				return err
+			}
+			if i := slices.IndexFunc(s.ModelSharesGone, func(g ModelShare) bool { return g.Path == sh.Path }); i >= 0 {
+				sh.ID = s.ModelSharesGone[i].ID // its models in the library name the folder by its ID
+				s.ModelSharesGone = slices.Delete(s.ModelSharesGone, i, i+1)
+			}
+			s.ModelShares = append(s.ModelShares, sh)
+			return nil
+		}, func() { list = append([]ModelShare{}, c.settings.ModelShares...) }); err != nil {
+			writeJSON(w, code, map[string]string{"error": err.Error()})
 			return
 		}
 		log.Printf("network model folder added: %s (%s)", sh.Name, sh.Path)
@@ -1215,41 +1211,53 @@ func (c *Controller) handleShares(w http.ResponseWriter, r *http.Request) {
 		c.kickShareScan()
 	case http.MethodDelete:
 		id := r.URL.Query().Get("id")
-		c.mu.Lock()
 		var keep []ModelShare
-		used := map[string]bool{}
-		for _, m := range c.models {
-			used[m.Share] = true
-		}
-		var kept []ModelShare // only those that a model still needs
-		for _, g := range c.settings.ModelSharesGone {
-			if used[g.ID] {
-				kept = append(kept, g)
-			}
-		}
-		found := false
-		for _, sh := range c.settings.ModelShares {
-			if sh.ID == id {
-				found = true
-				if used[id] {
-					kept = append(kept, ModelShare{ID: sh.ID, Name: sh.Name, Path: sh.Path})
+		var removed ModelShare
+		uses := func(share string) bool { // c.mu is held
+			for _, m := range c.models {
+				if m.Share == share {
+					return true
 				}
-				continue
 			}
-			keep = append(keep, sh)
+			return false
 		}
-		if !found {
-			c.mu.Unlock()
-			writeJSON(w, 404, map[string]string{"error": gone("folder")})
+		code := 500
+		if err := c.saveSettings(func(s *Settings) error {
+			keep = nil
+			var kept []ModelShare // only those that a model still needs
+			for _, g := range s.ModelSharesGone {
+				if uses(g.ID) {
+					kept = append(kept, g)
+				}
+			}
+			found := false
+			for _, sh := range s.ModelShares {
+				if sh.ID == id {
+					found = true
+					if removed = (ModelShare{ID: sh.ID, Name: sh.Name, Path: sh.Path}); uses(id) {
+						kept = append(kept, removed)
+					}
+					continue
+				}
+				keep = append(keep, sh)
+			}
+			if !found {
+				code = 404
+				return errors.New(gone("folder"))
+			}
+			s.ModelShares, s.ModelSharesGone = keep, kept
+			return nil
+		}, func() {
+			gone := c.settings.ModelSharesGone
+			if uses(id) && !slices.ContainsFunc(gone, func(g ModelShare) bool { return g.ID == id }) { // a scan added a model from it just now
+				c.settings.ModelSharesGone = append(gone, removed)
+				c.saveSettingsKeptLocked()
+			}
+		}); err != nil {
+			writeJSON(w, code, map[string]string{"error": err.Error()})
 			return
 		}
-		c.settings.ModelShares, c.settings.ModelSharesGone = keep, kept
-		err := c.saveSettingsLocked()
-		c.mu.Unlock()
-		if err != nil {
-			writeJSON(w, 500, map[string]string{"error": err.Error()})
-			return
-		}
+		c.settingsSavedNow()
 		c.setShares(keep)
 		c.applyShareState()
 	}

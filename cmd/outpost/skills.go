@@ -753,6 +753,7 @@ func (c *Controller) setSkillOff(uid, id string, off bool) {
 	for _, x := range c.skillsFor(uid) { // before c.mu: skillsFor takes the skill store's lock
 		known[x.ID] = true
 	}
+	defer c.prefsSavedNow()
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	edit := func(l []string) []string {

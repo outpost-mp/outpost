@@ -176,11 +176,7 @@ func (c *Controller) handlePowerPrice(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]string{"error": "give the price of one kWh as a number, or 0 to show kWh only"})
 		return
 	}
-	c.mu.Lock()
-	c.settings.PowerPriceKWh = *req.Price
-	err := c.saveSettingsLocked()
-	c.mu.Unlock()
-	if err != nil {
+	if err := c.saveSettings(func(s *Settings) error { s.PowerPriceKWh = *req.Price; return nil }, nil); err != nil {
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
 		return
 	}

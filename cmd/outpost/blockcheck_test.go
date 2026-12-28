@@ -140,6 +140,7 @@ func waitOf(call *ast.CallExpr) string {
 
 // waitScan finds, for every function, the first wait in it or in what it calls.
 type waitScan struct {
+	saves bool // look for saves (saveCalls) instead of waits
 	s     *lockScan
 	waits map[*lockFunc]string // why the function waits, "" if it does not
 	found []string
@@ -168,6 +169,9 @@ func inspectNow(n ast.Node, f func(ast.Node)) {
 
 // nodeWait says whether a node of the syntax tree waits by itself.
 func (w *waitScan) nodeWait(vt map[string]string, n ast.Node) string {
+	if w.saves {
+		return w.nodeSave(vt, n)
+	}
 	switch x := n.(type) {
 	case *ast.SelectStmt:
 		for _, c := range x.Body.List {
@@ -242,6 +246,11 @@ func (w *waitScan) spread() {
 
 // check walks every function with the lock scan's own walker and reports waits under a lock.
 func (w *waitScan) check() []string {
+	locks, allow := func(h string) bool { return waitLocks[h] || w.s.nodeStateLock(h) }, waitAllow
+	return w.checkFor(locks, allow)
+}
+
+func (w *waitScan) checkFor(locks func(string) bool, allow map[string]string) []string {
 	s := w.s
 	funcs := s.sorted()
 	for _, lf := range funcs {
@@ -257,14 +266,14 @@ func (w *waitScan) check() []string {
 		}
 		hs := make([]string, 0, len(held))
 		for h := range held {
-			if waitLocks[h] || s.nodeStateLock(h) {
+			if locks(h) {
 				hs = append(hs, h)
 			}
 		}
 		sort.Strings(hs)
 		for _, h := range hs {
 			key := fmt.Sprintf("%s: %s: holds %s and %s", lf.file, strings.TrimPrefix(lf.recv+"."+lf.name, "."), h, why)
-			if waitAllow[key] != "" {
+			if allow[key] != "" {
 				w.used[key] = true
 				continue
 			}

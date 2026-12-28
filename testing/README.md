@@ -39,6 +39,10 @@ takes a lock it already holds (through a helper such as `c.nodeLabel()` under `c
 the same two locks in opposite orders. Either one freezes the controller. A false alarm goes in
 `lockCheckAllow` in that file, with the reason.
 
+`TestNoSavingUnderMainLock` (`cmd/outpost/saveguard_test.go`) reads it the same way and fails when a file is saved, or a
+save waited for, while the controller's main lock is held. `cmd/outpost/slow_disk_test.go` shows what that is for: it
+stalls the disk in the middle of a save (`store.OnFlushInTests`) and asks for another page meanwhile.
+
 ## Mutation testing
 
 `testing/mutate` tests the tests: it breaks the code in thousands of small ways (a condition always true, a `<` that becomes `<=`, a check that is skipped, a statement that is left out, an error that is swallowed), runs the tests against each break, and lists the breaks that no test noticed. All breaks are compiled into one test program per package and switched on one at a time, so trying one takes a second or so, not a build.

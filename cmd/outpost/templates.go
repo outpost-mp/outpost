@@ -225,7 +225,7 @@ func (c *Controller) loadTemplates() {
 
 func (c *Controller) saveTemplatesLocked() {
 	b, _ := json.MarshalIndent(c.templates, "", "  ")
-	_ = keepFile("the saved tasks", c.templatesPath(), b, 0o600, keepNoOld)
+	c.files.write(c.templatesPath(), b, 0o600, keepNoOld)
 }
 
 func (c *Controller) templateLocked(id string) *Template {
@@ -435,6 +435,7 @@ func (c *Controller) handleNewTemplate(w http.ResponseWriter, r *http.Request) {
 	c.templates = append(c.templates, t)
 	c.saveTemplatesLocked()
 	c.mu.Unlock()
+	c.templatesSavedNow()
 	writeJSON(w, 200, t)
 }
 
@@ -573,10 +574,12 @@ func (c *Controller) handleEditTemplate(w http.ResponseWriter, r *http.Request) 
 		c.saveTemplatesLocked()
 	}
 	c.mu.Unlock()
+	c.templatesSavedNow()
 	writeJSON(w, 200, cp)
 }
 
 func (c *Controller) handleDeleteTemplate(w http.ResponseWriter, r *http.Request) {
+	defer c.templatesSavedNow() // before the answer leaves, once c.mu is free (asyncwrite.go)
 	id := r.PathValue("id")
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -635,6 +638,7 @@ func (c *Controller) handleRunTemplate(w http.ResponseWriter, r *http.Request) {
 		c.saveTemplatesLocked()
 	}
 	c.mu.Unlock()
+	c.templatesSavedNow()
 	writeJSON(w, 200, map[string]string{"id": tk.ID})
 }
 
@@ -723,6 +727,9 @@ func (c *Controller) runDue(now time.Time) {
 		c.saveTemplatesLocked()
 	}
 	c.mu.Unlock()
+	if len(list) > 0 {
+		c.templatesSavedNow() // that these runs are taken: a crash would start them again
+	}
 	for _, d := range list {
 		note := ""
 		var taskID string
@@ -796,11 +803,14 @@ func (c *Controller) handlePauseAll(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]string{"error": msgBadRequest})
 		return
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	was := c.settings.SchedulesPaused
-	c.settings.SchedulesPaused = req.Paused
-	if was && !req.Paused {
+	was := false
+	err := c.saveSettings(func(s *Settings) error {
+		was, s.SchedulesPaused = s.SchedulesPaused, req.Paused
+		return nil
+	}, func() {
+		if !was || req.Paused {
+			return
+		}
 		now := time.Now()
 		for _, t := range c.templates {
 			if t.Schedule != nil {
@@ -809,8 +819,9 @@ func (c *Controller) handlePauseAll(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		c.saveTemplatesLocked()
-	}
-	if err := c.saveSettingsLocked(); err != nil {
+	})
+	c.templatesSavedNow()
+	if err != nil {
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
 		return
 	}

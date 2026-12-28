@@ -68,6 +68,7 @@ func (c *Controller) usersPath() string { return filepath.Join(c.dataDir, "users
 // loadUsers reads users.json, or makes the admin account from admin.json on the first start of 1.0.0. A file that is
 // there but cannot be read is an error, never "no accounts yet": that would replace everyone's account with one admin.
 func (c *Controller) loadUsers() error {
+	defer c.usersSavedNow() // once c.mu is free: a command that only wanted to read them ends right after this
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.users = nil
@@ -82,14 +83,15 @@ func (c *Controller) loadUsers() error {
 	return nil
 }
 
+// saveUsersLocked: a caller that answers a person waits with usersSavedNow. c.mu must be held.
 func (c *Controller) saveUsersLocked() {
 	b, _ := json.MarshalIndent(c.users, "", " ")
-	_ = keepFile("the accounts", c.usersPath(), b, 0o600, keepNoOld) // a removed account or an old password must not come back with the previous copy
+	c.files.write(c.usersPath(), b, 0o600, keepNoOld) // a removed account or an old password must not come back with the previous copy
 	// Keep admin.json in step with the primary admin so rolling back to 0.x still signs in.
 	if u := c.userByIDLocked(adminID); u != nil && u.Pw.Hash != "" {
 		c.admin = u.Pw
 		ab, _ := json.Marshal(u.Pw)
-		_ = keepFile(filepath.Base(c.adminPath()), c.adminPath(), ab, 0o600, keepPlain)
+		c.files.write(c.adminPath(), ab, 0o600, keepPlain)
 	}
 }
 
@@ -126,6 +128,7 @@ func (c *Controller) adminCountLocked() int {
 func (c *Controller) setUserPassword(name, pw string) error {
 	rec := adminRecord{Algo: "pbkdf2-sha256", Iter: pbkdf2Iter, Salt: randHex(16)}
 	rec.Hash = hashPassword(pw, rec.Salt, rec.Iter)
+	defer c.usersSavedNow() // once c.mu is free
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	var u *User
@@ -355,6 +358,7 @@ func (c *Controller) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 	c.saveUsersLocked()
 	v := u.view()
 	c.mu.Unlock()
+	c.usersSavedNow()
 	c.audit(r, "user.create", req.Name+" ("+req.Role+")")
 	writeJSON(w, 200, map[string]any{"user": v, "invite": "/#/invite/" + tok, "expires": time.Now().Add(inviteLife)})
 }
@@ -375,6 +379,7 @@ func (c *Controller) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	code, out := c.updateUser(r, req)
+	c.usersSavedNow()
 	if req.Disabled != nil {
 		c.signInsSavedNow() // disabling signs the person out and ends their tokens
 	}
@@ -429,8 +434,8 @@ func (c *Controller) updateUserLocking(r *http.Request, req userChange) (code in
 		u.InviteHash, u.InviteExp = "", time.Time{} // a link made before must not work again if the account is switched back on
 	}
 	c.saveUsersLocked()
-	v, id := u.view(), u.ID
-	c.audit(r, "user.update", u.Name)
+	v, id, name := u.view(), u.ID, u.Name
+	after = append(after, func() { c.audit(r, "user.update", name) })
 	if was.isAdmin() && !u.isAdmin() {
 		// Sharing a skill with everyone is an admin's right: it ends with the role.
 		after = append(after, func() { c.unshareSkillsOf(id) })
@@ -470,6 +475,7 @@ func (c *Controller) handleUserInvite(w http.ResponseWriter, r *http.Request) {
 	c.saveUsersLocked()
 	name := u.Name
 	c.mu.Unlock()
+	c.usersSavedNow()
 	c.audit(r, "user.invite", name)
 	writeJSON(w, 200, map[string]any{"invite": "/#/invite/" + tok, "expires": time.Now().Add(inviteLife)})
 }
@@ -567,6 +573,7 @@ func (c *Controller) handleInviteAccept(w http.ResponseWriter, r *http.Request) 
 	tok := c.newSessionLocked(r, u.ID)
 	name := u.Name
 	c.mu.Unlock()
+	c.usersSavedNow()
 	c.signInsSavedNow()
 	c.auditAs(u.ID, name, ip, "user.password", "set through an invite link")
 	setSessionCookie(w, tok, sessionTTL)

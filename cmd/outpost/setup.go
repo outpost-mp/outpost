@@ -133,6 +133,7 @@ func (c *Controller) handleSetup(w http.ResponseWriter, r *http.Request) {
 	}
 	tok := c.newSessionLocked(r, adminID)
 	c.mu.Unlock()
+	c.usersSavedNow()
 	c.signInsSavedNow()
 	setSessionCookie(w, tok, sessionTTL)
 	writeJSON(w, 200, map[string]bool{"ok": true})

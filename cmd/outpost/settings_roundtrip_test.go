@@ -212,10 +212,7 @@ func TestRefusedSettingsSaveChangesNothing(t *testing.T) {
 		}
 		t.Run(tag, func(t *testing.T) {
 			c := settingsController(t)
-			c.mu.Lock()
-			err := c.saveSettingsLocked() // so there is a last saved state to go back to
-			c.mu.Unlock()
-			if err != nil {
+			if err := saveSettingsNow(c); err != nil { // so there is a last saved state to go back to
 				t.Fatal(err)
 			}
 			before := liveSettings(t, c)
@@ -243,9 +240,9 @@ func TestRefusedSettingsSaveHasNoSideEffects(t *testing.T) {
 		c.mu.Lock()
 		c.settings.Notify.Events = map[string]bool{"task_done": true}
 		c.settings.KeepCalls = 10
-		err := c.saveSettingsLocked()
 		c.ghState.Error = "from the old repository"
 		c.mu.Unlock()
+		err := saveSettingsNow(c)
 		if err != nil {
 			t.Fatal(err)
 		}

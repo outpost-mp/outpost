@@ -114,10 +114,7 @@ var settingOffers = []offerDef{
 		},
 		apply: func(c *Controller, _ offerScope) error {
 			with := webSearchWithOnApply(c)
-			c.mu.Lock()
-			defer c.mu.Unlock()
-			c.settings.ChatWebSearch, c.settings.ChatSearchWith = true, with
-			return c.saveSettingsLocked()
+			return c.saveSettings(func(s *Settings) error { s.ChatWebSearch, s.ChatSearchWith = true, with; return nil }, nil)
 		},
 		phrases: regexp.MustCompile(`(?i)\bI(?:'m| am)?\s+(?:currently\s+)?(?:can(?:no|')t|unable to|not able to|don't have|do not have)\b[^.\n]{0,40}\b(?:brows(?:e|ing)|internet access|access (?:to )?the (?:internet|web)|web access|real[- ]time (?:data|information|access)|search(?:ing)? the (?:web|internet)|look (?:it|that|this|them) up online)`),
 	},
@@ -169,10 +166,7 @@ var settingOffers = []offerDef{
 			return "Remembered facts go into chats and project conversations, and answers may suggest new ones."
 		},
 		apply: func(c *Controller, _ offerScope) error {
-			c.mu.Lock()
-			defer c.mu.Unlock()
-			c.settings.MemoryOff = false
-			return c.saveSettingsLocked()
+			return c.saveSettings(func(s *Settings) error { s.MemoryOff = false; return nil }, nil)
 		},
 	},
 	{
@@ -190,10 +184,7 @@ var settingOffers = []offerDef{
 			return "Models on your nodes may check the nodes, models and tasks; anything that changes the cluster still asks first."
 		},
 		apply: func(c *Controller, _ offerScope) error {
-			c.mu.Lock()
-			defer c.mu.Unlock()
-			c.settings.ChatClusterToolsOff = false
-			return c.saveSettingsLocked()
+			return c.saveSettings(func(s *Settings) error { s.ChatClusterToolsOff = false; return nil }, nil)
 		},
 	},
 	{
@@ -211,10 +202,7 @@ var settingOffers = []offerDef{
 			return "Models on your nodes may use everyone's turned-on skills and offer to save new ones; saving always asks first."
 		},
 		apply: func(c *Controller, _ offerScope) error {
-			c.mu.Lock()
-			defer c.mu.Unlock()
-			c.settings.ChatSkillsOff = false
-			return c.saveSettingsLocked()
+			return c.saveSettings(func(s *Settings) error { s.ChatSkillsOff = false; return nil }, nil)
 		},
 	},
 	{

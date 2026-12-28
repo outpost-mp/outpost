@@ -493,12 +493,10 @@ func (c *Controller) handleSpendingCap(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]string{"error": "give a monthly cap in dollars, or 0 to turn it off"})
 		return
 	}
-	c.mu.Lock()
-	c.settings.MonthlyCapUSD = *req.CapUSD
-	c.settings.MonthlyCapAsked = true
-	err := c.saveSettingsLocked()
-	c.mu.Unlock()
-	if err != nil {
+	if err := c.saveSettings(func(s *Settings) error {
+		s.MonthlyCapUSD, s.MonthlyCapAsked = *req.CapUSD, true
+		return nil
+	}, nil); err != nil {
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
 		return
 	}

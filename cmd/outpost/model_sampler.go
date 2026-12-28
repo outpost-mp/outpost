@@ -100,6 +100,7 @@ func ggufSampler(sh *ModelShape) *Sampler {
 
 // handleSetModelSampling saves (or, with every field empty, clears) a model's sampler settings.
 func (c *Controller) handleSetModelSampling(w http.ResponseWriter, r *http.Request) {
+	defer c.modelSavedNow(r.PathValue("name")) // before the answer leaves, once c.mu is free (asyncwrite.go)
 	var req Sampler
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSONBody)).Decode(&req); err != nil {
 		writeJSON(w, 400, map[string]string{"error": msgBadRequest})

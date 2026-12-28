@@ -31,10 +31,16 @@ var (
 // and saved later. It logs the first failure of a file, not each one: a running task saves several times a second.
 func keepFile(what, path string, b []byte, mode os.FileMode, how store.Kept) error {
 	again, err := store.WriteFileKept(path, b, mode, how)
-	if err != nil && !again {
-		log.Printf("not saved yet, kept in memory until the disk takes it: %s: %v", what, explainErr(err))
+	if err != nil {
+		noteUnsaved(what, err, again)
 	}
 	return err
+}
+
+func noteUnsaved(what string, err error, again bool) {
+	if !again {
+		log.Printf("not saved yet, kept in memory until the disk takes it: %s: %v", what, explainErr(err))
+	}
 }
 
 // retryUnsaved saves what is waiting. It returns the names of the files that still are.
