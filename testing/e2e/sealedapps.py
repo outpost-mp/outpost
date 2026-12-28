@@ -119,6 +119,8 @@ async def walk(cx, pg, id):
     # 4. the sidebar button opens the other port in a tab of its own, and says so first when no model is big enough
     link = pg.locator(f"#side-{id}")
     await link.wait_for(state="visible")
+    zone = next(c["value"] for c in await cx.cookies() if c["name"] == "__Host-outpost_zone")
+    assert zone == await pg.evaluate("Intl.DateTimeFormat().resolvedOptions().timeZone"), zone
     assert await link.get_attribute("href") == f"https://127.0.0.1:{port}/" and await link.get_attribute("target") == "_blank"
     side["v"] = {"id": id, "name": name, "port": port, "needs_ctx": 64000, "most_ctx": 32768}
     while await pg.evaluate("(state.apps[0] || {}).most_ctx") != 32768: await asyncio.sleep(0.2)

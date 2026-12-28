@@ -190,6 +190,7 @@ By default the bridge starts the program again for every connection. A server th
 **What it can reach.** Hermes can run commands, so each one is sealed off on the controller. It sees its own files and the public internet. It does not see Outpost's keys and data, other accounts' Hermes, other programs, or your home network (so no NAS or printer either). It holds no Outpost password or token. The internet goes through the controller, web pages only (http and https, on ports 80, 443, 8080 and 8443); with Local-only mode on there is none. Each may use up to 3 GB of memory and keep up to 20 GB of files; one that keeps more is stopped until an admin deletes its data.
 
 **Good to know.**
+- **Its clock** is in your time zone: Outpost takes it from your browser when you open Hermes, or else uses the controller's. A Hermes that already ran when your zone changed takes the new one at its next start (**Restart** on its card in Settings).
 - Once opened, a Hermes stays running (about 0.6 GB of memory each), because its schedules need it. It stops when Hermes is switched off, when the account is disabled, and when the controller has less than 2 GB of free disk. It runs on through a restart or an update of Outpost.
 - **Updates** come at night, between 2 and 5 o'clock on the controller's clock, or when you choose **Update now**. The new version is tried first with empty data, then each running Hermes is restarted on it, which ends what it is doing at that moment. If most do not come up again, everybody goes back to the version before; what the new version changed in someone's data by then stays changed.
 - **Backups:** Outpost's backups do not hold what Hermes remembers. It is in `hermes/home/` in the controller's data folder.
@@ -197,7 +198,7 @@ By default the bridge starts the program again for every connection. A server th
 
 **Not available** when the controller runs in a container, on Windows or on a Mac, or was not installed as a service.
 
-**Untested:** the real cluster, arm64 controllers, and controllers on another Linux than Debian 13.
+**Untested:** arm64 controllers, and controllers on another Linux than Debian 13.
 
 ## OpenClaw in Outpost
 
@@ -217,6 +218,9 @@ By default the bridge starts the program again for every connection. A server th
 **Messaging apps.** You connect OpenClaw to Telegram, Discord and others inside OpenClaw, each person for themselves. That is another thing than [Outpost's own Telegram and Discord](operations.md#telegram), which bring Outpost's alerts, chats and tasks to your phone. Use a bot of its own for each: two programs cannot share one Telegram bot. Apps that need more than web addresses (IRC, email over IMAP), or a web address of yours that they can call, do not work from in there.
 
 **Good to know.**
+- **Its clock** is in your time zone: Outpost takes it from your browser when you open OpenClaw, or else uses the controller's. An OpenClaw that already ran when your zone changed takes the new one at its next start (**Restart** on its card in Settings).
+- Its **memory search** goes by words, not by meaning: OpenClaw says "vector recall degraded" in its log. It is not connected to Outpost's embedding models, because it would stop searching altogether whenever there is none.
+- **Lines in its log that mean nothing here:** no exec isolation (`Delegate=yes`), no systemd stop timeout, a failed page-cache warm, and config notifications, for which it looks at the file from time to time instead. They come from the seal, which stays as it is.
 - Once opened, an OpenClaw stays running (about 1.2 GB of memory each), because its schedules and messaging apps need it.
 - Its **own updater** is switched off: Outpost updates it at night, tries the new version first and goes back when it does not start, as with Hermes. OpenClaw's makers release often; the switch **Update OpenClaw at night** stops that.
 - It has no web browser of its own in there, so its browser tool is switched off. Reading web pages works.
@@ -224,7 +228,7 @@ By default the bridge starts the program again for every connection. A server th
 
 **Not available** when the controller runs in a container, on Windows or on a Mac, or was not installed as a service.
 
-**Untested:** the real cluster, arm64 controllers, its messaging apps, and controllers on another Linux than Debian 13.
+**Untested:** arm64 controllers, its messaging apps, and controllers on another Linux than Debian 13.
 
 ## Hermes Agent
 

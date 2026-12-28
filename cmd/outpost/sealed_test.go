@@ -937,3 +937,71 @@ func TestSealedHandsAShortQuestionToAnyModel(t *testing.T) {
 		t.Errorf("its own prompt went to a small model: %s", got)
 	}
 }
+
+// A copy runs on its person's time zone, or else on the controller's, never on one that its files do not know.
+func TestSealedTimeZone(t *testing.T) {
+	t.Setenv("TZ", "Europe/Paris")
+	h, host := sealedFixture(t)
+	zones := filepath.Join(sealedVersions(h.dir), "v1", "rootfs", "usr/share/zoneinfo")
+	for _, z := range []string{"Europe/Paris", "America/Indiana/Indianapolis", "Asia/Tokyo"} {
+		if err := errors.Join(os.MkdirAll(filepath.Dir(filepath.Join(zones, z)), 0o755), os.WriteFile(filepath.Join(zones, z), nil, 0o644)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	visit := func(zone string) string {
+		t.Helper()
+		r := httptest.NewRequest("GET", "https://ctl.example.local:8446/", nil)
+		r.AddCookie(&http.Cookie{Name: zoneCookie, Value: zone})
+		h.noteZone("u1", r)
+		b := sealedReady(t, h, "u1")
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		return b.zone
+	}
+	starts := func() int { host.mu.Lock(); defer host.mu.Unlock(); return len(host.starts) }
+	for _, x := range []struct {
+		browser, runs string
+		starts        int
+	}{
+		{"../../etc/passwd", "Europe/Paris", 1},
+		{"UTC", "Europe/Paris", 1},
+		{"America/Indianapolis", "America/Indiana/Indianapolis", 2}, // the zone was not known: once more, with it
+		{"Asia/Tokyo", "America/Indiana/Indianapolis", 2},           // on a journey: from the next start
+	} {
+		if got := visit(x.browser); got != x.runs || starts() != x.starts {
+			t.Errorf("%s: runs on %q after %d starts, want %q after %d", x.browser, got, starts(), x.runs, x.starts)
+		}
+	}
+	if err := h.stop("u1"); err != nil {
+		t.Fatal(err)
+	}
+	if got := visit("Asia/Tokyo"); got != "Asia/Tokyo" {
+		t.Errorf("after a restart: %q", got)
+	}
+	h.st.Accounts["u1"].Zone = ""
+	_ = h.stop("u1")
+	sealedReady(t, h, "u1")
+	if n, got := starts(), visit("Mars/Olympus"); got != "Europe/Paris" || starts() != n {
+		t.Errorf("a zone the app does not know: %q, %d starts more", got, starts()-n)
+	}
+}
+
+func TestControllerZone(t *testing.T) {
+	t.Setenv("TZ", "")
+	etc := t.TempDir()
+	if z := controllerZone(etc); z != "" {
+		t.Error(z)
+	}
+	if err := os.WriteFile(filepath.Join(etc, "timezone"), []byte("Asia/Tokyo\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if z := controllerZone(etc); z != "Asia/Tokyo" {
+		t.Error(z)
+	}
+	if err := os.Symlink("../usr/share/zoneinfo/America/New_York", filepath.Join(etc, "localtime")); err != nil {
+		t.Skip(err)
+	}
+	if z := controllerZone(etc); z != "America/New_York" {
+		t.Error(z)
+	}
+}

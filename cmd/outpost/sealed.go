@@ -73,6 +73,7 @@ type sealedAccount struct {
 	N      int       `json:"n"`     // names its folders and its system account; never given to somebody else
 	Token  string    `json:"token"` // opens this copy's web page, where the app asks for one; only Outpost's proxy sends it
 	Opened time.Time `json:"opened"`
+	Zone   string    `json:"zone,omitempty"` // the person's time zone, from their browser (sealed_zone.go)
 }
 
 // sealedState is saved as <the app>/state.json.

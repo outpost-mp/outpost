@@ -94,6 +94,7 @@ func (h *sealedApp) serveWeb(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if sealedNavigation(r) {
+		h.noteZone(u.ID, r)
 		if _, err := h.start(u.ID, true); err != nil {
 			h.page(w, r, http.StatusServiceUnavailable, h.kind.Name+" could not be started", explainErr(err), false)
 			return

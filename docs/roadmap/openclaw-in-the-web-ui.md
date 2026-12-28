@@ -1,6 +1,6 @@
 ---
 title: OpenClaw installed by Outpost, one per account, opened from the sidebar
-status: Built (this PR); tried on one Debian 13 virtual machine, untested on the real cluster
+status: Built (this PR); tried on one Debian 13 virtual machine, installed and used on the real cluster
 size: M
 release: 1.0
 e2e: sealedapps.py
@@ -15,4 +15,5 @@ The owner asked for OpenClaw the way Hermes was built ([hermes-in-the-web-ui](he
 - **Also changed for Hermes:** what an app's page kept in a browser is cleared at the first visit after each sign-in, and a page left open from an earlier sign-in is refused until the app is opened from Outpost again.
 - **Later:** stop accepting the sign-in cookie's old name, which a page on another port can set; backups; the makers' signature on the image; a browser (their larger image has one).
 - **Tried** with the real program and a 2B model on that machine: install, open, an answer, a command, the cluster tools, a second account, off and on, delete, remove.
-- **Untested:** the real cluster, arm64, its messaging apps, an update between two real versions.
+- **Later:** memory search by meaning, through Outpost's embedding models.
+- **Untested:** arm64, its messaging apps, an update between two real versions.
