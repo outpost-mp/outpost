@@ -20,3 +20,5 @@ Third night (2026-12-25): the first rollbacks from a version with second copies 
 Fifth night (2026-12-27): the model unload break failed once because a waiting chat had the model loading again before the soak asked for it. That refusal is right, so the soak accepts it and only checks that the model comes back.
 
 Not covered: Windows and macOS nodes, GPUs, big models, more than one node, a leak too slow to rise by a fifth in a day.
+
+**Failed tasks say why.** Before a slice deletes a task that failed, was interrupted or got stuck, it writes the task's error, parts and last steps to the job log, without addresses, logins or tokens.

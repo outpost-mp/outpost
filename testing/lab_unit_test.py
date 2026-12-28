@@ -427,6 +427,44 @@ class SoakJudging(unittest.TestCase):
             self.assertEqual((quiet, s.quiet, version, s.failures, os.path.exists(s.pending)), ([True, True], False, ["2.0.0"], [], False))
             self.assertFalse(s.switch_node("n", {"hello": {"agent_version": "2.0.0"}}))
 
+    def test_a_failed_task_says_why_before_it_is_deleted(self):
+        """Runs 607, 611 and 647 ended "failed" and nothing was left to read."""
+        task = {"status": "failed", "error": "1 subtask could not be completed",
+                "subtasks": [{"id": "s1", "status": "failed", "attempts": 3, "error": "Post \"https://192.0.2.7:8443/v1\": EOF"}],
+                "events": [{"level": "info", "text": "old"}] * 20 + [{"level": "error", "text": "Subtask s1 failed: tok-SECRET"}]}
+        did = []
+        lab = types.SimpleNamespace(say=lambda level, text: did.append(text), TOKEN="tok-SECRET", BASE="https://box:8443")
+        s = lab_soak.Soak(lab)
+        s.end = time.time() + 60
+        s.state = lambda: {"nodes": [{"id": "n", "online": True}]}
+
+        def call(method, path, body=None, timeout=30):
+            if method == "DELETE":
+                did.append("deleted")
+            if method == "GET" and path == "/api/tasks":
+                return 200, [{"id": "t1", "status": "failed"}]
+            return 200, task if path == "/api/tasks/t1" else {"id": "t1"}
+        s.call = call
+        s.do_task()
+        log = "\n".join(did)
+        for want in ("could not be completed", "part s1 failed, 3 attempts", "EOF", "Subtask s1 failed"):
+            self.assertIn(want, log)
+        self.assertNotIn("192.0.2.7", log)
+        self.assertNotIn("tok-SECRET", log)
+        self.assertEqual((did[-1], len([x for x in did if "step " in x]), s.failures), ("deleted", 15, []))
+
+    def test_private_things_stay_out_of_the_log(self):
+        for text, gone in (("dial tcp 192.0.2.5:8444: refused", "192.0.2.5"), ("at [fe80::1ff:fe23:4567:890a%eth0]:80", "fe80"),
+                           ("from 2001:db8:0:0:0:0:2:1", "db8"), ("lookup nas on [::1]:53: no such host", "nas"),
+                           ("get http://box/x?t=1", "box"), ("open /home/someone/f: denied", "someone"),
+                           (r"C:\Users\Someone\x", "Someone"), ("ssh admin@box", "admin"), ("Authorization: Bearer abc123", "abc123"),
+                           ("password=hunter2", "hunter2"), ("op_9f8e7d6c5b4a39281706f5e4d3c2", "9f8e7d"),
+                           ("reach gpu.example.local:8443 now", "example")):
+            self.assertNotIn(gone, lab_soak.scrub(text), text)
+        for text in ("max tokens reached at 12:34:56", "subtask s1 on node01: 1.6.7-dev.3, context 4096", "std::vector"):
+            self.assertEqual(lab_soak.scrub(text), text)
+        self.assertEqual(lab_soak.scrub("a\n" + "b" * 400, limit=10), "..." + "b" * 10)
+
     def test_a_load_a_chat_asked_for_first_is_fine(self):
         """After the unload break a waiting chat may load the model before the soak does (lab2, 2026-12-27)."""
         s = lab_soak.Soak(types.SimpleNamespace(say=lambda *a: None))

@@ -112,6 +112,8 @@ of that cluster first.
 - **Other lab jobs** need no pause: the runner does one job at a time, and a slice looks for waiting jobs every 30 seconds and
   ends early for them. An answer that is being written is finished first, and so is a rollback that has begun, so allow up to about 10
   minutes. A slice that finds a job waiting when it starts does nothing; if that goes on for a day, the runs turn red.
+- **A task that failed:** the slice's log has lines starting `task <id>:` with the task's error, its parts and its last 15
+  steps, written before the script deletes the task. Addresses, logins and tokens are replaced.
 - **Results:** every slice's log ends with the totals so far, how the memory numbers moved, and `SOAK OK` or the findings; a run
   with a finding is red. The history is one line per slice in `~/.cache/outpost-soak/lab2.jsonl` in the runner's home folder;
   `OUTPOST_LAB_CLUSTER=lab2 python3 testing/lab_soak.py --report` there lists every finding so far.
