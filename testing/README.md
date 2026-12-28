@@ -20,7 +20,7 @@ One entry point, `sh testing/run_all.sh`:
 | `python3 testing/container_test.py IMAGE` | The container image in Docker, in under a minute: a controller and a node are joined, replaced, limited, restarted and removed, and a command runs in the sandbox. `.github/workflows/container-test.yml` runs it nightly and on pull requests that touch the image, and `container.yml` before an image is published. |
 | `sh testing/run_all.sh all` | `fast`, then `race`, then `e2e`. |
 
-CI runs `fast`, `race` and an informational `govulncheck` on every pull request. `e2e` is run by hand and nightly by `.github/workflows/e2e.yml` (the standard set below); `.github/workflows/soak.yml` runs `soak.py` nightly.
+CI runs `fast`, `race`, the Go tests on a real Windows and an informational `govulncheck` on every pull request. `e2e` is run by hand and nightly by `.github/workflows/e2e.yml` (the standard set below); `.github/workflows/soak.yml` runs `soak.py` nightly.
 Tests live beside the code they cover and are named for it; a test checks that no new file is named after a pull request number.
 
 ## Unit tests
@@ -61,6 +61,16 @@ The first run also builds and times every test once (a few minutes on 4 cores); 
 `-since` takes a commit, tag or branch, and counts from where this tree left it; changes that are not committed count too. `-tests` goes with `-retry`: thousands of breaks take minutes instead of an hour when only the new tests run, and a break they do not notice keeps its earlier result.
 
 Not every unnoticed break needs a test: a log text, a sort that only makes output tidy, a limit that is off by one and a check that a second check repeats are fine to leave. Ask what a person would lose if the break were real. It is run by hand, before or after work on a risky area; what the first full round found is in `docs/roadmap/mutation-testing.md`.
+
+### Tests on Windows
+The `windows` job of CI runs all Go tests on a Windows machine of GitHub for every pull request that changes more than docs or browser scripts, and the lab's nightly run does so on a Windows node. What only passes on Linux is mostly one of these:
+
+- **File modes.** Windows has no "may be run" and no "only for me" (folders are locked with access lists instead). Ask `unixModes()` before a check of a mode.
+- **Code for one system** (systemd units, control groups, sealed programs): `unixOnly(t)`, with the reason. Never use it for code that runs on Windows as well: a failure there is a fault.
+- **An open file** cannot be moved, replaced or deleted. Close it first, also in the program. `store.RenameOver` waits a moment for a reader.
+- **"Not found" also means "a file is in the folder's place"** (`os.ErrNotExist`, where Linux says `ENOTDIR`). Code that passes over a missing file must look whether it is really missing.
+- **The clock stands still** for up to 15 ms, so two times can be equal: `>=`, or a wait of 50 ms in the test.
+- **Paths.** `/x` is not absolute there (`filepath.IsAbs`), `filepath.Base("/")` is `\`, and a name from a web request or an archive belongs to `path`, not `filepath`.
 
 ### Tests that fail at random
 A test that fails once in a few hundred runs stops a merge or the nightly release. First ask whether it shows a real fault, as some did (a node that restarted just before a wait began, a program that could not start because its new IPv6 address was not usable yet). Fix that in the code. Otherwise make the test wait for the thing itself; do not raise a limit, skip the test or try it again.

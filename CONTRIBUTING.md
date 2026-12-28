@@ -21,8 +21,8 @@ sh testing/run_all.sh e2e                # the browser scripts against that rig 
 sh build.sh                              # all five platforms (linux and darwin amd64/arm64, windows amd64)
 ```
 
-`testing/README.md` describes the rig and every browser script. Pull requests run `fast`, `race`
-and an informational `govulncheck`; the browser scripts run nightly and by hand.
+`testing/README.md` describes the rig and every browser script. Pull requests run `fast`, `race`,
+the Go tests on Windows ("Tests on Windows" there) and an informational `govulncheck`; the browser scripts run nightly and by hand.
 
 ## Where things are
 

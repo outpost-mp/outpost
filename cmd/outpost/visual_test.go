@@ -411,6 +411,7 @@ func TestScreenshotsUseAShortTempFolder(t *testing.T) {
 // A browser that crashes is tried once more, on another node when there is one, without OpenGL, and the
 // log names the node that crashed and the one that took over.
 func TestCrashedBrowserIsRetriedElsewhere(t *testing.T) {
+	unixOnly(t) // the stand-in browsers are sh scripts
 	dir := t.TempDir()
 	png := filepath.Join(dir, "p.png")
 	os.WriteFile(png, []byte("\x89PNG\r\n\x1a\nxxxx"), 0o644)

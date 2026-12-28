@@ -116,6 +116,44 @@ jobs:
           echo "race parts: $RESULT"
           [ "$RESULT" = success ]
 
+  windows:
+    # The Go tests on a real Windows, one machine for each half. Tests that only Linux passes used to be found by the lab's
+    # nightly run at best, days after their merge: Unix paths and modes, files that are still open, the slow clock. A change
+    # that touches nothing Windows runs is let through at once. Red here means fix it before the merge; the nightly
+    # promotion does not wait for it (promote.yml).
+    if: github.event_name != 'schedule'
+    runs-on: windows-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ["1/2", "2/2"]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2 # a pull request is checked out as its merge, so its first parent is the branch it goes to
+      - name: Does this change what the tests run?
+        id: go
+        run: |
+          git diff --name-only HEAD^1 HEAD >"$RUNNER_TEMP/changed" # a failure here fails the job, so nothing is let through by accident
+          if grep -qvE '^(docs/|testing/e2e/|[^/]*\.md$)' "$RUNNER_TEMP/changed"; then echo "run=yes" >> "$GITHUB_OUTPUT"; else echo "run=no" >> "$GITHUB_OUTPUT"; fi
+      - if: steps.go.outputs.run == 'yes'
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - if: steps.go.outputs.run == 'yes'
+        name: Go tests of cmd/outpost, this half
+        env:
+          SPLIT_SHARD: ${{ matrix.part }}
+        run: sh testing/split_test.sh ./cmd/outpost
+      - if: steps.go.outputs.run == 'yes' && !cancelled() && matrix.part == '2/2'
+        name: Go tests of the other packages
+        run: go test $(go list ./... | grep -v '/cmd/outpost$')
+
   staticcheck:
     # Fable review job J-8: staticcheck's bug checks (SA*, without deprecation notices), simplifications (S*) and unused
     # code (U1000, checked for Linux, Windows, macOS and the e2e and perf tags; testing/staticcheck.sh has the details and
