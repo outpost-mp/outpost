@@ -200,6 +200,9 @@ func (c *Controller) joinLoansLocked(task string, kept []ModelSwap) {
 // does not count: it is the previous model that it sends. A person's load is no longer the controller's to finish (load_due.go).
 func (c *Controller) loanSent(id string) {
 	c.mu.Lock()
+	if p := c.pipelines[id]; p != nil {
+		p.told = true
+	}
 	n := c.nodes[id]
 	mark := n != nil && n.LoadPrefs != nil && n.LoadPrefs.Loan != nil && !n.LoadPrefs.Loan.Back && !n.LoadPrefs.Loan.Sent
 	if mark {
@@ -213,6 +216,55 @@ func (c *Controller) loanSent(id string) {
 	c.mu.Unlock()
 	if mark {
 		c.nodesSavedNow()
+	}
+}
+
+// giveBackLoan puts a node's loan back after a load that was nobody's loan failed and left the loan behind. A
+// person's load, or a chat's, replaces the load settings the loan is written in before the node has said whether it
+// will do it. When it then does not happen (the node is answering a request, the download failed), the node may well
+// still run the task's model, and without the loan it kept that model until somebody loaded another.
+//
+// Only when it is certain that the load will not arrive any more: the node was never told of it, or the node itself
+// reported that it failed (err is what the pipeline p returned; a time limit or a dropped connection proves nothing).
+// written is what the load saved as the node's settings, before what they replaced. Whoever has changed them since,
+// or started another setup, wins. loanPass then does what it does for any loan: it looks at what the node runs.
+// Call it before the pipeline ends.
+func (c *Controller) giveBackLoan(id string, p *pipeline, before, written *ModelLoad, err error) {
+	if err == nil || before == nil || before.Loan == nil {
+		return
+	}
+	c.mu.Lock()
+	n := c.nodes[id]
+	said := c.opResultLocked(id, "model.load", written.Name)
+	final := !p.told || said != nil && said.State == "failed" && said.Error == err.Error() && said.Error != opReplaced
+	// A pool has its own way back (pool_retry.go), and its helpers have been changed for the new load already.
+	if n == nil || c.pipelines[id] != p || n.LoadPrefs != written || written.Loan != nil || len(n.Pool) > 0 || !final {
+		c.mu.Unlock()
+		return
+	}
+	n.LoadPrefs = before
+	n.LoadDue = ""
+	ln := *before.Loan
+	c.saveNodesLocked()
+	c.mu.Unlock()
+	// A look at the cards while the loan was gone (settleCards) wrote that the model stays.
+	for _, w := range ln.all() {
+		t := c.getTask(w.Task)
+		if t == nil {
+			continue
+		}
+		t.mu.Lock()
+		hit := false
+		for i := range t.ModelSwaps {
+			if s := &t.ModelSwaps[i]; !t.deleted && s.Node == id && s.Model == w.Model && s.State == "kept" {
+				s.State, s.Error, hit = "loaded", "", true
+			}
+		}
+		if hit {
+			t.SwapsOver = false
+			t.saveLocked()
+		}
+		t.mu.Unlock()
 	}
 }
 

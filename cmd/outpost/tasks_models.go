@@ -476,6 +476,7 @@ func (c *Controller) loadWithPrefs(ctx context.Context, id string, ml ModelLoad,
 		}
 	}
 	c.pipelines[id] = p
+	before := n.LoadPrefs
 	prefs := ml
 	n.LoadPrefs = &prefs
 	c.saveNodesLocked()
@@ -490,6 +491,7 @@ func (c *Controller) loadWithPrefs(ctx context.Context, id string, ml ModelLoad,
 		run = c.pipelineStub
 	}
 	err := run(pctx, id, ml)
+	c.giveBackLoan(id, p, before, &prefs, err)
 	if err != nil && ctx.Err() == nil && c.handSeq(id) != hand {
 		// A person's Load or Unload ended it (pipeline.gives). That says nothing about the model, and the node's
 		// progress on the page is the person's load now.

@@ -395,7 +395,12 @@ func (c *Controller) handleLoadModel(w http.ResponseWriter, r *http.Request) {
 	c.handLocked(id) // a load that was planned for this node before, and has not begun, gives up (place_rules.go)
 	c.liftUndoLocked(id, req.Name)
 	oldPool := c.poolBeginsLocked(id, req.Pool) // this load starts the pool as its nodes are now (pool_rules.go)
-	n.LoadPrefs, n.LoadDue = &ml, ""
+	before := n.LoadPrefs
+	if len(oldPool) > 0 {
+		before = nil // the pool has been taken apart for this load: there is nothing to give back
+	}
+	written := &ml
+	n.LoadPrefs, n.LoadDue = written, ""
 	if len(req.Pool) == 0 {
 		n.LoadDue = ml.Name
 	}
@@ -413,6 +418,7 @@ func (c *Controller) handleLoadModel(w http.ResponseWriter, r *http.Request) {
 		again := c.poolTried(id, was, err)
 		if err != nil {
 			log.Printf("node %s: load %s failed: %v", id, ml.Name, explainErr(err))
+			c.giveBackLoan(id, p, before, written, err) // before the failure below is noted: it looks at the node's own report
 			c.setNodeOp(id, OpStatus{Op: "model.load", Target: ml.Name, State: "failed", Error: c.withBuildHint(id, ml.Name, err) + again})
 			if len(req.Pool) > 0 {
 				c.loadBackAfterTry(ctx, id) // as after the pool keeper's own try: the node is not left without the model it ran
