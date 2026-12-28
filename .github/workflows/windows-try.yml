@@ -1,7 +1,7 @@
 name: Windows try
 on:
   push:
-    branches: [claude/project-thread-vf9lzt]
+    branches: [claude/windows-lab-tests-17984831291038]
 permissions:
   contents: read
 jobs:
