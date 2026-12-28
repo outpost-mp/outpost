@@ -233,7 +233,7 @@ func (c *Controller) planTask(ctx context.Context, t *Task) {
 			}
 			if resp.Cut && t.cloudPlanner() {
 				lastErr = &parseError{errors.New("it reached the length limit before the end; use fewer subtasks and shorter instructions")}
-				if raised {
+				if raised || resp.ModelMax > 0 {
 					break // cut at the higher limit too: another paid try would end the same way
 				}
 				// The same limit again would cut it again. The retry is only worth paying for with clearly more room, so

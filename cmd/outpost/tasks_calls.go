@@ -129,6 +129,9 @@ func (c *Controller) plannerCall(ctx context.Context, t *Task, req llmRequest) (
 			return nil, err
 		}
 		resp.Limit = send.MaxTokens
+		if resp.ModelMax > 0 {
+			resp.Limit = resp.ModelMax
+		}
 		total := c.meterCall(t, planner, resp)
 		t.logf("cost", "%s: %s in / %s out tokens, $%.4f (task total $%.4f)", req.Label, fmtInt(resp.InTokens+resp.CacheRead+resp.CacheWrite), fmtInt(resp.OutTokens), resp.CostUSD, total)
 		if resp.WebSearches > 0 {
