@@ -8,9 +8,13 @@ Outpost is a self-hosted system for fanning programming tasks out across your ow
 describe a task in a web page. A planner (Claude, OpenRouter, or a local model on one of your
 machines) splits it into small subtasks. You approve the plan, your machines write the pieces in
 parallel with local models (llama.cpp), and Outpost reviews the result, runs the tests, fixes
-failures and hands you a zip. It also does general chat (with documents, screenshots, code running and research across nodes), makes 3D models, offers OpenAI-compatible, Anthropic, Ollama and MCP endpoints, and has a command line client.
+failures and hands you a zip.
 
-It is a single self-contained binary with two modes, and no other software to install:
+It is also a place to chat with those models (with documents, pictures, code running, web search and connectors to other
+services), to make images, short videos and 3D models, and to point other tools at your cluster through OpenAI-compatible,
+Anthropic, Ollama and MCP endpoints. You can reach it from your phone through Telegram or Discord.
+
+It is a single self-contained binary with two modes, and you install no other software by hand:
 
 - **Controller**: the web UI, planning, job dispatch, and storage for models and releases. One per cluster.
 - **Node**: runs llama.cpp and commands for the controller. Keeps no job data after a job, apart from chat caches that are encrypted with keys only the controller holds (you can turn them off). As many as you like.
@@ -63,20 +67,40 @@ The [Getting started guide](docs/getting-started.md) walks through each step wit
 
 ## Key features
 
-- **Parallel task execution.** A plan is split into subtasks that run on different nodes at once, with peer review, test runs on an exec-enabled node, and automatic fix rounds.
-- **Agent mode** for investigating and fixing existing code.
-- **Projects.** Each project keeps its files, git settings and instructions, and has a page where you talk to the project (it can start tasks for you) next to a Threads panel of its tasks. Right-click a project to edit, pin, duplicate (files, settings and instructions, with a warning for git projects) or delete it, and pick a planner per project.
-- **Flexible planners.** Claude, OpenRouter, a local model on a node, or *Auto (local)* and *Auto (local + API)*, which try your own nodes first and optionally fall back to the cloud in an order you set.
-- **Smart routing.** The biggest, fastest loaded model gets the hardest work; benchmarks, best-of-N on spare nodes (compare the versions side by side), and optional memory pooling across machines (experimental, off by default).
-- **Model management.** Browse and download models from Hugging Face or a web address, or upload your own, or use a folder of models on a NAS (an NFS or SMB share the controller mounts), with per-node fit estimates, **Pick best** and a target speed slider, a per-node storage limit, per-node task models and automatic disk clean-up. vLLM can run alongside llama.cpp as an optional engine, and a model server you run yourself can be attached to a node.
-- **Chat.** Edit and resend, regenerate or try an answer on another node, switch between versions, branch a chat, per-chat instructions and search. Attach screenshots for a Vision model, or documents: PDF, Word, Excel and PowerPoint (old and new formats), OpenDocument, Apple Pages, Numbers and Keynote, RTF, EPUB, CSV, saved emails and mailboxes, calendars, contacts, notebooks, and zip or tar archives; let the model run code on an exec node; turn on web search; use **Research (across nodes)** for a cited report; HTML, SVG, Markdown and Mermaid replies get a live preview. Optional memory carries facts across chats and project conversations, chats can look up your earlier chats by words and by meaning, and the project conversation can read the project's files. A long chat's prompt cache can be kept on its node, encrypted with a key only the controller holds, so follow-ups answer sooner.
-- **Use the cluster from other tools.** An OpenAI-compatible `/v1` API, plus Anthropic Messages and Ollama APIs (with a CORS allow-list for browser tools), and Outpost as an MCP server for Claude Code and Claude Desktop. **Connect a tool** in the UI shows the settings to paste.
-- **Command line.** The same binary is a client for the controller: `outpost status`, `outpost task run "..." --wait`, saved tasks, nodes, models and `outpost ask`, with an API token, for terminals and CI jobs.
-- **Accounts.** Admins and plain users, invite links, per-person chats, projects (which can be shared) and API tokens, and an audit log.
-- **Skills.** Folders of instructions, laid out like Claude's skills, that a chat loads when they fit: 17 built in (such as writing documents, diagrams, web pages, pictures and 3D models), your own written by hand, uploaded or made by asking in a chat, with versions, download and sharing.
-- **3D models.** A chat model writes an OpenSCAD file, an exec node with OpenSCAD installed renders it, and you view it in the browser and download the STL.
-- **Hands-off operation.** Saved and scheduled tasks (with a Scheduled page and catch-up after a restart) and tasks that start when something happens (a task finishes, a file is uploaded, a node goes offline), working hours, Wake-on-LAN, notifications, a spending cap per task and per month for cloud planners (with a Usage page), and tasks that resume after a controller restart.
-- **Safe to run.** Lockout and API tokens, encrypted backups, Linux command sandbox, model programs kept from phoning home (always told not to, and on Linux nodes with a recent kernel blocked from the network unless you allow it), a Local-only mode that keeps the whole cluster off the internet, a clean per-task build and package cache on nodes (nothing built from your code is kept), and in-UI updates with rollback. See [SECURITY.md](SECURITY.md).
+### Tasks and projects
+
+- **Parallel tasks.** A plan is split into subtasks that run on different nodes at once, with peer review, test runs on an exec-enabled node and automatic fix rounds. **Agent mode** investigates and fixes existing code.
+- **Projects.** Each keeps its files, git settings and instructions, and has a page where you talk to the project (it can start tasks for you) next to a panel of its threads.
+- **Your choice of planner.** Claude, OpenRouter, a local model on a node, or an *Auto* order that tries your own nodes first and falls back to the cloud only if you allow it.
+- **Hands-off runs.** Saved, scheduled and event-started tasks, working hours, Wake-on-LAN, notifications, spending caps for cloud planners, and tasks that resume after a controller restart.
+
+### Chat
+
+- **Everyday chat.** Edit, regenerate, branch and search; attach screenshots, audio or documents (PDF, Office, OpenDocument, Apple, email, archives and more); dictate; run code; search the web; or use **Research (across nodes)** for a cited report.
+- **It remembers, if you want.** Optional memory across chats and projects, look-up of earlier chats, and **Artifacts**: your own folders of files that chats can search.
+- **Connectors and tools.** MCP servers (on the web, or a program Outpost runs sealed off on a node), and for admins, commands over SSH and calls to Gitea, Forgejo, GitHub or Proxmox. Anything that changes something on a server asks first.
+- **Skills.** Folders of instructions, laid out like Claude's skills, that a chat loads when they fit. Some are built in, and you can write, upload or share your own.
+- **Making things.** [3D models](docs/3d-models.md) through OpenSCAD with an STL download, and [images and short videos](docs/images-generation.md).
+
+### Nodes and models
+
+- **Model management.** Download from Hugging Face or a web address, upload, or use a model folder on a NAS. **Pick best** and fit estimates choose for each machine, and disk clean-up is automatic.
+- **Smart routing.** The strongest loaded model gets the hardest work; benchmarks, best-of-N on spare nodes, and optional memory pooling across machines (experimental, off by default).
+- **Other engines.** vLLM can run alongside llama.cpp, and a model server you run yourself can be attached to a node.
+
+### With your other tools
+
+- **APIs.** An OpenAI-compatible `/v1` API, Anthropic Messages and Ollama APIs, and Outpost as an MCP server for Claude Code and Claude Desktop.
+- **Command line.** The same binary is a client (`outpost status`, `outpost task run "..." --wait`, `outpost ask`), and `outpost launch` starts Claude Code, Codex, opencode, Hermes Agent or OpenClaw connected to your cluster.
+- **Assistants and home automation.** The controller can install [Hermes Agent](docs/integrations.md#hermes-in-outpost) and [OpenClaw](docs/integrations.md#openclaw-in-outpost) for you, one sealed copy per account, and [Home Assistant](docs/integrations.md#home-assistant) can use your models or be controlled from a chat.
+- **On your phone.** [Telegram](docs/operations.md#telegram) or [Discord](docs/operations.md#discord): get alerts, approve plans, answer the planner's questions and chat.
+
+### Running it
+
+- **Accounts.** Admins and plain users, invite links, per-person chats, shareable projects, API tokens and an audit log.
+- **Safety.** Sign-in lockout, encrypted backups, a Linux command sandbox, model programs kept from phoning home, and a Local-only mode that keeps the whole cluster off the internet. See [SECURITY.md](SECURITY.md).
+- **Certificates and remote access.** Outpost can make a [certificate that other apps trust](docs/operations.md#a-certificate-other-apps-trust), and can be reached from away over [Tailscale or WireGuard](docs/remote-access.md).
+- **Updates.** From the web UI, with rollback.
 
 ## Install
 
@@ -116,6 +140,8 @@ On the **Nodes** page click **Add node**, then paste the command it gives you on
 - **Windows** installs the **Outpost Node** service and adds a Microsoft Defender exclusion for `C:\ProgramData\outpost`.
 - **macOS** installs a system service (LaunchDaemon) that starts at boot, plus a menu bar item; macOS blocks login items from the local network.
 
+**Docker, Compose or Unraid:** there is also a container image for the controller and for nodes (nodes in a container are beta); see [Outpost in Docker](docs/containers.md).
+
 Everything else (llama.cpp builds, models, the Go toolchain for test runs) is fetched by the
 controller and copied to nodes. Step by step: [Getting started](docs/getting-started.md). Every option, the tray icon and Windows and macOS
 details: [Installing and first run](docs/install.md#install-starts-at-boot). Something not working:
@@ -131,6 +157,7 @@ Outpost ships as one binary, and it is built so that most things you depend on c
 | **llama.cpp** (runs the models) | **Not in the binary.** The controller downloads the official llama.cpp release for each node's platform and GPU, once, and serves it to the nodes. | Automatically, with no Outpost update. Nodes keep one settled llama.cpp build and move it about once a week: one node tries the newest release first and the rest follow after it has loaded a model and passed a check (**Update llama.cpp** in the Updates details moves sooner). A node keeps the build it uses plus the previous one. If a newer build cannot be installed or does not run on that machine, the build that already worked stays, and a model that will not load on a freshly installed build sends the node back to its previous one. **Settings → Updates → Advanced → llama.cpp builds** can hold nodes to one build or take builds from another GitHub repository; the default is the settled build. |
 | **Suggested models** | `catalog.json`, published with each Outpost release. | The controller fetches the newest list on top of the one built in: entries are updated and added, none removed, so new models appear on the Models page without updating Outpost. |
 | **Models** | Downloaded from Hugging Face onto the node (or copied from another node). | When you pick a model. Nothing is bundled. |
+| **Hermes Agent and OpenClaw** (optional) | Not in the binary. The controller downloads the makers' own releases when an admin chooses **Install**. | At night, tried first and rolled back if it does not start. |
 | **Toolchains** (Go, OpenSCAD) | Downloaded by the controller, checked against their published SHA-256, pushed to the nodes that run commands. | When you install them from the Nodes page. |
 
 The practical result: a new llama.cpp release (support for a new model family, a speed-up) reaches your nodes the next time they load a model, while an Outpost release is only needed for changes to Outpost. Nodes keep no job data (only models, programs and encrypted chat caches), so none of this touches your work. The details, including pointing the update check at another repository, automatic install and rollback, are in [updates, security and operations](docs/operations.md).
@@ -165,6 +192,7 @@ Outpost is developed and tested on Linux, mostly on a small home cluster plus a 
   are not confined, so plain users' commands stay off those nodes unless an admin allows them.
 - **macOS:** install, the system service, Metal, update and rollback have been tried on Apple Silicon. The menu bar item,
   the Gatekeeper prompt and Intel Macs have not.
+- Hermes and OpenClaw installed by Outpost, and Telegram and Discord, are new. Telegram and Discord have only been tried against stand-ins, and the assistants' pages say what was and was not tried.
 - Real people sharing one controller (accounts, projects shared between them) is tested only in the rig.
 - The newest features (the MCP, Anthropic and Ollama endpoints, 3D models, research mode, memory pooling over TLS, the cluster tools in chat) have mostly been exercised only in the test rig and in unit tests; the live OpenRouter API was never called.
 
@@ -175,6 +203,7 @@ Take an encrypted backup (Settings) before you put real work in it, and keep it 
 | Read this | For |
 | --- | --- |
 | [Getting started](docs/getting-started.md) | From nothing to a working cluster, step by step; [troubleshooting](docs/troubleshooting.md) when a step fails |
+| [Integration recipes](docs/integrations.md) | Hermes, OpenClaw, Home Assistant, Open WebUI, LiteLLM, n8n and MCP servers |
 | [User guide](docs/USER-GUIDE.md) | Everything else, by topic: [install and first run](docs/install.md), [models](docs/models.md), [tasks](docs/using-tasks.md), [nodes working together](docs/cluster.md), [chat and API](docs/chat-and-api.md), [updates, security and operations](docs/operations.md), [known limits](docs/known-limits.md) |
 | [SECURITY.md](SECURITY.md) | Threat model, protections, limits, reporting a problem |
 | [docs/BUILDING.md](docs/BUILDING.md) | Verifying downloads, building from source |
