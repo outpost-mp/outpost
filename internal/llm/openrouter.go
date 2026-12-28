@@ -9,11 +9,14 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/http/httptrace"
+	"net/url"
 	"os"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -205,9 +208,11 @@ func OpenRouterLabel(model string) string {
 	return model + " via OpenRouter"
 }
 
-// CallOpenRouter sends one chat completion (non-streaming), retrying rate
-// limits and provider errors. Anthropic models get the system prompt cached
+// CallOpenRouter sends one chat completion, retrying rate limits and provider errors. Anthropic models get the system prompt cached
 // the same way CallClaude does it.
+//
+// A try that breaks off (Stop, a lost connection, an error part way) may still be billed. What it cost is then returned
+// beside the error, or added to the answer of a later try: the figure OpenRouter has on record for it, else an estimate.
 func CallOpenRouter(ctx context.Context, key, model string, req Request) (*Response, error) {
 	r, err := callOpenRouter(ctx, key, model, req)
 	return r, keyHidden(err, key)
@@ -254,13 +259,28 @@ func callOpenRouter(ctx context.Context, key, model string, req Request) (*Respo
 	if req.Temperature > 0 {
 		body["temperature"] = req.Temperature
 	}
-	if req.Live != nil {
-		body["stream"] = true
-	}
+	// Always streamed, also with nobody watching: the answer's ID arrives at once, so a call that is stopped can be
+	// looked up, and closing the stream stops the billing where the provider supports that.
+	body["stream"] = true
 	b, _ := json.Marshal(body)
 	client := &http.Client{Timeout: longAnswerTimeout(req.MaxTokens)}
 	start := time.Now()
 	var lastErr error
+	var lost Response // what the tries that broke off used
+	spent := func(err error) (*Response, error) {
+		if lost.CostUSD == 0 && lost.InTokens+lost.OutTokens+lost.CacheRead == 0 {
+			return nil, err
+		}
+		u := lost
+		u.Model = model
+		return &u, err
+	}
+	addLost := func(u Response) {
+		lost.InTokens += u.InTokens
+		lost.OutTokens += u.OutTokens
+		lost.CacheRead += u.CacheRead
+		lost.CostUSD += u.CostUSD
+	}
 	for attempt := 0; attempt < maxTries; attempt++ {
 		orDiscard(req.Live).Reset()
 		hr, _ := http.NewRequestWithContext(ctx, "POST", openRouterBaseURL()+"/v1/chat/completions", bytes.NewReader(b))
@@ -268,20 +288,38 @@ func callOpenRouter(ctx context.Context, key, model string, req Request) (*Respo
 		hr.Header.Set("Content-Type", "application/json")
 		hr.Header.Set("HTTP-Referer", "https://github.com/outpost-mp/outpost")
 		hr.Header.Set("X-Title", "Outpost")
+		var sent atomic.Bool
+		hr = hr.WithContext(httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{WroteRequest: func(i httptrace.WroteRequestInfo) {
+			if i.Err == nil {
+				sent.Store(true)
+			}
+		}}))
 		resp, err := client.Do(hr)
 		if err != nil {
+			// Given up on while waiting for the answer to begin: the request was out, so its input may be billed.
+			var timeout interface{ Timeout() bool }
+			if sent.Load() && (ctx.Err() != nil || errors.As(err, &timeout) && timeout.Timeout()) {
+				addLost(openRouterGuess(model, req, 0))
+			}
 			if ctx.Err() != nil {
-				return nil, ctx.Err()
+				return spent(ctx.Err())
 			}
 			lastErr = err
 		} else {
 			var raw []byte
-			if resp.StatusCode == 200 && strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
-				raw = readOpenRouterStream(resp.Body, req.Live)
+			var got orStream
+			streamed := resp.StatusCode == 200 && strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream")
+			if streamed {
+				raw, got = readOpenRouterStream(resp.Body, req.Live)
 			} else {
-				raw, _ = io.ReadAll(io.LimitReader(resp.Body, 32<<20))
+				var rerr error
+				raw, rerr = io.ReadAll(io.LimitReader(resp.Body, 32<<20))
+				got.broke = resp.StatusCode == 200 && rerr != nil
 			}
 			resp.Body.Close()
+			if id := resp.Header.Get("X-Generation-Id"); id != "" {
+				got.id = id
+			}
 			var out struct {
 				Model   string `json:"model"`
 				Choices []struct {
@@ -305,7 +343,7 @@ func callOpenRouter(ctx context.Context, key, model string, req Request) (*Respo
 				} `json:"error"`
 			}
 			_ = json.Unmarshal(raw, &out)
-			if resp.StatusCode == 200 && out.Error == nil && len(out.Choices) > 0 {
+			if resp.StatusCode == 200 && !got.broke && out.Error == nil && len(out.Choices) > 0 {
 				r := &Response{Text: out.Choices[0].Message.Content, Cut: out.Choices[0].FinishReason == "length", Calls: FromWireCalls(out.Choices[0].Message.ToolCalls), Model: model, ElapsedSecond: time.Since(start).Seconds()}
 				if u := out.Usage; u != nil {
 					r.InTokens, r.OutTokens, r.CacheRead = u.In-u.Details.Cached, u.Out, u.Details.Cached
@@ -321,8 +359,27 @@ func callOpenRouter(ctx context.Context, key, model string, req Request) (*Respo
 						}
 						r.CostUSD = float64(r.InTokens)*m.inTok + float64(r.CacheRead)*cache + float64(r.OutTokens)*m.outTok
 					}
+				} else if streamed {
+					// The answer is complete but the connection ended before the figures that follow it.
+					u := openRouterBrokenCost(ctx, key, model, req, got)
+					r.InTokens, r.OutTokens, r.CacheRead, r.CostUSD = u.InTokens, u.OutTokens, u.CacheRead, u.CostUSD
 				}
+				r.InTokens += lost.InTokens
+				r.OutTokens += lost.OutTokens
+				r.CacheRead += lost.CacheRead
+				r.CostUSD += lost.CostUSD
 				return r, nil
+			}
+			// An error part way through an answer with nothing written is not billed, unless OpenRouter has it on record.
+			if got.broke {
+				if got.chars > 0 || !got.refused || ctx.Err() != nil {
+					addLost(openRouterBrokenCost(ctx, key, model, req, got))
+				} else if u, ok := openRouterLookup(ctx, key, got.id); ok {
+					addLost(u)
+				}
+				if ctx.Err() != nil {
+					return spent(ctx.Err())
+				}
 			}
 			ce := &openRouterError{Status: resp.StatusCode}
 			if out.Error != nil {
@@ -337,15 +394,91 @@ func callOpenRouter(ctx context.Context, key, model string, req Request) (*Respo
 			ce.Message = shortMsg(ce.Message)
 			// 400 bad request, 401 bad key, 402 out of credits, 403 moderation, 404 no such model.
 			if ce.Status != 429 && ce.Status < 500 && ce.Status != 200 {
-				return nil, ce
+				return spent(ce)
 			}
 			lastErr = ce
 		}
 		if err := waitRetry(ctx, attempt); err != nil {
-			return nil, err
+			return spent(err)
 		}
 	}
-	return nil, lastErr
+	return spent(lastErr)
+}
+
+// orStream is what is known about an answer besides its text.
+type orStream struct {
+	id      string // the generation ID, to look its cost up by
+	chars   int    // how much the model had written, thinking and tool calls included
+	broke   bool   // the answer did not arrive whole
+	refused bool   // it broke off with an error from OpenRouter, not with a lost connection
+}
+
+// openRouterBrokenCost is what a try that did not arrive whole is counted as.
+func openRouterBrokenCost(ctx context.Context, key, model string, req Request, got orStream) Response {
+	if u, ok := openRouterLookup(ctx, key, got.id); ok {
+		return u
+	}
+	return openRouterGuess(model, req, got.chars)
+}
+
+// openRouterGuess counts a try nobody has figures for: the input at about three characters a token, as the estimate
+// before the call does, and what had arrived of the answer. Zero cost when the model has no known price.
+func openRouterGuess(model string, req Request, chars int) Response {
+	u := Response{InTokens: req.Size() / 3, OutTokens: chars / 3}
+	if m := OpenRouterModels.Get(model); m != nil {
+		u.CostUSD = float64(u.InTokens)*m.inTok + float64(u.OutTokens)*m.outTok
+	}
+	if req.WebSearch {
+		u.CostUSD += float64(WebSearchUses) * openRouterSearchUSD // the search runs before the model writes
+	}
+	return u
+}
+
+// openRouterSearchUSD is what OpenRouter's web plugin charges for each result.
+const openRouterSearchUSD = 0.004
+
+// openRouterLookupWaits are the pauses before each try to read a generation's record, which is written a moment after
+// the call ends. Stop waits for this, so it is kept short.
+var openRouterLookupWaits = []time.Duration{500 * time.Millisecond, time.Second, 2 * time.Second}
+
+// openRouterLookup asks OpenRouter what one call used and cost. It also works when ctx is already cancelled.
+func openRouterLookup(ctx context.Context, key, id string) (Response, bool) {
+	if id == "" {
+		return Response{}, false
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 8*time.Second)
+	defer cancel()
+	for _, wait := range openRouterLookupWaits {
+		select {
+		case <-ctx.Done():
+			return Response{}, false
+		case <-time.After(wait):
+		}
+		hr, _ := http.NewRequestWithContext(ctx, "GET", openRouterBaseURL()+"/v1/generation?id="+url.QueryEscape(id), nil)
+		hr.Header.Set("Authorization", "Bearer "+key)
+		resp, err := http.DefaultClient.Do(hr)
+		if err != nil {
+			continue
+		}
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		resp.Body.Close()
+		var out struct {
+			Data struct {
+				Cost   *float64 `json:"total_cost"`
+				In     int      `json:"native_tokens_prompt"`
+				Out    int      `json:"native_tokens_completion"`
+				Cached int      `json:"native_tokens_cached"`
+			} `json:"data"`
+		}
+		if resp.StatusCode == 200 && json.Unmarshal(raw, &out) == nil && out.Data.Cost != nil && *out.Data.Cost >= 0 {
+			d := out.Data
+			return Response{InTokens: max(d.In-d.Cached, 0), OutTokens: max(d.Out, 0), CacheRead: max(d.Cached, 0), CostUSD: *d.Cost}, true
+		}
+		if resp.StatusCode != 200 && resp.StatusCode != 404 && resp.StatusCode != 429 && resp.StatusCode < 500 {
+			break
+		}
+	}
+	return Response{}, false
 }
 
 type openRouterError struct {
@@ -362,22 +495,25 @@ const maxStreamToolCalls = 64
 
 // readOpenRouterStream reads a streamed chat completion, sending text to live,
 // and returns the equivalent non-streamed JSON body so the caller parses one shape.
-// A stream that ends without a finish reason yields an error body.
-func readOpenRouterStream(body io.Reader, live Sink) []byte {
+// A stream that ends without a finish reason yields an error body. The second result says what arrived of it.
+func readOpenRouterStream(body io.Reader, live Sink) ([]byte, orStream) {
 	live = orDiscard(live)
 	var text strings.Builder
 	var usage json.RawMessage
 	var finish string
 	var errBody json.RawMessage
 	var calls []WireToolCall
+	var got orStream
 	_ = sseData(body, func(data string) bool {
 		if data == "[DONE]" {
 			return false
 		}
 		var ch struct {
+			ID      string `json:"id"`
 			Choices []struct {
 				Delta struct {
 					Content   string `json:"content"`
+					Reasoning string `json:"reasoning"`
 					ToolCalls []struct {
 						Index    int    `json:"index"`
 						ID       string `json:"id"`
@@ -395,11 +531,18 @@ func readOpenRouterStream(body io.Reader, live Sink) []byte {
 		if json.Unmarshal([]byte(data), &ch) != nil {
 			return true // keep-alive comments and the like
 		}
+		if ch.ID != "" {
+			got.id = ch.ID
+		}
 		if len(ch.Error) > 0 && string(ch.Error) != "null" {
 			errBody = ch.Error
 			return false
 		}
 		for _, c := range ch.Choices {
+			got.chars += len(c.Delta.Content) + len(c.Delta.Reasoning)
+			for _, tc := range c.Delta.ToolCalls {
+				got.chars += len(tc.Function.Name) + len(tc.Function.Arguments)
+			}
 			if c.Delta.Content != "" {
 				text.WriteString(c.Delta.Content)
 				live.Write(c.Delta.Content)
@@ -429,11 +572,13 @@ func readOpenRouterStream(body io.Reader, live Sink) []byte {
 	})
 	if errBody != nil {
 		b, _ := json.Marshal(map[string]any{"error": errBody})
-		return b
+		got.broke, got.refused = true, true
+		return b, got
 	}
 	if finish == "" {
 		b, _ := json.Marshal(map[string]any{"error": map[string]any{"code": 502, "message": "OpenRouter stream ended early"}})
-		return b
+		got.broke = true
+		return b, got
 	}
 	msg := map[string]any{"content": text.String()}
 	if len(calls) > 0 {
@@ -444,7 +589,7 @@ func readOpenRouterStream(body io.Reader, live Sink) []byte {
 		out["usage"] = usage
 	}
 	b, _ := json.Marshal(out)
-	return b
+	return b, got
 }
 
 // openRouterUser is the user turn: plain text, or text plus image_url parts

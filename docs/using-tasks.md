@@ -152,10 +152,13 @@ Each task is a conversation:
    message box** (remove it with the x). By default the planner is not interrupted: when its
    current answer is in, it gets that answer back with your note in the same conversation and
    revises it, so nothing it has done is thrown away. **Send now** in the queue instead stops the
-   planner's current call, drops its unfinished answer, and plans again with your note; a
-   cancelled Claude call is counted with what it had reported by then (what was sent, and about
-   the text it had written; the provider may bill more, such as for thinking). A cancelled
-   OpenRouter call reports nothing and is not counted. Notes sent while it waits at the spending cap reach it the
+   planner's current call, drops its unfinished answer, and plans again with your note. A cloud call
+   that is stopped (here or with **Stop**) or breaks off is still counted against the caps. For
+   Claude that is what it had reported by then (what was sent, and about the text it had written;
+   the provider may bill more, such as for thinking). For OpenRouter it is the figure OpenRouter
+   has on record for the call, read a few seconds later, and otherwise an estimate from the model's
+   price for what was sent and what had arrived. Some providers behind OpenRouter keep writing (and
+   billing) after a stop, which the estimate does not include. Notes sent while it waits at the spending cap reach it the
    same way once the cap is raised.
 5. **The result card** lists the files, the test outcome, and has **Download .zip** and **Show changes** buttons. If the
    plan has a **build command** (for example `sh build.sh`) and **artifact patterns** (for example
