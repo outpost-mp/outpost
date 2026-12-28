@@ -106,15 +106,40 @@ func shotProxyArg() string {
 
 // chromeArgs is the browser command line for one screenshot. Relative paths
 // resolve in the job's workspace, which is the working directory.
-func chromeArgs(bin, out string, w, h int, target string) []string {
-	return []string{bin, "--headless", "--no-sandbox", "--disable-gpu", "--hide-scrollbars", "--no-first-run",
+func chromeArgs(bin, out string, w, h int, target string, extra ...string) []string {
+	args := []string{bin, "--headless", "--no-sandbox", "--disable-gpu", "--hide-scrollbars", "--no-first-run",
 		"--disable-background-networking", "--force-device-scale-factor=1", "--user-data-dir=.chrome-profile",
-		shotProxyArg(), "--virtual-time-budget=4000", "--window-size=" + fmt.Sprintf("%d,%d", w, h), "--screenshot=" + out, target}
+		shotProxyArg(), "--virtual-time-budget=4000", "--window-size=" + fmt.Sprintf("%d,%d", w, h), "--screenshot=" + out}
+	return append(append(args, extra...), target)
 }
+
+// noGLFlag starts the browser without OpenGL, so it never looks for a graphics card. It does that look even with
+// --disable-gpu, through libpci, which ends the process when it may not read /sys/bus/pci: the browser then gives up with
+// "GPU process isn't usable". The exec sandbox refuses /sys where it cannot give a command a file tree of its own (Ubuntu
+// 24.04 and later). Pages that draw with WebGL stay blank with this flag, so it is only used where the browser would not
+// start, and for the second try after a crash.
+const noGLFlag = "--use-gl=disabled"
+
+// pciList is what libpci reads. pciHidden: it is there and this process may not list it.
+var pciList = "/sys/bus/pci/devices"
+
+func pciHidden() bool {
+	f, err := os.Open(pciList)
+	if err == nil {
+		f.Close()
+	}
+	return errors.Is(err, os.ErrPermission)
+}
+
+// browserCrashed says whether the browser was ended by a signal (128 and up), which is seldom the page's doing.
+func browserCrashed(out *ExecOutput) bool { return out.ExitCode > 128 }
 
 // shortTmpSh gives the browser a temp folder with a short path, as shortTempDir does for the browse tool: Chromium puts a unix
 // socket there, and inside the exec sandbox TMPDIR is under the job folder, often past the limit ("Socket path too long").
-const shortTmpSh = `if [ "${#TMPDIR}" -ge 60 ] && short=$(mktemp -d /dev/shm/obXXXXXX 2>/dev/null); then
+// It also sets $gl to noGLFlag where the graphics cards are hidden from the command (pciHidden in shell).
+const shortTmpSh = `gl=
+if [ -e /sys/bus/pci/devices ] && ! ls /sys/bus/pci/devices >/dev/null 2>&1; then gl=--use-gl=disabled; fi
+if [ "${#TMPDIR}" -ge 60 ] && short=$(mktemp -d /dev/shm/obXXXXXX 2>/dev/null); then
   TMPDIR=$short; export TMPDIR
   trap 'rm -rf "$short"' EXIT
 fi
@@ -125,11 +150,12 @@ func shotArgv(args []string) []string {
 	if !strings.HasPrefix(args[0], "/") {
 		return args
 	}
-	return append([]string{"sh", "-c", shortTmpSh + `"$@"`, "sh"}, args...)
+	return append([]string{"sh", "-c", shortTmpSh + `"$@" $gl`, "sh"}, args...)
 }
 
 // appShotScript starts the app, waits for its URL, takes both screenshots and
-// stops the app. Arguments: $1 browser, $2 start command, $3 URL, $4 the proxy flag (shotProxyArg).
+// stops the app. Arguments: $1 browser, $2 start command, $3 URL, $4 the proxy flag (shotProxyArg), $5 one more browser
+// flag or nothing (noGLFlag).
 const appShotScript = shortTmpSh + `chrome="$1"; url="$3"
 ( exec sh -c "$2" ) >preview.log 2>&1 &
 pid=$!
@@ -154,8 +180,8 @@ if command -v curl >/dev/null 2>&1 && ! curl -sk -m 5 --noproxy '*' -o /dev/null
 fi
 rc=0
 common="--headless --no-sandbox --disable-gpu --hide-scrollbars --no-first-run --disable-background-networking --force-device-scale-factor=1 --user-data-dir=.chrome-profile --virtual-time-budget=4000"
-"$chrome" $common "$4" --window-size=1280,900 --screenshot=shot-desktop.png "$url" || rc=$?
-"$chrome" $common "$4" --window-size=390,844 --screenshot=shot-phone.png "$url" || rc=$?
+"$chrome" $common $gl $5 "$4" --window-size=1280,900 --screenshot=shot-desktop.png "$url" || rc=$?
+"$chrome" $common $gl $5 "$4" --window-size=390,844 --screenshot=shot-phone.png "$url" || rc=$?
 stop
 tail -n 20 preview.log >&2
 exit $rc`
@@ -163,8 +189,9 @@ exit $rc`
 // browserNoiseRe matches lines Chromium prints on every machine without a desktop session.
 var browserNoiseRe = regexp.MustCompile(`ERROR:dbus/|Failed to connect to the bus`)
 
-// browserFailed says why the browser gave no picture: a FATAL line when there is one, else the first line that is not noise.
-func browserFailed(out *ExecOutput) error {
+// browserFailed says on which node and why the browser gave no picture: a FATAL line when there is one, else the first line
+// that is not noise.
+func browserFailed(node string, out *ExecOutput) error {
 	why := ""
 	for _, l := range strings.Split(out.StderrTail, "\n") {
 		if l = strings.TrimSpace(l); l == "" || browserNoiseRe.MatchString(l) {
@@ -176,7 +203,7 @@ func browserFailed(out *ExecOutput) error {
 		}
 		why = firstNonEmpty(why, l)
 	}
-	return fmt.Errorf("the browser failed (exit %d): %s", out.ExitCode, firstLine(firstNonEmpty(why, "it did not say why"), 400))
+	return fmt.Errorf("the browser failed on %s (exit %d): %s", node, out.ExitCode, firstLine(firstNonEmpty(why, "it did not say why"), 400))
 }
 
 // appNoStart is the preview's error when nothing answers at the app's address, with the end of what the app printed.
@@ -249,6 +276,31 @@ func (t *Task) shotName(idx int, label, kind string) string {
 
 func isPNG(b []byte) bool { return len(b) > 8 && string(b[1:4]) == "PNG" }
 
+// shotNode is where the screenshots of one renderShots call are taken. After a crash it moves, once, to another node when
+// there is one, and adds noGLFlag; the rest of the call stays there.
+type shotNode struct {
+	id, bin string
+	extra   []string
+}
+
+func toolBin(t ToolInfo) string { return firstNonEmpty(t.Path, t.Cmd) }
+
+// retryShot sets up the second try after a crashed browser. sh: the job needs a node with a Unix shell (an app preview).
+func (c *Controller) retryShot(t *Task, at *shotNode, out *ExecOutput, sh bool) {
+	why := browserFailed(c.nodeLabel(at.id), out)
+	var others []string
+	for _, id := range c.execNodesFor(t) {
+		if id != at.id && (!sh || c.nodeShell(id) == shellSh) {
+			others = append(others, id)
+		}
+	}
+	if id, tool, ok := c.leastBusyWith(others, "chromium"); ok {
+		at.id, at.bin = id, toolBin(tool)
+	}
+	at.extra = []string{noGLFlag}
+	t.logf("warn", "%v. Trying the screenshot once more, on %s.", why, c.nodeLabel(at.id))
+}
+
 // renderShots renders every target at both widths on a Chromium node.
 func (c *Controller) renderShots(ctx context.Context, t *Task, targets []shotTarget) ([]Shot, error) {
 	node, tool, ok := c.chromiumNodeFor(t)
@@ -258,10 +310,8 @@ func (c *Controller) renderShots(ctx context.Context, t *Task, targets []shotTar
 		}
 		return nil, errors.New(noChromiumNote)
 	}
-	bin := tool.Path
-	if bin == "" {
-		bin = tool.Cmd
-	}
+	at := &shotNode{id: node, bin: toolBin(tool)}
+	t.logf("info", "Screenshots are taken on %s.", c.nodeLabel(node))
 	inputs, srcs, _ := repoJobInputs(t.repoDir())
 	if err := os.MkdirAll(t.shotsDir(), 0o755); err != nil {
 		return nil, err
@@ -276,14 +326,21 @@ func (c *Controller) renderShots(ctx context.Context, t *Task, targets []shotTar
 		var out *ExecOutput
 		var err error
 		if tg.URL != "" {
-			if n := c.nodeShell(node); n != shellSh {
+			if n := c.nodeShell(at.id); n != shellSh {
 				return nil, errors.New("previewing a running app needs a Linux or macOS node that runs commands, with Chromium (this one uses " + n + ")")
 			}
-			out, files, err = c.runCollectJob(ctx, node, []string{"sh", "-c", appShotScript, "sh", bin, tg.Cmd, tg.URL, shotProxyArg()}, inputs, srcs, []string{"shot-desktop.png", "shot-phone.png"}, t.Title+" · screenshots")
+			for {
+				argv := []string{"sh", "-c", appShotScript, "sh", at.bin, tg.Cmd, tg.URL, shotProxyArg()}
+				out, files, err = c.runCollectJob(ctx, at.id, append(argv, at.extra...), inputs, srcs, []string{"shot-desktop.png", "shot-phone.png"}, t.Title+" · screenshots")
+				if err != nil || at.extra != nil || !browserCrashed(out) {
+					break
+				}
+				c.retryShot(t, at, out, true)
+			}
 			if err == nil && out.ExitCode == 97 {
 				err = appNoStart{strings.TrimSpace(javaNote.ReplaceAllString(out.StderrTail, ""))}
 			} else if err == nil && out.ExitCode != 0 {
-				err = browserFailed(out)
+				err = browserFailed(c.nodeLabel(at.id), out)
 			}
 			if err != nil {
 				return nil, err
@@ -303,19 +360,18 @@ func (c *Controller) renderShots(ctx context.Context, t *Task, targets []shotTar
 			w, h int
 		}{{"desktop", shotDesktopW, shotDesktopH}, {"phone", shotPhoneW, shotPhoneH}} {
 			outName := "shot-" + v.kind + ".png"
-			for try := 0; ; try++ {
-				out, files, err = c.runCollectJob(ctx, node, shotArgv(chromeArgs(bin, outName, v.w, v.h, tg.Page)), inputs, srcs, []string{outName}, t.Title+" · screenshots")
-				if err != nil || try > 0 || out.ExitCode <= 128 || len(files[outName]) > 0 {
+			for {
+				out, files, err = c.runCollectJob(ctx, at.id, shotArgv(chromeArgs(at.bin, outName, v.w, v.h, tg.Page, at.extra...)), inputs, srcs, []string{outName}, t.Title+" · screenshots")
+				if err != nil || at.extra != nil || !browserCrashed(out) || len(files[outName]) > 0 {
 					break
 				}
-				// the browser itself crashed (128 and up is a signal): that is seldom the page's doing
-				t.logf("warn", "%v. Trying the screenshot once more.", browserFailed(out))
+				c.retryShot(t, at, out, false)
 			}
 			if err != nil {
 				return nil, err
 			}
 			if out.ExitCode != 0 && len(files[outName]) == 0 {
-				return nil, browserFailed(out)
+				return nil, browserFailed(c.nodeLabel(at.id), out)
 			}
 			name := t.shotName(i, tg.Label, v.kind)
 			if err := t.saveShot(name, files[outName]); err != nil {

@@ -204,7 +204,7 @@ is running. Workers and reviewers do not see images; the planner's plan carries 
 
 **Screenshots, visual review and mockups.** When a task writes web pages, an exec node that has Chromium or
 Chrome renders them at desktop (1280 px) and phone (390 px) width and the screenshots appear in the
-conversation, before the tests run. If the planner can read images (Claude, an OpenRouter vision model, or a
+conversation, before the tests run. Where the sandbox keeps the list of graphics cards from a command (Linux nodes without a private file tree, such as Ubuntu 24.04 and later), the browser runs without OpenGL, so a page that draws with WebGL is blank in its screenshot. If the browser crashes, the screenshot is tried once more without OpenGL, on another node with Chromium when there is one; the task's log names the node. If the planner can read images (Claude, an OpenRouter vision model, or a
 local Vision model) it then looks at the screenshots against your request and, if something is cut off,
 unreadable or scrolls sideways on the phone, rewrites the files and the page is rendered again (at most 2
 rounds; each is a planner call and counts against the spending cap). While a page is photographed it may only reach the previewed app on the node itself and the common script, style and font CDNs (jsDelivr, cdnjs, unpkg, Google Fonts and a few more); anything else, such as an image from another site, is refused and shows as missing. A node owner can allow more hosts with `OUTPOST_SHOT_ALLOW_HOSTS` (comma separated names) in the controller's environment. Pages come from the plan's

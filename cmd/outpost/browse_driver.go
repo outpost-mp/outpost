@@ -717,6 +717,9 @@ func runBrowseDriver(args []string) int {
 		"--disable-features=OptimizationHints,MediaRouter,Translate,AutofillServerCommunication,CertificateTransparencyComponentUpdater,InterestFeedContentSuggestions",
 		"--user-data-dir=" + profile, "--window-size=1280,900",
 		"--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1", "about:blank"}
+	if pciHidden() {
+		cargs = append([]string{noGLFlag}, cargs...)
+	}
 	cmd := exec.CommandContext(context.Background(), *chrome, cargs...)
 	if tmp, ok := shortTempDir(); ok { // Chromium puts a unix socket in TMPDIR, and its path may not exceed about 100 characters
 		onStop(func() { os.RemoveAll(tmp) })
