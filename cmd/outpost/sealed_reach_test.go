@@ -51,9 +51,6 @@ func TestAdminsSealedAppReachesOnlyTheAdminsOwnTasks(t *testing.T) {
 		t.Errorf("approved with the setting off: status %s", st.Status)
 	}
 	h.c.settings.MCPAllowApprove = true
-	if got := call("approve_plan", `{"task_id":"admins"}`); !strings.Contains(got, "Plan approved") {
-		t.Errorf("approve_plan with the setting on: %s", got)
-	}
 	if st := h.c.tasks["sams"]; st.Status != "awaiting_approval" || st.MCPSteered || len(st.Messages) != 0 {
 		t.Errorf("somebody else's task was changed: status %s, steered %v, %d messages", st.Status, st.MCPSteered, len(st.Messages))
 	}
@@ -86,5 +83,10 @@ func TestAdminsSealedAppReachesOnlyTheAdminsOwnTasks(t *testing.T) {
 	h.c.authMCP(h.c.handleMCP)(w, r)
 	if !strings.Contains(w.Body.String(), "Title of sams") {
 		t.Errorf("an admin's token lists: %s", w.Body)
+	}
+
+	// With the setting on, a copy approves a plan of its own account. Last: the task runs on from here.
+	if got := call("approve_plan", `{"task_id":"admins"}`); !strings.Contains(got, "Plan approved") {
+		t.Errorf("approve_plan with the setting on: %s", got)
 	}
 }
