@@ -119,6 +119,8 @@ for (const [id, t] of Object.entries(APPS)) {
 // The buttons in the sidebar; renderSide calls this with every new state.
 const appOn = (id) => ((state && state.apps) || []).find((x) => x.id === id);
 function appsSide() {
+  // Whoever opens an app wants its clock and its schedules in their own time zone. The app's port gets this cookie too.
+  if (state && (state.apps || []).length) document.cookie = '__Host-outpost_zone=' + (Intl.DateTimeFormat().resolvedOptions().timeZone || '') + '; path=/; secure; samesite=lax; max-age=34560000';
   for (const id of Object.keys(APPS)) {
     const b = $('side-' + id), a = appOn(id);
     b.classList.toggle('hidden', !a);

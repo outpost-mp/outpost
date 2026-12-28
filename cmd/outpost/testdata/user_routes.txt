@@ -205,3 +205,4 @@ POST /api/templates
 POST /api/templates/{id}
 POST /api/templates/{id}/run
 POST /api/tryouts
+POST /api/lost-chats

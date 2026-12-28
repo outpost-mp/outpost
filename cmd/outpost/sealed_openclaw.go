@@ -28,7 +28,7 @@ var openclawKind = &sealedKind{
 	ID: "openclaw", Name: "OpenClaw",
 	Registry: "https://ghcr.io", Image: "openclaw/openclaw", Tag: "latest",
 	RegistryEnv: "OUTPOST_OPENCLAW_REGISTRY", PortEnv: "OUTPOST_OPENCLAW_PORT", Port: 8447,
-	UIDs: 1_950_000_000, Format: "1",
+	UIDs: 1_950_000_000, Format: "2",
 	Program: "app/openclaw.mjs", Host: openclawHost, Ready: "/readyz", MinCtx: openclawCtx,
 	SkillDir: "state/skills",
 	version:  func(_ *os.Root, im *ociimage.Image) string { return im.Labels["org.opencontainers.image.version"] },

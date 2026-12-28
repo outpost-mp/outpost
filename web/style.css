@@ -888,6 +888,13 @@ details.live summary { cursor: pointer; font-size: 12px; color: var(--muted); }
 @media (max-width: 860px) { .cat-row { grid-template-columns: minmax(0, 1fr) auto; } .cat-row > span { display: none; } .cat-act .cat-store { display: none; } }
 .recovered-list { margin: 4px 0 8px 18px; padding: 0; }
 .recovered-banner { margin: 0; border-radius: 0; }
+.lost-head { max-width: 860px; display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; justify-content: space-between; }
+.lost-acts { display: flex; flex-wrap: wrap; gap: 6px; }
+.lost-list { list-style: none; margin: 6px 0 0; padding: 0; max-width: 860px; }
+.lost-list li { display: flex; align-items: center; gap: 8px; padding: 3px 0; border-top: 1px solid var(--line); }
+.lost-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lost-meta { color: var(--muted); white-space: nowrap; }
+@media (max-width: 600px) { .lost-meta { display: none; } }
 
 /* Check cluster, node logs */
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }

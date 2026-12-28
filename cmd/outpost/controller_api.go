@@ -276,7 +276,11 @@ func (c *Controller) withState(u *User, encode func(map[string]any)) {
 	snaps := c.templateTaskSnaps() // task locks are never taken under c.mu, so the saved tasks' statuses are read first
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	encode(c.stateFor(u, c.stateViewLocked(snaps, disk)))
+	st := c.stateFor(u, c.stateViewLocked(snaps, disk))
+	if lost := c.lostChatsLocked(u); len(lost) > 0 {
+		st["lost_chats"] = lost // each person's own (lost_chats.go)
+	}
+	encode(st)
 }
 
 // stateDisk is the part of the state view that is read from the controller's disk.

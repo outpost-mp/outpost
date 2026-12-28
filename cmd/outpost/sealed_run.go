@@ -165,6 +165,8 @@ type sealedBox struct {
 	n       int
 	version string
 	token   string
+	zone    string // the time zone it was started with, once zoned; h.mu
+	zoned   bool
 
 	mu    sync.Mutex
 	state string // starting, running, failed
@@ -224,12 +226,15 @@ Those machines cannot see your files: put everything they need into the request.
 `
 
 // launchFor is what runs in the box and with which environment.
-func (k *sealedKind) launchFor(v *sealedVersion, token string) sealedLaunch {
+func (k *sealedKind) launchFor(v *sealedVersion, token, zone string) sealedLaunch {
 	const direct = "127.0.0.1,localhost,::1"
 	l := k.launch(v, token)
 	l.Name = k.Name
 	l.Env = append(l.Env, "HOME=/opt/data", "USER="+k.ID, "LOGNAME="+k.ID, "SHELL=/bin/bash", "OUTPOST_KEY=not-needed", "TERM=xterm-256color", "LANG=C.UTF-8",
 		"HTTP_PROXY="+sealedProxy, "HTTPS_PROXY="+sealedProxy, "http_proxy="+sealedProxy, "https_proxy="+sealedProxy, "NO_PROXY="+direct, "no_proxy="+direct, "NODE_USE_ENV_PROXY=1")
+	if zone != "" {
+		l.Env = append(l.Env, "TZ="+zone)
+	}
 	return l
 }
 
@@ -311,8 +316,10 @@ func (h *sealedApp) openBox(b *sealedBox, v *sealedVersion) error {
 // sealedAPI answers what a box asks of the controller: how to start, the models, and the MCP server. All of it as the
 // box's account, which is looked up anew for each request; what a request says about itself is dropped.
 func (h *sealedApp) api(b *sealedBox, v *sealedVersion) http.Handler {
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /start", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, b.kind.launchFor(v, b.token)) })
+	mux, zone := http.NewServeMux(), h.zoneFor(b, v)
+	mux.HandleFunc("GET /start", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, 200, b.kind.launchFor(v, b.token, zone))
+	})
 	mux.HandleFunc("GET /v1/models", h.c.authAPI(h.c.handleV1Models))
 	mux.HandleFunc("GET /v1/models/{id...}", h.c.authAPI(h.c.handleV1Model))
 	mux.HandleFunc("POST /v1/chat/completions", h.c.authAPI(h.c.handleV1Chat))
