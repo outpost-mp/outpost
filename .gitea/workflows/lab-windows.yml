@@ -117,6 +117,7 @@ jobs:
           $list = $LASTEXITCODE
           go test -count=1 -p 1 -timeout 20m $others
           $test = $LASTEXITCODE
+          go test -count=3 -v -run 'SilentPeer|LastPeerMay' ./transfer # PROBE
           $probe.StandardInput.Close(); Write-Host '== stalls'; Write-Host $said.Result # PROBE
           Write-Host "go vet exit $vet, go test exit $main (cmd/outpost), $test (the others), go list exit $list"
           if ($vet -ne 0 -or $main -ne 0 -or $test -ne 0 -or $list -ne 0) { exit 1 }

@@ -24,6 +24,7 @@ type cutter struct {
 	limit atomic.Int64 // a connection is reset once it has carried this many bytes back; 0 = never
 	down  atomic.Bool  // new connections are dropped at once
 	back  atomic.Int64 // bytes carried back in all
+	came  atomic.Int64 // connections that came in
 	mu    sync.Mutex
 	open  []net.Conn
 }
@@ -41,6 +42,7 @@ func newCutter(t *testing.T, to string) *cutter {
 			if err != nil {
 				return
 			}
+			c.came.Add(1)
 			go c.carry(in)
 		}
 	}()
@@ -167,11 +169,15 @@ func TestSilentPeerLosesItsChunkAtOnce(t *testing.T) {
 	src, data, sum := makeFile(t, 2*testChunk)
 	good := newPeer(t, "good", src, "tok")
 	release := make(chan struct{})
+	start := time.Now()
+	var asked atomic.Int64
 	silent := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !strings.HasPrefix(r.URL.Path, "/v1/file/") {
 			http.NotFound(w, r)
 			return
 		}
+		asked.Add(1)
+		t.Logf("%s: the silent peer is asked for %s", time.Since(start), r.Header.Get("Range"))
 		w.WriteHeader(http.StatusPartialContent)
 		if strings.HasPrefix(r.Header.Get("Range"), "bytes=0-") || strings.HasPrefix(r.Header.Get("Range"), "bytes=65536-") {
 			w.Write([]byte("x")) // only the first time: later tries bring nothing
@@ -182,7 +188,7 @@ func TestSilentPeerLosesItsChunkAtOnce(t *testing.T) {
 	defer silent.Close()
 	defer close(release)
 	dest := filepath.Join(t.TempDir(), "o.gguf")
-	start := time.Now()
+	start = time.Now()
 	if _, err := Fetch(t.Context(), req(dest, len(data), sum, Peer{Name: "silent", Addr: silent.Listener.Addr().String(), Fingerprint: Fingerprint(silent.Certificate().Raw)}, good.Peer)); err != nil {
 		t.Fatal(err)
 	}
@@ -220,10 +226,12 @@ func TestLastPeerMayComeBack(t *testing.T) {
 	} {
 		r := req(filepath.Join(t.TempDir(), "x.gguf"), size, sum, p.Peer)
 		change(&p.Peer, &r)
-		start := time.Now()
-		if _, err := Fetch(t.Context(), r); err == nil {
+		start, before := time.Now(), c.came.Load()
+		_, err := Fetch(t.Context(), r)
+		if err == nil {
 			t.Errorf("wrong %s: no error", name)
 		}
+		t.Logf("wrong %s: %s, %d connections, %v", name, time.Since(start), c.came.Load()-before, err)
 		if took := time.Since(start); took > 10*time.Second {
 			t.Errorf("wrong %s: failed only after %s", name, took)
 		}
