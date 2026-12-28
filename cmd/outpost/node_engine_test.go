@@ -275,6 +275,55 @@ func TestAttachedServerRetriesWithoutFieldsItRefuses(t *testing.T) {
 	}
 }
 
+// Strata checks a JSON answer after writing it and refuses a bad one with 502 (or with an error in
+// the stream). That is the model's answer being wrong, not the node being gone.
+func TestAttachedServerAsksAgainWithoutASchemaTheAnswerDidNotMatch(t *testing.T) {
+	const refusal = `{"error":{"type":"structured_output_failed","code":"structured_output_failed","message":"model did not return valid JSON: line 1"}}`
+	for _, inStream := range []bool{false, true} {
+		var mu sync.Mutex
+		var bodies []map[string]any
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/v1/models" {
+				fmt.Fprint(w, `{"data":[{"id":"m"}]}`)
+				return
+			}
+			var body map[string]any
+			json.NewDecoder(r.Body).Decode(&body)
+			mu.Lock()
+			bodies = append(bodies, body)
+			mu.Unlock()
+			switch {
+			case body["response_format"] == nil:
+				fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"{}\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
+			case inStream:
+				fmt.Fprintf(w, "data: %s\n\n", refusal)
+			default:
+				http.Error(w, refusal, http.StatusBadGateway)
+			}
+		}))
+		n := attachNode(t, engineConfig{URL: srv.URL})
+		out, e := n.ext.chat(context.Background(), InferenceSpec{Messages: []ChatMessage{{Role: "user", Content: "hi"}},
+			Params: InferenceParams{NoThink: true, JSONSchema: json.RawMessage(`{"type":"object"}`)}}, func(bool, string) {}, nil, nil)
+		if e != nil || out.Text != "{}" {
+			t.Fatalf("in stream %v: %+v %v", inStream, out, e)
+		}
+		if len(bodies) != 2 || bodies[1]["response_format"] != nil || bodies[1]["chat_template_kwargs"] == nil {
+			t.Fatalf("in stream %v: the second call should drop only the schema: %v", inStream, bodies)
+		}
+		srv.Close()
+	}
+}
+
+func TestAttachedServerRefusalsThatMayPass(t *testing.T) {
+	if e := engineRefused("s", "429 Too Many Requests", 429, nil); !e.Retryable || e.Code != "inference_unavailable" {
+		t.Errorf("a busy server is worth another try: %+v", e)
+	}
+	e := engineRefused("s", "502 Bad Gateway", 502, []byte(`{"error":{"code":"structured_output_failed","message":"bad"}}`))
+	if e.Retryable || e.Code != "inference_failed" {
+		t.Errorf("a malformed answer says nothing against the node: %+v", e)
+	}
+}
+
 func TestAttachedServerRedirectIsNotFollowed(t *testing.T) {
 	var hit bool
 	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hit = true }))

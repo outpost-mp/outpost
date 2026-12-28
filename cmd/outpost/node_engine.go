@@ -508,16 +508,49 @@ func engineChat(outer context.Context, cfg *engineConfig, key, model string, spe
 			cancelReq()
 			return engineChat(outer, cfg, key, model, spec, false, emit, prog, tool)
 		}
-		return nil, refusedErr(cfg.Label, resp.Status, resp.StatusCode, msg)
+		return engineRetrySchema(outer, cfg, key, model, spec, extras, engineRefused(cfg.Label, resp.Status, resp.StatusCode, msg), emit, prog, tool)
 	}
 	quiet := watchStall(ctx, cancelReq, len(spec.Tools) > 0)
-	return readChatStream(outer, ctx, cancelReq, resp.Body, chatStreamOpts{model: model, thinkBudget: spec.Params.ThinkBudget, maxTokens: spec.Params.MaxTokens, start: start, alive: quiet.alive,
+	out, fail := readChatStream(outer, ctx, cancelReq, resp.Body, chatStreamOpts{model: model, thinkBudget: spec.Params.ThinkBudget, maxTokens: spec.Params.MaxTokens, start: start, alive: quiet.alive,
 		hung: func() *ErrInfo {
 			if quiet.stalled.Load() {
 				return stalledErr()
 			}
 			return nil
 		}}, emit, prog, tool)
+	if fail != nil {
+		cancelReq()
+		return engineRetrySchema(outer, cfg, key, model, spec, extras, fail, emit, prog, tool)
+	}
+	return out, nil
+}
+
+// engineBadJSON is how Strata says that the model's answer did not match the asked JSON form. It
+// does not hold the model to the form as llama-server and vLLM do: it checks the answer afterwards
+// and refuses it, with status 502 and error code structured_output_failed.
+const engineBadJSON = "did not return valid JSON"
+
+// engineRefused is refusedErr for an attached server. A busy server (429, its queue timed out) is
+// worth another try, and a model's malformed answer says nothing against the node.
+func engineRefused(label, status string, code int, body []byte) *ErrInfo {
+	switch {
+	case code == http.StatusTooManyRequests:
+		return errf("inference_unavailable", true, "%s", serverRefusal(label, status, body))
+	case bytes.Contains(body, []byte("structured_output_failed")):
+		return errf("inference_failed", false, "%s: the model %s (%s)", label, engineBadJSON, serverRefusal(label, status, body))
+	}
+	return refusedErr(label, status, code, body)
+}
+
+// engineRetrySchema asks once more without the JSON schema when the server refused the answer for
+// not matching it. The caller's prompt still asks for JSON, and reads the answer leniently.
+func engineRetrySchema(outer context.Context, cfg *engineConfig, key, model string, spec InferenceSpec, extras bool, fail *ErrInfo, emit func(reasoning bool, text string), prog func(promptProgress), tool func(ToolDelta)) (*InferenceOutput, *ErrInfo) {
+	if !extras || len(spec.Params.JSONSchema) == 0 || !strings.Contains(fail.Message, engineBadJSON) {
+		return nil, fail
+	}
+	log.Printf("%s could not give an answer that matches the JSON schema; asking again without it", cfg.Label)
+	spec.Params.JSONSchema = nil
+	return engineChat(outer, cfg, key, model, spec, extras, emit, prog, tool)
 }
 
 // ---- attach from the web UI (an admin, through the controller) ----
