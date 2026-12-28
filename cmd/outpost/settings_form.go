@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"maps"
 	"net/http"
 	"strings"
 )
@@ -144,27 +143,30 @@ func (c *Controller) handleSaveSettings(w http.ResponseWriter, r *http.Request) 
 
 // changeSettings saves what the form asks for and does what follows from it, or changes nothing and says why.
 func (c *Controller) changeSettings(r *http.Request, req *settingsForm, keys settingsKeys) (code int, err error) {
-	c.mu.Lock()
-	s := &settingsChange{c: c, req: req, set: c.settings, keys: keys}
-	s.set.Notify.Events = maps.Clone(s.set.Notify.Events) // the only part that is changed in place
-	for _, group := range []func() error{s.notifyLocked, s.planningLocked, s.chatLocked, s.modelsLocked, s.nodesLocked, s.accessLocked, s.updatesLocked} {
-		if err := group(); err != nil {
-			c.mu.Unlock()
-			return 400, err
+	var s *settingsChange
+	code = 500
+	err = c.saveSettings(func(set *Settings) error {
+		s = &settingsChange{c: c, req: req, set: *set, keys: keys} // anew each time: saveSettings may ask twice
+		for _, group := range []func() error{s.notifyLocked, s.planningLocked, s.chatLocked, s.modelsLocked, s.nodesLocked, s.accessLocked, s.updatesLocked} {
+			if err := group(); err != nil {
+				code = 400
+				return err
+			}
 		}
+		if req.KeepCalls != nil && *req.KeepCalls != c.settings.KeepCalls {
+			was, now := c.settings.KeepCalls, *req.KeepCalls
+			s.then = append(s.then, func() { c.audit(r, "settings.keep_calls", fmt.Sprintf("%d -> %d", was, now)) })
+		}
+		*set = s.set
+		return nil
+	}, func() {
+		for _, f := range s.placed {
+			f()
+		}
+	})
+	if err != nil {
+		return code, err
 	}
-	if req.KeepCalls != nil && *req.KeepCalls != c.settings.KeepCalls {
-		was, now := c.settings.KeepCalls, *req.KeepCalls
-		s.then = append(s.then, func() { c.audit(r, "settings.keep_calls", fmt.Sprintf("%d -> %d", was, now)) })
-	}
-	if err := c.putSettingsLocked(s.set); err != nil {
-		c.mu.Unlock()
-		return 500, err
-	}
-	for _, f := range s.placed {
-		f()
-	}
-	c.mu.Unlock()
 	for _, f := range s.then {
 		f()
 	}
@@ -328,7 +330,7 @@ func (s *settingsChange) modelsLocked() error {
 	req, set, c := s.req, &s.set, s.c
 	setTo(s.keys.hf, &set.HFTokenEnc)
 	if s.keys.hf != nil {
-		c.retryLoadsLocked() // a model that failed for lack of access may load now
+		s.placed = append(s.placed, c.retryLoadsLocked) // a model that failed for lack of access may load now
 	}
 	if req.ModelSource != nil {
 		v, err := cleanModelSource(*req.ModelSource)

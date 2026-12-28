@@ -14,8 +14,6 @@ import (
 	"net/url"
 	"strings"
 	"time"
-
-	"outpost/internal/netguard"
 )
 
 const configExportFormat = 1
@@ -166,7 +164,8 @@ func (c *Controller) cleanImportedSettingsLocked(next *Settings, prev Settings) 
 	next.Instructions = clipInstructions(next.Instructions)
 	next.ChatInstructions = clipChatInstructions(next.ChatInstructions)
 	next.ChatPersonas = cleanPersonas(next.ChatPersonas)
-	next.TrustedProxies = setTrustedProxies(next.TrustedProxies)
+	_, proxies, _ := parseProxyList(next.TrustedProxies)
+	next.TrustedProxies = strings.Join(proxies, "\n")
 	if v, err := cleanModelSource(next.ModelSource); err == nil {
 		next.ModelSource = v
 	} else {
@@ -351,23 +350,23 @@ func (c *Controller) applyConfigImport(e *configExport, importer string) (settin
 		c.mu.Unlock()
 		prep = append(prep, prepared{t, !t.Headless || c.scheduleAllowed(t.Request, owner) == nil})
 	}
-	c.mu.Lock()
-	next, err := settingsWithFile(c.settings, taken, b)
-	if err != nil {
-		c.mu.Unlock()
-		return 0, 0, 0, fmt.Errorf("settings: %w", err)
-	}
-	fx := c.cleanImportedSettingsLocked(&next, c.settings)
-	capChanged := next.MonthlyCapUSD != c.settings.MonthlyCapUSD
-	c.settings = next
-	c.nt.dropActs()                // an import may change where notifications go: links already sent stop working
-	netguard.SetOn(next.LocalOnly) // an imported file can carry the switch; handleConfigImport pushes it to the nodes
-	c.msgLocalOnly()
-	c.healthLog().setThresholds(healthAmberOf(next), healthRedOf(next))
-	if err = c.saveSettingsLocked(); err != nil { // before the rest changes: a failed import changes nothing
-		c.mu.Unlock()
+	var fx importSideEffects
+	capChanged := false
+	// Before the rest changes: a failed import changes nothing. A file can carry local-only mode, which handleConfigImport
+	// pushes to the nodes; an import may change where notifications go, so links already sent stop working.
+	if err = c.saveSettings(func(s *Settings) error {
+		next, err := settingsWithFile(*s, taken, b)
+		if err != nil {
+			return fmt.Errorf("settings: %w", err)
+		}
+		fx = c.cleanImportedSettingsLocked(&next, c.settings)
+		capChanged = next.MonthlyCapUSD != s.MonthlyCapUSD
+		*s = next
+		return nil
+	}, c.nt.dropActs); err != nil {
 		return
 	}
+	c.mu.Lock()
 	settings = len(taken) // the others are this controller's own and stay as they were
 	for _, pr := range prep {
 		t := pr.t
@@ -404,6 +403,7 @@ func (c *Controller) applyConfigImport(e *configExport, importer string) (settin
 	c.saveTemplatesLocked()
 	c.saveNodesLocked()
 	c.mu.Unlock()
+	c.templatesSavedNow()
 	c.nodesSavedNow()
 	if capChanged {
 		c.wakeMonthlyPaused()

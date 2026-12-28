@@ -332,16 +332,11 @@ func TestRemovedTextIsNotInTheSecondCopy(t *testing.T) {
 	if w := g.call("DELETE", "/api/groups/"+grp.ID, "", "sA"); w.Code != 200 {
 		t.Fatal(w.Body.String())
 	}
-	c.mu.Lock()
-	c.settings.InstanceName = goneMark
-	if err := c.saveSettingsLocked(); err != nil {
-		t.Fatal(err)
+	for _, name := range []string{goneMark, ""} {
+		if err := c.saveSettings(func(st *Settings) error { st.InstanceName = name; return nil }, nil); err != nil {
+			t.Fatal(err)
+		}
 	}
-	c.settings.InstanceName = ""
-	if err := c.saveSettingsLocked(); err != nil {
-		t.Fatal(err)
-	}
-	c.mu.Unlock()
 	if left := leftIn(t, c.dataDir); len(left) != 0 {
 		t.Errorf("removed text is still readable in: %v", left)
 	}

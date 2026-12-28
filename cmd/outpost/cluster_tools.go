@@ -624,6 +624,7 @@ func (c *Controller) setAlwaysAllow(uid, kind string, on bool) {
 	if !slices.Contains(actionKinds, kind) && !strings.HasPrefix(kind, "mcp:") {
 		return
 	}
+	defer c.prefsSavedNow()
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	u := c.userByIDLocked(ownerID(uid))

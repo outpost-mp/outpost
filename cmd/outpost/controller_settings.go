@@ -169,50 +169,64 @@ func (c *Controller) settingsInEffectLocked() {
 	c.healthLog().setThresholds(healthAmberOf(c.settings), healthRedOf(c.settings))
 }
 
-// putSettingsLocked saves s and puts it in the place of the settings; when it cannot be saved, nothing has changed.
-// c.mu must be held.
-func (c *Controller) putSettingsLocked(s Settings) error {
-	if err := c.writeSettingsLocked(s); err != nil {
-		return err
-	}
-	c.settings = s
-	c.settingsInEffectLocked()
-	return nil
-}
-
-func (c *Controller) writeSettingsLocked(s Settings) error {
-	b, _ := json.MarshalIndent(s, "", "  ")
-	if err := writeFileAtomicBackup(c.settingsPath(), b, 0o600); err != nil {
-		return errors.New(explainErr(err))
-	}
-	c.settingsSaved = b
-	refreshCopy(c.settingsPath()) // a key, token or address that was just cleared must not stay readable in the previous copy
-	return nil
-}
-
-// saveSettingsLocked saves the settings, or puts back the ones that were saved last and returns the error, so that a
-// change that was reported as failed is not in effect until the next restart. c.mu must be held.
-func (c *Controller) saveSettingsLocked() error {
-	err := c.writeSettingsLocked(c.settings)
-	if err == nil {
-		return nil
-	}
-	if c.settingsSaved != nil {
-		old := defaultSettings()
-		if json.Unmarshal(c.settingsSaved, &old) == nil {
-			c.settings = old
-			c.settingsInEffectLocked()
+// saveSettings changes the settings and returns once that is on disk. change gets a copy to change; when it refuses, or
+// when the disk does not take the result, nothing has changed and nobody has seen the new values. placed, if not nil, runs
+// at the moment the new settings are in effect. Both run with c.mu held, which is free while the file is written: when
+// something else changed the settings meanwhile (saveSettingsKeptLocked), change is called again, on top of that. So it
+// must do nothing but change the copy.
+func (c *Controller) saveSettings(change func(*Settings) error, placed func()) error {
+	c.settingsTurn.Lock()
+	defer c.settingsTurn.Unlock()
+	for {
+		done, err := c.trySettings(change, placed)
+		if done || err != nil {
+			return err
 		}
 	}
-	return err
 }
 
-// saveSettingsKeptLocked is for changes the controller makes itself, with nobody to tell that they failed: the change
-// stays in effect and is saved as soon as the disk takes it. c.mu must be held.
+func (c *Controller) trySettings(change func(*Settings) error, placed func()) (done bool, err error) {
+	c.mu.Lock()
+	s, rev := c.settings.clone(), c.settingsRev
+	if err := change(&s); err != nil {
+		c.mu.Unlock()
+		return false, err
+	}
+	b, _ := json.MarshalIndent(s, "", "  ")
+	saved := c.files.writeOrFail(c.settingsPath(), b, 0o600) // with c.mu held, so that it is written in the order of the changes
+	c.mu.Unlock()
+	if err := saved.wait(); err != nil {
+		return false, errors.New(explainErr(err))
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.settingsRev != rev {
+		return false, nil // the newer save does not have this change in it
+	}
+	c.settings, c.settingsSaved = s, b
+	c.settingsRev++
+	c.settingsInEffectLocked()
+	if placed != nil {
+		placed()
+	}
+	return true, nil
+}
+
+// clone shares nothing with s. All of the settings are in settings.json, so that is the way to copy them.
+func (s Settings) clone() (cp Settings) {
+	b, _ := json.Marshal(s)
+	_ = json.Unmarshal(b, &cp)
+	return cp
+}
+
+// saveSettingsKeptLocked is for a change made to c.settings itself that nobody has to be told of when it cannot be saved:
+// it stays in effect and is saved as soon as the disk takes it. Every such change must be followed by this before c.mu is
+// given back, or saveSettings undoes it. c.mu must be held.
 func (c *Controller) saveSettingsKeptLocked() {
 	b, _ := json.MarshalIndent(c.settings, "", "  ")
-	_ = keepFile("the settings", c.settingsPath(), b, 0o600, keepBackup)
+	c.files.write(c.settingsPath(), b, 0o600, keepBackup)
 	c.settingsSaved = b
+	c.settingsRev++
 }
 
 // secretKeyMu makes the first creation of secret.key happen once: two first saves at the same moment

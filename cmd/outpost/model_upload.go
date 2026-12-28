@@ -146,6 +146,7 @@ func (c *Controller) handleUploadStart(w http.ResponseWriter, r *http.Request) {
 	for _, f := range files {
 		total += f.Size
 	}
+	defer c.modelSavedNow(name) // before the answer leaves, once c.mu is free (asyncwrite.go)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	m := c.models[name]
@@ -307,12 +308,22 @@ func (c *Controller) handleUploadChunk(w http.ResponseWriter, r *http.Request) {
 	if have == f.Bytes {
 		if !isGGUFFile(part) {
 			dropPart(part)
+			gone := false
 			c.mu.Lock()
 			if len(m.Files) == 1 && c.models[name] == m { // nothing to go on with: do not leave "choose the same file again" in the library
 				delete(c.models, name)
-				removeUploadDir(dir)
+				gone = true
+				c.files.drop(c.modelRecordPath(name))
 			}
 			c.mu.Unlock()
+			if gone {
+				c.modelSavedNow(name) // a record being written now would stay
+				c.mu.Lock()
+				if c.models[name] == nil {
+					removeUploadDir(dir)
+				}
+				c.mu.Unlock()
+			}
 			writeJSON(w, 400, map[string]string{"error": f.Path + " is not a GGUF model file (it does not start with GGUF)"})
 			return
 		}
@@ -337,6 +348,7 @@ func (c *Controller) handleUploadChunk(w http.ResponseWriter, r *http.Request) {
 		c.mu.Unlock()
 	}
 	ready := c.finishUploadProgress(m, name)
+	c.modelSavedNow(name)
 	writeJSON(w, 200, map[string]any{"have": have, "done": done, "ready": ready})
 }
 

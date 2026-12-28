@@ -259,7 +259,7 @@ func dcRig(t *testing.T, before func(*Controller, *dcStub)) (*Controller, *dcStu
 		t.Fatal(err)
 	}
 	m := &c.msgr
-	m.path = filepath.Join(c.dataDir, "messaging.json")
+	m.path, m.files = filepath.Join(c.dataDir, "messaging.json"), &c.files
 	m.st.Bots = map[string]*msgBot{"discord": {TokenEnc: enc, ID: "555", Name: "my-outpost"}}
 	m.st.Links = []*msgLink{{App: "discord", User: adminID, Ext: "77", To: "977", Name: "Sam"}}
 	if before != nil {

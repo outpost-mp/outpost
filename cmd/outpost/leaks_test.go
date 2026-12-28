@@ -325,13 +325,11 @@ func TestRemovedSettingsKeyLeavesNoCopy(t *testing.T) {
 	c := &Controller{dataDir: t.TempDir()}
 	c.settings = defaultSettings()
 	c.settings.AnthropicKeyEnc = "enc-" + leakKey
-	c.mu.Lock()
-	err := c.saveSettingsLocked()
+	err := saveSettingsNow(c)
 	c.settings.Notify.Browser = true
-	err = errors.Join(err, c.saveSettingsLocked()) // now the copy holds the key too
+	err = errors.Join(err, saveSettingsNow(c)) // now the copy holds the key too
 	c.settings.AnthropicKeyEnc = ""
-	err = errors.Join(err, c.saveSettingsLocked())
-	c.mu.Unlock()
+	err = errors.Join(err, saveSettingsNow(c))
 	if err != nil {
 		t.Fatal(err)
 	}

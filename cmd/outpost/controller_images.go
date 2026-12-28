@@ -157,7 +157,7 @@ func (c *Controller) loadGens() {
 		kick: make(chan struct{}, 1), hf: map[string]hfCacheEntry{}, settings: genSettings{RetentionDays: genDefaultDays, MaxGB: genDefaultGB}}
 	g.sdRel.locks = map[string]*sync.Mutex{}
 	c.gens = g
-	if c.loadList("image settings", filepath.Join(c.genDir(), "settings.json"), "The defaults are in use.", func(b []byte) error { return json.Unmarshal(b, &g.settings) }) != nil {
+	if c.loadList("image settings", c.genSettingsPath(), "The defaults are in use.", func(b []byte) error { return json.Unmarshal(b, &g.settings) }) != nil {
 		g.settings = genSettings{RetentionDays: genDefaultDays, MaxGB: genDefaultGB}
 	}
 	loadItems(c, "image", c.genDir(), "meta.json", func(r *GenRec) string { return r.ID }, func(_ string, rec *GenRec) {
@@ -172,10 +172,12 @@ func (c *Controller) loadGens() {
 	})
 }
 
+func (c *Controller) genSettingsPath() string { return filepath.Join(c.genDir(), "settings.json") }
+
 func (c *Controller) saveGenSettingsLocked() {
 	_ = os.MkdirAll(c.genDir(), 0o755)
 	b, _ := json.MarshalIndent(c.gens.settings, "", "  ")
-	_ = keepFile("the picture settings", filepath.Join(c.genDir(), "settings.json"), b, 0o600, keepPlain)
+	c.files.write(c.genSettingsPath(), b, 0o600, keepPlain) // not here: c.gens.mu is taken with c.mu held
 }
 
 func (c *Controller) saveGen(rec *GenRec) {

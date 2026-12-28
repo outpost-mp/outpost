@@ -83,6 +83,7 @@ func (c *Controller) handleImageAccept(w http.ResponseWriter, r *http.Request) {
 	c.gens.settings.Accepted[d.ID] = time.Now()
 	c.saveGenSettingsLocked()
 	c.gens.mu.Unlock()
+	c.files.settle(c.genSettingsPath())
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 
@@ -142,6 +143,7 @@ func (c *Controller) handleImageSettings(w http.ResponseWriter, r *http.Request)
 		}
 		c.saveGenSettingsLocked()
 		c.gens.mu.Unlock()
+		c.files.settle(c.genSettingsPath())
 		go c.pruneGens()
 	}
 	c.gens.mu.Lock()

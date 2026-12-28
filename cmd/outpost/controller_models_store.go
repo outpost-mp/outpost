@@ -127,6 +127,7 @@ func (c *Controller) startModelWorkAfterLocked(m *ModelRec, first func()) {
 			defer close(run)
 			waitRun(prev)
 			if first != nil {
+				c.modelSavedNow(m.Name) // first deletes files that the record before this one names
 				first()
 			}
 			c.resolveModel(ctx, m, known)
@@ -155,6 +156,7 @@ func (c *Controller) modelCurrent(m *ModelRec, gen int) bool {
 
 // handlePauseModel stops a controller download and keeps the partial files; Resume continues from them.
 func (c *Controller) handlePauseModel(w http.ResponseWriter, r *http.Request) {
+	defer c.modelSavedNow(r.PathValue("name")) // before the answer leaves, once c.mu is free (asyncwrite.go)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	m, ok := c.models[r.PathValue("name")]
@@ -171,6 +173,7 @@ func (c *Controller) handlePauseModel(w http.ResponseWriter, r *http.Request) {
 }
 
 func (c *Controller) handleResumeModel(w http.ResponseWriter, r *http.Request) {
+	defer c.modelSavedNow(r.PathValue("name"))
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	m, ok := c.models[r.PathValue("name")]
@@ -288,6 +291,7 @@ func (c *Controller) resolveModel(ctx context.Context, m *ModelRec, known bool) 
 
 // handleStoreModel downloads a direct model to the controller too.
 func (c *Controller) handleStoreModel(w http.ResponseWriter, r *http.Request) {
+	defer c.modelSavedNow(r.PathValue("name"))
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	m, ok := c.models[r.PathValue("name")]
@@ -350,6 +354,7 @@ func (c *Controller) handleUnstoreModel(w http.ResponseWriter, r *http.Request) 
 		writeJSON(w, 409, map[string]string{"error": err.Error()})
 		return
 	}
+	c.modelSavedNow(r.PathValue("name"))
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 
@@ -407,7 +412,7 @@ func (c *Controller) dropStoredFiles(m *ModelRec) {
 	if c.models[m.Name] == m && (m.Storage == "direct" || m.Share != "") {
 		entries, _ := os.ReadDir(dir)
 		for _, e := range entries {
-			if strings.HasPrefix(e.Name(), "model.json") { // and its second copy
+			if strings.HasPrefix(strings.TrimPrefix(e.Name(), "."), "model.json") { // and its second copy, and one being written now
 				continue
 			}
 			if !made && os.Mkdir(trash, 0o700) == nil {

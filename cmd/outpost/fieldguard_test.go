@@ -46,7 +46,7 @@ const (
 // controllerFieldGuard names the guard of every field of the Controller.
 var controllerFieldGuard = map[string]string{
 	// Locks.
-	"mu": gIsLock, "auditMu": gIsLock, "setupMu": gIsLock, "shareMu": gIsLock, "textMu": gIsLock, "chatMu": gIsLock,
+	"mu": gIsLock, "auditMu": gIsLock, "setupMu": gIsLock, "settingsTurn": gIsLock, "shareMu": gIsLock, "textMu": gIsLock, "chatMu": gIsLock,
 	"kvMu": gIsLock, "groupMu": gIsLock, "spendOnce": gIsLock, "tryOnce": gIsLock, "cmpOnce": gIsLock,
 	"localOnce": gIsLock, "mcpMuxOnce": gIsLock, "healthOnce": gIsLock, "eventsOnce": gIsLock, "cardOnce": gIsLock,
 	"modelUseOnce": gIsLock,
@@ -73,7 +73,7 @@ var controllerFieldGuard = map[string]string{
 	"joinCodes": gMu, "sessions": gMu,
 	"apiTokens": gMu, "loginFails": gMu, "loginBusy": gMu, "jobs": gMu, "jobOrder": gMu, "forgotten": gMu,
 	"releases": gMu, "ghState": gMu, "ghRuns": gMu, "ghRunning": gMu, "ghAllQueued": gMu, "ghWantAll": gMu,
-	"settings": gMu, "settingsSaved": gMu, "models": gMu, "runtimes": gMu,
+	"settings": gMu, "settingsSaved": gMu, "settingsRev": gMu, "models": gMu, "runtimes": gMu,
 	"pipelines": gMu, "poolTry": gMu, "tasks": gMu, "lastBackup": gMu, "backupAnew": gMu, "rollout": gMu, "everything": gMu,
 	"restartHold": gMu, "modelServes": gMu, "releasing": gMu, "projects": gMu, "apiLoads": gMu,
 	"apiFails": gMu, "templates": gMu, "nodesDue": gMu,

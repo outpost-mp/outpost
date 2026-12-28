@@ -58,3 +58,8 @@ func swap[T any](t testing.TB, s *swappable[T], v T) {
 	old := s.p.Swap(&v)
 	t.Cleanup(func() { s.p.Store(old) })
 }
+
+// saveSettingsNow saves c.settings as a test has set them.
+func saveSettingsNow(c *Controller) error {
+	return c.saveSettings(func(*Settings) error { return nil }, nil)
+}

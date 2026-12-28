@@ -319,7 +319,8 @@ func fakeGenNode(t *testing.T, c *Controller, id string, png []byte, specs *[]Ge
 	}()
 	for i := 0; i < 100; i++ {
 		c.mu.Lock()
-		ok := c.peekLiveLocked(id).conn != nil
+		nc := c.peekLiveLocked(id).conn
+		ok := nc != nil && nc.conn != nil // not the stand-in of genController
 		c.mu.Unlock()
 		if ok {
 			return

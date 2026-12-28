@@ -240,6 +240,7 @@ func (h *sealedApp) use(v, prev *sealedVersion) (up, failed int, first, err erro
 	h.st.Version, h.st.Prev, h.st.Newer = v, prev, false
 	if err := h.saveLocked(); err != nil {
 		h.st.Version, h.st.Prev, h.st.On, h.st.Newer = was.Version, was.Prev, was.On, was.Newer
+		h.shownLocked()
 		h.mu.Unlock()
 		h.turn.Unlock()
 		return 0, 0, nil, err

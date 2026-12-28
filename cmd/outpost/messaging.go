@@ -152,6 +152,7 @@ type messenger struct {
 	mu     sync.Mutex
 	st     msgState
 	path   string
+	files  *asyncFiles                   // the controller's: writes path, never with mu held, which is taken with c.mu held
 	live   map[string]msgClient          // the bot in use now
 	stop   map[string]context.CancelFunc // ends its run
 	errs   map[string]string             // why the bot cannot be reached
@@ -233,9 +234,11 @@ func msgForm(fields map[string]string, file, name string, r io.Reader, size int6
 	return io.MultiReader(&head, io.LimitReader(r, size), strings.NewReader(tail)), mw.FormDataContentType(), int64(head.Len()) + size + int64(len(tail))
 }
 
+func (c *Controller) messagingPath() string { return filepath.Join(c.dataDir, "messaging.json") }
+
 func (c *Controller) loadMessaging() {
 	m := &c.msgr
-	path := filepath.Join(c.dataDir, "messaging.json")
+	path := c.messagingPath()
 	var st msgState
 	_ = c.loadList("the messaging apps", path, "Connect the bots and link the accounts again under Settings → Integrations.", decodeInto(&st))
 	st.Links = slices.DeleteFunc(st.Links, func(l *msgLink) bool { return l == nil || msgAppName(l.App) == "" || l.Ext == "" })
@@ -245,17 +248,17 @@ func (c *Controller) loadMessaging() {
 		}
 	}
 	m.mu.Lock()
-	m.path, m.st = path, st
+	m.path, m.st, m.files = path, st, &c.files
 	m.mu.Unlock()
 }
 
-// saveLocked keeps no earlier copy of a removed token or link.
-func (m *messenger) saveLocked() error {
+// saveLocked keeps no earlier copy of a removed token or link. Wait for the result once m.mu, and c.mu, are free.
+func (m *messenger) saveLocked() *saveResult {
 	if m.path == "" {
 		return nil
 	}
 	b, _ := json.MarshalIndent(m.st, "", " ")
-	return keepFile("the messaging apps", m.path, b, 0o600, keepNoOld)
+	return m.files.write(m.path, b, 0o600, keepNoOld)
 }
 
 func (m *messenger) linkOfLocked(app, ext string) *msgLink {
@@ -477,8 +480,9 @@ func (c *Controller) msgHandle(app string, cl msgClient, in msgIn) {
 	}
 	l.To, l.Name, l.Handle, l.Last = in.To, firstNonEmpty(in.Name, l.Name), in.Handle, time.Now()
 	link = *l
-	err := m.saveLocked() // before anything is done
+	save := m.saveLocked()
 	m.mu.Unlock()
+	err := save.wait() // before anything is done
 	if in.Ack != "" {
 		go cl.ack(context.Background(), in) // at once, not after the person's earlier messages
 	}
@@ -743,6 +747,7 @@ func (c *Controller) handleMsgBot(w http.ResponseWriter, r *http.Request, app st
 		stop()
 	}
 	m.mu.Unlock()
+	c.messagingSavedNow()
 	m.wake.fire()
 	if bot == nil {
 		c.audit(r, "messaging.disconnect", msgAppName(app))
@@ -822,6 +827,7 @@ func (c *Controller) handleMsgConfirm(w http.ResponseWriter, r *http.Request, ap
 		_ = m.saveLocked()
 	}
 	m.mu.Unlock()
+	c.messagingSavedNow()
 	if refuse != "" {
 		writeJSON(w, 409, map[string]string{"error": refuse})
 		return

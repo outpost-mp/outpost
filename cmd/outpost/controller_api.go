@@ -670,6 +670,7 @@ func (c *Controller) handleNodeDelete(w http.ResponseWriter, r *http.Request) {
 	c.nt.mu.Unlock()
 	c.saveNodesHowLocked(keepNoOld) // its key must not stay readable in the copy of the save before
 	c.mu.Unlock()
+	c.settingsSavedNow()
 	c.nodesSavedNow()
 	c.forgetNodeEvents(id)
 	if nc != nil {

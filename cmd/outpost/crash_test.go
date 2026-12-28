@@ -35,6 +35,7 @@ func TestCrashChild(t *testing.T) {
 		c.pipelines["n"] = p
 		c.mu.Unlock()
 		go func() {
+			growStack()
 			defer c.endPipeline("n", p)
 			c.mu.Lock()
 			var n *NodeRec
@@ -43,6 +44,7 @@ func TestCrashChild(t *testing.T) {
 		}()
 	case "plain": // background work with no clean-up: Go ends the program, and the report must be kept
 		go func() {
+			growStack()
 			var n *NodeRec
 			_ = n.Name
 		}()
@@ -57,6 +59,7 @@ func TestCrashChild(t *testing.T) {
 		c.tasks = map[string]*Task{}
 		task := &Task{ID: "t1", dir: t.TempDir()}
 		c.startTask(task, func(_ context.Context, task *Task) {
+			growStack()
 			task.mu.Lock()
 			var n *NodeRec
 			_ = n.Name
@@ -94,6 +97,21 @@ func TestCrashEndsTheProgram(t *testing.T) {
 		})
 	}
 }
+
+// growStack gives a new goroutine room for a fault. Windows puts the processor's registers on the stack of the goroutine
+// that fails, and on processors with very many of them that is more than a new goroutine has: Go then ends the program with
+// code 4 ("exception dispatched below goroutine stack bottom") before any code of Outpost sees the fault.
+//
+//go:noinline
+func growStack() {
+	var room [64 << 10]byte
+	for i := range room {
+		room[i] = byte(i)
+	}
+	grown.Store(int32(room[len(room)-1]))
+}
+
+var grown atomic.Int32
 
 // crashStub stands in for ending the program.
 type crashStub struct {

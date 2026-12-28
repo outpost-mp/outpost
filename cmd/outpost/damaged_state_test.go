@@ -36,7 +36,7 @@ func TestKeyFilesComeBackFromTheirCopies(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.settings.AnthropicKeyEnc = enc
-	if err := c.saveSettingsLocked(); err != nil {
+	if err := saveSettingsNow(c); err != nil {
 		t.Fatal(err)
 	}
 	_, fp, err := loadOrCreateCert(dir)
@@ -430,8 +430,8 @@ func TestLinkedFolderIsToldOnceNotEveryNight(t *testing.T) {
 	}
 	// Restarts, by day and before the next night: the settings file is all that is left of the last result.
 	for night := 3; night <= 4; night++ {
+		_ = saveSettingsNow(c)
 		c.mu.Lock()
-		_ = c.saveSettingsLocked()
 		c.lastBackup, c.settings.LastBackup = nil, nil
 		c.mu.Unlock()
 		c.loadSettings()

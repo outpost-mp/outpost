@@ -949,11 +949,7 @@ func (c *Controller) handleGitHubHold(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]string{"error": "that is not a version number: write it like 1.4.2"})
 		return
 	}
-	c.mu.Lock()
-	c.settings.GitHubHoldVersion = v
-	err := c.saveSettingsLocked()
-	c.mu.Unlock()
-	if err != nil {
+	if err := c.saveSettings(func(s *Settings) error { s.GitHubHoldVersion = v; return nil }, nil); err != nil {
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
 		return
 	}
@@ -979,16 +975,17 @@ func (c *Controller) handleGitHubChannel(w http.ResponseWriter, r *http.Request)
 		writeJSON(w, 400, map[string]string{"error": "that is not a branch name Outpost builds"})
 		return
 	}
-	c.mu.Lock()
-	changed := c.settings.GitHubBranch != b
-	c.settings.GitHubBranch = b
-	if changed { // versions of another channel are unrelated to the rollback hold
-		c.settings.GitHubHoldVersion = ""
-		c.ghState = ghUpdateState{}
-	}
-	err := c.saveSettingsLocked()
-	c.mu.Unlock()
-	if err != nil {
+	changed := false
+	if err := c.saveSettings(func(s *Settings) error {
+		if changed = s.GitHubBranch != b; changed { // versions of another channel are unrelated to the rollback hold
+			s.GitHubBranch, s.GitHubHoldVersion = b, ""
+		}
+		return nil
+	}, func() {
+		if changed {
+			c.ghState = ghUpdateState{}
+		}
+	}); err != nil {
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
 		return
 	}

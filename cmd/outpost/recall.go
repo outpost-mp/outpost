@@ -70,6 +70,7 @@ func (c *Controller) chatRecallOn(uid string) bool {
 // setChatRecall sets it for the person; without accounts it is the cluster's setting.
 func (c *Controller) setChatRecall(uid string, on bool) {
 	defer c.recallIx.kick() // once the setting is stored: index the person's chats for meaning search, or forget them (recall_index.go)
+	defer c.prefsSavedNow()
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if u := c.userByIDLocked(ownerID(uid)); u != nil {

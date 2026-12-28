@@ -60,8 +60,19 @@ func (c *Controller) runCodeDefault(uid string) bool {
 	return c.settings.RunCodeDefault
 }
 
+// prefsSavedNow waits, once c.mu is free, until a person's own setting is on disk: with their account, or, without
+// accounts, with the settings.
+func (c *Controller) prefsSavedNow() {
+	if p := recover(); p != nil { // running after a fault (crash.go)
+		defer crashAfterCleanup("waiting for a preference to be saved", p)()
+	}
+	c.usersSavedNow()
+	c.settingsSavedNow()
+}
+
 // setRunCodeDefault sets whether the person's new chats and project conversations start with Run code on.
 func (c *Controller) setRunCodeDefault(uid string, on bool) {
+	defer c.prefsSavedNow()
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if u := c.userByIDLocked(ownerID(uid)); u != nil {
@@ -80,6 +91,7 @@ func (c *Controller) setRunCodeDefault(uid string, on bool) {
 // setChatInstrDefault makes text the person's own instructions for every chat. Without an account record (the old
 // single-password setup) it is the cluster's default, as it always was.
 func (c *Controller) setChatInstrDefault(uid, text string) {
+	defer c.prefsSavedNow()
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if u := c.userByIDLocked(ownerID(uid)); u != nil {
@@ -192,6 +204,7 @@ func (c *Controller) handlePrefs(w http.ResponseWriter, r *http.Request) {
 	}
 	c.saveUsersLocked()
 	c.mu.Unlock()
+	c.usersSavedNow()
 	writeJSON(w, 200, c.prefsView(me.ID))
 }
 

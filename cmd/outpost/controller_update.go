@@ -418,6 +418,7 @@ func (c *Controller) handleRollbackNode(w http.ResponseWriter, r *http.Request) 
 	case running > 0:
 		writeJSON(w, 409, map[string]string{"error": errNodeBusy.Error()})
 	default:
+		c.settingsSavedNow() // that this version is held back, or it could be sent again after a crash
 		log.Printf("node %s: rollback to %s requested", id, to)
 		if err := nc.send("node.rollback", NodeRollback{Version: to}); err != nil {
 			c.updateNotSent(id, sent, before)
@@ -450,6 +451,7 @@ func (c *Controller) handleRollbackController(w http.ResponseWriter, r *http.Req
 	c.mu.Lock()
 	c.holdAfterRollbackLocked(Version)
 	c.mu.Unlock()
+	c.settingsSavedNow() // or the version just left is installed again
 	log.Printf("controller rollback to %s; restarting", to)
 	writeJSON(w, 200, map[string]string{"version": to})
 	go func() {

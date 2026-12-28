@@ -455,16 +455,24 @@ func (c *Controller) loadModels() {
 	}
 }
 
+func (c *Controller) modelRecordPath(name string) string {
+	return filepath.Join(c.modelsStoreDir(), name, "model.json")
+}
+
+// saveModelLocked saves the record of a model that is in the library (a removed one would get its folder back). A caller
+// that answers a person, or deletes files that the record named, waits with modelSavedNow. c.mu must be held.
 func (c *Controller) saveModelLocked(m *ModelRec) {
 	m.Vision = m.hasVision()
 	m.Embedding = isEmbeddingName(m.Name)
 	m.Speech = isSpeechName(m.Name)
 	m.Rerank = isRerankName(m.Name)
 	m.Decision = isDecisionName(m.Name)
-	dir := filepath.Join(c.modelsStoreDir(), m.Name)
-	_ = os.MkdirAll(dir, 0o755)
+	p, how := c.modelRecordPath(m.Name), keepBackup
+	if os.MkdirAll(filepath.Dir(p), 0o755) != nil {
+		how = keepInFolder // tried again with the file. Not otherwise: a late write must not bring a removed model's folder back
+	}
 	b, _ := json.MarshalIndent(m, "", "  ")
-	_ = keepFile("model "+m.Name, filepath.Join(dir, "model.json"), b, 0o644, keepInFolder)
+	c.files.write(p, b, 0o644, how)
 }
 
 var splitPartRe = regexp.MustCompile(`-\d{5}-of-\d{5}$`)
@@ -606,6 +614,7 @@ func (c *Controller) handleAddModel(w http.ResponseWriter, r *http.Request) {
 	c.startModelWorkLocked(m)
 	b, _ := json.Marshal(m) // under the lock: the work just started changes the record
 	c.mu.Unlock()
+	c.modelSavedNow(m.Name)
 	writeJSON(w, 200, json.RawMessage(b))
 }
 
@@ -1094,6 +1103,7 @@ func (c *Controller) handleDeleteModel(w http.ResponseWriter, r *http.Request) {
 		run = m.running
 		// Move the folder aside before the lock is released. Deleting it later by its own name could
 		// delete the files of a model added again under that name in the meantime.
+		c.files.drop(c.modelRecordPath(name)) // a record being written now goes with the folder, or fails without it
 		forgetUnsaved(dir)
 		trash = dir + modelTrashMark + randHex(4)
 		if err := os.Rename(dir, trash); err != nil {
@@ -1104,6 +1114,17 @@ func (c *Controller) handleDeleteModel(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		writeJSON(w, 404, map[string]string{"error": gone("model")})
 		return
+	}
+	if trash == "" {
+		// Windows moves no folder in which a file is open, and that can be the record being written: once more after it.
+		c.modelSavedNow(name)
+		c.mu.Lock()
+		if c.models[name] == nil {
+			if t := dir + modelTrashMark + randHex(4); os.Rename(dir, t) == nil {
+				trash = t
+			}
+		}
+		c.mu.Unlock()
 	}
 	syncDir(c.modelsStoreDir())   // or a power cut brings the model back
 	c.removeShareDownload(m, run) // a model Outpost downloaded into a network folder; found ones are left there
@@ -1126,6 +1147,7 @@ func (c *Controller) handleDeleteModel(w http.ResponseWriter, r *http.Request) {
 			os.RemoveAll(dir)
 		}
 	}()
+	c.settingsSavedNow() // that a network folder must not add it again (skipShareModelLocked)
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 
@@ -1163,6 +1185,7 @@ func (c *Controller) handleRetryModel(w http.ResponseWriter, r *http.Request) {
 	m.netTries = 0 // asked for by hand
 	c.startModelWorkLocked(m)
 	c.mu.Unlock()
+	c.modelSavedNow(name)
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 

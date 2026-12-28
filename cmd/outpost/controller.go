@@ -251,7 +251,9 @@ type Controller struct {
 	settings      Settings
 	sentOnce      onceStore                                // messages the web UI may send twice (once.go)
 	textMu        sync.Mutex                               // one change of a project's settings at a time (handleUpdateProject)
-	settingsSaved []byte                                   // the settings as they were last saved (saveSettingsLocked)
+	settingsTurn  sync.Mutex                               // one saveSettings at a time; taken before mu
+	settingsRev   int                                      // counts changes of settings, for saveSettings
+	settingsSaved []byte                                   // the settings as they were last saved
 	admitHook     func(http.ResponseWriter, *http.Request) // nil outside the access table test: see admitted
 	nt            notifier
 	msgr          messenger    // messaging.go

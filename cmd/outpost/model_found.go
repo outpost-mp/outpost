@@ -214,6 +214,7 @@ func (c *Controller) adoptOnController(fm *foundModel) string {
 	c.models[m.Name] = m
 	c.saveModelLocked(m)
 	c.mu.Unlock()
+	c.modelSavedNow(m.Name)
 	go c.finishUploadProgress(m, m.Name)
 	return ""
 }
@@ -252,6 +253,7 @@ func (c *Controller) recordNodeAdoptLocked(fm foundModel) {
 
 // handlePinModel pins a model (kept: never removed from a node by the automatic space clean-up) or unpins it.
 func (c *Controller) handlePinModel(w http.ResponseWriter, r *http.Request) {
+	defer c.modelSavedNow(r.PathValue("name")) // before the answer leaves, once c.mu is free (asyncwrite.go)
 	var req struct {
 		Pinned bool `json:"pinned"`
 	}
