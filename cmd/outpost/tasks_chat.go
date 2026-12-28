@@ -577,6 +577,8 @@ func resultText(t *Task) string {
 	case "skipped":
 		if t.Plan != nil && t.Plan.TestCommand != "" {
 			s = "Done. The tests were not run because no node could run commands. Turn on Allow commands for a node on the Nodes page, then press Run the tests here."
+		} else if t.CompileOnly {
+			s = "Done. The code compiles, but there are no tests, so none were run."
 		} else if len(t.Touched) == 0 {
 			s = "Done." // an investigation: nothing was written, so there is nothing to test
 		} else {

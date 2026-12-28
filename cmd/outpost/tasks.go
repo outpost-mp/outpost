@@ -138,7 +138,8 @@ type Task struct {
 	Subtasks     []*SubtaskState `json:"subtasks"`
 	Feedback     string          `json:"feedback,omitempty"`
 	Events       []TaskEvent     `json:"events"`
-	TestStatus   string          `json:"test_status"` // "" | passed | failing | skipped
+	TestStatus   string          `json:"test_status"`            // "" | passed | failing | skipped
+	CompileOnly  bool            `json:"compile_only,omitempty"` // skipped: only compileCheck ran, and it succeeded
 	TestOutput   string          `json:"test_output,omitempty"`
 	BuildStatus  string          `json:"build_status,omitempty"` // "" | passed | failed | skipped
 	BuildOutput  string          `json:"build_output,omitempty"`
