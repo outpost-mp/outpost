@@ -26,7 +26,8 @@ One slice (OUTPOST_SOAK_MINUTES, default 20):
      restarted that this script did not restart
 
 Every slice adds one line to the state file (~/.cache/outpost-soak/<cluster>.jsonl on the runner; OUTPOST_SOAK_STATE).
-It holds numbers and check results only. A leak is judged over one process's life: at least 8 hours of idle readings,
+It holds numbers and check results only. A task that failed, was interrupted or got stuck has its error, its parts and its last
+steps written to the job log before it is deleted, without addresses, logins or tokens (scrub()). A leak is judged over one process's life: at least 8 hours of idle readings,
 clearly and steadily rising (see leaks()).
 
 Environment, besides OUTPOST_LAB_URL, _TOKEN and _FINGERPRINT (testing/lab_smoke.py):
@@ -51,6 +52,7 @@ import sys
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import zipfile
 
@@ -208,6 +210,49 @@ def bad_log_lines(text):
     """Lines that mean a crash or a frozen lock, not ordinary errors (breaking things makes plenty of those)."""
     pat = re.compile(r"panic[:( ]|fatal error:|http: panic serving|watchdog: |DATA RACE|SIGSEGV|too many open files|out of memory", re.I)
     return [l.strip()[:300] for l in text.splitlines() if pat.search(l)]
+
+
+# What must not reach the job log from a task's own texts: addresses, logins and tokens.
+PRIVATE = [(re.compile(p, f), to) for p, f, to in (
+    (r"\b[a-z][a-z0-9+.-]*://[^\s\"'<>)\]]+", re.I, "[url]"),
+    (r"[\w.+-]+@[\w-]+(?:\.[\w-]+)*", 0, "[login]"),
+    (r"(/home/|/Users/|[A-Za-z]:\\+Users\\+)[^/\\\s:\"']+", 0, r"\1[user]"),
+    (r"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?(?!\.?\w)", 0, "[address]"),
+    (r"(?<![\w:])(?=[0-9a-f:]*::|(?:[0-9a-f]{0,4}:){4}|[0-9:]*[a-f])(?:[0-9a-f]{0,4}:){2,7}[0-9a-f]{0,4}(?:%\w+)?(?![\w:])", re.I, "[address]"),
+    (r"\b(lookup|host) [^\s:]+", 0, r"\1 [host]"),
+    (r"\b[\w-]+(?:\.[\w-]+)*\.(?:local|lan|home|internal|arpa|ts\.net)\b(?::\d+)?", re.I, "[host]"),
+    (r"\b(bearer|token|password|passwd|secret|key)([=:]\s*|\s+(?=\S*\d))\S+", re.I, r"\1\2[secret]"),
+    (r"\b(?=[\w-]*\d)(?=[\w-]*[A-Za-z])[\w-]{24,}", 0, "[secret]"),
+)]
+
+
+def scrub(text, secrets=(), limit=300):
+    """One line of at most `limit` characters (the end of a longer one) without addresses, logins or tokens."""
+    text = " ".join(str(text or "").split())
+    for x in secrets:
+        if x:
+            text = text.replace(x, "[secret]")
+    for pat, to in PRIVATE:
+        text = pat.sub(to, text)
+    return text if len(text) <= limit else "..." + text[-limit:]
+
+
+def task_report(t):
+    """Lines that say why a task ended as it did: its error, its parts, its tests and its last steps."""
+    out = [f"status {t.get('status')}, error: {t.get('error') or '(none given)'}"]
+    for x in (t.get("subtasks") or [])[:12]:
+        line = f"part {x.get('id')} {x.get('status')}, {x.get('attempts') or 0} attempts"
+        if x.get("node_name"):
+            line += f", on {x['node_name']}"
+        for k, label in (("error", "error"), ("review_note", "review")):
+            if x.get(k):
+                line += f", {label}: {x[k]}"
+        out.append(line)
+    for k in ("test", "build"):
+        if t.get(k + "_status"):
+            out.append(f"{k} {t[k + '_status']}: {t.get(k + '_output') or ''}")
+    out += [f"step {e.get('level')}: {e.get('text')}" for e in (t.get("events") or [])[-15:]]
+    return out
 
 
 def load_state(path):
@@ -512,12 +557,15 @@ class Soak:
                         approved = True
                     elif status in ("done", "failed", "cancelled", "interrupted"):
                         self.count(f"tasks {status}")
+                        if status in ("failed", "interrupted"):
+                            self.log_task(tid)
                         return
                     elif t.get("needs_you"):
                         self.count("tasks with a question")
                         return
                 if time.time() - moved > ANSWER_LIMIT:
                     self.fail(f"a small task did nothing for {ANSWER_LIMIT} s while '{last[0]}' (stuck): {self.task_state(tid)}")
+                    self.log_task(tid)
                     return
                 time.sleep(4)
             self.count("tasks stopped at the end of a slice")
@@ -525,6 +573,18 @@ class Soak:
             self.call("POST", f"/api/tasks/{tid}/cancel", {})
             if not self.until(lambda: self.call("DELETE", f"/api/tasks/{tid}")[0] in (200, 404), 180):
                 self.fail("a task could not be deleted")
+
+    def log_task(self, tid):
+        """Writes to the log why a task ended badly, before it is deleted. Only the log: the state file keeps numbers."""
+        code, t = self.call("GET", f"/api/tasks/{tid}")
+        if code != 200 or not isinstance(t, dict):
+            self.lab.say("info", f"task {tid}: why it ended could not be read, its page returned {code}")
+            return
+        base = getattr(self.lab, "BASE", "")
+        secrets = (getattr(self.lab, "TOKEN", ""), os.environ.get("OUTPOST_LAB_PASSWORD", ""),
+                   base, base and urllib.parse.urlparse(base).hostname)
+        for line in task_report(t):
+            self.lab.say("info", f"task {tid}: {scrub(line, secrets, 600)}")
 
     def task_state(self, tid):
         """What a stuck task was at, for the log: the task itself is deleted when the slice ends."""
@@ -813,6 +873,8 @@ class Soak:
             for it in res if code == 200 and isinstance(res, list) else []:
                 if (it.get(title) or "").startswith(NAME) and it.get("id") not in keep:
                     if path == "/api/tasks":
+                        if it.get("status") in ("failed", "interrupted"):
+                            self.log_task(it["id"])
                         self.call("POST", f"{path}/{it['id']}/cancel", {})
                     self.call("DELETE", f"{path}/{it['id']}")
                     n += 1
