@@ -25,6 +25,8 @@ Outpost, and the Integrations page they share.
 - **The app could be switched on through the API while it was being removed**, which could leave a copy running that Outpost no
   longer knew. This is refused now.
 - The message for linking an app without a bot named the wrong page in Settings.
+- Tests only: a stand-in for llama-server failed its test when another test's program took its port first. It says so in
+  llama-server's words now, so the node takes another port as it does for the real one.
 
 **Found and left**
 
