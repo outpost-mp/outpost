@@ -51,6 +51,9 @@ func TestAdminsSealedAppReachesOnlyTheAdminsOwnTasks(t *testing.T) {
 		t.Errorf("approved with the setting off: status %s", st.Status)
 	}
 	h.c.settings.MCPAllowApprove = true
+	if got := call("approve_plan", `{"task_id":"admins"}`); !strings.Contains(got, "Plan approved") {
+		t.Errorf("approve_plan with the setting on: %s", got)
+	}
 	if st := h.c.tasks["sams"]; st.Status != "awaiting_approval" || st.MCPSteered || len(st.Messages) != 0 {
 		t.Errorf("somebody else's task was changed: status %s, steered %v, %d messages", st.Status, st.MCPSteered, len(st.Messages))
 	}
