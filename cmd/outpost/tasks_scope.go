@@ -112,7 +112,7 @@ func outsideWorkspace(command string) string {
 				w == "/dev/null" || w == "/dev/stdout" || w == "/dev/stderr" || w == "/dev/stdin" {
 				continue
 			}
-			if systemRoots[strings.ToLower(strings.SplitN(w[1:], "/", 2)[0])] {
+			if systemRoots[strings.ToLower(strings.SplitN(w[1:], "/", 2)[0])] || strings.Contains(w, "/work/ws_job_") { // a job's folder, wherever the node keeps it
 				return w
 			}
 		}
@@ -128,21 +128,22 @@ func scopeRefusal(word string) string {
 // jobFolderCdRe matches a command that first changes into the folder of a job on a node (<data>/work/ws_<job id>), and
 // takes the job id, bare or in quotes. Only the whole folder: not one inside it, and nothing the shell would expand.
 var jobFolderCdRe = regexp.MustCompile(`^\s*cd\s+(?:` +
-	`"(?:/|[A-Za-z]:[\\/])[^"'$` + "`" + `\n]*[\\/]work[\\/]ws_(job_[0-9a-z]+)[\\/]?"|` +
-	`'(?:/|[A-Za-z]:[\\/])[^"'\n]*[\\/]work[\\/]ws_(job_[0-9a-z]+)[\\/]?'|` +
-	`(?:/|[A-Za-z]:[\\/])[^\s"'$` + "`" + `;&|<>()*?\[\]{}]*[\\/]work[\\/]ws_(job_[0-9a-z]+)[\\/]?` +
+	`"/[^"'\\$` + "`" + `\n]*/work/ws_(job_[0-9a-z]+)/?"|` +
+	`'/[^"'\\\n]*/work/ws_(job_[0-9a-z]+)/?'|` +
+	`/[^\s"'\\$` + "`" + `;&|<>()*?\[\]{}]*/work/ws_(job_[0-9a-z]+)/?|` +
+	`["']?[A-Za-z]:\\[^\s"'$%` + "`" + `;&|<>()*?\[\]{}]*\\work\\ws_(job_[0-9a-z]+)\\?["']?` +
 	`)[ \t]*(?:&&|;|\n)\s*`)
 
 // dropJobFolderCd takes a leading "cd <job folder> &&" off a command when own says that the job was this task's. A model
 // reads that path in the output of an earlier run, such as a traceback. Every run gets a folder of its own, which is gone
 // when it ends, and starts in it: so the path is never the coming run's, and the rest of the command alone does what was
-// meant. The folder of any other job stays in the command, for outsideWorkspace to refuse.
+// meant. The folder of any other job stays in the command, and outsideWorkspace refuses it.
 func dropJobFolderCd(command string, own func(jobID string) bool) string {
 	m := jobFolderCdRe.FindStringSubmatch(command)
-	if m == nil || strings.Contains(m[0], "..") || !own(m[1]+m[2]+m[3]) { // one of the three is set
+	if m == nil || strings.Contains(m[0], "..") || !own(m[1]+m[2]+m[3]+m[4]) { // one of the four is set
 		return command
 	}
-	if rest := command[len(m[0]):]; rest != "" {
+	if rest := command[len(m[0]):]; rest != "" && rest[0] != ';' && rest[0] != '&' {
 		return rest
 	}
 	return command
@@ -161,46 +162,77 @@ var (
 	codeOptionRe  = regexp.MustCompile(`^(?:-[A-Za-z]*[cep]|--eval|--print)$`)
 	// startsProgramsRe: code that can start another program, whose command line may be in one of its strings.
 	startsProgramsRe = regexp.MustCompile(`(?i)child_process|process\.binding|spawn|exec|shell|system|popen|subprocess|\bpty\b|\bzx\b|\bsh\b`)
+	// runsTextRe: words that run what another program printed or what they are given.
+	runsTextRe = regexp.MustCompile(`^(?:\S*/)?(?:eval|source|\.|xargs|parallel|sh|bash|dash|zsh|ksh|fish|su|sudo|ssh)$`)
+	// readsPipeRe: programs that may stand after a pipe, as they only show what they get.
+	readsPipeRe  = regexp.MustCompile(`^(?:head|tail|grep|wc|cat|sort|uniq)$`)
+	assignRe     = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
+	timeoutArgRe = regexp.MustCompile(`^[0-9.]+[smh]?$`)
+	// onlySlashRe is a text of a "/" and spaces, which code can trim to a path.
+	onlySlashRe = regexp.MustCompile("[\"'`]\\s*/\\s*[\"'`]")
 	// slashArgRe is a text method that is given "/": s.split("/").
-	slashArgRe = regexp.MustCompile(`\.(?:split|rsplit|join|startsWith|endsWith|startswith|endswith|includes|indexOf|lastIndexOf|strip|lstrip|rstrip)\((?:'/'|"/")\)`)
+	slashArgRe = regexp.MustCompile(`\.(?:split|rsplit|startsWith|endsWith|startswith|endswith|includes|indexOf|lastIndexOf)\((?:'/'|"/")\)`)
 )
 
 // blankCodeSlashes returns the command without the "/" that are no paths in code given to node -e or python3 -c: a
 // division (a / b), a tag's end (<br />), s.split("/"). A path in code stands in quotes of its own ('/'), and those stay.
-// Code that can start programs keeps them all ("find / -name x"), and so does a command that shellWords cannot read.
+// It changes nothing when in doubt: code that can start programs ("find / -name x"), a command that runs what the code
+// prints, and one that shellWords cannot read. It reads a command as sh does; the shells of Windows quote differently.
 func blankCodeSlashes(command string) string {
 	words, ok := shellWords(command)
 	if !ok {
 		return command
 	}
+	text := func(i int) string { return command[words[i].from:words[i].to] }
+	for i := range words {
+		if runsTextRe.MatchString(text(i)) {
+			return command
+		}
+		pipe := text(i) == "|" && (i == 0 || text(i-1) != "|") && (i+1 == len(words) || text(i+1) != "|") // not ||
+		if pipe && (i+1 == len(words) || !readsPipeRe.MatchString(text(i+1))) {
+			return command
+		}
+	}
 	out := []byte(command)
 	for i := 0; i < len(words); i++ {
-		if !codeProgramRe.MatchString(command[words[i].from:words[i].to]) {
-			continue
+		// Here a command starts.
+		for i < len(words) && assignRe.MatchString(text(i)) {
+			i++
 		}
-		for i++; i < len(words) && command[words[i].from] == '-'; i++ {
-			if !codeOptionRe.MatchString(command[words[i].from:words[i].to]) {
-				continue
+		if i+1 < len(words) && text(i) == "timeout" && timeoutArgRe.MatchString(text(i+1)) {
+			i += 2
+		}
+		if i < len(words) && codeProgramRe.MatchString(text(i)) {
+			for i++; i < len(words) && text(i)[0] == '-'; i++ {
+				if codeOptionRe.MatchString(text(i)) {
+					if i++; i < len(words) {
+						blankSlashesIn(out[words[i].from:words[i].to])
+					}
+					break
+				}
 			}
-			if i++; i < len(words) {
-				blankSlashesIn(out[words[i].from:words[i].to])
-			}
-			break
+		}
+		for i < len(words) && !strings.Contains("\n;&|", text(i)) { // on to the next one
+			i++
 		}
 	}
 	return string(out)
 }
 
-// blankSlashesIn blanks them in one word of a command, its quotes included.
+// blankSlashesIn blanks them in one word of a command, which must be one text in quotes, those included.
 func blankSlashesIn(code []byte) {
-	if code[0] != '\'' && code[0] != '"' || startsProgramsRe.Match(code) {
+	q := code[0]
+	if q != '\'' && q != '"' || quoteEnd(string(code), 0) != len(code)-1 || startsProgramsRe.Match(code) {
 		return
 	}
-	if code[0] == '"' && strings.ContainsAny(strings.ReplaceAll(string(code), "${", ""), "$`") {
+	if q == '"' && strings.ContainsAny(strings.ReplaceAll(string(code), "${", ""), "$`") {
 		return // the shell runs $(...) and `...` in double quotes
 	}
 	for _, m := range slashArgRe.FindAllIndex(code, -1) {
 		code[m[1]-3] = ' '
+	}
+	if onlySlashRe.Match(code[1 : len(code)-1]) {
+		return
 	}
 	const around = " \t\r\n;&|<>()" // what cmdWordRe splits at
 	for i := 1; i < len(code)-1; i++ {
@@ -210,12 +242,25 @@ func blankSlashesIn(code []byte) {
 	}
 }
 
+// quoteEnd is where the quote that opens at i closes, -1 when it does not.
+func quoteEnd(s string, i int) int {
+	for j := i + 1; j < len(s); j++ {
+		if s[j] == s[i] {
+			return j
+		}
+		if s[i] == '"' && s[j] == '\\' {
+			j++
+		}
+	}
+	return -1
+}
+
 // shellWord is where a word of a command stands, its quotes included. An operator (; & | < > and brackets) or the end of
 // a line is a word of its own.
 type shellWord struct{ from, to int }
 
-// shellWords splits a command as sh does. ok is false for what it does not follow: a quote that is not closed, and <<,
-// whose lines are not commands.
+// shellWords splits a command as sh does. ok is false for what it does not follow: a quote that is not closed, a
+// backslash outside quotes, a carriage return, $'...', a command inside a command, and <<, whose lines are not commands.
 func shellWords(s string) (words []shellWord, ok bool) {
 	start := -1
 	end := func(i int) {
@@ -225,13 +270,15 @@ func shellWords(s string) (words []shellWord, ok bool) {
 		}
 	}
 	for i := 0; i < len(s); i++ {
-		switch b := s[i]; {
-		case b == ' ' || b == '\t' || b == '\r':
-			end(i)
-		case strings.IndexByte("\n;&|<>()", b) >= 0:
-			if strings.HasPrefix(s[i:], "<<") {
+		for _, no := range []string{`\`, "\r", "`", "$'", `$"`, "$(", "<<", "<(", ">("} {
+			if strings.HasPrefix(s[i:], no) {
 				return nil, false
 			}
+		}
+		switch b := s[i]; {
+		case b == ' ' || b == '\t':
+			end(i)
+		case strings.IndexByte("\n;&|<>()", b) >= 0:
 			end(i)
 			words = append(words, shellWord{i, i + 1})
 		case b == '#' && start < 0: // a comment
@@ -242,19 +289,10 @@ func shellWords(s string) (words []shellWord, ok bool) {
 			if start < 0 {
 				start = i
 			}
-			if b == '\\' {
-				i++
-			}
-			if b != '\'' && b != '"' {
-				continue
-			}
-			for i++; i < len(s) && s[i] != b; i++ {
-				if b == '"' && s[i] == '\\' {
-					i++
+			if b == '\'' || b == '"' {
+				if i = quoteEnd(s, i); i < 0 {
+					return nil, false
 				}
-			}
-			if i >= len(s) {
-				return nil, false
 			}
 		}
 	}

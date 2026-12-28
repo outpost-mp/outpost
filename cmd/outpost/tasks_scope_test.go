@@ -103,6 +103,7 @@ func TestOutsideWorkspaceInlineCode(t *testing.T) {
 		`node -pe "'a/b'.split('/').length"`, `node -e 'console.log("a/b".split("/"))'`, `node -e 'html("<br />")'`,
 		"node -e 'console.log(`${a / b}`)'", `node -e "x = ` + "${a / b}" + `"`,
 		`python3 -c "print(1 / 2)"`, `/usr/bin/python3.12 -uc 'print(7 / 2)'`, `X=1 timeout 5 node -e 'f(1 / 2)' # it's fine`,
+		`node -e 'f(1 / 2)' 2>&1 | head -20 || echo no`,
 	} {
 		if w := outsideWorkspace(c); w != "" {
 			t.Errorf("%q wrongly refused because of %q", c, w)
@@ -125,8 +126,22 @@ func TestOutsideWorkspaceInlineCode(t *testing.T) {
 		`find / -exec node -e 'f(1 / 2)' ";"`:     "/",
 		"cat <<E\nnode -e '\nE\nls / ; echo '":    "/",
 		"echo # don't\nls / ; node -e 'f(1)' # '": "/",
-		`node -e 'f(1 / 2)`:                       "/", // not closed
-		`echo \'node -e ' ; ls / ; echo '`:        "/",
+		// each of these slipped through the first version
+		": \\\n#'\n: ' node -e '; ls / #'":         "/",
+		": \r#'\nnode -e '; ls / #'":               "/",
+		`node -e ''"$(ls / )"`:                     "/",
+		`eval : node -e '; ls / ;'`:                "/",
+		`echo node -e ' / ' | xargs ls`:            "/",
+		`node -e ''$'\'' ; ls / #'`:                "/",
+		`echo \' node -e '; ls / #'`:               "/",
+		`node -e 'fs.readdirSync(path.join("/"))'`: "/",
+		`node -e 'fs.readdirSync(" / ".trim())'`:   "/",
+		`node -e 'console.log("ls / x")' | sh`:     "/",
+		`ls $(node -e 'console.log("a / b")')`:     "/",
+		`echo node -e 'a / b'`:                     "/",
+		"ls /data/work/ws_job_0b2/x":               "/data/work/ws_job_0b2/x",
+		`node -e 'f(1 / 2)`:                        "/", // not closed
+		`echo \'node -e ' ; ls / ; echo '`:         "/",
 	} {
 		if got := outsideWorkspace(c); got != want {
 			t.Errorf("%q: %q, want %q", c, got, want)
@@ -154,6 +169,7 @@ func TestDropJobFolderCd(t *testing.T) {
 	for _, c := range []string{
 		"cd " + other + " && ls", "cd " + mine + "/../ws_job_0b2 && ls", "cd " + other + "/../ws_job_0a1 && ls", "cd " + mine + "/src && ls",
 		"cd " + mine, "cd " + mine + " &&", "cd " + mine + " || ls", "cd " + mine + " & ls", "cd " + mine + " | ls", "ls && cd " + mine + " && ls",
+		"cd " + mine + "\\\n/x && ls", "cd " + mine + " ;; ls", "cd /data/work/ws_job_0b2 && ls",
 		"cd /tmp && ls", "cd /home/u/ws_job_0a1 && ls", `cd "$(ls /)/work/ws_job_0a1" && ls`, "cd $HOME/work/ws_job_0a1 && ls",
 		"cd /home/x && cat /work/ws_job_0a1 && ls", "cd " + mine + " " + other + " && ls",
 	} {
@@ -189,16 +205,29 @@ func TestAgentRunsWithoutTheJobFolderCd(t *testing.T) {
 }
 
 func TestShellWords(t *testing.T) {
-	const s = `a "b c"'d' e\ f;g # h 'i` + "\n" + `"\"" j`
+	const s = `a "b c"'d' e;g # h 'i` + "\n" + `"\"" j`
 	words, ok := shellWords(s)
 	var got []string
 	for _, w := range words {
 		got = append(got, s[w.from:w.to])
 	}
-	if want := []string{"a", `"b c"'d'`, `e\ f`, ";", "g", "\n", `"\""`, "j"}; !ok || !slices.Equal(got, want) {
+	if want := []string{"a", `"b c"'d'`, "e", ";", "g", "\n", `"\""`, "j"}; !ok || !slices.Equal(got, want) {
 		t.Errorf("%q %v", got, ok)
 	}
-	if _, ok := shellWords(`a \`); !ok {
-		t.Error("a backslash at the end")
+	for _, s := range []string{`a \`, `a\ b`, "a\r", "a 'b", `a "b\"`, "a `b`", "a $(b)", "a $'b'", "a <<b", "a <(b)"} {
+		if _, ok := shellWords(s); ok {
+			t.Errorf("%q", s)
+		}
 	}
+}
+
+func FuzzOutsideWorkspace(f *testing.F) {
+	f.Add(`X=1 timeout 5 node -e 'f(1 / 2)' | head`)
+	f.Add(`node -e`)
+	f.Fuzz(func(t *testing.T, s string) {
+		if got := blankCodeSlashes(s); len(got) != len(s) {
+			t.Errorf("%q became %q", s, got)
+		}
+		dropJobFolderCd(s, func(string) bool { return true })
+	})
 }
