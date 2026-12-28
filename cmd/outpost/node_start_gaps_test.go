@@ -79,12 +79,23 @@ func (s *startNode) refuse(words ...string) {
 	s.write("refuse", strings.Join(words, "\n")+"\n")
 }
 
-// started returns the command lines so far and forgets them.
+// startTaken is in the list of starts after one that found its port taken by another program.
+const startTaken = "port taken"
+
+// started returns the command lines so far and forgets them, without those that the node made again with another port.
 func (s *startNode) started() []string {
 	p := filepath.Join(s.dir, "started")
 	b, _ := os.ReadFile(p)
 	os.Remove(p)
-	return strings.Split(strings.TrimSpace(string(b)), "\n")
+	var out []string
+	for _, l := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+		if l == startTaken && len(out) > 0 {
+			out = out[:len(out)-1]
+			continue
+		}
+		out = append(out, l)
+	}
+	return out
 }
 
 // model stores a model of these files on the node.

@@ -44,7 +44,8 @@ const (
 	msgFailMax   = 5                                  // wrong codes from one app account, then it is not listened to for msgFailWait
 	msgFailWait  = time.Hour
 	msgQueueMax  = 20 // messages of one person that wait for the ones before
-	// msgNumbersLast is how long the number of the last message says anything about the next (a week, at Telegram).
+	// msgNumbersLast is how long the number of Telegram's last message says anything about the next (a week). Discord's
+	// numbers are for good.
 	msgNumbersLast = 6 * 24 * time.Hour
 )
 
@@ -359,7 +360,7 @@ func (c *Controller) msgLoop(app string) {
 		var next int64
 		if b := m.st.Bots[app]; b != nil {
 			enc = b.TokenEnc
-			if time.Since(b.NextAt) < msgNumbersLast {
+			if app != "telegram" || time.Since(b.NextAt) < msgNumbersLast {
 				next = b.Next
 			}
 		}
@@ -778,7 +779,7 @@ func (c *Controller) handleMsgLink(w http.ResponseWriter, r *http.Request, app s
 	}
 	m.mu.Unlock()
 	if !ok {
-		writeJSON(w, 409, map[string]string{"error": "no " + msgAppName(app) + " bot is connected yet: an admin connects one under Settings → Display and alerts"})
+		writeJSON(w, 409, map[string]string{"error": "no " + msgAppName(app) + " bot is connected yet: an admin connects one under Settings → Integrations"})
 		return
 	}
 	c.handleMessaging(w, r)

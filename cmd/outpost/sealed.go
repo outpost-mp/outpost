@@ -22,6 +22,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
@@ -329,6 +330,11 @@ func (h *sealedApp) handleSettings(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 409, map[string]string{"error": h.kind.Name + " is not installed yet"})
 		return
 	}
+	if req.On != nil && *req.On && h.working { // a removal would lose sight of the copies that this starts
+		h.mu.Unlock()
+		writeJSON(w, 409, map[string]string{"error": h.kind.Name + " is being installed, updated or removed: wait until that is done"})
+		return
+	}
 	was := h.st
 	if req.On != nil {
 		h.st.On = *req.On
@@ -404,8 +410,16 @@ func (h *sealedApp) handleRemove(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 409, map[string]string{"error": h.kind.Name + " is being installed or updated: wait until that is done"})
 		return
 	}
-	err := h.remove()
-	h.end(err)
+	err := errors.New("it was cut off")
+	func() {
+		defer func() { // a restart of the controller waits for the end
+			if p := recover(); p != nil { // running after a fault (crash.go)
+				defer crashAfterCleanup("the end of removing an app", p)()
+			}
+			h.end(err)
+		}()
+		err = h.remove()
+	}()
 	if err != nil {
 		writeJSON(w, 500, map[string]string{"error": "not everything could be removed: " + explainErr(err) + ". Remove it again"})
 		return
@@ -465,6 +479,19 @@ func (h *sealedApp) end(err error) {
 	}
 	log.Printf(h.kind.Name+": %v", explainErr(err))
 	h.job = &sealedJob{Err: explainErr(err)}
+}
+
+// underWay is what an installation, update or removal is doing, "" when there is none.
+func (h *sealedApp) underWay() string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if !h.working || h.job == nil {
+		return ""
+	}
+	if h.job.Total > 0 {
+		return fmt.Sprintf("%s: %s (%d%%)", h.kind.Name, h.job.Step, 100*h.job.Done/h.job.Total)
+	}
+	return h.kind.Name + ": " + h.job.Step
 }
 
 func (h *sealedApp) step(s string, done, total int64) {
