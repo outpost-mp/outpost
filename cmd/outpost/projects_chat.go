@@ -448,6 +448,9 @@ func (c *Controller) projectPlanner(p *Project, uid string) (planner, model, orM
 	return
 }
 
+// projectNoRunHelp keeps a cloud planner from guessing where Run code is (it named places that do not exist).
+const projectNoRunHelp = "\nYou cannot run code here. A model on the owner's nodes can, in this same chat: the owner picks one in the message box, then clicks ＋ at its left and chooses Run code (a node also needs Allow commands, on the Nodes page). Projects have no setting of their own for it."
+
 // answerProjectChat runs one answer and starts the tasks it asks for. The
 // planner may read the project's files first (projects_chat_tools.go).
 func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *projectChat) ProjectChatMsg {
@@ -473,7 +476,7 @@ func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *proj
 	repo, name := p.repoDir(), p.Name
 	p.mu.Unlock()
 	scope := offerScope{project: p, declinedFrom: pc.conv, pick: pc.pick}
-	system := c.projectChatSystemFor(p, uid) + projectThreadText(pc.conv) + c.offerPrompt(scope)
+	system := c.projectChatSystemFor(p, uid) + projectNoRunHelp + projectThreadText(pc.conv) + c.offerPrompt(scope)
 	user := projectChatTranscript(hist, projectChatHistory)
 	last := ""
 	for i := len(hist) - 1; i >= 0; i-- {

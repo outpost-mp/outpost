@@ -15,15 +15,18 @@ import (
 var (
 	toolListArtifacts = agentTool{Name: "list_artifacts", Description: "Lists the files in the project's Artifacts: files the owner uploaded to the project (data, documents, notes) and outputs kept there. Use when: the owner mentions an uploaded file, or a file that list_files does not show.",
 		Params: objSchema(nil, map[string]any{"dir": str("folder inside the Artifacts (optional)")})}
-	toolReadArtifact = agentTool{Name: "read_artifact", Description: "Returns the text of one file in the project's Artifacts (PDF, Word, Excel and other documents as their text). Use when: you know its path from list_artifacts.",
+	toolReadArtifact = agentTool{Name: "read_artifact", Description: "Returns the text of one file in the project's Artifacts (PDF, Word, Excel and other documents as their text). Also opens .zip and .tar archives without running code: it lists them, reads one file inside (entry) and searches them (search). Use when: you know its path from list_artifacts.",
 		Params: objSchema([]string{"path"}, map[string]any{"path": str("path inside the Artifacts, as list_artifacts shows it"),
+			"entry":      str("zip and tar archives only: one file inside the archive to read, or a folder inside it to list or search (optional)"),
+			"search":     str("zip and tar archives only: find lines in the files inside (regular expression or plain text, optional)"),
 			"start_line": map[string]any{"type": "integer", "description": "first line to return (1-based, optional)"},
 			"end_line":   map[string]any{"type": "integer", "description": "last line to return (optional)"}})}
 )
 
 const projectArtifactsHelp = `
 
-The project also has Artifacts: files the owner uploaded to the project, kept apart from the code. list_files and read_file do not see them; use list_artifacts and read_artifact. When the owner names a file you cannot find with list_files, look in the Artifacts.`
+The project also has Artifacts: files the owner uploaded to the project, kept apart from the code. list_files and read_file do not see them; use list_artifacts and read_artifact. When the owner names a file you cannot find with list_files, look in the Artifacts.
+A .zip or .tar archive there needs no unpacking and no Run code: read_artifact with its path lists what is inside, "entry" reads one file and "search" finds lines in all of them. Never ask the owner to unzip it or to switch Run code on to read it. When you could not read every file, say which you did read.`
 
 // The notes an answer keeps about what it opened; usedArtifacts reads them.
 const (
@@ -71,7 +74,11 @@ func (pr *projectReads) runArtifactTool(name string, s func(string) string, n fu
 		list := func(dir string) {
 			for _, f := range files {
 				if dir == "" || strings.HasPrefix(f.Path, dir+"/") {
-					fmt.Fprintf(&b, "%s (%s)\n", f.Path, humanBytes(f.Bytes))
+					how := ""
+					if isListedArchive(f.Path) {
+						how = ", archive: read_artifact opens it"
+					}
+					fmt.Fprintf(&b, "%s (%s%s)\n", f.Path, humanBytes(f.Bytes), how)
 				}
 			}
 		}
@@ -93,7 +100,12 @@ func (pr *projectReads) runArtifactTool(name string, s func(string) string, n fu
 		return "error: path is required", true
 	}
 	from, to := n("start_line"), n("end_line")
-	pr.note(noteReadArtifact + rel)
+	entry, search := s("entry"), s("search")
+	// "site.zip/src/app.js" is taken as the file inside the archive, unless a folder is really named so.
+	if entry == "" {
+		rel, entry = splitArchivePath(pr.arts, rel)
+	}
+	pr.note(noteReadArtifact + strings.TrimSuffix(rel+"/"+strings.Trim(entry, "/"), "/"))
 	if docKind(rel) == "" || docKind(rel) == "text" || docKind(rel) == "csv" {
 		return readFileText(pr.arts, rel, from, to, resCap), true
 	}
@@ -112,6 +124,9 @@ func (pr *projectReads) runArtifactTool(name string, s func(string) string, n fu
 	if err != nil {
 		return "error: " + err.Error(), true
 	}
+	if isListedArchive(rel) {
+		return readArchive(rel, b, entry, search, from, to, resCap), true
+	}
 	text, info, err := extractDocument(rel, b)
 	if err != nil {
 		return "error: " + err.Error(), true
@@ -119,6 +134,11 @@ func (pr *projectReads) runArtifactTool(name string, s func(string) string, n fu
 	if info.Warning != "" {
 		text = "(" + info.Warning + ")\n\n" + text
 	}
+	return textLines(text, from, to, resCap), true
+}
+
+// textLines is lines from to to of text (both 1-based, 0 for the start or the end), cut to resCap.
+func textLines(text string, from, to, resCap int) string {
 	if from > 0 || to > 0 {
 		lines := strings.Split(text, "\n")
 		from = max(from, 1)
@@ -126,9 +146,9 @@ func (pr *projectReads) runArtifactTool(name string, s func(string) string, n fu
 			to = len(lines)
 		}
 		if from > len(lines) {
-			return fmt.Sprintf("error: the text has %d lines", len(lines)), true
+			return fmt.Sprintf("error: the text has %d lines", len(lines))
 		}
 		text = strings.Join(lines[from-1:to], "\n")
 	}
-	return clipText(text, resCap), true
+	return clipText(text, resCap)
 }

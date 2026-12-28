@@ -158,7 +158,11 @@ func (pr *projectReads) run(call toolCall, resCap int) string {
 	case "list_files":
 		dir := readRel(s("dir"))
 		pr.note("Listed " + firstNonEmpty(dir, "the project"))
-		return clipText(listFilesIn(pr.files, dir), resCap)
+		out := listFilesIn(pr.files, dir)
+		if len(pr.files) == 0 && pr.arts != "" { // "the project is empty", while the owner's upload sits in the Artifacts
+			out += "\nThe project's code folder is empty. The owner's uploaded files are in the Artifacts: use list_artifacts."
+		}
+		return clipText(out, resCap)
 	case "read_file":
 		rel := readRel(s("path"))
 		if rel == "" {

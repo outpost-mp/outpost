@@ -56,13 +56,15 @@ func (c *countingReader) Read(p []byte) (int, error) {
 	return k, err
 }
 
-func tarText(data []byte, kind string) (string, int, error) {
+// walkTar calls each for every regular file of a tar stream (folders, links and devices are left out) until
+// each returns false. entries counts what was walked; walkErr says why it stopped early.
+func walkTar(data []byte, kind string, each archiveEach) (entries int, walkErr, err error) {
 	var r io.Reader = bytes.NewReader(data)
 	switch kind {
 	case "tgz":
 		z, err := gzip.NewReader(r)
 		if err != nil {
-			return "", 0, errors.New("not a gzip-compressed tar archive")
+			return 0, nil, errors.New("not a gzip-compressed tar archive")
 		}
 		defer z.Close()
 		r = z
@@ -71,40 +73,45 @@ func tarText(data []byte, kind string) (string, int, error) {
 	}
 	cr := &countingReader{r: r, limit: maxTarWalk}
 	tr := tar.NewReader(cr)
-	var walkErr error
-	entries := 0
-	text, n, err := archiveText("archive", func(each func(name string, size int64, read func(limit int) ([]byte, bool, error)) bool) {
-		for {
-			h, err := tr.Next()
-			if err == io.EOF {
-				return
-			}
-			if err != nil {
-				walkErr = err
-				return
-			}
-			if entries++; entries > maxTarEntries {
-				walkErr = errTarWalkLimit
-				return
-			}
-			if h.Typeflag != tar.TypeReg && h.Typeflag != tar.TypeRegA { // folders, links, devices
-				continue
-			}
-			name := strings.TrimPrefix(h.Name, "./")
-			if !each(name, h.Size, func(limit int) ([]byte, bool, error) {
-				b, err := io.ReadAll(io.LimitReader(tr, int64(limit)+1))
-				if err != nil {
-					return nil, false, err
-				}
-				if len(b) > limit {
-					return b[:limit], false, nil
-				}
-				return b, true, nil
-			}) {
-				return
-			}
+	for {
+		h, err := tr.Next()
+		if err == io.EOF {
+			return entries, nil, nil
 		}
+		if err != nil {
+			return entries, err, nil
+		}
+		if entries++; entries > maxTarEntries {
+			return entries, errTarWalkLimit, nil
+		}
+		if h.Typeflag != tar.TypeReg && h.Typeflag != tar.TypeRegA { // folders, links, devices
+			continue
+		}
+		name := strings.TrimPrefix(h.Name, "./")
+		if !each(name, h.Size, func(limit int) ([]byte, bool, error) {
+			b, err := io.ReadAll(io.LimitReader(tr, int64(limit)+1))
+			if err != nil {
+				return nil, false, err
+			}
+			if len(b) > limit {
+				return b[:limit], false, nil
+			}
+			return b, true, nil
+		}) {
+			return entries, nil, nil
+		}
+	}
+}
+
+func tarText(data []byte, kind string) (string, int, error) {
+	var walkErr, openErr error
+	entries := 0
+	text, n, err := archiveText("archive", func(each archiveEach) {
+		entries, walkErr, openErr = walkTar(data, kind, each)
 	})
+	if openErr != nil {
+		return "", 0, openErr
+	}
 	if err != nil {
 		return "", 0, err
 	}

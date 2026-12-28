@@ -430,6 +430,8 @@ func (c *Controller) answerWithProject(ctx context.Context, infer inferFn, model
 		if run != nil {
 			if tool, ok := run.tool(); ok {
 				ts.run, ts.runTool = run, tool
+			} else if !run.quiet() { // switched on by the owner: say why nothing runs, as a plain chat does
+				note = "Code was not run: no online node that allows commands has Python or Go (or a POSIX shell)."
 			}
 		}
 		out, st, err := c.chatWithToolset(ctx, infer, hist, ctxTok, maxOut, ts)
@@ -438,7 +440,7 @@ func (c *Controller) answerWithProject(ctx context.Context, infer inferFn, model
 				pj.ws.otherTools = true // the project's files
 				pj.ws.checkAddresses(out.Text)
 			}
-			return out, joinNotes(pj.ws.note(), st.note()), err
+			return out, joinNotes(note, joinNotes(pj.ws.note(), st.note())), err
 		}
 	}
 	h2 := append([]ChatMessage(nil), hist...)
@@ -465,7 +467,7 @@ func (c *Controller) answerWithProject(ctx context.Context, infer inferFn, model
 	if pj.webOn {
 		var st *webStats
 		h2, st = c.searchOnce(ctx, h2, (ctxTok-maxOut)*3)
-		note = st.note()
+		note = joinNotes(note, st.note())
 		if st.tainted() {
 			pj.ws.taint()
 		}

@@ -64,6 +64,7 @@ type offerDef struct {
 	why   string
 	label string
 	where string
+	how   string // the exact way there, as the model is told it when the person asks (where when empty)
 	admin bool
 	self  bool // a per-person setting: only the conversation's owner may click it
 	tools bool // the feature is a set of chat tools: no use offering it for a small model, which gets none
@@ -126,6 +127,7 @@ var settingOffers = []offerDef{
 		why:    "Run code is off in this chat, so nothing could be run.",
 		label:  "Turn on Run code",
 		where:  "Run code in the ＋ menu",
+		how:    "the ＋ button at the left of the message box, then Run code (for this chat only; Settings → Defaults turns it on for new ones). A node also needs Allow commands, which an admin turns on on the Nodes page. There is no setting for it on the project itself",
 		chatOK: true,
 		off: func(c *Controller, s offerScope) bool {
 			if s.chat == nil {
@@ -151,7 +153,7 @@ var settingOffers = []offerDef{
 			s.chat.mu.Unlock()
 			return nil
 		},
-		phrases: regexp.MustCompile(`(?i)\bI(?:'m| am)?\s+(?:can(?:no|')t|unable to|not able to|don't have the ability to|do not have the ability to)\s+(?:actually\s+)?(?:run|execute)\s+(?:code|it|this|that|the (?:code|script|program)|programs?|scripts?)\b|` + exactDataRefusal),
+		phrases: regexp.MustCompile(`(?i)\bI(?:'m| am)?\s+(?:can(?:no|')t|unable to|not able to|don't have the ability to|do not have the ability to)\s+(?:actually\s+)?(?:run|execute)\s+(?:code|it|this|that|the (?:code|script|program)|programs?|scripts?)\b|\brun[_ ]code\b[` + "`" + `"]?\s+(?:is\s+)?(?:currently\s+)?(?:switched|turned)\s+off|\b(?:enable|switch on|turn on)\s+(?:the\s+)?[` + "`" + `"]?run[_ ]code\b|` + exactDataRefusal),
 	},
 	{
 		key:    "memory",
@@ -403,7 +405,11 @@ func (c *Controller) offerPrompt(s offerScope) string {
 	for i := range settingOffers {
 		d := &settingOffers[i]
 		if c.offerOpen(d, s, declined) {
-			lines = append(lines, "- "+d.key+": "+d.about)
+			line := "- " + d.key + ": " + d.about
+			if how := firstNonEmpty(d.how, d.where); how != "" {
+				line += ". Switched on at: " + how
+			}
+			lines = append(lines, line)
 			if first == "" {
 				first = d.key
 			}
@@ -412,7 +418,7 @@ func (c *Controller) offerPrompt(s offerScope) string {
 	if len(lines) == 0 {
 		return ""
 	}
-	return "\n\nThese features are switched off here, and the owner can switch one on (most with a single click):\n" + strings.Join(lines, "\n") +
+	return "\n\nThese features are switched off here, and the owner can switch one on (most with a single click). Asked where, give only the place written here:\n" + strings.Join(lines, "\n") +
 		"\nIf you cannot do what the owner asked only because one of them is off, say so in one short sentence, give the best answer you can without it, and end your answer with a line like [[offer: " + first + "]] naming that feature. Use it only when the feature is really needed, at most once per answer."
 }
 

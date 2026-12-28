@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/url"
 	"path"
 	"regexp"
@@ -662,16 +663,23 @@ func zipText(data []byte) (string, int, error) {
 		return "", 0, err
 	}
 	readZipNames(zr)
-	return archiveText("zip", func(each func(name string, size int64, read func(limit int) ([]byte, bool, error)) bool) {
-		for _, f := range zr.File {
-			if f.FileInfo().IsDir() || f.Mode()&0o170000 == 0o120000 { // folders and symlinks are not files
-				continue
-			}
-			if !each(f.Name, int64(f.UncompressedSize64), func(limit int) ([]byte, bool, error) { return readZipEntry(f, limit) }) {
-				return
-			}
+	return archiveText("zip", func(each archiveEach) { walkZip(zr, each) })
+}
+
+// archiveEach is told one file of an archive; read may be called once, during that call. It returns false
+// to stop the walk.
+type archiveEach = func(name string, size int64, read func(limit int) ([]byte, bool, error)) bool
+
+// walkZip calls each for every file of a zip until each returns false.
+func walkZip(zr *zip.Reader, each archiveEach) {
+	for _, f := range zr.File {
+		if f.FileInfo().IsDir() || f.Mode()&fs.ModeSymlink != 0 { // folders and symlinks are not files
+			continue
 		}
-	})
+		if !each(f.Name, int64(f.UncompressedSize64), func(limit int) ([]byte, bool, error) { return readZipEntry(f, limit) }) {
+			return
+		}
+	}
 }
 
 func notUnpacked(err error, why string) string {
@@ -684,7 +692,7 @@ func notUnpacked(err error, why string) string {
 // archiveText lists an archive's files and reads the text files and documents inside it, in archive order
 // (archives inside it are listed only). walk calls each for every file until each returns false; read may be
 // called once, during that call. It returns the text and the number of files.
-func archiveText(what string, walk func(each func(name string, size int64, read func(limit int) ([]byte, bool, error)) bool)) (string, int, error) {
+func archiveText(what string, walk func(each archiveEach)) (string, int, error) {
 	var list, b strings.Builder
 	unpacked, textFiles, docs, n := 0, 0, 0, 0
 	textBudget := maxDocText - 8192 // room left for the "Not read" line, so the final cut does not take it
