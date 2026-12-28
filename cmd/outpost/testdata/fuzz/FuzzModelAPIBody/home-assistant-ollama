@@ -1,0 +1,3 @@
+go test fuzz v1
+byte('\x05')
+[]byte("{\"model\":\"m\",\"stream\":true,\"think\":false,\"keep_alive\":-1,\"options\":{\"num_ctx\":8192},\"messages\":[{\"role\":\"system\",\"content\":\"Home Assistant\"},{\"role\":\"user\",\"content\":\"lights off\"},{\"role\":\"assistant\",\"content\":\"\",\"tool_calls\":[{\"function\":{\"name\":\"HassTurnOff\",\"arguments\":{\"name\":\"kitchen\"}}}]},{\"role\":\"tool\",\"content\":\"ok\"}],\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"HassTurnOff\",\"parameters\":{\"type\":\"object\",\"properties\":{}}}}]}")
