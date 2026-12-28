@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -122,7 +123,11 @@ func TestBackupChunksNeverShareANonce(t *testing.T) {
 
 // A restore must never write outside the folder it was given, whatever the archive says.
 func TestRestoreRefusesPathsOutsideTheFolder(t *testing.T) {
-	for _, name := range []string{"../out.txt", "a/../../out.txt", "..", "/out.txt"} {
+	names := []string{"../out.txt", "a/../../out.txt", "..", "/out.txt"}
+	if runtime.GOOS == "windows" {
+		names = append(names, `C:../../out.txt`, `C:..\..\out.txt`, `C:out.txt`, `C:\out.txt`, `\\host\share\out.txt`)
+	}
+	for _, name := range names {
 		root := t.TempDir()
 		in := filepath.Join(root, "in")
 		os.Mkdir(in, 0o700)

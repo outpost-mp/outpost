@@ -347,7 +347,7 @@ func TestNoteMoves(t *testing.T) {
 	if json.Unmarshal(b, &w) != nil || w.Advertise != c.advertise || len(w.Starts) != 1 || w.Starts[0] != first || !w.BlindUntil.After(time.Now()) || w.OS != runtime.GOOS {
 		t.Fatalf("where.json: %s", b)
 	}
-	if fi, _ := os.Stat(c.wherePath()); fi.Mode().Perm() != 0o600 {
+	if fi, _ := os.Stat(c.wherePath()); unixModes() && fi.Mode().Perm() != 0o600 {
 		t.Errorf("where.json has mode %v", fi.Mode())
 	}
 

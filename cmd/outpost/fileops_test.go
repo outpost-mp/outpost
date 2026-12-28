@@ -110,7 +110,7 @@ func TestPlanDeletesAndRenamesFolders(t *testing.T) {
 	if got := have(); got != "legacy/here.go legacy/keep.go main.go src/new/sub/y.go src/new/x.sh" {
 		t.Errorf("after: %s", got)
 	}
-	if st, err := os.Stat(filepath.Join(repo, "src/new/x.sh")); err != nil || st.Mode().Perm()&0o100 == 0 {
+	if st, err := os.Stat(filepath.Join(repo, "src/new/x.sh")); err != nil || unixModes() && st.Mode().Perm()&0o100 == 0 {
 		t.Error("the script is not executable any more")
 	}
 	if got := strings.Join(tk.deletedFiles(), " "); got != "legacy/a.go legacy/deep/b.go" { // the others moved

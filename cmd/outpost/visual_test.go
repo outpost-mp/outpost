@@ -413,6 +413,7 @@ func TestScreenshotsUseAShortTempFolder(t *testing.T) {
 // A browser that crashes is tried once more, on another node when there is one, without OpenGL, and the
 // log names the node that crashed and the one that took over.
 func TestCrashedBrowserIsRetriedElsewhere(t *testing.T) {
+	unixOnly(t) // the stand-in browsers are sh scripts
 	dir := t.TempDir()
 	png := filepath.Join(dir, "p.png")
 	os.WriteFile(png, []byte("\x89PNG\r\n\x1a\nxxxx"), 0o644)
@@ -467,7 +468,7 @@ func TestBrowserWithoutGraphicsCardList(t *testing.T) {
 	if pciHidden() {
 		t.Error("a missing list is not a hidden one")
 	}
-	if os.Getuid() != 0 {
+	if os.Getuid() != 0 && unixModes() {
 		pciList = t.TempDir()
 		os.Chmod(pciList, 0)
 		list := pciList
@@ -486,6 +487,7 @@ func TestBrowserWithoutGraphicsCardList(t *testing.T) {
 // An app that started where the browser crashed, and not on the node the screenshot moved to, is not a broken app:
 // no fix round may follow (appNoStart).
 func TestAppThatStartedBeforeTheMoveIsNotBroken(t *testing.T) {
+	unixOnly(t) // the stand-in browser and the app are sh scripts
 	for _, tool := range []string{"curl", "python3"} {
 		if _, err := exec.LookPath(tool); err != nil {
 			t.Skip("needs " + tool)

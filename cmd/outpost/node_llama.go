@@ -162,7 +162,7 @@ func (n *Node) fetchFileWatched(ctx context.Context, urlPath, dst, wantSHA strin
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if !again || time.Since(moved) > giveUp {
+		if !again || time.Since(moved) >= giveUp { // >=: the clock of Windows can stand still for a while
 			return err
 		}
 		if try == 1 {

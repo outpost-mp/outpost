@@ -669,7 +669,7 @@ func TestSpeedNeedsEnoughText(t *testing.T) {
 // A program that is stuck in the kernel does not hold its manager for ever.
 func TestStopGivesUpOnAStuckProgram(t *testing.T) {
 	stuck := fakeChild()
-	p, err := os.StartProcess(os.Args[0], []string{os.Args[0], "-test.run=^$"}, &os.ProcAttr{})
+	p, err := os.StartProcess(os.Args[0], []string{os.Args[0], "-test.run=^$"}, &os.ProcAttr{Files: []*os.File{nil, nil, nil}}) // Windows wants all three
 	if err != nil {
 		t.Fatal(err)
 	}

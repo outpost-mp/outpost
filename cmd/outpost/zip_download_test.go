@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -183,4 +184,40 @@ func TestResultZipIsRebuiltWhenFilesChanged(t *testing.T) {
 	if got := read(); len(got) != 0 {
 		t.Fatalf("a removed file is still in the download: %v", got)
 	}
+}
+
+// Somebody still downloads the zip of the last round when the next one ends. Windows neither removes nor replaces an open
+// file: the task is done all the same, and the next download has the new files.
+func TestARoundEndsWhileItsOldZipIsDownloaded(t *testing.T) {
+	c := testController(t)
+	tk := &Task{ID: "t1", Title: "Demo task", Round: 1, dir: t.TempDir(), Status: "running"}
+	zipTestRepo(t, tk.repoDir())
+	zp, _, err := taskResultZip(tk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(zp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(50 * time.Millisecond)
+	writeAt(t, filepath.Join(tk.repoDir(), "new.txt"), "new")
+	c.finishTask(tk)
+	f.Close()
+	if tk.Status != "done" {
+		t.Errorf("status %s: %s", tk.Status, tk.Error)
+	}
+	zp, _, err = taskResultZip(tk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zr, err := zip.OpenReader(zp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer zr.Close()
+	if !slices.ContainsFunc(zr.File, func(f *zip.File) bool { return f.Name == "new.txt" }) {
+		t.Error("the next download has the old files")
+	}
+	tk.flush()
 }

@@ -324,7 +324,7 @@ func TestFileOpsOncePerApproval(t *testing.T) {
 	if err := c.applyFileOps(tk, plan); err != nil {
 		t.Fatal(err)
 	}
-	if st, err := os.Stat(filepath.Join(repo, "bin/run.sh")); err != nil || st.Mode().Perm()&0o100 == 0 {
+	if st, err := os.Stat(filepath.Join(repo, "bin/run.sh")); err != nil || unixModes() && st.Mode().Perm()&0o100 == 0 {
 		t.Errorf("the script lost its mode: %v", err)
 	}
 	if got := tk.deletedFiles(); !slices.Equal(got, []string{"old.txt"}) {

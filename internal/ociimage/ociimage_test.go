@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -84,10 +85,11 @@ func TestUnpackLaysLayersOverEachOther(t *testing.T) {
 			t.Errorf("%s is there", name)
 		}
 	}
-	if st, _ := os.Stat(filepath.Join(dir, "usr/bin/a")); st.Mode() != 0o755 {
+	unix := runtime.GOOS != "windows" // which has no such modes
+	if st, _ := os.Stat(filepath.Join(dir, "usr/bin/a")); unix && st.Mode() != 0o755 {
 		t.Errorf("mode %v: set-id must go, run must stay", st.Mode())
 	}
-	if st, _ := os.Stat(filepath.Join(dir, "usr")); st.Mode().Perm() != 0o755 {
+	if st, _ := os.Stat(filepath.Join(dir, "usr")); unix && st.Mode().Perm() != 0o755 {
 		t.Errorf("a folder others cannot read: %v", st.Mode())
 	}
 	if st, _ := os.Stat(filepath.Join(dir, "usr/f")); !st.IsDir() {

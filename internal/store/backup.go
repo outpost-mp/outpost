@@ -17,6 +17,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 )
@@ -484,13 +485,22 @@ func RestoreBackup(r io.Reader, dir, pass string) (int, error) {
 			continue
 		}
 		clean := filepath.Clean(filepath.FromSlash(h.Name))
-		if filepath.IsAbs(clean) || clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
+		// IsAbs alone lets two kinds of path pass on Windows: "/x", which has no drive, and "C:../x", whose ".." is
+		// counted from inside the drive's name and climbs out of dir.
+		if filepath.IsAbs(clean) || filepath.VolumeName(clean) != "" || strings.HasPrefix(clean, string(filepath.Separator)) || clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
 			return n, fmt.Errorf("unsafe path in backup: %s", h.Name)
 		}
 		// What no backup holds (backupNever) is not taken from a file that claims to be one: the controller
 		// starts programs from there. In any spelling of capitals, for disks that do not tell them apart.
-		// Windows drops dots and blanks at the end of a name.
-		if top, _, _ := strings.Cut(clean, string(filepath.Separator)); slices.ContainsFunc(backupNever, func(n string) bool { return strings.EqualFold(n, strings.TrimRight(top, ". ")) }) {
+		// Windows drops dots and blanks at the end of a name, and reads what follows a colon as a part of the same file.
+		top, _, _ := strings.Cut(clean, string(filepath.Separator))
+		if runtime.GOOS == "windows" {
+			top, _, _ = strings.Cut(top, ":")
+			if strings.Contains(top, "~") { // may be the short name of such a folder (LOCAL-~1); Outpost has no such name of its own
+				continue
+			}
+		}
+		if slices.ContainsFunc(backupNever, func(n string) bool { return strings.EqualFold(n, strings.TrimRight(top, ". ")) }) {
 			continue
 		}
 		dst := filepath.Join(dir, clean)

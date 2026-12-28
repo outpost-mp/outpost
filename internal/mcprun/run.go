@@ -105,7 +105,10 @@ func Start(p Proc, idle, limit time.Duration) *Run {
 	return r
 }
 
-const asked = "asked"
+const (
+	asked = "asked"
+	deaf  = "it stopped reading its input"
+)
 
 // Done is closed when the program has ended.
 func (r *Run) Done() <-chan struct{} { return r.done }
@@ -214,10 +217,12 @@ func (r *Run) send(line []byte) error {
 	}
 	r.write.Lock()
 	defer r.write.Unlock()
-	_ = r.p.Stdin.SetWriteDeadline(time.Now().Add(writeTime))
+	if r.p.Stdin.SetWriteDeadline(time.Now().Add(writeTime)) != nil { // Windows has none for a pipe: ending the program ends the write
+		defer time.AfterFunc(writeTime, func() { r.kill(deaf) }).Stop()
+	}
 	if _, err := r.p.Stdin.Write(append(line, '\n')); err != nil {
 		if errors.Is(err, os.ErrDeadlineExceeded) {
-			r.kill("it stopped reading its input")
+			r.kill(deaf)
 		}
 		return ErrEnded
 	}

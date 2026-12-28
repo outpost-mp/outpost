@@ -126,6 +126,7 @@ func TestSavedBackupDir(t *testing.T) {
 }
 
 func TestKeepInstalledFlags(t *testing.T) {
+	unixOnly(t) // reads a systemd unit
 	fsf := flag.NewFlagSet("t", flag.ContinueOnError)
 	listen := fsf.String("listen", ":8443", "")
 	data := fsf.String("data", "/var/lib/outpost/controller", "")

@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -294,7 +295,7 @@ func TestPeerCertificateIsKept(t *testing.T) {
 	if _, b, err := LoadOrCreateCert(dir, "n"); err != nil || a != b {
 		t.Fatalf("the second start has another certificate (%v)", err)
 	}
-	if fi, _ := os.Stat(filepath.Join(dir, "peer.key")); fi.Mode().Perm()&0o077 != 0 {
+	if fi, _ := os.Stat(filepath.Join(dir, "peer.key")); runtime.GOOS != "windows" && fi.Mode().Perm()&0o077 != 0 {
 		t.Errorf("the key file is readable by others: %v", fi.Mode())
 	}
 	if _, _, err := LoadOrCreateCert(filepath.Join(dir, "no", "such"), "n"); err == nil {

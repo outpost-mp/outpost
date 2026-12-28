@@ -19,6 +19,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -144,8 +145,18 @@ func sealedFixture(t *testing.T, kinds ...*sealedKind) (*sealedApp, *stubSealed)
 	return h, host
 }
 
+// sealedRuns skips a test that needs one of these programs to get ready where they never do: they need a controller on
+// Linux (missing in sealed_run.go), and each such test would wait five minutes.
+func sealedRuns(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("these programs only run on a Linux controller")
+	}
+}
+
 func sealedReady(t *testing.T, h *sealedApp, uid string) *sealedBox {
 	t.Helper()
+	sealedRuns(t)
 	b, err := h.start(uid, true)
 	if err == nil {
 		err = b.untilReady()
@@ -537,6 +548,7 @@ func sealedRegistry(t *testing.T) (set func(name string)) {
 }
 
 func TestSealedInstallsUpdatesAndGoesBack(t *testing.T) {
+	sealedRuns(t)
 	h, host := sealedFixture(t)
 	h.st.Version, h.st.On = nil, false
 	set := sealedRegistry(t)
@@ -724,6 +736,7 @@ func TestAnotherPortCannotReplaceTheSession(t *testing.T) {
 
 // What is in one person's Hermes does not keep the others from an update.
 func TestSealedUpdateIsNotStoppedByOne(t *testing.T) {
+	sealedRuns(t)
 	h, host := sealedFixture(t)
 	h.st.Version = nil
 	set := sealedRegistry(t)
@@ -800,6 +813,7 @@ func TestSealedLimits(t *testing.T) {
 
 // A person who restarts, deletes or switches something off while everyone is moved to a new version says nothing about the version.
 func TestSealedUpdateIsNotJudgedByAPerson(t *testing.T) {
+	sealedRuns(t)
 	press := map[string]func(*sealedApp) error{
 		"restart": func(h *sealedApp) error { return h.stop("u1") },
 		"delete":  func(h *sealedApp) error { return h.forget("u1") },

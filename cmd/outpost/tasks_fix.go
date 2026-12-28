@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path"
 	"path/filepath"
@@ -542,10 +543,18 @@ func (t *Task) firstEnd() bool {
 func (c *Controller) finishTask(t *Task) {
 	t.actClear()
 	zp := filepath.Join(t.dir, "result.zip")
+	t.zipMu.Lock()
 	os.Remove(zp)
-	if err := zipDir(t.repoDir(), zp); err != nil {
-		c.failTask(t, fmt.Errorf("packaging the result: %w", err))
-		return
+	err := zipDir(t.repoDir(), zp)
+	t.zipMu.Unlock()
+	if err != nil {
+		// Windows keeps the zip of an earlier round for as long as somebody downloads it. The next download makes the new
+		// one (taskResultZip), so that is no reason to fail the task.
+		if _, old := os.Stat(zp); old != nil {
+			c.failTask(t, fmt.Errorf("packaging the result: %w", err))
+			return
+		}
+		log.Printf("task %s: %v; the zip is made at the next download", t.ID, explainErr(err))
 	}
 	st, _ := os.Stat(zp)
 	t.mu.Lock()

@@ -354,7 +354,7 @@ func TestWritingAProjectFile(t *testing.T) {
 			t.Errorf("%s: %v", f, err)
 		}
 	}
-	if st, _ := os.Stat(filepath.Join(repo, "run.sh")); st.Mode().Perm() != 0o755 {
+	if st, _ := os.Stat(filepath.Join(repo, "run.sh")); unixModes() && st.Mode().Perm() != 0o755 {
 		t.Errorf("mode %v", st.Mode())
 	}
 	for _, f := range []string{"../out.txt", ".git/config", "run.sh/x", "deep"} {

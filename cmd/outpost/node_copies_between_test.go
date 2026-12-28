@@ -70,6 +70,7 @@ func TestAdoptWaitsOutAPauseInTheCopy(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
+		defer f.Close() // Windows moves no file that is still open
 		for range 3 {
 			time.Sleep(700 * time.Millisecond)
 			f.Write([]byte("more"))

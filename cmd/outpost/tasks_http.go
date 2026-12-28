@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"outpost/internal/llm"
+	"outpost/internal/store"
 )
 
 type taskSummary struct {
@@ -681,6 +682,9 @@ func (c *Controller) handleDownloadTask(w http.ResponseWriter, r *http.Request) 
 // taskResultZip is the zip of the task's files (made on first use) and the name to download it as.
 func taskResultZip(t *Task) (path, name string, err error) {
 	zp := filepath.Join(t.dir, "result.zip")
+	// One at a time: on Windows a zip cannot be opened in the moment another one is put in its place.
+	t.zipMu.Lock()
+	defer t.zipMu.Unlock()
 	// The saved zip is reused only while nothing under the files is newer than
 	// it: Undo, a rewind, a picked version, a stopped later round or (in a
 	// project) another task change the files without finishing a round.
@@ -786,7 +790,7 @@ func zipDir(src, dst string) error {
 		os.Remove(tmp)
 		return err
 	}
-	if err := os.Rename(tmp, dst); err != nil {
+	if err := store.RenameOver(tmp, dst); err != nil {
 		os.Remove(tmp) // each zip has a name of its own now, so a failed rename would leave one behind every time
 		return err
 	}

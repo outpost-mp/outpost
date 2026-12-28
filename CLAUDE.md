@@ -40,7 +40,7 @@ sh winres/gen.sh                         # regenerate rsrc_windows_amd64.syso af
 sh testing/e2e/run.sh up                 # full local rig with stub Claude + fake llama-server
 sh scripts/gen_notices.sh                # regenerate THIRD_PARTY_NOTICES.txt from vendor/ and bundled/
 ```
-CI (`.github/workflows/ci.yml`) runs `fast`, `race` and an informational `govulncheck` on every pull request. `e2e` runs by hand and nightly (`.github/workflows/e2e.yml`).
+CI (`.github/workflows/ci.yml`) runs `fast`, `race`, the Go tests on Windows (`windows`; rules in `testing/README.md`, "Tests on Windows") and an informational `govulncheck` on every pull request. `e2e` runs by hand and nightly (`.github/workflows/e2e.yml`).
 
 ### Stub rig and e2e runs
 - `sh testing/e2e/run.sh up` builds with `-tags e2e` and starts a real controller and node on 127.0.0.1

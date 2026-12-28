@@ -16,11 +16,11 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT"
 
 if [ "${1:-}" = --group ]; then # one process of the run below: --group <directory> <number>; works in the package folder
-	dir=$2 n=$3
+	dir=$2 n=$3 exe=$(go env GOEXE)
 	cd "$(cat "$dir/pkgdir")"
 	want=$(grep -c . "$dir/group.$n")
 	rc=0
-	"$dir/pkg.test" -test.v -test.timeout 15m -test.run "^($(paste -sd'|' "$dir/group.$n"))\$" >"$dir/log.$n" 2>&1 </dev/null || rc=$?
+	"$dir/pkg.test$exe" -test.v -test.timeout 15m -test.run "^($(paste -sd'|' "$dir/group.$n"))\$" >"$dir/log.$n" 2>&1 </dev/null || rc=$?
 	ran=$(grep '^=== RUN   [^/]*$' "$dir/log.$n" | sort -u | grep -c . || true)
 	if [ "$rc" = 0 ] && [ "$ran" != "$want" ]; then
 		echo "only $ran of the $want tests in this group started" >>"$dir/log.$n"
@@ -63,8 +63,9 @@ case "$(cat "$dir/pkgdir"):${GOFLAGS:-}" in
 	;;
 esac
 # shellcheck disable=SC2086 # race and check are flags or nothing
-go test $race $check -c -o "$dir/pkg.test" "$pkg"
-(cd "$(cat "$dir/pkgdir")" && "$dir/pkg.test" -test.list . >"$dir/list")
+exe=$(go env GOEXE) # .exe on Windows, where a test could not start its own program again without it
+go test $race $check -c -o "$dir/pkg.test$exe" "$pkg"
+(cd "$(cat "$dir/pkgdir")" && "$dir/pkg.test$exe" -test.list . >"$dir/list")
 grep -E '^(Test|Fuzz|Example)' "$dir/list" | awk -v p="$part" -v n="$parts" 'NR % n == p - 1' >"$dir/mine"
 total=$(grep -c . "$dir/mine") || { echo "no tests found in $pkg" >&2; exit 1; }
 groups=$((jobs * 8))

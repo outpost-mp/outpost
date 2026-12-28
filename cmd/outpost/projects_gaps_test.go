@@ -46,6 +46,9 @@ func writeAt(t *testing.T, path, text string) {
 
 func textAt(path string) string {
 	b, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return "(no such file or directory)" // Windows has two texts of its own for it
+	}
 	if err != nil {
 		return "(" + errors.Unwrap(err).Error() + ")"
 	}
