@@ -57,6 +57,9 @@ copy is left, a free node acts as judge, compares them against the subtask's ins
 one. The task log and the subtask line say which node won and why. If the judge is not available,
 takes too long or gives no usable answer, the copy from the strongest node is kept. The usual peer review of the winner follows.
 
+A spare node whose context is too small for the subtask's files writes no copy while a node at least as
+strong has room for them.
+
 It never takes a node from other work: extra copies start only on nodes nothing is waiting for, and
 they give up their node as soon as a ready subtask finds none free. The primary copy waits at most
 3 minutes for the others. The judge gets three times as long as the primary copy took to write, and at

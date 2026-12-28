@@ -574,7 +574,7 @@ func (a *agentRun) run(ctx context.Context, command string) string {
 		text = "…" + strings.ToValidUTF8(text[len(text)-a.resCap:], "")
 	}
 	text = withSandboxNote(text, out)
-	return fmt.Sprintf("exit code %d\n%s", out.ExitCode, text)
+	return fmt.Sprintf("exit code %d\n%s", out.ExitCode, text) + noSuchFolderNote(command, text)
 }
 
 // ---------- asking the user ----------

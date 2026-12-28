@@ -149,6 +149,29 @@ func dropJobFolderCd(command string, own func(jobID string) bool) string {
 	return command
 }
 
+// leadingCdRe takes the folder of a command that begins with a cd.
+var leadingCdRe = regexp.MustCompile(`^\s*cd\s+(?:"([^"\n]+)"|'([^'\n]+)'|([^\s"';&|]+))`)
+
+// noSuchFolderNote follows the output of a command whose first cd failed for want of the folder. A model that was trained
+// with its project at some fixed path ("cd /testbed && pytest") tries it again and again, and its round ends.
+func noSuchFolderNote(command, output string) string {
+	m := leadingCdRe.FindStringSubmatch(command)
+	if m == nil {
+		return ""
+	}
+	dir := m[1] + m[2] + m[3] // one of the three is set
+	for _, line := range strings.Split(output, "\n") {
+		// sh, bash and zsh name cd and the folder; PowerShell writes the path out in full, with its own slashes.
+		sh := strings.Contains(line, "cd:") && strings.Contains(line, dir) &&
+			(strings.Contains(line, "No such file or directory") || strings.Contains(line, "no such file or directory") || strings.Contains(line, "can't cd to"))
+		win := strings.Contains(line, "Cannot find path") && strings.Contains(line, path.Base(strings.TrimRight(dir, `/\`)))
+		if sh || win {
+			return fmt.Sprintf("\n(There is no folder %q. You are already in the project folder: every command starts there. Run it again without the cd.)", dir)
+		}
+	}
+	return ""
+}
+
 // jobOf reports whether a job was one of this item's (a task's, a chat's). A job too old to be kept is nobody's.
 func (c *Controller) jobOf(jobID, item string) bool {
 	c.mu.Lock()

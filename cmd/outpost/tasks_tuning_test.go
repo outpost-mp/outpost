@@ -445,3 +445,31 @@ func TestRepoSnapshotStaysInBudget(t *testing.T) {
 		t.Error("a project that fits is shown whole")
 	}
 }
+
+// The prompt holds more than the files: with a long request, files that look small enough are still cut.
+func TestRoomCountsTheWholePrompt(t *testing.T) {
+	r := newBonRig(t, map[string]string{"big": "big-32b", "small": "mid-14b"})
+	r.c.nodes["big"].LoadPrefs, r.c.nodes["small"].LoadPrefs = &ModelLoad{Ctx: 65536}, &ModelLoad{Ctx: 16384}
+	writeAt(t, filepath.Join(r.task.repoDir(), "dice.py"), strings.Repeat("x = 1\n", (workerRoom(16384)-200)/6))
+	spec := r.spec
+	spec.Instructions = strings.Repeat("Keep every option as it is. ", 200)
+	all := []nodeScore{{ID: "big"}, {ID: "small"}}
+	if got := r.c.roomyNodes(r.task, spec, all, all, 0, fileNeeds{}); len(got) != 1 || got[0].ID != "big" {
+		t.Errorf("want only the node that is shown the whole file: %v", got)
+	}
+}
+
+func TestPlanFitGoesByTheBiggestContext(t *testing.T) {
+	r := newBonRig(t, map[string]string{"big": "big-32b", "small": "mid-14b"})
+	r.c.nodes["big"].LoadPrefs, r.c.nodes["small"].LoadPrefs = &ModelLoad{Ctx: 65536}, &ModelLoad{Ctx: 8192}
+	writeAt(t, filepath.Join(r.task.repoDir(), "dice.py"), strings.Repeat("x = 1\n", 3000))
+	r.c.warnPlanFit(r.task, r.task.Plan)
+	if strings.Contains(r.logs(), "expect it to be cut") {
+		t.Errorf("18 KB fit on the big node:\n%s", r.logs())
+	}
+	r.c.nodes["big"].LoadPrefs = &ModelLoad{Ctx: 8192}
+	r.c.warnPlanFit(r.task, r.task.Plan)
+	if !strings.Contains(r.logs(), "expect it to be cut") {
+		t.Errorf("no warning:\n%s", r.logs())
+	}
+}

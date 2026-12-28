@@ -39,11 +39,15 @@ func existingFilesWarning(repo string, spec PlanSubtask, budget int) string {
 
 // workerRoom is how many bytes of project files a worker with this context can be shown.
 func workerRoom(ctxTokens int) int {
-	return ((ctxTokens-min(4096, ctxTokens/2))*3 - len(workerSystem) - 1500) / 2
+	budget, _ := workerBudget(ctxTokens)
+	return budget / 2
 }
 
 // fileNeed is what a subtask's files take up in a prompt.
-type fileNeed struct{ own, whole int } // the files it changes, and the files it builds on
+type fileNeed struct {
+	own, whole int          // the files it changes, and the files it builds on
+	cut        map[int]bool // by context size: whether the worker's prompt has to cut file content
+}
 
 // fileNeeds remembers fileNeed per subtask. The dispatch loop looks at every waiting subtask each time any node frees a
 // slot, and measuring the files on disk each time kept the controller fully busy with a few hundred tasks waiting.
@@ -64,7 +68,7 @@ func (m fileNeeds) of(t *Task, spec PlanSubtask) fileNeed {
 		}
 		return n
 	}
-	n := fileNeed{size(spec.Files), size(depFiles(t, spec))}
+	n := fileNeed{size(spec.Files), size(depFiles(t, spec)), map[int]bool{}}
 	if m != nil {
 		m[spec.ID] = n
 	}
@@ -86,6 +90,12 @@ func depFiles(t *Task, spec PlanSubtask) []string {
 	return deps
 }
 
+// workerBudget is how many bytes a worker's prompt may take with this context, and the answer's token limit.
+func workerBudget(ctxTokens int) (budget, maxOut int) {
+	maxOut = min(4096, ctxTokens/2)
+	return (ctxTokens-maxOut)*3 - len(workerSystem) - 1500, maxOut
+}
+
 // roomyNodes leaves out the free nodes whose context is too small for the files the subtask changes and builds on, when a
 // ready node with room for them and a model at least as strong exists. A model that sees half a file writes the other half from imagination. After
 // weakWait any free node will do. The caller empties needs when the task's files may have changed.
@@ -96,8 +106,9 @@ func (c *Controller) roomyNodes(t *Task, spec PlanSubtask, free, all []nodeScore
 	repo, need := t.repoDir(), needs.of(t, spec)
 	own, whole := need.own, need.whole
 	decls := -1 // the size of the dependencies' declarations, worked out when needed
-	fits := func(n nodeScore) bool {
-		room := workerRoom(c.nodeCtx(n.ID))
+	// The estimate from the file sizes alone: the prompt holds more than the files (the request, the list of subtasks).
+	estimate := func(ctxTokens int) bool {
+		room := workerRoom(ctxTokens)
 		if own+whole <= room {
 			return true
 		}
@@ -112,12 +123,38 @@ func (c *Controller) roomyNodes(t *Task, spec PlanSubtask, free, all []nodeScore
 		}
 		return own+decls <= room
 	}
-	best := -1 // the strongest tier among the nodes with room
-	for _, n := range all {
-		if fits(n) {
-			best = max(best, n.Tier)
+	// So the prompt itself is built too, once for each context size.
+	whollyShown := func(ctxTokens int) bool {
+		if !estimate(ctxTokens) {
+			return false
 		}
+		if own+whole == 0 {
+			return true
+		}
+		cut, ok := need.cut[ctxTokens]
+		if !ok {
+			budget, _ := workerBudget(ctxTokens)
+			cut = promptWasCut(c.subtaskPromptWith(t, spec, budget, true))
+			need.cut[ctxTokens] = cut
+		}
+		return !cut
 	}
+	strongest := func(fits func(int) bool) int { // the strongest tier among the nodes with room
+		best := -1
+		for _, n := range all {
+			if fits(c.nodeCtx(n.ID)) {
+				best = max(best, n.Tier)
+			}
+		}
+		return best
+	}
+	room := whollyShown
+	best := strongest(room)
+	if best < 0 { // every node's prompt is cut somewhere: go by the sizes
+		room = estimate
+		best = strongest(room)
+	}
+	fits := func(n nodeScore) bool { return room(c.nodeCtx(n.ID)) }
 	return slices.DeleteFunc(slices.Clone(free), func(n nodeScore) bool { return n.Tier <= best && !fits(n) })
 }
 
@@ -130,24 +167,21 @@ func (c *Controller) warnContextCut(t *Task, seen map[string]bool, spec PlanSubt
 	t.logf("warn", "%s: some file content was cut to fit %s's context window (%d tokens), so the result may be incomplete. Load the model with a bigger context on the Nodes page, or Redo this subtask on a bigger node.", spec.ID, c.nodeLabel(node), ctxTokens)
 }
 
-// warnPlanFit checks each subtask against the smallest context among the
-// nodes that can work now and logs those that will not fit, before any model call.
+// warnPlanFit checks each subtask against the biggest context among the nodes that can work now, and logs those that
+// fit on none of them, before any model call. A smaller node beside it is no reason: roomyNodes keeps such a subtask off it.
 func (c *Controller) warnPlanFit(t *Task, plan *Plan) {
 	workers := c.taskWorkers(t)
 	if len(workers) == 0 {
 		return
 	}
-	smallest := 0
-	for _, w := range workers {
-		if n := c.nodeCtx(w); smallest == 0 || n < smallest {
-			smallest = n
-		}
+	biggest := 0
+	for _, w := range withoutTiny(c.scoreNodesLang(workers, "")) {
+		biggest = max(biggest, c.nodeCtx(w.ID))
 	}
-	maxOut := 4096
-	if maxOut > smallest/2 {
-		maxOut = smallest / 2
+	if biggest == 0 {
+		return
 	}
-	budget := (smallest-maxOut)*3 - len(workerSystem) - 1500
+	budget, _ := workerBudget(biggest)
 	for _, s := range plan.Subtasks {
 		if w := existingFilesWarning(t.repoDir(), s, budget); w != "" {
 			t.logf("warn", "%s. Load the model with a bigger context on the Nodes page, or expect it to be cut.", w)

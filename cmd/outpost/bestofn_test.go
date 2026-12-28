@@ -39,17 +39,21 @@ func TestBonEligible(t *testing.T) {
 
 func TestPickExtraNodes(t *testing.T) {
 	ns := func(specs ...nodeScore) []nodeScore { return specs }
-	if got := pickExtraNodes(ns(nodeScore{ID: "a", Tier: 3})); got != nil {
+	if got := pickExtraNodes(ns(nodeScore{ID: "a", Tier: 3}), ns(nodeScore{ID: "a", Tier: 3})); got != nil {
 		t.Errorf("one idle node must not start extras: %v", got)
 	}
-	got := pickExtraNodes(ns(
+	four := ns(
 		nodeScore{ID: "small", Tier: 1, Speed: 50}, nodeScore{ID: "big", Tier: 3, Speed: 10},
-		nodeScore{ID: "mid", Tier: 2, Speed: 20}, nodeScore{ID: "mid2", Tier: 2, Speed: 30}))
+		nodeScore{ID: "mid", Tier: 2, Speed: 20}, nodeScore{ID: "mid2", Tier: 2, Speed: 30})
+	got := pickExtraNodes(four, four)
 	if strings.Join(got, ",") != "big,mid2" {
 		t.Errorf("got %v, want the two strongest", got)
 	}
-	if got := pickExtraNodes(ns(nodeScore{ID: "a"}, nodeScore{ID: "b"})); len(got) != 2 {
+	if got := pickExtraNodes(ns(nodeScore{ID: "a"}, nodeScore{ID: "b"}), ns(nodeScore{ID: "a"}, nodeScore{ID: "b"})); len(got) != 2 {
 		t.Errorf("two idle nodes: %v", got)
+	}
+	if got := pickExtraNodes(four, four[:1]); strings.Join(got, ",") != "small" {
+		t.Errorf("one of several idle nodes has room: %v", got)
 	}
 }
 
