@@ -288,7 +288,7 @@ func (c *Controller) fixOnce(ctx context.Context, t *Task, plan *Plan, shownCmd,
 	user := t.instructionsBlock() + fmt.Sprintf("Project: %s\n%s\n%s\nTest command: %s\n\nTest output:\n%s%s\n\nProject files:\n%s",
 		plan.Title, plan.Summary, asked, shownCmd, shown, earlier.String(),
 		repoSnapshotFirst(t.repoDir(), budget-len(asked)-len(shown)-earlier.Len()-4000, output)) + t.steeringText()
-	resp, err := c.plannerCall(ctx, t, llmRequest{System: fixSystem, User: user, MaxTokens: 16000, Temperature: 0.2, Label: fmt.Sprintf("Fix round %d", round+1)})
+	resp, err := c.plannerCall(ctx, t, llmRequest{System: fixSystem, User: user, MaxTokens: t.plannerOut(16000, cloudWriteOut), MinTokens: writeNeed, Temperature: 0.2, Label: fmt.Sprintf("Fix round %d", round+1)})
 	if err != nil {
 		if len(changed) > 0 && ctx.Err() == nil && !errors.Is(err, errCancelled) {
 			t.logf("warn", "The single request failed too (%v); testing what was changed before.", err)

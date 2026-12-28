@@ -497,24 +497,35 @@ func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *proj
 		webHelp = projectWebHelp + projectResearchHelp
 	}
 	if isCloudPlanner(planner) {
+		maxOut = cloudProjectChatOut
 		if planner == "openrouter" {
 			who = "OpenRouter · " + openRouterLabel(orModel)
 		} else {
 			who = c.spendPlannerLabel("claude", model, "")
 		}
 		step = func(ctx context.Context, req llmRequest) (*llmResponse, error) {
-			var est float64
 			if planner == "openrouter" {
 				_ = openRouterCatalog().Refresh(ctx, c.openRouterKey(), false)
-				est = openRouterEstimate(orModel, req.Size(), req.MaxTokens/2)
-			} else {
-				est = estimateCost(model, req.Size(), req.MaxTokens/2)
 			}
-			if limit, spent := c.monthlyCap(); limit > 0 && spent+est > limit {
-				return nil, fmt.Errorf("this answer (about %s more) would pass the monthly spending cap; raise it on the Usage page or give the project a node planner", fmtUSD(est))
+			estFor := func(n int) float64 {
+				if planner == "openrouter" {
+					return openRouterEstimate(orModel, req.Size(), n)
+				}
+				return estimateCost(model, req.Size(), n)
 			}
-			if maxUSD > 0 && cost+est > maxUSD {
-				return nil, fmt.Errorf("this answer would cost about %s, more than the default task cap (%s)", fmtUSD(cost+est), fmtUSD(maxUSD))
+			if limit, spent := c.monthlyCap(); limit > 0 {
+				maxOut, est, ok := fitOutput(estFor, req.MaxTokens, cloudDefaultNeed, limit-spent)
+				if !ok {
+					return nil, fmt.Errorf("this answer (about %s more) would pass the monthly spending cap; raise it on the Usage page or give the project a node planner", fmtUSD(est))
+				}
+				req.MaxTokens = maxOut
+			}
+			if maxUSD > 0 {
+				maxOut, est, ok := fitOutput(estFor, req.MaxTokens, cloudDefaultNeed, maxUSD-cost)
+				if !ok {
+					return nil, fmt.Errorf("this answer would cost about %s, more than the default task cap (%s)", fmtUSD(cost+est), fmtUSD(maxUSD))
+				}
+				req.MaxTokens = maxOut
 			}
 			var resp *llmResponse
 			var err error
@@ -524,6 +535,10 @@ func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *proj
 				resp, err = callClaude(ctx, c.anthropicKey(), model, req)
 			}
 			if err != nil {
+				if resp != nil { // the try broke off after it had used tokens
+					_ = c.recordSpendFor(planner, "projchat_"+p.ID, name+" · project chat", c.spendPlannerLabel(planner, model, orModel), resp)
+					cost += resp.CostUSD
+				}
 				return nil, err
 			}
 			if serr := c.recordSpendFor(planner, "projchat_"+p.ID, name+" · project chat", c.spendPlannerLabel(planner, model, orModel), resp); serr != nil {

@@ -242,7 +242,7 @@ func TestTheRoomAnAgentGets(t *testing.T) {
 		}
 	}
 	r.task.Planner = "claude"
-	if a := get(4096, ""); a.maxOut != 8000 || a.budget != 600000 || a.resCap != agentResultCap {
+	if a := get(4096, ""); a.maxOut != cloudWriteOut || a.budget != 600000 || a.resCap != agentResultCap {
 		t.Errorf("cloud: %d out, %d a result, %d in all", a.maxOut, a.resCap, a.budget)
 	}
 }

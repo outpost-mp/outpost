@@ -42,18 +42,23 @@ func (c *Controller) chatSearchBrief(ctx context.Context, chatID string, hist []
 	if !viaOR && c.anthropicKey() == "" {
 		return "", "Web search skipped: no Claude API key is saved (Settings, API keys)."
 	}
-	req := llmRequest{System: chatSearchSystem, User: searchConversation(hist), MaxTokens: 1500, Temperature: 0.2, Label: "Chat web search", WebSearch: true}
-	var est float64
+	req := llmRequest{System: chatSearchSystem, User: searchConversation(hist), MaxTokens: cloudShortOut, Temperature: 0.2, Label: "Chat web search", WebSearch: true}
 	provider := "claude"
 	if viaOR {
 		provider = "openrouter"
 		_ = openRouterCatalog().Refresh(ctx, c.openRouterKey(), false)
-		est = openRouterEstimate(orModel, req.Size(), req.MaxTokens/2) + webSearchUses*0.004 // OpenRouter charges about $4 per 1,000 results
-	} else {
-		est = estimateCost(model, req.Size(), req.MaxTokens/2) + webSearchUses*webSearchUSD
 	}
-	if limit, spent := c.monthlyCap(); limit > 0 && spent+est > limit {
-		return "", "Web search skipped: the monthly cloud spending cap would be exceeded."
+	if limit, spent := c.monthlyCap(); limit > 0 {
+		maxOut, _, ok := fitOutput(func(n int) float64 {
+			if viaOR {
+				return openRouterEstimate(orModel, req.Size(), n) + webSearchUses*0.004 // OpenRouter charges about $4 per 1,000 results
+			}
+			return estimateCost(model, req.Size(), n) + webSearchUses*webSearchUSD
+		}, req.MaxTokens, cloudDefaultNeed, limit-spent)
+		if !ok {
+			return "", "Web search skipped: the monthly cloud spending cap would be exceeded."
+		}
+		req.MaxTokens = maxOut
 	}
 	sctx, cancel := context.WithTimeout(ctx, chatSearchTimeout)
 	defer cancel()
@@ -65,6 +70,9 @@ func (c *Controller) chatSearchBrief(ctx context.Context, chatID string, hist []
 		resp, err = callClaude(sctx, c.anthropicKey(), model, req)
 	}
 	if err != nil {
+		if resp != nil { // the try broke off after it had used tokens
+			_ = c.recordSpendFor(provider, "chat_"+chatID, "Chat web search", c.spendPlannerLabel(provider, model, orModel), resp)
+		}
 		if errors.Is(ctx.Err(), context.Canceled) {
 			return "", ""
 		}

@@ -77,7 +77,7 @@ func TestProjectModelCallOnClaude(t *testing.T) {
 		t.Fatalf("%+v, %v", resp, err)
 	}
 	b := bodies()[0]
-	if !strings.Contains(fmt.Sprint(b["messages"]), "size 60000") || !strings.Contains(systemText(b), "Be short.") || fmt.Sprint(b["max_tokens"]) != "2500" {
+	if !strings.Contains(fmt.Sprint(b["messages"]), "size 60000") || !strings.Contains(systemText(b), "Be short.") || fmt.Sprint(b["max_tokens"]) != fmt.Sprint(cloudShortOut) {
 		t.Errorf("Claude was asked %v", b)
 	}
 	if _, spent := c.monthlyCap(); spent != resp.CostUSD {

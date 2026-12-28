@@ -19,6 +19,7 @@ type Request struct {
 	System      string
 	User        string
 	MaxTokens   int
+	MinTokens   int     // cloud task calls: below this much room under a spending cap the task pauses instead (0 = a default)
 	Temperature float64 // not sent to Claude (claude.go)
 	Label       string
 	WebSearch   bool    // Claude only: allow the web search tool (priced per search)
@@ -33,6 +34,7 @@ type Request struct {
 type Response struct {
 	Text          string
 	Cut           bool // the answer stopped at the length limit, so its end is missing
+	Limit         int  // the max_tokens a task's cloud call was sent with
 	Looped        bool // it was stopped because it only repeated itself; Cut is set too
 	InTokens      int
 	OutTokens     int
@@ -56,9 +58,10 @@ func UsageCost(model string, in, out, cacheW, cacheR int) float64 {
 	return (float64(in)*inP + float64(out)*outP + float64(cacheW)*p.CacheWrite + float64(cacheR)*p.CacheR) / 1e6
 }
 
-// EstimateCost gives an upper-bound guess for a call before it is made.
+// EstimateCost gives an upper-bound guess for a call that may write up to maxOut tokens: every one of them (a model's
+// thinking counts among them), and the input at the price of writing it to the cache.
 func EstimateCost(model string, inputChars, maxOut int) float64 {
-	return UsageCost(model, inputChars/3, maxOut/3, 0, 0)
+	return UsageCost(model, 0, maxOut, inputChars/3, 0)
 }
 
 type claudeError struct {
@@ -120,8 +123,23 @@ func callClaude(ctx context.Context, key, model string, req Request) (*Response,
 	}
 	b, _ := json.Marshal(body)
 	client := &http.Client{Timeout: 10 * time.Minute}
+	if req.MaxTokens > 16000 {
+		client.Timeout = 30 * time.Minute // a long answer is still arriving after ten
+	}
 	start := time.Now()
 	var lastErr error
+	// lost is what the tries that broke off had used by then. Anthropic may bill it, so it is counted: added to the
+	// answer of a later try, or returned beside the error.
+	var lost Response
+	spent := func(err error) (*Response, error) {
+		if lost.InTokens+lost.OutTokens+lost.CacheRead+lost.CacheWrite+lost.WebSearches == 0 {
+			return nil, err
+		}
+		u := lost
+		u.Model = model
+		u.CostUSD = UsageCost(model, u.InTokens, u.OutTokens, u.CacheWrite, u.CacheRead) + float64(u.WebSearches)*WebSearchUSD
+		return &u, err
+	}
 	for attempt := 0; attempt < maxTries; attempt++ {
 		orDiscard(req.Live).Reset()
 		hr, _ := http.NewRequestWithContext(ctx, "POST", anthropicBaseURL()+"/v1/messages", bytes.NewReader(b))
@@ -131,7 +149,7 @@ func callClaude(ctx context.Context, key, model string, req Request) (*Response,
 		resp, err := client.Do(hr)
 		if err != nil {
 			if ctx.Err() != nil {
-				return nil, ctx.Err()
+				return spent(ctx.Err())
 			}
 			lastErr = err
 		} else {
@@ -139,16 +157,28 @@ func callClaude(ctx context.Context, key, model string, req Request) (*Response,
 				r, serr := readClaudeStream(resp.Body, req.Live)
 				resp.Body.Close()
 				if serr == nil {
+					r.InTokens += lost.InTokens
+					r.OutTokens += lost.OutTokens
+					r.CacheRead += lost.CacheRead
+					r.CacheWrite += lost.CacheWrite
+					r.WebSearches += lost.WebSearches
 					r.Model, r.ElapsedSecond = model, time.Since(start).Seconds()
 					r.CostUSD = UsageCost(model, r.InTokens, r.OutTokens, r.CacheWrite, r.CacheRead) + float64(r.WebSearches)*WebSearchUSD
 					return r, nil
 				}
+				if r != nil {
+					lost.InTokens += r.InTokens
+					lost.OutTokens += r.OutTokens
+					lost.CacheRead += r.CacheRead
+					lost.CacheWrite += r.CacheWrite
+					lost.WebSearches += r.WebSearches
+				}
 				if ctx.Err() != nil {
-					return nil, ctx.Err()
+					return spent(ctx.Err())
 				}
 				lastErr = serr
 				if err := waitRetry(ctx, attempt); err != nil {
-					return nil, err
+					return spent(err)
 				}
 				continue
 			}
@@ -199,15 +229,15 @@ func callClaude(ctx context.Context, key, model string, req Request) (*Response,
 			}
 			ce := claudeErrorOf(resp.StatusCode, raw)
 			if resp.StatusCode != 429 && resp.StatusCode != 529 && resp.StatusCode < 500 {
-				return nil, ce // 400/401/403/404: retrying will not help
+				return spent(ce) // 400/401/403/404: retrying will not help
 			}
 			lastErr = ce
 		}
 		if err := waitRetry(ctx, attempt); err != nil {
-			return nil, err
+			return spent(err)
 		}
 	}
-	return nil, lastErr
+	return spent(lastErr)
 }
 
 // maxTries is how often a call that may work later (a busy or failing service) is sent.
@@ -405,14 +435,19 @@ func readClaudeStream(body io.Reader, live Sink) (*Response, error) {
 		}
 		return true
 	})
+	if streamErr == nil {
+		streamErr = err
+	}
+	if streamErr == nil && !done {
+		streamErr = errors.New("the Claude API stopped before the answer was complete: try again")
+	}
 	if streamErr != nil {
-		return nil, streamErr
-	}
-	if err != nil {
-		return nil, err
-	}
-	if !done {
-		return nil, errors.New("the Claude API stopped before the answer was complete: try again")
+		// What the try had used: the input as the API reported it, and a low guess for the output (the final count
+		// never came, and thinking is not streamed as text).
+		if r.OutTokens == 0 {
+			r.OutTokens = text.Len() / 4
+		}
+		return r, streamErr
 	}
 	r.Text = text.String()
 	for _, i := range order {

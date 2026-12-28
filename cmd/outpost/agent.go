@@ -846,6 +846,8 @@ func (c *Controller) newAgent(t *Task, node, label, system, user, subtask string
 		t.mu.Unlock()
 		if !isCloudPlanner(planner) {
 			local = strings.TrimPrefix(planner, "node:")
+		} else {
+			a.maxOut = cloudWriteOut
 		}
 		a.step = func(ctx context.Context, req llmRequest) (*llmResponse, error) { return c.plannerCall(ctx, t, req) }
 	} else {
