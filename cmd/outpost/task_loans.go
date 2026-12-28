@@ -225,7 +225,8 @@ func (c *Controller) loanSent(id string) {
 // still run the task's model, and without the loan it kept that model until somebody loaded another.
 //
 // Only when it is certain that the load will not arrive any more: the node was never told of it, or the node itself
-// reported that it failed (err is what the pipeline p returned; a time limit or a dropped connection proves nothing).
+// reported that it failed (a time limit or a dropped connection proves nothing). A report names only the model, so
+// after a load of the same model as the settings from before, it may be an older load's: then nothing changes.
 // written is what the load saved as the node's settings, before what they replaced. Whoever has changed them since,
 // or started another setup, wins. loanPass then does what it does for any loan: it looks at what the node runs.
 // Call it before the pipeline ends.
@@ -236,14 +237,13 @@ func (c *Controller) giveBackLoan(id string, p *pipeline, before, written *Model
 	c.mu.Lock()
 	n := c.nodes[id]
 	said := c.opResultLocked(id, "model.load", written.Name)
-	final := !p.told || said != nil && said.State == "failed" && said.Error == err.Error() && said.Error != opReplaced
+	final := !p.told || written.Name != before.Name && said != nil && said.State == "failed" && said.Error != opReplaced
 	// A pool has its own way back (pool_retry.go), and its helpers have been changed for the new load already.
 	if n == nil || c.pipelines[id] != p || n.LoadPrefs != written || written.Loan != nil || len(n.Pool) > 0 || !final {
 		c.mu.Unlock()
 		return
 	}
-	n.LoadPrefs = before
-	n.LoadDue = ""
+	n.LoadPrefs = before // LoadDue is the pipeline's to clear (endPipeline): a closing controller keeps it
 	ln := *before.Loan
 	c.saveNodesLocked()
 	c.mu.Unlock()

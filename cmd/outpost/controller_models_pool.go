@@ -835,6 +835,8 @@ type pipeline struct {
 	auto    bool // the pool keeper started it by itself: it gives way to a person's load
 	gives   bool // a load for a chat, a request, a task or a put-back (loadWithPrefs): it gives way to a person's load too
 	told    bool // the node was sent a model.load (loanSent); guarded by c.mu
+	// before is what a loadWithPrefs saved over, so that a person's load that takes its place can give it back (giveBackLoan).
+	before *ModelLoad
 	// A person's pooled load that questions kept from starting (refusedForAnswersLocked). Guarded by c.mu.
 	alone bool          // the node gets no new questions until the setup ends
 	again bool          // the node's last refusal was only a pause: it is to be told again

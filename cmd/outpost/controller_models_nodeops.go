@@ -396,6 +396,10 @@ func (c *Controller) handleLoadModel(w http.ResponseWriter, r *http.Request) {
 	c.liftUndoLocked(id, req.Name)
 	oldPool := c.poolBeginsLocked(id, req.Pool) // this load starts the pool as its nodes are now (pool_rules.go)
 	before := n.LoadPrefs
+	// A chat's load that this one takes over, and that never reached the node, had saved over the loan already.
+	if (before == nil || before.Loan == nil) && retry != nil && retry.gives && !retry.told {
+		before = retry.before
+	}
 	if len(oldPool) > 0 {
 		before = nil // the pool has been taken apart for this load: there is nothing to give back
 	}
@@ -412,13 +416,13 @@ func (c *Controller) handleLoadModel(w http.ResponseWriter, r *http.Request) {
 	go func() {
 		defer c.endPipeline(id, p)
 		err := c.loadPipeline(ctx, id, ml)
+		c.giveBackLoan(id, p, before, written, err) // before the failure below is noted: it looks at the node's own report
 		if ctx.Err() != nil {
-			return // cancelled by an unload
+			return // cancelled: an unload or another load has the settings now, or the download was paused
 		}
 		again := c.poolTried(id, was, err)
 		if err != nil {
 			log.Printf("node %s: load %s failed: %v", id, ml.Name, explainErr(err))
-			c.giveBackLoan(id, p, before, written, err) // before the failure below is noted: it looks at the node's own report
 			c.setNodeOp(id, OpStatus{Op: "model.load", Target: ml.Name, State: "failed", Error: c.withBuildHint(id, ml.Name, err) + again})
 			if len(req.Pool) > 0 {
 				c.loadBackAfterTry(ctx, id) // as after the pool keeper's own try: the node is not left without the model it ran

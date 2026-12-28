@@ -477,6 +477,7 @@ func (c *Controller) loadWithPrefs(ctx context.Context, id string, ml ModelLoad,
 	}
 	c.pipelines[id] = p
 	before := n.LoadPrefs
+	p.before = before
 	prefs := ml
 	n.LoadPrefs = &prefs
 	c.saveNodesLocked()
