@@ -2,6 +2,7 @@ package llm
 
 import (
 	"encoding/json"
+	"io"
 	"strings"
 	"testing"
 )
@@ -44,7 +45,7 @@ func TestStreamedToolCalls(t *testing.T) {
 			} `json:"message"`
 		} `json:"choices"`
 	}
-	if err := json.Unmarshal(readOpenRouterStream(strings.NewReader(or), nil), &out); err != nil {
+	if err := json.Unmarshal(orBody(strings.NewReader(or), nil), &out); err != nil {
 		t.Fatal(err)
 	}
 	calls := FromWireCalls(out.Choices[0].Message.ToolCalls)
@@ -86,11 +87,16 @@ func TestStreamedToolCallIndexIsBounded(t *testing.T) {
 				} `json:"message"`
 			} `json:"choices"`
 		}
-		if err := json.Unmarshal(readOpenRouterStream(strings.NewReader(in), nil), &out); err != nil {
+		if err := json.Unmarshal(orBody(strings.NewReader(in), nil), &out); err != nil {
 			t.Fatal(err)
 		}
 		if len(out.Choices) != 1 || len(out.Choices[0].Message.ToolCalls) != 1 || out.Choices[0].Message.ToolCalls[0].ID != "c1" {
 			t.Fatalf("index %s: %+v", idx, out)
 		}
 	}
+}
+
+func orBody(r io.Reader, live Sink) []byte {
+	b, _ := readOpenRouterStream(r, live)
+	return b
 }

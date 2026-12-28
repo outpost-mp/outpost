@@ -262,7 +262,7 @@ func TestOpenRouterModelList(t *testing.T) {
 	if _, err := CallOpenRouter(ctx, "KEY", "b/priced"+orBatchSuffix, Request{System: "sys", User: "ask", MaxTokens: 41, Temperature: 0.5, Images: []Image{{Media: "image/png", B64: "QUJD"}}}); err != nil {
 		t.Fatal(err)
 	}
-	want := `{"max_tokens":40,"messages":[{"content":"sys","role":"system"},{"content":[{"text":"ask","type":"text"},{"image_url":{"url":"data:image/png;base64,QUJD"},"type":"image_url"}],"role":"user"}],"model":"b/priced","temperature":0.5,"usage":{"include":true}}`
+	want := `{"max_tokens":40,"messages":[{"content":"sys","role":"system"},{"content":[{"text":"ask","type":"text"},{"image_url":{"url":"data:image/png;base64,QUJD"},"type":"image_url"}],"role":"user"}],"model":"b/priced","stream":true,"temperature":0.5,"usage":{"include":true}}`
 	if js(c.body) != want || c.head.Get("Authorization") != "Bearer KEY" || c.path != "/v1/chat/completions" || c.head.Get("Content-Type") != "application/json" {
 		t.Errorf("sent %s", js(c.body))
 	}
@@ -299,7 +299,7 @@ func TestOpenRouterStreamInFull(t *testing.T) {
 		for _, l := range lines {
 			b += "data: " + l + "\n\n"
 		}
-		return string(readOpenRouterStream(strings.NewReader(b), s)), s.text.String()
+		return string(orBody(strings.NewReader(b), s)), s.text.String()
 	}
 	hi, fin := `{"choices":[{"delta":{"content":"Hi"}}],"usage":null,"error":null}`, `{"choices":[{"delta":{},"finish_reason":"stop"}]}`
 	if got, shown := read(hi, "oops", fin, `{"choices":[],"usage":{"cost":1}}`, `{"choices":[],"usage":null}`, "[DONE]", hi); got != `{"choices":[{"finish_reason":"stop","message":{"content":"Hi"}}],"usage":{"cost":1}}` || shown != "Hi" {
