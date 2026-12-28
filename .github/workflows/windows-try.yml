@@ -1,0 +1,30 @@
+name: Windows try
+on:
+  push:
+    branches: [claude/project-thread-vf9lzt]
+permissions:
+  contents: read
+concurrency:
+  group: windows-try
+  cancel-in-progress: true
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ["1/2", "2/2", rest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Go tests on Windows
+        shell: bash
+        env:
+          PART: ${{ matrix.part }}
+        run: |
+          if [ "$PART" = rest ]; then go test -count=1 $(go list ./... | grep -v '/cmd/outpost$'); else SPLIT_SHARD=$PART sh testing/split_test.sh ./cmd/outpost; fi
