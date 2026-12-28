@@ -281,6 +281,7 @@ func isPNG(b []byte) bool { return len(b) > 8 && string(b[1:4]) == "PNG" }
 type shotNode struct {
 	id, bin string
 	extra   []string
+	left    error // why the call moved off its first node
 }
 
 func toolBin(t ToolInfo) string { return firstNonEmpty(t.Path, t.Cmd) }
@@ -295,7 +296,7 @@ func (c *Controller) retryShot(t *Task, at *shotNode, out *ExecOutput, sh bool) 
 		}
 	}
 	if id, tool, ok := c.leastBusyWith(others, "chromium"); ok {
-		at.id, at.bin = id, toolBin(tool)
+		at.id, at.bin, at.left = id, toolBin(tool), why
 	}
 	at.extra = []string{noGLFlag}
 	t.logf("warn", "%v. Trying the screenshot once more, on %s.", why, c.nodeLabel(at.id))
@@ -337,7 +338,11 @@ func (c *Controller) renderShots(ctx context.Context, t *Task, targets []shotTar
 				}
 				c.retryShot(t, at, out, true)
 			}
-			if err == nil && out.ExitCode == 97 {
+			if err == nil && out.ExitCode == 97 && at.left != nil {
+				// It started on the node where the browser crashed, so this is the other node (an older Python, say):
+				// an appNoStart would send a fix round after code that runs.
+				err = at.left
+			} else if err == nil && out.ExitCode == 97 {
 				err = appNoStart{strings.TrimSpace(javaNote.ReplaceAllString(out.StderrTail, ""))}
 			} else if err == nil && out.ExitCode != 0 {
 				err = browserFailed(c.nodeLabel(at.id), out)

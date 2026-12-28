@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -478,5 +480,39 @@ func TestBrowserWithoutGraphicsCardList(t *testing.T) {
 		if !strings.Contains(sh, "gl="+noGLFlag) || !strings.Contains(sh, was) || !strings.Contains(sh, "$gl") {
 			t.Errorf("a screenshot command does not check for hidden graphics cards:\n%s", sh)
 		}
+	}
+}
+
+// An app that started where the browser crashed, and not on the node the screenshot moved to, is not a broken app:
+// no fix round may follow (appNoStart).
+func TestAppThatStartedBeforeTheMoveIsNotBroken(t *testing.T) {
+	for _, tool := range []string{"curl", "python3"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skip("needs " + tool)
+		}
+	}
+	dir := t.TempDir()
+	crash := filepath.Join(dir, "crash")
+	os.WriteFile(crash, []byte("#!/bin/sh\nexit 134\n"), 0o755)
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := l.Addr().(*net.TCPAddr).Port
+	l.Close()
+	// the script waits 40 times a second for an app: shorter seconds, so the failed start takes a few
+	os.WriteFile(filepath.Join(dir, "sleep"), []byte("#!/bin/sh\nPATH=/usr/bin:/bin exec sleep 0.2\n"), 0o755)
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	c := newShotController(crash)
+	fakeExecNode(t, c, "n")
+	c.nodes["z"] = &NodeRec{ID: "z", Name: "z", ExecEnabled: true,
+		Hello: &Hello{Shell: shellSh, Tools: []ToolInfo{{Name: "chromium", Cmd: "chromium", Path: crash}}}}
+	fakeExecNode(t, c, "z")
+	tk := shotTask(t)
+	// serves the first time, fails from then on
+	cmd := fmt.Sprintf("if mkdir %s/ran; then exec python3 -m http.server %d --bind 127.0.0.1; fi; echo 'SyntaxError: invalid syntax' >&2; exit 1", dir, port)
+	_, err = c.renderShots(context.Background(), tk, []shotTarget{{Label: "app", Cmd: cmd, URL: fmt.Sprintf("http://127.0.0.1:%d/", port)}})
+	if err == nil || !strings.Contains(err.Error(), "(exit 134)") || appFault(err, cmd) != "" {
+		t.Fatalf("want the first node's browser crash, got %v", err)
 	}
 }
