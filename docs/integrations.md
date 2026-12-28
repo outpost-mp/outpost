@@ -181,7 +181,7 @@ By default the bridge starts the program again for every connection. A server th
 2. [Load a model](models.md) with a context of 64,000 or more. Hermes refuses to work with less.
 3. If the controller has a firewall, open TCP port **8446** beside 8443: Hermes's page has a port of its own.
 
-**Use it.** **Hermes** in the sidebar opens your Hermes in a new tab. The first time takes about half a minute. If Outpost uses its own certificate, the browser shows its warning once more for this port. There is nothing to sign in to: your Outpost sign-in counts, and signing out of Outpost closes Hermes's page too.
+**Use it.** **Hermes** in the sidebar opens your Hermes in a new tab. It is made at that moment, so the first time takes about half a minute; an account that never opens it has no copy, no files and no token there. The card in Settings shows an admin who has a copy. If Outpost uses its own certificate, the browser shows its warning once more for this port. There is nothing to sign in to: your Outpost sign-in counts, and signing out of Outpost closes Hermes's page too.
 
 **What it does with your cluster.** Hermes is set up to use Outpost and nothing else has to be filled in:
 - It thinks with your nodes' models. It asks the controller, and the controller picks the node, among those whose loaded model has room for 64,000 tokens.
@@ -208,7 +208,7 @@ By default the bridge starts the program again for every connection. A server th
 2. [Load a model](models.md) with a context of 64,000 or more. OpenClaw's own instructions take about 10,000 tokens of every question, and small models get lost in its many tools: take the largest you have.
 3. If the controller has a firewall, open TCP port **8447** beside 8443: OpenClaw's page has a port of its own.
 
-**Use it.** **OpenClaw** in the sidebar opens your OpenClaw in a new tab, signed in as you. The first time takes up to a minute.
+**Use it.** **OpenClaw** in the sidebar opens your OpenClaw in a new tab, signed in as you. It is made at that moment, so the first time takes up to a minute.
 
 **What it does with your cluster.** The model provider **outpost** and the MCP server **outpost** are filled in, as with Hermes: the controller picks a node with room for 64,000 tokens, and what OpenClaw starts is yours. Outpost writes those two, the way in to its page and the way out to the internet again at every start; everything else in OpenClaw's settings is yours to change and stays. Models of other makers can be added in OpenClaw with your own keys, but after a restart it starts with your cluster's again.
 

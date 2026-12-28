@@ -76,6 +76,8 @@ async def walk(cx, pg, id):
     await card.get_by_text("Up to date").wait_for()
     await card.get_by_text("Did not start").wait_for()
     await shot("on")
+    assert await card.locator("tr", has_text="kim").count() == 0, "somebody without a copy is listed as if they had one"
+    assert await card.locator("[data-app-not]").inner_text() == "Not opened yet: kim."
 
     # 3. each switch and button sends what it says
     await card.get_by_label(f"Update {name} at night").uncheck()

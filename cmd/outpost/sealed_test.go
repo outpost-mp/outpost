@@ -548,8 +548,10 @@ func TestSealedInstallsUpdatesAndGoesBack(t *testing.T) {
 	if one == nil || one.Name != "1.0" || !h.st.On || host.runs(h.kind.unit(0)) || fileExists(sealedHome(h.dir, 0)) {
 		t.Fatalf("installed: %+v, on %v", one, h.st.On)
 	}
-	h.st.Accounts["u1"] = nil
-	delete(h.st.Accounts, "u1")
+	h.keep()
+	if homes, _ := os.ReadDir(filepath.Join(h.dir, "home")); len(h.st.Accounts) != 0 || len(homes) != 0 {
+		t.Fatalf("a copy was made before anybody opened it: %v, %v", h.st.Accounts, homes)
+	}
 	sealedReady(t, h, "u1")
 	keep := filepath.Join(sealedHome(h.dir, h.st.Accounts["u1"].N), "memory")
 	if err := os.WriteFile(keep, []byte("x"), 0o600); err != nil {
