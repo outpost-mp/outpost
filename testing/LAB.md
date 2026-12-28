@@ -133,7 +133,8 @@ newer release at once. Runs started by hand are always an ordinary slice.
 Stage `round` does a whole update round on the **main** cluster, by hand only: it waits until no files move, snapshots the machines
 you name in Proxmox, presses **Update everything**, checks the steps, the versions and that every node has its model again, then runs
 `smoke`, `inspect` and `features` with the `live` tier, about 2 hours in all. The log ends with a short report. It never rolls back: the
-report names the snapshots. When a setting is missing, a machine to snapshot is not running, or an update is already under way, it
+report names the snapshots. A machine to snapshot that is switched off is left out and named in the
+report; the round never starts one. When a setting is missing, the first machine (the controller) is not running, or an update is already under way, it
 stops **before changing anything**. Set up once:
 1. In Proxmox, **Datacenter → Permissions → Roles → Create**: name `LabSnapshot`, privileges `VM.Audit` and `VM.Snapshot`. Proxmox has no
    smaller right: `VM.Snapshot` also allows deleting snapshots and rolling back, but not changing, starting or deleting a machine.

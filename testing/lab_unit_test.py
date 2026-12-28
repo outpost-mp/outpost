@@ -563,11 +563,11 @@ class SoakJudging(unittest.TestCase):
 
 
 class FakeProxmox:
-    def __init__(self, status="running", result="OK", log=None):
-        self.status, self.result, self.log = status, result, log
+    def __init__(self, status="running", result="OK", log=None, second=None):
+        self.status, self.result, self.log = {"1": status, "2": second or status}, result, log
 
     def machines(self):
-        return {i: {"vmid": int(i), "node": "p", "name": "vm" + i, "status": self.status} for i in ("1", "2")}
+        return {i: {"vmid": int(i), "node": "p", "name": "vm" + i, "status": self.status[i]} for i in ("1", "2")}
 
     def snapshot(self, m, name, description):
         self.log.append("snapshot")
@@ -634,9 +634,13 @@ class MainClusterRound(unittest.TestCase):
 
     def test_nothing_is_touched_unless_all_is_there(self):
         for env, px in ([({k: ""}, None) for k in lab_round.NEEDED] + [({"OUTPOST_LAB_CLUSTER": "lab2"}, None),
-                        ({"OUTPOST_LAB_SNAPSHOT_VMS": "1,3"}, None), ({}, FakeProxmox("stopped"))]):
+                        ({"OUTPOST_LAB_SNAPSHOT_VMS": "1,3"}, None), ({}, FakeProxmox("stopped", second="running")), ({}, FakeProxmox(second="paused"))]):
             ok, lab, log, _ = self.play(env, px)
             self.assertEqual((ok, len(lab.failures), log), (False, 1, []), env)
+
+    def test_a_machine_that_is_switched_off_is_left_out(self):
+        ok, lab, log, _ = self.play(px=FakeProxmox(second="stopped"))
+        self.assertEqual((ok, lab.failures, log), (True, [], ["snapshot", "update"]))
 
     def test_no_update_without_snapshots(self):
         ok, lab, log, _ = self.play(px=FakeProxmox(result="disk full"))

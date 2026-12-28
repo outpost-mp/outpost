@@ -5,8 +5,9 @@ This stage CHANGES the cluster: every node and the controller restart, and the l
 chats, projects and tasks. It runs only when OUTPOST_LAB_STAGES contains "round"; the Gitea workflow offers it only on a
 manual "Run workflow", never on the nightly schedule, and never for the second cluster (lab2).
 
-  1. looks before it touches anything: all settings below are there, Proxmox shows every machine to snapshot as running,
-     the controller answers and no update is under way. Anything missing ends the run here
+  1. looks before it touches anything: all settings below are there, Proxmox shows the machines to snapshot,
+     the first of them (the controller) running, the controller answers and no update is under way. Anything missing ends the run here. Another machine
+     that is switched off is left out of the round and named in the report; the round never starts a machine
   2. waits until no files move (OUTPOST_LAB_TRANSFER_WAIT), then takes a snapshot of each machine and waits for all of them
   3. asks for updates and presses Update everything. Fails when a node is left on an older version, a node does not come
      back with the model it had, or all nodes went in one step. With nothing newer it goes on with the checks
@@ -139,7 +140,7 @@ class Round:
             self.lab.fail(f"round: nothing was changed, because Proxmox cannot be used: {e}")
             return None
         bad = [f"{i} is not visible to the token" if i not in seen else f"{i} is {seen[i].get('status')}"
-               for i in ids if (seen.get(i) or {}).get("status") != "running"]
+               for n, i in enumerate(ids) if (seen.get(i) or {}).get("status") not in (("running",) if n == 0 else ("running", "stopped"))]
         if bad or not ids:
             self.lab.fail("round: nothing was changed. Machines to snapshot: " + ("; ".join(bad) or "none named"))
             return None
@@ -151,7 +152,10 @@ class Round:
             if st.get(key) and not st[key].get("ended"):
                 self.lab.fail(f"round: nothing was changed, because {what} is already under way")
                 return None
-        return px, [seen[i] for i in ids]
+        off = [seen[i].get("name") or i for i in ids if seen[i]["status"] == "stopped"]
+        if off:  # its node is offline too, so the update does not touch it: no snapshot needed
+            self.note(f"Left out, because switched off: {', '.join(off)}")
+        return px, [seen[i] for i in ids if seen[i]["status"] == "running"]
 
     # ---- 2. snapshots ----
 
