@@ -78,12 +78,12 @@ admin   command  ssh                # only in the typist's own plain chat
 
 # MCP server tools
 account mcp      cluster_status
-account mcp      list_tasks         # the caller's own tasks, for this and the task tools below; an admin's reach every person's
+account mcp      list_tasks         # the caller's own tasks, for this and the task tools below; an admin's reach every person's (not from an admin's Hermes or OpenClaw)
 account mcp      task_status
 account mcp      get_files
 account mcp      start_task         # in the caller's own projects; a paid planner only with "MCP may use paid planners"
 account mcp      answer_task
-account mcp      approve_plan       # only with "MCP may approve plans"; never a plan held for a click
+account mcp      approve_plan       # only with "Let MCP approve plans"; never a plan held for a click, never from Hermes or OpenClaw
 account mcp      list_models
 account mcp      start_chat
 account mcp      chat_reply         # the caller's own chats started through MCP

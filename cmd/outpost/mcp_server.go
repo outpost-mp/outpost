@@ -257,11 +257,40 @@ func (c *Controller) mcpTask(ctx context.Context, id string) *Task {
 	if t == nil {
 		return nil
 	}
-	if u := mcpUser(ctx); !u.isAdmin() && !owns(u.ID, t.Owner) {
+	if !mcpReachesAll(ctx) && !owns(mcpCaller(ctx), t.Owner) {
 		return nil
 	}
 	return t
 }
+
+// mcpReachesAll reports whether the caller's task tools reach every person's tasks: an admin's own token or browser.
+// An admin's Hermes or OpenClaw (sealed_run.go) does not. It runs what a model made of web pages and can reach the
+// internet, so it gets the admin's own tasks and nobody else's.
+func mcpReachesAll(ctx context.Context) bool {
+	return mcpUser(ctx).isAdmin() && !fromSealedApp(ctx)
+}
+
+// mcpProjectLost reports whether the caller may no longer read the files of t's project (projectlost.go). An admin
+// opens every project, but an admin's Hermes or OpenClaw only those the admin owns or was given.
+func (c *Controller) mcpProjectLost(ctx context.Context, t *Task) bool {
+	if mcpReachesAll(ctx) {
+		return false
+	}
+	if c.taskProjectLost(t) {
+		return true
+	}
+	if !fromSealedApp(ctx) {
+		return false
+	}
+	t.mu.Lock()
+	owner, pid := t.Owner, t.ProjectID
+	t.mu.Unlock()
+	p := c.getProject(pid)
+	return p != nil && c.projectAccess(owner, p) == ""
+}
+
+// fromSealedApp reports whether a call was made by an account's Hermes or OpenClaw (sealed_run.go).
+func fromSealedApp(ctx context.Context) bool { return ctx.Value(sealedUserKey{}) != nil }
 
 // mcpLocal calls one of the controller's own handlers in process, as the caller and through the gate that a request
 // of theirs from the web UI goes through (scopeGate). ctx must carry the caller: without one the handlers would act as the admin (Controller.me), so nothing is called. Its cancellation is dropped, since a handler may start work that outlives the call.
@@ -282,6 +311,11 @@ func (c *Controller) mcpLocal(ctx context.Context, method, path string, body any
 	rec := httptest.NewRecorder()
 	mux := c.mcpMux()
 	_, pat := mux.Handler(req)
+	if u.isAdmin() && !mcpReachesAll(ctx) { // the gate lets an admin reach anybody's item: here it judges as for an ordinary account
+		own := *u
+		own.Role = roleUser
+		u = &own
+	}
 	c.gateRoute(rec, req, mux, u, pat)
 	return rec.Code, rec.Body.Bytes()
 }
@@ -333,13 +367,13 @@ func (c *Controller) mcpTool(ctx context.Context, name string, a map[string]any)
 	c.mu.Unlock()
 	switch name {
 	case "cluster_status":
-		return c.clusterStatusFor(mcpCaller(ctx), mcpUser(ctx).isAdmin()), false
+		return c.clusterStatusFor(mcpCaller(ctx), mcpReachesAll(ctx)), false
 	case "list_tasks":
 		n := 10
 		if f, ok := a["limit"].(float64); ok && f > 0 {
 			n = min(int(f), 50)
 		}
-		return c.listTasksFor(n, mcpCaller(ctx), mcpUser(ctx).isAdmin()), false
+		return c.listTasksFor(n, mcpCaller(ctx), mcpReachesAll(ctx)), false
 	case "start_task":
 		prompt := argStr(a, "prompt")
 		if prompt == "" {
@@ -377,7 +411,7 @@ func (c *Controller) mcpTool(ctx context.Context, name string, a map[string]any)
 		json.Unmarshal(b, &r)
 		return fmt.Sprintf("Started task %s. Poll task_status with this id; the planner may ask questions first. Web UI: %s", r.ID, c.mcpLink("/tasks/"+r.ID)), false
 	case "task_status":
-		return c.taskStatusFor(argStr(a, "task_id"), mcpCaller(ctx), mcpUser(ctx).isAdmin())
+		return c.taskStatusFor(argStr(a, "task_id"), mcpCaller(ctx), mcpReachesAll(ctx))
 	case "answer_task":
 		id := argStr(a, "task_id")
 		t := c.mcpTask(ctx, id)
@@ -418,6 +452,11 @@ func (c *Controller) mcpTool(ctx context.Context, name string, a map[string]any)
 		return "Sent to the task. Poll task_status.", false
 	case "approve_plan":
 		id := argStr(a, "task_id")
+		if fromSealedApp(ctx) {
+			// Whatever the setting says: approving starts commands on the nodes, which are outside the app's seal and
+			// inside the home network, and what the app asks for may come from a web page it read.
+			return "Plans started from here wait for the person's approval in Outpost: " + c.mcpLink("/tasks/"+id) + ". Tell them, then poll task_status.", true
+		}
 		if !allowApprove {
 			return "Plans started from MCP wait for the owner's approval in the web UI: " + c.mcpLink("/tasks/"+id) + " (Settings can let MCP approve). Poll task_status.", true
 		}
@@ -444,7 +483,7 @@ func (c *Controller) mcpTool(ctx context.Context, name string, a map[string]any)
 		if t == nil {
 			return "no such task", true
 		}
-		if !mcpUser(ctx).isAdmin() && c.taskProjectLost(t) { // the task's files are the project's (projectlost.go)
+		if c.mcpProjectLost(ctx, t) { // the task's files are the project's (projectlost.go)
 			return msgProjectLost, true
 		}
 		if path == "" {
@@ -705,7 +744,7 @@ func (c *Controller) taskStatusFor(id, uid string, all bool) (string, bool) {
 		}
 	}
 	if t.Status == "awaiting_approval" {
-		sb.WriteString("The plan waits for approval (approve_plan, or the owner in the web UI).\n")
+		sb.WriteString("The plan waits for approval (the owner in the web UI, or approve_plan where Outpost's settings let it).\n")
 	}
 	if t.TestStatus != "" {
 		fmt.Fprintf(&sb, "Tests: %s\n", t.TestStatus)
