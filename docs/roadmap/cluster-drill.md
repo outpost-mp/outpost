@@ -13,7 +13,6 @@ Earlier drills each tested one kind of trouble (crashes, bad networks, wrong clo
 
 **Found and left:**
 - (2026-12-25) A load a person asked for is forgotten without a word when the controller stops or is killed while the node still fetches the model or its llama.cpp build. The node then runs nothing, and a task that borrows it afterwards leaves it empty again. Three steps show it: unload node2, load a model it does not have, kill the controller.
-- A load a person asks for while the node answers a request is refused by the node ("the model is answering a request"), after the controller has already saved it as the node's load settings. When the node was on loan to a task, the loan note goes with the old settings, so the task's model stays loaded and the node's earlier model is not put back. The person is told the load failed (node card, History); the node just keeps a model nobody chose until the next load.
 - An interrupted task planned by a node resumes by itself only when that same node is back with a model, and says so after ten minutes; a task kept from resuming by safe mode waits for Resume without a time limit, and its nodes stay on loan meanwhile.
 
 - A job whose message could not be written to the node returns the bare write error to its caller, not the `send_failed` error it stores on the job, so a planner call at that moment fails the task instead of waiting for the node (`dispatchJob`; found by the diff review, older than this work).

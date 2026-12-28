@@ -395,7 +395,16 @@ func (c *Controller) handleLoadModel(w http.ResponseWriter, r *http.Request) {
 	c.handLocked(id) // a load that was planned for this node before, and has not begun, gives up (place_rules.go)
 	c.liftUndoLocked(id, req.Name)
 	oldPool := c.poolBeginsLocked(id, req.Pool) // this load starts the pool as its nodes are now (pool_rules.go)
-	n.LoadPrefs, n.LoadDue = &ml, ""
+	before := n.LoadPrefs
+	// A chat's load that this one takes over, and that never reached the node, had saved over the loan already.
+	if (before == nil || before.Loan == nil) && retry != nil && retry.gives && !retry.told {
+		before = retry.before
+	}
+	if len(oldPool) > 0 {
+		before = nil // the pool has been taken apart for this load: there is nothing to give back
+	}
+	written := &ml
+	n.LoadPrefs, n.LoadDue = written, ""
 	if len(req.Pool) == 0 {
 		n.LoadDue = ml.Name
 	}
@@ -407,8 +416,9 @@ func (c *Controller) handleLoadModel(w http.ResponseWriter, r *http.Request) {
 	go func() {
 		defer c.endPipeline(id, p)
 		err := c.loadPipeline(ctx, id, ml)
+		c.giveBackLoan(id, p, before, written, err) // before the failure below is noted: it looks at the node's own report
 		if ctx.Err() != nil {
-			return // cancelled by an unload
+			return // cancelled: an unload or another load has the settings now, or the download was paused
 		}
 		again := c.poolTried(id, was, err)
 		if err != nil {

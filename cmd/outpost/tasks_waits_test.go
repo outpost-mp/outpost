@@ -42,22 +42,23 @@ func TestStopWhileAFixWaitsForItsPlanner(t *testing.T) {
 }
 
 func TestContextSizeAfterAFailedLoad(t *testing.T) {
-	r := newLoanRig(t, map[string]string{"n1": "own"}) // own runs with Ctx 8192
+	r := newLoanRig(t, map[string]string{"n1": "own", "n2": "own"}) // own runs with Ctx 8192
 	r.c.models["bigger"].Ctx = 65536
 	r.fail, r.early = errNodeStayedBusy, true
 	r.task(t, "t1", "running")
 	for _, tc := range []struct {
-		task string
-		want int
+		node, task string
+		want       int
 	}{
-		{"t1", 8192}, // a task's load keeps the settings from before it
-		{"", 2048},   // any other load does not: the size of the model that runs, from the library
+		{"n1", "t1", 8192}, // a task's load keeps the settings from before it
+		{"n1", "", 8192},   // so does another load on a node on loan: the loan comes back (giveBackLoan)
+		{"n2", "", 2048},   // otherwise the settings are the asked model's: the size of the one that runs, from the library
 	} {
-		if err := r.c.loadForTask(shortCtx(t), "n1", "bigger", tc.task); err == nil {
+		if err := r.c.loadForTask(shortCtx(t), tc.node, "bigger", tc.task); err == nil {
 			t.Fatal("the load did not fail")
 		}
-		if got := r.c.nodeCtx("n1"); got != tc.want || r.c.hbOf("n1").LoadedModel != "own" {
-			t.Errorf("task %q: %d, want %d, while %s runs", tc.task, got, tc.want, r.c.hbOf("n1").LoadedModel)
+		if got := r.c.nodeCtx(tc.node); got != tc.want || r.c.hbOf(tc.node).LoadedModel != "own" {
+			t.Errorf("%s, task %q: %d, want %d, while %s runs", tc.node, tc.task, got, tc.want, r.c.hbOf(tc.node).LoadedModel)
 		}
 	}
 }
