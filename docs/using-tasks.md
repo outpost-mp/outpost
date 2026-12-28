@@ -322,7 +322,8 @@ continues with whatever it changed. Investigations a plan would run side by side
   unless the call says `"shrink": true`.
 - **`run`** executes a command on an exec-enabled node with a fresh copy of the project, on a node
   that has the tools the command names (see the Nodes page). Nothing persists between runs, so the
-  agent chains steps with `&&`. With no node that runs commands the agent is told so and reads the code instead.
+  agent chains steps with `&&`. A command that names a folder outside the project (`/tmp`, `../`) is not run; a
+  leading `cd` into the folder of one of this task's earlier runs is left out and the rest runs. With no node that runs commands the agent is told so and reads the code instead.
 - **`browse`** opens a page of the project in headless Chromium on an exec node and returns it as text: every
   link, button and field has a number in square brackets, plus the console errors and failed requests. The agent
   passes `actions` (click or type by number, press Enter, wait; at most 20) to use the page. Each call starts
