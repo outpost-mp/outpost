@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"net/http/httptest"
 	"strings"
@@ -51,6 +52,26 @@ func TestAdminsSealedAppReachesOnlyTheAdminsOwnTasks(t *testing.T) {
 	if st := h.c.tasks["sams"]; st.Status != "awaiting_approval" || st.MCPSteered || len(st.Messages) != 0 {
 		t.Errorf("somebody else's task was changed: status %s, steered %v, %d messages", st.Status, st.MCPSteered, len(st.Messages))
 	}
+
+	// The route gate, which lets an admin reach anybody's item, judges a sealed call as an ordinary account's.
+	h.c.mu.Lock()
+	adm := h.c.userByIDLocked(adminID)
+	h.c.mu.Unlock()
+	sealedCtx := context.WithValue(context.WithValue(context.Background(), userKey{}, adm), sealedUserKey{}, adminID)
+	if code, body := h.c.mcpLocal(sealedCtx, "GET", "/api/tasks/sams", nil); code == 200 {
+		t.Errorf("the gate let the admin's Hermes read somebody else's task: %s", body)
+	}
+	if code, body := h.c.mcpLocal(context.WithValue(context.Background(), userKey{}, adm), "GET", "/api/tasks/sams", nil); code != 200 {
+		t.Errorf("the gate refused the admin's own token: %d %s", code, body)
+	}
+	// A project of somebody else's that the admin was never given: its files are not the admin's Hermes's to list.
+	h.c.projects = map[string]*Project{}
+	h.c.projects["p1"] = &Project{ID: "p1", Name: "Sam's", Owner: "u1"}
+	h.c.tasks["admins"].ProjectID = "p1"
+	if got := call("get_files", `{"task_id":"admins"}`); !strings.Contains(got, `"isError":true`) {
+		t.Errorf("files of a project the admin was not given: %s", got)
+	}
+	h.c.tasks["admins"].ProjectID = ""
 
 	// The admin's own token still reaches every person's tasks, as before.
 	h.c.apiTokens = []apiToken{{ID: "a", Hash: hashAPIToken("full"), Owner: adminID}}

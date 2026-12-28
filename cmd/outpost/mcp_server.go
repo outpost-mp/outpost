@@ -270,6 +270,25 @@ func mcpReachesAll(ctx context.Context) bool {
 	return mcpUser(ctx).isAdmin() && !fromSealedApp(ctx)
 }
 
+// mcpProjectLost reports whether the caller may no longer read the files of t's project (projectlost.go). An admin
+// opens every project, but an admin's Hermes or OpenClaw only those the admin owns or was given.
+func (c *Controller) mcpProjectLost(ctx context.Context, t *Task) bool {
+	if mcpReachesAll(ctx) {
+		return false
+	}
+	if c.taskProjectLost(t) {
+		return true
+	}
+	if !fromSealedApp(ctx) {
+		return false
+	}
+	t.mu.Lock()
+	owner, pid := t.Owner, t.ProjectID
+	t.mu.Unlock()
+	p := c.getProject(pid)
+	return p != nil && c.projectAccess(owner, p) == ""
+}
+
 // fromSealedApp reports whether a call was made by an account's Hermes or OpenClaw (sealed_run.go).
 func fromSealedApp(ctx context.Context) bool { return ctx.Value(sealedUserKey{}) != nil }
 
@@ -464,7 +483,7 @@ func (c *Controller) mcpTool(ctx context.Context, name string, a map[string]any)
 		if t == nil {
 			return "no such task", true
 		}
-		if !mcpReachesAll(ctx) && c.taskProjectLost(t) { // the task's files are the project's (projectlost.go)
+		if c.mcpProjectLost(ctx, t) { // the task's files are the project's (projectlost.go)
 			return msgProjectLost, true
 		}
 		if path == "" {
@@ -725,7 +744,7 @@ func (c *Controller) taskStatusFor(id, uid string, all bool) (string, bool) {
 		}
 	}
 	if t.Status == "awaiting_approval" {
-		sb.WriteString("The plan waits for approval (approve_plan, or the owner in the web UI).\n")
+		sb.WriteString("The plan waits for approval (the owner in the web UI, or approve_plan where Outpost's settings let it).\n")
 	}
 	if t.TestStatus != "" {
 		fmt.Fprintf(&sb, "Tests: %s\n", t.TestStatus)
