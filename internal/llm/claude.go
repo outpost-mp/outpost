@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -35,6 +36,7 @@ type Response struct {
 	Text          string
 	Cut           bool // the answer stopped at the length limit, so its end is missing
 	Limit         int  // the max_tokens a task's cloud call was sent with
+	ModelMax      int  // the model's own output limit, when it was below what was asked for and the call was cut to it
 	Looped        bool // it was stopped because it only repeated itself; Cut is set too
 	InTokens      int
 	OutTokens     int
@@ -122,10 +124,7 @@ func callClaude(ctx context.Context, key, model string, req Request) (*Response,
 		body["stream"] = true
 	}
 	b, _ := json.Marshal(body)
-	client := &http.Client{Timeout: 10 * time.Minute}
-	if req.MaxTokens > 16000 {
-		client.Timeout = 30 * time.Minute // a long answer is still arriving after ten
-	}
+	client := &http.Client{Timeout: longAnswerTimeout(req.MaxTokens)}
 	start := time.Now()
 	var lastErr error
 	// lost is what the tries that broke off had used by then. Anthropic may bill it, so it is counted: added to the
@@ -140,6 +139,7 @@ func callClaude(ctx context.Context, key, model string, req Request) (*Response,
 		u.CostUSD = UsageCost(model, u.InTokens, u.OutTokens, u.CacheWrite, u.CacheRead) + float64(u.WebSearches)*WebSearchUSD
 		return &u, err
 	}
+	modelMax := 0
 	for attempt := 0; attempt < maxTries; attempt++ {
 		orDiscard(req.Live).Reset()
 		hr, _ := http.NewRequestWithContext(ctx, "POST", anthropicBaseURL()+"/v1/messages", bytes.NewReader(b))
@@ -162,6 +162,7 @@ func callClaude(ctx context.Context, key, model string, req Request) (*Response,
 					r.CacheRead += lost.CacheRead
 					r.CacheWrite += lost.CacheWrite
 					r.WebSearches += lost.WebSearches
+					r.ModelMax = modelMax
 					r.Model, r.ElapsedSecond = model, time.Since(start).Seconds()
 					r.CostUSD = UsageCost(model, r.InTokens, r.OutTokens, r.CacheWrite, r.CacheRead) + float64(r.WebSearches)*WebSearchUSD
 					return r, nil
@@ -223,11 +224,20 @@ func callClaude(ctx context.Context, key, model string, req Request) (*Response,
 				}
 				r := &Response{Text: text.String(), Cut: out.StopReason == "max_tokens", Calls: calls, InTokens: out.Usage.In, OutTokens: out.Usage.Out,
 					CacheRead: out.Usage.CacheR, CacheWrite: out.Usage.CacheW, Model: model,
-					WebSearches: out.Usage.Server.Searches, ElapsedSecond: time.Since(start).Seconds()}
+					ModelMax: modelMax, WebSearches: out.Usage.Server.Searches, ElapsedSecond: time.Since(start).Seconds()}
 				r.CostUSD = UsageCost(model, r.InTokens, r.OutTokens, r.CacheWrite, r.CacheRead) + float64(r.WebSearches)*WebSearchUSD
 				return r, nil
 			}
 			ce := claudeErrorOf(resp.StatusCode, raw)
+			// An older model may write less than was asked for. The refusal names its limit: ask again for that.
+			if m := tooManyTokens.FindStringSubmatch(ce.Message); resp.StatusCode == 400 && m != nil && modelMax == 0 {
+				if n, err := strconv.Atoi(m[1]); err == nil && n > 0 && n < req.MaxTokens {
+					modelMax = n
+					body["max_tokens"] = n
+					b, _ = json.Marshal(body)
+					continue
+				}
+			}
 			if resp.StatusCode != 429 && resp.StatusCode != 529 && resp.StatusCode < 500 {
 				return spent(ce) // 400/401/403/404: retrying will not help
 			}
@@ -238,6 +248,18 @@ func callClaude(ctx context.Context, key, model string, req Request) (*Response,
 		}
 	}
 	return spent(lastErr)
+}
+
+// tooManyTokens is the API's refusal of a max_tokens above the model's own limit.
+var tooManyTokens = regexp.MustCompile(`max_tokens: \d+ > (\d+), which is the maximum`)
+
+// longAnswerTimeout is how long one try may take: a long answer is still arriving after ten minutes, and cutting it off
+// would send it, and pay for it, again.
+func longAnswerTimeout(maxTokens int) time.Duration {
+	if maxTokens > 16000 {
+		return 30 * time.Minute
+	}
+	return 10 * time.Minute
 }
 
 // maxTries is how often a call that may work later (a busy or failing service) is sent.
@@ -445,7 +467,11 @@ func readClaudeStream(body io.Reader, live Sink) (*Response, error) {
 		// What the try had used: the input as the API reported it, and a low guess for the output (the final count
 		// never came, and thinking is not streamed as text).
 		if r.OutTokens == 0 {
-			r.OutTokens = text.Len() / 4
+			n := text.Len()
+			for _, c := range tools {
+				n += c.args.Len() // an agent's step is mostly tool calls
+			}
+			r.OutTokens = n / 4
 		}
 		return r, streamErr
 	}

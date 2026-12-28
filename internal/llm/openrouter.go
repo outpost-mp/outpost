@@ -258,7 +258,7 @@ func callOpenRouter(ctx context.Context, key, model string, req Request) (*Respo
 		body["stream"] = true
 	}
 	b, _ := json.Marshal(body)
-	client := &http.Client{Timeout: 10 * time.Minute}
+	client := &http.Client{Timeout: longAnswerTimeout(req.MaxTokens)}
 	start := time.Now()
 	var lastErr error
 	for attempt := 0; attempt < maxTries; attempt++ {

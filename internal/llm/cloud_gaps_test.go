@@ -395,3 +395,19 @@ func TestFilesInAnAnswer(t *testing.T) {
 		}
 	}
 }
+
+// A model that writes less than asked for is asked again for its own limit, and the tool calls of a broken-off answer
+// are part of what it used.
+func TestClaudeSmallerModelAndBrokenToolCall(t *testing.T) {
+	c := newCloud(t, reply{code: 400, body: `{"error":{"message":"max_tokens: 64000 > 32000, which is the maximum allowed number of output tokens for this model"}}`},
+		reply{code: 200, body: claudeOK})
+	r, err := CallClaude(context.Background(), "K", "claude-opus-5-6", Request{User: "u", MaxTokens: 64000})
+	if err != nil || r.ModelMax != 32000 || c.body["max_tokens"] != float64(32000) || c.tries.Load() != 2 {
+		t.Fatalf("%+v %v, sent %v", r, err, c.body)
+	}
+	body := "data: " + strings.Join([]string{`{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"t","name":"write_file"}}`,
+		`{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"` + strings.Repeat("a", 400) + `"}}`}, "\n\ndata: ") + "\n\n"
+	if r, err := readClaudeStream(strings.NewReader(body), nil); err == nil || r.OutTokens != 100 {
+		t.Errorf("%+v %v", r, err)
+	}
+}
