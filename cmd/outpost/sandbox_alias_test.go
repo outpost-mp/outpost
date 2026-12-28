@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"outpost/internal/store"
 )
 
 // catalogHidden is what the catalog itself says, before TestMain shows every model.
@@ -18,6 +20,7 @@ var catalogHidden = map[string]bool{}
 // sandbox on re-execute this binary, so without this they would re-run the
 // whole suite instead of the child.
 func TestMain(m *testing.M) {
+	store.NoFlushInTests()                                             // first: the stand-ins below save too
 	resultPageFetch = func(context.Context, string) (webPage, error) { // web_grade_test.go puts it back
 		return webPage{}, errors.New("tests open no pages of the real web")
 	}

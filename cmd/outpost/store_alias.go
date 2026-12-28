@@ -9,6 +9,7 @@ var (
 	createTemp            = store.CreateTemp
 	renameSynced          = store.RenameSynced
 	syncFile              = store.SyncFile
+	flushFile             = store.Flush
 	syncTree              = store.SyncTree
 	markPart              = store.MarkPart
 	trimPart              = store.TrimPart

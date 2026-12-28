@@ -603,9 +603,11 @@ func (w *orderWorld) restartController() {
 func (w *orderWorld) rest() {
 	w.t.Helper()
 	end := time.Now().Add(30 * time.Second)
-	quiet, was := 0, int64(-1)
+	quiet, was, began := 0, int64(-1), w.moves.Load()
+	looked, gap := time.Now(), time.Duration(0) // the longest time between two looks: long when the machine itself stood still
 	for quiet < 3 {
 		time.Sleep(4 * time.Millisecond)
+		gap, looked = max(gap, time.Since(looked)), time.Now()
 		w.c.mu.Lock()
 		setups := len(w.c.pipelines)
 		w.c.mu.Unlock()
@@ -615,7 +617,8 @@ func (w *orderWorld) rest() {
 			quiet, was = 0, now
 		}
 		if time.Now().After(end) {
-			w.fail("the cluster does not come to rest: %d setups still run on the controller", setups)
+			w.fail("the cluster does not come to rest: %d setups still run on the controller, nodes work on %d messages, %d things happened meanwhile, and the longest time between two looks was %s",
+				setups, w.busy.Load(), w.moves.Load()-began, gap)
 		}
 	}
 	w.mu.Lock()

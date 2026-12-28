@@ -1027,7 +1027,7 @@ func downloadAttempt(ctx context.Context, client *http.Client, u, token, part st
 	defer f.Close()
 	saved := time.Now()
 	keep := func() { // what is on disk for sure is where a later run goes on
-		if f.Sync() == nil {
+		if flushFile(f) == nil {
 			markPart(part, *have)
 		}
 		saved = time.Now()

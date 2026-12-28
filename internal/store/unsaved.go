@@ -197,7 +197,7 @@ func ProbeSave(dir string) error {
 	defer os.Remove(f.Name())
 	_, err = f.Write(make([]byte, probeBytes))
 	if err == nil {
-		err = f.Sync()
+		err = Flush(f)
 	}
 	if cerr := f.Close(); err == nil {
 		err = cerr

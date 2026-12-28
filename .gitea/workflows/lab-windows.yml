@@ -105,10 +105,16 @@ jobs:
           if ($LASTEXITCODE -ne 0) { Write-Host 'go is not on the runner PATH (restart Windows after the setup script)'; exit 1 }
           go vet ./...
           $vet = $LASTEXITCODE
-          go test -count=1 -timeout 30m ./...
+          # The tests of cmd/outpost take over half an hour one after another on a small VM, so they run in a few processes,
+          # and the other packages after them: side by side with those, the ones with time limits had too little of the machine.
+          & "$env:ProgramFiles\Git\bin\bash.exe" testing/split_test.sh ./cmd/outpost
+          $main = $LASTEXITCODE
+          $others = go list ./... | Where-Object { $_ -notmatch '/cmd/outpost$' }
+          $list = $LASTEXITCODE
+          go test -count=1 -p 1 -timeout 20m $others
           $test = $LASTEXITCODE
-          Write-Host "go vet exit $vet, go test exit $test"
-          if ($vet -ne 0 -or $test -ne 0) { exit 1 }
+          Write-Host "go vet exit $vet, go test exit $main (cmd/outpost), $test (the others), go list exit $list"
+          if ($vet -ne 0 -or $main -ne 0 -or $test -ne 0 -or $list -ne 0) { exit 1 }
 
       - name: Update, roll back and update this node
         if: ${{ !cancelled() && contains(env.OUTPOST_WIN_STAGES, 'update') && github.event_name != 'schedule' }}

@@ -316,7 +316,7 @@ func (c *Controller) runScheduledBackup() error {
 		err = nil
 	}
 	if err == nil {
-		err = f.Sync()
+		err = store.Flush(f)
 	}
 	if cerr := f.Close(); err == nil {
 		err = cerr

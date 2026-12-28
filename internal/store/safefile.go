@@ -121,7 +121,7 @@ func writeAtomic(path string, b []byte, mode os.FileMode, backup bool) error {
 	if _, err := f.Write(b); err != nil {
 		return err
 	}
-	if err := f.Sync(); err != nil {
+	if err := Flush(f); err != nil {
 		return err
 	}
 	if runtime.GOOS != "windows" {
@@ -176,7 +176,7 @@ func SyncDir(dir string) {
 		return
 	}
 	if d, err := os.Open(dir); err == nil {
-		_ = d.Sync()
+		_ = Flush(d)
 		_ = d.Close()
 	}
 }

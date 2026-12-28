@@ -1,6 +1,7 @@
 package store
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -208,5 +209,38 @@ func TestSweepTempsReleasesAndScratchFolders(t *testing.T) {
 		if !there(filepath.Join(d, p)) {
 			t.Errorf("%s was removed", p)
 		}
+	}
+}
+
+// The tests of the other packages leave the flush out (NoFlushInTests), so that it is there is checked here.
+func TestSavesAreFlushed(t *testing.T) {
+	f, err := os.Create(filepath.Join(t.TempDir(), "closed"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	if err := Flush(f); !errors.Is(err, os.ErrClosed) {
+		t.Errorf("Flush asks nothing of the system: %v", err)
+	}
+	real := flush
+	defer func() { flush = real }()
+	var flushed []string
+	flush = func(f *os.File) error {
+		flushed = append(flushed, f.Name())
+		return real(f)
+	}
+	path := filepath.Join(t.TempDir(), "state.json")
+	if err := WriteFileAtomicBackup(path, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if len(flushed) == 0 || !strings.Contains(flushed[0], "state.json.tmp-") {
+		t.Errorf("a saved file was not flushed before it got its name: %q", flushed)
+	}
+	flushed = nil
+	if err := RenameSynced(path, path+".new"); err != nil {
+		t.Fatal(err)
+	}
+	if len(flushed) == 0 || flushed[0] != path {
+		t.Errorf("a finished file was not flushed before it got its name: %q", flushed)
 	}
 }

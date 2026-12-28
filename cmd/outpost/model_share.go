@@ -1053,7 +1053,7 @@ func shareRoundTrip(dir string) error {
 	defer os.Remove(f.Name())
 	_, err = f.Write(want)
 	if err == nil {
-		err = f.Sync() // on a share this is when the server has really taken it
+		err = flushFile(f) // on a share this is when the server has really taken it
 	}
 	if cerr := f.Close(); err == nil {
 		err = cerr
