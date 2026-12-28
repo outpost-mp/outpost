@@ -15,8 +15,10 @@ Most of Outpost is built and tested against stand-ins (a stub cloud model, a fak
 - **Updates and rollback** of the controller and of Linux nodes, and of an Apple Silicon Mac node. A nightly drill also upgrades and rolls back across published releases on the test rig.
 - **Windows:** on Windows Server 2022 the node service, the Go tests, an update with rollback, a clean install and a restart of the machine have passed, and a second ordinary account could not get at Outpost's folder. A desktop Windows PC's tray, Defender behaviour, PowerShell test runs and Go install have not been checked.
 - **macOS** (Apple Silicon only): the one-paste install, the system service, Metal on the GPU from that service, update and rollback, and the Go tests. The menu bar item, the Gatekeeper prompt, a restart left at the login window, and Intel Macs have not been checked.
+- **Claude as the planner:** tasks have been run with the real API. The newest changes to its answer limits and spending caps have only been tried against a stand-in.
+- **Hermes and OpenClaw** installed by Outpost: both installed, answered and wrote a file on the real cluster.
 - **Failures:** unloading a model and hard-resetting a node during a chat. A node restart, a dropped network and a controller restart or crash during a chat have only been passed on the test rig.
-- **Not tried on real hardware or services:** the Claude and OpenRouter APIs, the optional vLLM and Strata engines, picture and video generation, splitting a model across two GPUs, Wake-on-LAN and Sleep when idle.
+- **Not tried on real hardware or services:** the OpenRouter API, Telegram and Discord, the optional vLLM and Strata engines, picture and video generation, splitting a model across two GPUs, Wake-on-LAN and Sleep when idle.
 
 ## Limits and untested details
 
@@ -107,9 +109,15 @@ Most of Outpost is built and tested against stand-ins (a stub cloud model, a fak
 - The `/v1` API has had only a simple request against a real llama-server; no real editor plugin or coding tool
   has been tried with it. Streamed tool calls arrive whole at the end, not piece by piece.
 
-**Hermes in Outpost.** Needs a controller installed as a service on Linux with systemd. Tried with the real Hermes 1.1.1 on one Debian 13 virtual machine; not on the real cluster, other Linux versions or arm64. Hermes reaches web addresses only (http and https), not mail servers, SSH or anything on the home network. An update that changes a person's Hermes data cannot be undone by going back to the version before.
+**Hermes in Outpost.** Needs a controller installed as a service on Linux with systemd. Tried with the real Hermes 1.1.1 on one Debian 13 virtual machine, and installed and used on the real cluster; other Linux versions and arm64 have not been tried. Hermes reaches web addresses only (http and https), not mail servers, SSH or anything on the home network. An update that changes a person's Hermes data cannot be undone by going back to the version before.
 
 **OpenClaw in Outpost.** The same needs and limits as Hermes above. Tried with the real OpenClaw 2026.12.21 on one Debian 13 virtual machine. Its messaging apps, voice and plugins that need more than web addresses were not tried. It has no browser in there. Outpost's settings for it are written for this version: when its makers rename one, a new version fails its trial and the old one stays.
+
+**Telegram and Discord.** Tried against stand-ins only, not the real apps or servers. Only text is read from the phone, and settings, model loads, SSH and plans held for a click are done in Outpost.
+
+**Home Assistant.** Tried with Home Assistant in Docker and its demo devices, not with Home Assistant OS, real devices or voice. It does not accept the certificate Outpost makes for itself: see [Integration recipes](integrations.md#home-assistant).
+
+**The controller's own certificate authority.** Its certificate was accepted by Home Assistant; adding it to phones, browsers and operating systems has not been checked on real devices.
 
 **Hermes and OpenClaw on a shared browser.** A tab of theirs that one person left open works as the next person's page once that person signed in to Outpost and opened the app. Close such tabs before somebody else signs in, or give each person a browser profile.
 

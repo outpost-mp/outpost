@@ -333,7 +333,7 @@ function tlsAuthorityRender(tl) {
   let h = '<h3 class="tls-h">A certificate other apps trust</h3>';
   if (a.in_use) {
     h += `<p class="hint">Issued by this controller's own certificate authority and renewed by Outpost before it ends.</p>
-      <div class="rowline tls-ca-file"><span><b>outpost-ca.crt</b> <span class="muted">· add it once to each app, phone or browser that should trust this controller. In Home Assistant: the Additional CA add-on.</span></span><a class="btn" href="/api/tls/authority.crt" download="outpost-ca.crt">Download</a></div>
+      <div class="rowline tls-ca-file"><span><b>outpost-ca.crt</b> <span class="muted">· add it once to each app, phone or browser that should trust this controller. In Home Assistant: the Additional CA integration.</span></span><a class="btn" href="/api/tls/authority.crt" download="outpost-ca.crt">Download</a></div>
       <p class="hint whole">Its fingerprint, to compare where you add it: <code>${esc(a.fingerprint)}</code>. Valid until ${new Date(a.expires).toLocaleDateString()}.</p>`;
     if (a.ending) h += `<p class="hint"><b>The authority itself ends on ${new Date(a.expires).toLocaleDateString()}</b>, and no certificate from it can last longer. Make a new authority below, and give its file to every app that has the old one.</p>`;
     if ((a.missing || []).length) h += `<p class="hint"><b>This machine also has the address ${a.missing.map(esc).join(', ')}, which the certificate does not name.</b> An app that uses that address is refused: add it below and issue again.</p>`;
