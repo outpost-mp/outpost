@@ -25,7 +25,8 @@ To run it in Docker or on Unraid instead, see [Outpost in Docker, Compose and Un
 
 The installer opens port 8444 on nodes: in ufw or firewalld when one is active, and with a Windows Firewall rule on Windows. It
 does **not** open 8443 on the controller: if the controller has a firewall, allow it yourself
-(`sudo ufw allow 8443/tcp`). Nodes reach the controller by the address it advertises, so give the
+(`sudo ufw allow 8443/tcp`). The same goes for 8446 and 8447 if you later install
+[Hermes or OpenClaw](integrations.md#hermes-in-outpost). Nodes reach the controller by the address it advertises, so give the
 controller a fixed address (a DHCP reservation or a DNS name). Outpost contacts
 GitHub and Hugging Face for releases, llama.cpp and models, and Claude, OpenRouter or web search only if you
 turn them on.

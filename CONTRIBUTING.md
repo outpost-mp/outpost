@@ -52,6 +52,9 @@ or node area has its own prefix, and each test file sits beside the file it test
 | `transfer/` | The peer file server on port 8444 |
 | `web/` | The UI: plain script files loaded in order by `index.html` (`theme.js`, `guard.js`, `app.js`, one file per page, `boot.js` last). No build step, no modules. A new file must be added to `index.html` (`web_scripts_test.go` checks) |
 | `speech.go`, `node_speech.go`, `web/speech.js` | Dictation and audio files: the controller route and node job `transcribe` (`speech.go`), the node-side speech server (`node_speech.go`, the embedding server with an audio projector) and the browser recording, WAV pieces and chat chips (`speech.js`) |
+| `controller_ca.go` | The controller's own certificate authority: issuing and renewing the certificate other apps trust |
+| `messaging*.go`, `web/messaging.js` | Telegram and Discord: bots, links, and what a phone may see and do |
+| `sealed*.go`, `internal/ociimage`, `web/apps.js` | Hermes and OpenClaw installed by the controller: download, one sealed copy per account, updates, their web pages. What differs between them is in `sealed_hermes.go` and `sealed_openclaw.go` |
 | `embed.go`, `bundled/` | The root package that embeds `web/`, the licence, the notices, libgomp and libatomic |
 | `docs/`, `testing/`, `scripts/`, `.github/` | Documentation, the rig and lab scripts, helper scripts, CI and release workflows |
 

@@ -23,6 +23,7 @@ Find what you see, then follow the link.
 | An update fails, waits or was rolled back | [Updates and rollback](#updates-and-rollback) |
 | A test or command is blocked, or does not run at all | [Commands and the sandbox](#commands-and-the-sandbox) |
 | Chat or a task says no node is ready | [Chat and tasks](#chat-and-tasks) |
+| Hermes, OpenClaw, Telegram or Discord does not work | [Integrations](#integrations) |
 
 ## Where to look first
 
@@ -210,9 +211,12 @@ report, **Download diagnostics** includes every node's History as `node-history.
 | --- | --- | --- | --- |
 | TCP 8443 (or your `--listen` port) | Controller | Browsers, every node, API tools | The page does not open and nodes cannot join. The installer does **not** open it |
 | TCP 8444 | Every node | The controller (files over 1 MiB) and other nodes (model copies, pooling) | Model copies and large files fail. The node installer opens it in ufw, firewalld or Windows Firewall when one is active |
+| TCP 8446 and 8447 | Controller, only with [Hermes or OpenClaw](integrations.md#hermes-in-outpost) installed | Browsers | The app's page does not open. The installer does **not** open them |
 
 Nothing else has to be open, and nothing should be forwarded from your router. The controller also needs outbound
-HTTPS to `github.com` for releases and llama.cpp, and nodes (or the controller) to `huggingface.co` for models.
+HTTPS to `github.com` for releases and llama.cpp, and nodes (or the controller) to `huggingface.co` for models. If you use them, it also needs Docker Hub (Hermes) or
+GitHub's container registry `ghcr.io` (OpenClaw) to install and update, `api.telegram.org` for Telegram, and `discord.com`
+with `gateway.discord.gg` for Discord.
 
 **Check cluster says the file-sharing port failed.** The controller cannot reach the node on TCP 8444, so files over
 1 MB from that node and model copies between nodes fail. Open 8444 on the node's firewall. A Windows node on a
@@ -420,6 +424,27 @@ machine behind your router counts as one address. Nothing is wrong with the clus
 or finish with a local planner. See [Claude usage and the spending cap](chat-and-api.md#claude-usage-and-the-spending-cap).
 
 **A task says "Waiting for project".** Only one task works in a project at a time. It starts when the first finishes.
+
+## Integrations
+
+**The Hermes or OpenClaw page does not open.** Open the controller's TCP port 8446 (Hermes) or 8447 (OpenClaw) in its
+firewall, beside 8443. If the card under **Settings → Integrations** says the port is not free, another program on the
+controller holds it. With the certificate Outpost made itself, the browser asks you to accept it once more for that port.
+
+**The Install button for Hermes or OpenClaw is greyed out.** The card says why: the controller has to run on Linux, be
+installed as a service (not in a container) and not be in Local-only mode.
+
+**Hermes or OpenClaw cannot get an answer, or says the context is too small.** Both need a loaded model with a context of
+64,000 tokens or more. Load one on the **Nodes** page.
+
+**Hermes or OpenClaw shows "Did not start" or stops.** It is stopped when it keeps more than 20 GB of files, and all
+of them when the controller has less than 2 GB of free disk. Its last lines are in
+`journalctl -u outpost-hermes-1` (or `-u outpost-openclaw-1`, with the number of that copy) on the controller.
+
+**The Telegram or Discord bot does not answer.** Look at its card under **Settings → Integrations**, which shows why
+when the controller cannot reach the app. Local-only mode stops both. A bot can serve only one program: "another program
+is using this bot" means stop the other one, or make a new bot. An account that has not been linked gets no answer at
+all, and a password change or **Sign out everywhere** ends the link, so link it again.
 
 ## Still stuck
 
