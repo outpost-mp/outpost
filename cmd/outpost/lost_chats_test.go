@@ -112,3 +112,17 @@ func TestLostChatsSpareOneThatExistsAgain(t *testing.T) {
 		t.Errorf("chats %v, asked about %q", c.chats, lostFor(c, c.users[0]))
 	}
 }
+
+// A project's conversation whose project is gone comes back as a plain chat, which the project's planner does not answer.
+func TestRestoredConversationOfAGoneProjectHasAModel(t *testing.T) {
+	c := lostController(t)
+	writeAt(t, filepath.Join(c.chatsDir(), "p.json.bak"), `{"id":"p","title":"Project chat","project_id":"gone","node":"`+chatPlanner+`"}`)
+	c.noteLostChat("p")
+	if err := c.restoreLostChat("p"); err != nil {
+		t.Fatal(err)
+	}
+	saved, _ := os.ReadFile(filepath.Join(c.chatsDir(), "p.json"))
+	if ch := c.chats["p"]; ch.Node != "auto" || !strings.Contains(string(saved), `"node": "auto"`) {
+		t.Fatalf("node %q, saved %s", ch.Node, saved)
+	}
+}

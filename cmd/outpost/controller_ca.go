@@ -404,6 +404,16 @@ func (a *authority) issue(pub crypto.PublicKey, host string, dns []string, ips [
 	return der, nil
 }
 
+// allows reports whether the authority may vouch for a name or address, by the limits in its certificate.
+func (a *authority) allows(name string) bool {
+	if ip := net.ParseIP(name); ip != nil {
+		return slices.ContainsFunc(a.cert.PermittedIPRanges, func(n *net.IPNet) bool { return n.Contains(ip) })
+	}
+	under := func(d string) bool { return strings.HasSuffix(name, "."+strings.TrimPrefix(d, ".")) }
+	return slices.ContainsFunc(a.cert.PermittedDNSDomains, func(d string) bool { return name == d || under(d) }) &&
+		!slices.ContainsFunc(a.cert.ExcludedDNSDomains, under)
+}
+
 // issuedBy reports whether the certificate in use was issued by a.
 func issuedBy(a *authority, leafDER []byte) *x509.Certificate {
 	if a == nil {
@@ -421,19 +431,24 @@ func certNames(x *x509.Certificate) []string {
 }
 
 // suggestedNames is what the certificate should name when nobody has chosen yet: what the certificate in use
-// names, this machine's name and addresses, and the address the administrator's browser used.
-func (c *Controller) suggestedNames(reqHost string) []string {
+// names, this machine's name and addresses, and the address the administrator's browser used. What an authority made
+// earlier may not vouch for is left out: one such name (the machine was renamed, a container got a new one, a pasted
+// certificate was for a public domain) had the whole list refused. Those are returned as leftOut.
+func (c *Controller) suggestedNames(reqHost string, a *authority) (names, leftOut []string) {
 	c.mu.Lock()
 	cert := c.cert
 	c.mu.Unlock()
-	var out []string
 	add := func(s string) {
 		s = strings.ToLower(strings.Trim(s, "[]"))
 		if net.ParseIP(s) == nil && !certName(s) {
 			return
 		}
-		if !slices.Contains(out, s) {
-			out = append(out, s)
+		to := &names
+		if a != nil && !a.allows(s) {
+			to = &leftOut
+		}
+		if !slices.Contains(*to, s) {
+			*to = append(*to, s)
 		}
 	}
 	if h, _, err := net.SplitHostPort(reqHost); err == nil {
@@ -455,10 +470,10 @@ func (c *Controller) suggestedNames(reqHost string) []string {
 	}
 	add("localhost")
 	add("127.0.0.1")
-	if len(out) > caMaxNames {
-		out = out[:caMaxNames]
+	if len(names) > caMaxNames {
+		names = names[:caMaxNames]
 	}
-	return out
+	return names, leftOut
 }
 
 // renewalDue reports whether leaf, issued by a, should be issued again now: it ends within renewBefore, and a
@@ -621,9 +636,10 @@ func (c *Controller) authorityView() map[string]any {
 		if leaf := issuedBy(a, cur.Certificate[0]); leaf != nil {
 			v["in_use"] = true
 			// An address this machine has now and the certificate does not name: an app that uses it is refused.
+			// One the authority may not vouch for is not named here: adding it, as the page then says, would be refused.
 			var missing []string
 			for _, ip := range localIPs() {
-				if !slices.ContainsFunc(leaf.IPAddresses, ip.Equal) {
+				if !slices.ContainsFunc(leaf.IPAddresses, ip.Equal) && a.allows(ip.String()) {
 					missing = append(missing, ip.String())
 				}
 			}
@@ -639,7 +655,12 @@ func (c *Controller) authorityView() map[string]any {
 func (c *Controller) tlsViewFor(r *http.Request) map[string]any {
 	v := c.tlsView()
 	v["authority"] = c.authorityView()
-	v["suggested"] = c.suggestedNames(r.Host)
+	a, _ := loadAuthority(c.dataDir)
+	names, leftOut := c.suggestedNames(r.Host, a)
+	v["suggested"] = names
+	if len(leftOut) > 0 {
+		v["left_out"] = leftOut
+	}
 	return v
 }
 

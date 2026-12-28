@@ -138,6 +138,9 @@ func (c *Controller) restoreLostChat(id string) error {
 	moved := ch.ProjectID != "" && c.getProject(ch.ProjectID) == nil
 	if moved {
 		ch.ProjectID, ch.ParentID = "", ""
+		if projectOnlyNode(ch.Node) {
+			ch.Node = "auto" // the project's planner answers project conversations only
+		}
 	}
 	if err := writeFileAtomic(main, b, 0o600); err != nil {
 		return err

@@ -291,7 +291,8 @@ controller. Nothing changes on a controller where the button is never pressed.
 - **Names and addresses.** The certificate holds the names and addresses in the list above the button: what other apps
   and browsers type to reach the controller. The list starts with the address in your browser, the machine's name and
   its addresses. To add one later, change the list and press **Issue again with these names**. The card says so when the
-  machine has an address the certificate does not name.
+  machine has an address the certificate does not name. When an authority was made earlier and another certificate is in
+  use now, names the authority may not vouch for are left out of the list, and the card says which.
 - **Nodes** are handed over as after a pasted certificate (above): connected ones are told the new fingerprint, and one
   that was off gets in with its old one. A node never trusts the authority, only the one certificate in use. The
   certificate keeps the controller's key, so an **Add node** command that was copied earlier still works.

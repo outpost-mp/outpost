@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -596,5 +597,36 @@ func TestIssuedCertificateIsCheckedToTheLastBit(t *testing.T) {
 	healCert(c.dataDir)
 	if !certPairOK(crt, key) {
 		t.Fatal("not put back from its second copy")
+	}
+}
+
+// Every name Settings suggests for an authority made earlier must be one it may vouch for, or the button beside them is refused.
+func TestSuggestedNamesAreOnesTheAuthorityMayVouchFor(t *testing.T) {
+	c, _, _ := tlsTestController(t)
+	a, err := newAuthority("oldname", []string{"outpost.example.com", "dev"}, nil, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]bool{"oldname": true, "x.oldname": false, "dev": true, "accounts.dev": false, "newname": false,
+		"outpost.example.com": true, "example.com": false, "box.local": true, "192.168.1.2": true, "203.0.113.9": false, "fd00::2": true} {
+		if got := a.allows(name); got != want {
+			t.Errorf("allows(%s) = %v", name, got)
+		}
+		dns, ips, _ := splitCertNames([]string{name})
+		if _, err := a.issue(newTestCert(t).cert.PrivateKey.(crypto.Signer).Public(), "h", dns, ips, time.Now()); (err == nil) != want {
+			t.Errorf("%s: allows says %v, issuing says %v", name, want, err)
+		}
+	}
+	if err := a.save(c.dataDir); err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequest("GET", "https://chat.example.org:8443/api/tls", nil)
+	v := c.tlsViewFor(r)
+	names := v["suggested"].([]string)
+	if left, _ := v["left_out"].([]string); !slices.Contains(left, "chat.example.org") {
+		t.Errorf("the address in use is left out without a word: %v", left)
+	}
+	if code, msg := c.issueFromAuthority(names, false, false, time.Now()); code != 200 {
+		t.Fatalf("the suggested names %v are refused: %s", names, msg)
 	}
 }
