@@ -511,6 +511,8 @@ class Walker:
             try: await self.pg.wait_for_load_state("load", timeout=10000)
             except PWError: pass
             await asyncio.sleep(1.5)
+            if not self.pg.url.startswith(U + "/"):   # Back went past the first page, out of the app, while it was looked at
+                await self.pg.goto(U + "/#/chat"); return
             again = await self.js("() => window.__rb ? __rb.look(false) : null")
             if again and again.get("gone"): await self.find("blank", "the page has no app in it")
             return

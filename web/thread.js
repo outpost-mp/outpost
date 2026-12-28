@@ -1010,7 +1010,7 @@ function unified(a, b) {
   return out || '<span class="d-ctx">(no differences)</span>';
 }
 
-let changesRound = 0;
+let changesRound = 0, changesTask = ''; // the dialog's own: its buttons act on the task it shows, whatever page is open by then
 async function showChanges(round) {
   changesRound = round;
   const id = curTask(), first = !taskRounds.some((x) => x.round < round), here = () => curTask() === id && changesRound === round;
@@ -1021,6 +1021,7 @@ async function showChanges(round) {
   // dialog. A later request that only added files does open it: Undo and Rewind are there.
   if (!r.files.length || (first && r.files.every((f) => f.status === 'added'))) { toast('No changes to show yet: this run created the files.', 4000); return; }
   setHTML('ch-body', '<span class="muted">Loading…</span>'); ['ch-undo', 'ch-rewind', 'ch-rewind-files'].forEach((i) => $(i).classList.add('hidden'));
+  changesTask = id;
   $('ch-title').textContent = `Changes in request ${round}`; openModal('modal-changes');
   try {
     setHTML('ch-hint', `${r.files.length} file${r.files.length === 1 ? '' : 's'} changed. Shown against the files as they are now.`);
@@ -1151,9 +1152,9 @@ async function taskAction(act, el) {
       case 'rewind-round': case 'rewind-files': {
         const only = act === 'rewind-files';
         if (!await askConfirm(only ? `Put the files back as they were after request ${changesRound}? The thread stays as it is.` : `Put the files back as they were after request ${changesRound}? Later requests stay in the thread, dimmed.`)) return;
-        await post(`/api/tasks/${id}/rewind`, { round: changesRound, files_only: only }); closeModal('modal-changes'); toast('Rewound'); break;
+        await post(`/api/tasks/${changesTask}/rewind`, { round: changesRound, files_only: only }); closeModal('modal-changes'); toast('Rewound'); break;
       }
-      case 'undo-round': if (!await askConfirm('Put the files back as they were before this request?')) return; await post(`/api/tasks/${id}/undo?round=${changesRound}`); closeModal('modal-changes'); toast('Round undone'); break;
+      case 'undo-round': if (!await askConfirm('Put the files back as they were before this request?')) return; await post(`/api/tasks/${changesTask}/undo?round=${changesRound}`); closeModal('modal-changes'); toast('Round undone'); break;
       case 'task-files': if (taskDetail) openTaskFiles(taskDetail); return;
     }
   } catch (e) { toast(e.message, 4000); }

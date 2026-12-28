@@ -539,11 +539,22 @@ class Stage:
                 a.call("DELETE", f"{path if path != '/api/chats/task' else '/api/tasks'}/{new}")
             # The OpenAI-compatible APIs with the plain account's token: answers must not carry the others' text.
             look(self.full_token, "POST", "/v1/responses", {"model": "auto", "input": "hi", "previous_response_id": ch or "x", "max_output_tokens": 8}, note=f" ({whose}'s chat as the earlier response)")
-        # MCP works with the whole cluster's tasks, so a plain account's MCP token gets nothing from it.
+        # A plain account's MCP token is answered, and reaches only that account's own tasks and chats.
         mcp = Caller(self.lab, "the attacker's MCP token", token=self.token(a, "mcp", "mcp tools")[1])
-        for body in ({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}, {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "list_tasks", "arguments": {}}}):
-            code, _ = look(mcp, "POST", "/mcp", body)
-            self.ok(code in (401, 403), f"a plain account's MCP token was answered by the MCP server ({code})")
+
+        def tool(name, args, n):
+            code, raw = look(mcp, "POST", "/mcp", {"jsonrpc": "2.0", "id": n, "method": "tools/call", "params": {"name": name, "arguments": args}}, note=f" ({name})")
+            try:
+                return code, (json.loads(raw or b"null") or {}).get("result") or {}
+            except ValueError:
+                return code, {}
+        code, res = tool("list_tasks", {"limit": 50}, 1)
+        self.ok(code == 200 and res and not res.get("isError"), f"the plain account's MCP token could not list its own tasks ({code})")
+        for whose, ids in (("admin", self.admin_ids), ("victim", self.victim_ids)):
+            for name, key, arg in (("task_status", "task", "task_id"), ("get_files", "task", "task_id"), ("chat_reply", "chat", "chat_id")):
+                if ids.get(key):
+                    code, res = tool(name, {arg: ids[key]}, 2)
+                    self.ok(code == 200 and res.get("isError") is True, f"the plain account's MCP token reached the {whose}'s {key} through {name} ({code})")
         look(a, "GET", "/api/notifications?since=0")
         # The live page feed: while the attacker listens, the others rename a chat and add to memory.
         import threading
