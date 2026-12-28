@@ -125,11 +125,11 @@ func TestClaudeStreamInFull(t *testing.T) {
 		{events(start, text), "before the answer was complete"},
 		{events(start, `{"type":"error","error":{"message":"overloaded"}}`, stop), "overloaded"},
 	} {
-		if r, err := readClaudeStream(strings.NewReader(x.body), nil); err == nil || r != nil || !strings.Contains(err.Error(), x.want) {
+		if r, err := readClaudeStream(strings.NewReader(x.body), nil); err == nil || r.InTokens != 1000 || r.Text != "" || !strings.Contains(err.Error(), x.want) {
 			t.Errorf("%+v %v", r, err)
 		}
 	}
-	if r, err := readClaudeStream(io.MultiReader(strings.NewReader(events(start, text)), broken{}), nil); err == nil || r != nil || !strings.Contains(err.Error(), "line dropped") {
+	if r, err := readClaudeStream(io.MultiReader(strings.NewReader(events(start, text)), broken{}), nil); err == nil || r.InTokens != 1000 || !strings.Contains(err.Error(), "line dropped") {
 		t.Errorf("%+v %v", r, err)
 	}
 	if r, err := readClaudeStream(strings.NewReader(events(start, `{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":1}}`, stop)), nil); err != nil || r.Cut {
@@ -229,7 +229,7 @@ func TestOpenRouterModelList(t *testing.T) {
 	if c.tries.Load() != 3 {
 		t.Error("asked again too soon")
 	}
-	if got := OpenRouterEstimate("b/priced", 3000, 300); !near(got, 1000*0.000002+100*0.00001) {
+	if got := OpenRouterEstimate("b/priced", 3000, 300); !near(got, 1000*0.000002+40*0.00001) {
 		t.Error(got)
 	}
 	if got := OpenRouterEstimate("b/priced"+orBatchSuffix, 3000, 0); !near(got, 0.002) || OpenRouterEstimate("none", 3000, 300) != 0 {
@@ -355,7 +355,7 @@ func TestPricesAndEstimates(t *testing.T) {
 	if got := UsageCost("claude-sonnet-5-5", 200000, 0, 0, 0); !near(got, 0.2*s.In) {
 		t.Error("a model with one price", got)
 	}
-	if got := EstimateCost("claude-sonnet-5-5", 3000, 300); !near(got, (1000*s.In+100*s.Out)/1e6) {
+	if got := EstimateCost("claude-sonnet-5-5", 3000, 300); !near(got, (1000*s.CacheWrite+300*s.Out)/1e6) {
 		t.Error(got)
 	}
 }

@@ -163,21 +163,31 @@ func (c *Controller) advisePaid(ctx context.Context, choice string, a adviceAsk)
 	}
 	ctx, cancel := context.WithTimeout(ctx, adviceLimit)
 	defer cancel()
-	req := llmRequest{System: a.system, User: a.user(200000), MaxTokens: adviceMaxOut, Label: "advice"}
+	req := llmRequest{System: a.system, User: a.user(200000), MaxTokens: cloudShortOut, Label: "advice"}
 	provider, model := "claude", strings.TrimPrefix(choice, advisorClaude)
-	est := 0.0
 	if or, ok := strings.CutPrefix(choice, advisorOR); ok {
 		provider, model = "openrouter", or
 		_ = openRouterCatalog().Refresh(ctx, c.openRouterKey(), false)
-		est = openRouterEstimate(model, req.Size(), req.MaxTokens)
-	} else {
-		est = estimateCost(model, req.Size(), req.MaxTokens)
 	}
-	if limit, spent := c.monthlyCap(); limit > 0 && spent+est > limit {
-		return nil, errors.New("asking the advisor would pass the monthly spending cap")
+	estFor := func(n int) float64 {
+		if provider == "openrouter" {
+			return openRouterEstimate(model, req.Size(), n)
+		}
+		return estimateCost(model, req.Size(), n)
 	}
-	if a.capUSD > 0 && est > a.capUSD {
-		return nil, errors.New("asking the advisor would pass the spending cap")
+	if limit, spent := c.monthlyCap(); limit > 0 {
+		maxOut, _, ok := fitOutput(estFor, req.MaxTokens, cloudDefaultNeed, limit-spent)
+		if !ok {
+			return nil, errors.New("asking the advisor would pass the monthly spending cap")
+		}
+		req.MaxTokens = maxOut
+	}
+	if a.capUSD > 0 {
+		maxOut, _, ok := fitOutput(estFor, req.MaxTokens, cloudDefaultNeed, a.capUSD)
+		if !ok {
+			return nil, errors.New("asking the advisor would pass the spending cap")
+		}
+		req.MaxTokens = maxOut
 	}
 	var resp *llmResponse
 	var err error
@@ -187,6 +197,9 @@ func (c *Controller) advisePaid(ctx context.Context, choice string, a adviceAsk)
 		resp, err = callClaude(ctx, c.anthropicKey(), model, req)
 	}
 	if err != nil {
+		if resp != nil { // the try broke off after it had used tokens
+			_ = c.recordSpendFor(provider, a.id, a.title, c.spendPlannerLabel(provider, model, model), resp, a.uid)
+		}
 		return nil, err
 	}
 	_ = c.recordSpendFor(provider, a.id, a.title, c.spendPlannerLabel(provider, model, model), resp, a.uid)

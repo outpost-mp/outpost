@@ -190,7 +190,7 @@ func TestPaidAdviceRespectsWhoMayPayAndTheCaps(t *testing.T) {
 	if _, spent := c.monthlyCap(); spent != a.Cost {
 		t.Errorf("$%f is on the books for a call of $%f", spent, a.Cost)
 	}
-	if body["model"] != "claude-opus-5-6" || body["max_tokens"] != float64(adviceMaxOut) {
+	if body["model"] != "claude-opus-5-6" || body["max_tokens"] != float64(cloudShortOut) {
 		t.Errorf("sent %v", body)
 	}
 

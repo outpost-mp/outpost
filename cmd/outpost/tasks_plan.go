@@ -106,8 +106,9 @@ func (c *Controller) planTask(ctx context.Context, t *Task) {
 	var crash error // the first call lost to a crash or a dropped node
 	var plan *Plan
 	var lastErr error
+	planOut, planMin, raised := t.plannerOut(8000, cloudPlanOut), planNeed, false
 	for attempt := 0; attempt < 3 && plan == nil; attempt++ {
-		req := llmRequest{System: plannerSystem + c.toolsPrompt(), User: user, MaxTokens: 8000, Temperature: temp, Label: "Planning", WebSearch: webSearch, Images: t.roundImages()}
+		req := llmRequest{System: plannerSystem + c.toolsPrompt(), User: user, MaxTokens: planOut, MinTokens: planMin, Temperature: temp, Label: "Planning", WebSearch: webSearch, Images: t.roundImages()}
 		if indexed {
 			req.System += plannerIndexHelp
 		}
@@ -228,6 +229,17 @@ func (c *Controller) planTask(ctx context.Context, t *Task) {
 			if resp.Looped {
 				temp = 0.6 // at the same temperature it tends to run into the same loop
 				lastErr = &parseError{errors.New("it kept repeating the same lines; keep the instructions short and write nothing twice")}
+				continue
+			}
+			if resp.Cut && t.cloudPlanner() {
+				lastErr = &parseError{errors.New("it reached the length limit before the end; use fewer subtasks and shorter instructions")}
+				if raised {
+					break // cut at the higher limit too: another paid try would end the same way
+				}
+				// The same limit again would cut it again. The retry is only worth paying for with clearly more room, so
+				// under a cap that does not allow that the task pauses.
+				raised, planOut = true, cloudPlanRetryOut
+				planMin = min(cloudPlanRetryOut, max(planNeed, resp.Limit*3/2))
 				continue
 			}
 			if resp.Cut {

@@ -1172,8 +1172,15 @@ Launch stops when the model's context is under 16,384 tokens and warns under 64,
 Claude only plans, writes subtasks the local models could not finish, and fixes failing tests; all
 routine code writing runs on your nodes. Every Claude call is metered live on the task page.
 
-- **Soft cap per task** (default $2, set when you approve the plan): before a call that would pass
-  the cap, the task **pauses**. Raise the cap, or finish with a local planner. Nothing is thrown away.
+- **Soft cap per task** (default $2, set when you approve the plan). A call may write only as much as
+  the money left under the cap pays for; the task log says when a call's limit is cut for that. When
+  too little is left to be useful (for a plan, about 8,000 tokens: some $0.16 on Claude Opus 5.6,
+  $0.08 on Sonnet 5.6), the task **pauses** before the call. Raise the cap, or finish with a local
+  planner. Nothing is thrown away. The estimate of what a call sends is rough, and web search results
+  are not part of it, so a call can still end a little over.
+- **How long an answer may be.** Claude's thinking counts toward an answer's length limit, so a plan
+  may use up to 32,000 tokens. A plan that is still cut off is asked for once more with 64,000, never
+  again at the same limit. Only what is written is charged.
 - **Monthly cap for all tasks**: when you save your first Claude or OpenRouter key, Outpost asks once for a monthly limit (prefilled $25; **No cap** keeps it off). Otherwise it is off by default. Set or change it under Settings → API keys → Claude, or on the **Usage** page (in the account menu at the bottom of the sidebar); it is the same cap. When this month's Claude and OpenRouter spend, across every task, would pass it, a task
   pauses before its next cloud call with *Paused at the monthly cap*. Raise the cap, finish that task
   with a local planner, or leave it: it continues on its own when the next calendar month starts

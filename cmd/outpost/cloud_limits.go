@@ -1,0 +1,43 @@
+package main
+
+// How long an answer a paid model may write, and how that is kept under a spending cap.
+//
+// A model's thinking counts toward max_tokens, so the limits for cloud planners are far above the text that is asked
+// for. Only what is written is paid for; the caps are held by cutting the limit of a call to what there is room for.
+const (
+	cloudPlanOut        = 32000
+	cloudPlanRetryOut   = 64000 // once, after a plan was cut at cloudPlanOut
+	cloudWriteOut       = 32000 // agent steps, fix rounds, files written by the planner, visual reviews
+	cloudProjectChatOut = 16000
+	cloudShortOut       = 8000 // short answers: advice, web search notes, rule suggestions, drafts
+
+	planNeed         = 8000 // less room than this under a cap is too little for a plan
+	writeNeed        = 8000
+	cloudDefaultNeed = 4000
+)
+
+// plannerOut is the limit for a task's planner call: cloud for a paid model, else local, the limit for a node's model.
+func (t *Task) plannerOut(local, cloud int) int {
+	if t.cloudPlanner() {
+		return cloud
+	}
+	return local
+}
+
+// fitOutput cuts a call's output limit to what room dollars pay for. est is the call's estimated cost with that many
+// output tokens. ok is false when not even need tokens (or want, when that is less) fit; cost is then what need would
+// cost, and otherwise what the returned limit does. A call with no known price is let through while there is room.
+func fitOutput(est func(maxOut int) float64, want, need int, room float64) (maxOut int, cost float64, ok bool) {
+	need = min(need, want)
+	if full := est(want); full <= room && room > 0 {
+		return want, full, true
+	}
+	low := est(need)
+	if low > room || room <= 0 {
+		return need, low, false
+	}
+	if per := (est(want) - low) / float64(max(want-need, 1)); per > 0 {
+		need = min(want, need+int((room-low)/per))
+	}
+	return need, est(need), true
+}

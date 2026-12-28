@@ -153,8 +153,9 @@ Each task is a conversation:
    current answer is in, it gets that answer back with your note in the same conversation and
    revises it, so nothing it has done is thrown away. **Send now** in the queue instead stops the
    planner's current call, drops its unfinished answer, and plans again with your note; a
-   cancelled Claude or OpenRouter call is not added to the cost meter (the provider may still
-   bill the tokens it had written). Notes sent while it waits at the spending cap reach it the
+   cancelled Claude call is counted with what it had reported by then (what was sent, and about
+   the text it had written; the provider may bill more, such as for thinking). A cancelled
+   OpenRouter call reports nothing and is not counted. Notes sent while it waits at the spending cap reach it the
    same way once the cap is raised.
 5. **The result card** lists the files, the test outcome, and has **Download .zip** and **Show changes** buttons. If the
    plan has a **build command** (for example `sh build.sh`) and **artifact patterns** (for example

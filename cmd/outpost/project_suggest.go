@@ -60,19 +60,23 @@ func (c *Controller) suggestFromFailure(t *Task) {
 	}
 	user := fmt.Sprintf("Requests:\n%s\nTest command: %s\n\nLast test output (end):\n%s\n\nThe project's current instructions:\n%s\n",
 		req.String(), cmd, out, firstNonEmpty(instr, "(none)"))
-	lr := llmRequest{System: suggestSystem, User: user, MaxTokens: 300, Temperature: 0.2, Label: "Suggesting a project rule"}
+	lr := llmRequest{System: suggestSystem, User: user, MaxTokens: t.plannerOut(300, cloudShortOut), MinTokens: 1000, Temperature: 0.2, Label: "Suggesting a project rule"}
 	if isCloudPlanner(planner) {
-		est := estimateCost(model, lr.Size(), lr.MaxTokens)
-		if planner == "openrouter" {
-			est = openRouterEstimate(orModel, lr.Size(), lr.MaxTokens)
+		estFor := func(maxOut int) float64 {
+			if planner == "openrouter" {
+				return openRouterEstimate(orModel, lr.Size(), maxOut)
+			}
+			return estimateCost(model, lr.Size(), maxOut)
 		}
-		if cost+est > capUSD {
+		if _, _, ok := fitOutput(estFor, lr.MaxTokens, lr.MinTokens, capUSD-cost); !ok {
 			t.logf("info", "No project rule suggested: the call would pass the cost cap.")
 			return
 		}
-		if limit, spent := c.monthlyCap(); limit > 0 && spent+est > limit {
-			t.logf("info", "No project rule suggested: the call would pass the monthly cap.")
-			return
+		if limit, spent := c.monthlyCap(); limit > 0 {
+			if _, _, ok := fitOutput(estFor, lr.MaxTokens, lr.MinTokens, limit-spent); !ok {
+				t.logf("info", "No project rule suggested: the call would pass the monthly cap.")
+				return
+			}
 		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), suggestTimeout)

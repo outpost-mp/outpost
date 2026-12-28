@@ -29,19 +29,30 @@ func (c *Controller) projectComplete(ctx context.Context, p *Project, uid string
 	budget, maxOut := o.Budget, o.MaxOut
 	var step func(ctx context.Context, req llmRequest) (*llmResponse, error)
 	if isCloudPlanner(planner) {
+		maxOut = max(maxOut, cloudShortOut)
 		step = func(ctx context.Context, req llmRequest) (*llmResponse, error) {
-			var est float64
 			if planner == "openrouter" {
 				_ = openRouterCatalog().Refresh(ctx, c.openRouterKey(), false)
-				est = openRouterEstimate(orModel, req.Size(), req.MaxTokens)
-			} else {
-				est = estimateCost(model, req.Size(), req.MaxTokens)
 			}
-			if limit, spent := c.monthlyCap(); limit > 0 && spent+est > limit {
-				return nil, errors.New("this call would pass the monthly spending cap")
+			estFor := func(n int) float64 {
+				if planner == "openrouter" {
+					return openRouterEstimate(orModel, req.Size(), n)
+				}
+				return estimateCost(model, req.Size(), n)
 			}
-			if maxUSD > 0 && est > maxUSD {
-				return nil, errors.New("this call would cost more than the default task cap")
+			if limit, spent := c.monthlyCap(); limit > 0 {
+				maxOut, _, ok := fitOutput(estFor, req.MaxTokens, cloudDefaultNeed, limit-spent)
+				if !ok {
+					return nil, errors.New("this call would pass the monthly spending cap")
+				}
+				req.MaxTokens = maxOut
+			}
+			if maxUSD > 0 {
+				maxOut, _, ok := fitOutput(estFor, req.MaxTokens, cloudDefaultNeed, maxUSD)
+				if !ok {
+					return nil, errors.New("this call would cost more than the default task cap")
+				}
+				req.MaxTokens = maxOut
 			}
 			var resp *llmResponse
 			var err error
@@ -51,6 +62,9 @@ func (c *Controller) projectComplete(ctx context.Context, p *Project, uid string
 				resp, err = callClaude(ctx, c.anthropicKey(), model, req)
 			}
 			if err != nil {
+				if resp != nil { // the try broke off after it had used tokens
+					_ = c.recordSpendFor(planner, o.Spend, o.SpendLabel, c.spendPlannerLabel(planner, model, orModel), resp)
+				}
 				return nil, err
 			}
 			_ = c.recordSpendFor(planner, o.Spend, o.SpendLabel, c.spendPlannerLabel(planner, model, orModel), resp)
