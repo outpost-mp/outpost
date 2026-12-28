@@ -189,7 +189,7 @@ async def focus_stays(pg, a, b):  # CHAT-9
     await pg.fill("#chat-text", "by mouse"); await pg.click("#chat-send")
     try: await until(pg, "() => !chatSending && $('chat-text').value === ''")
     except AssertionError:
-        raise AssertionError(await pg.evaluate("() => JSON.stringify({sending: chatSending, box: $('chat-text').value, busy: chatCur && chatCur.busy, queued: !!chatQueue, btn: $('chat-send').textContent + '|' + $('chat-send').title + '|' + $('chat-send').disabled, toast: $('toast').textContent, open: [...document.querySelectorAll('.overlay:not(.hidden)')].map((o) => o.id)})"))
+        raise AssertionError(await pg.evaluate("() => JSON.stringify({sending: !!chatSending, box: $('chat-text').value, busy: chatCur && chatCur.busy, queued: !!chatQueued, btn: $('chat-send').textContent + '|' + $('chat-send').title + '|' + $('chat-send').disabled, toast: $('toast').textContent, open: [...document.querySelectorAll('.overlay:not(.hidden)')].map((o) => o.id)})"))
     assert await pg.evaluate("() => document.activeElement.id") == "chat-text", "after a click on Send the box has the caret"
 
 @check
