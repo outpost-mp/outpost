@@ -783,6 +783,51 @@ $('recovered-banner').addEventListener('click', async (e) => {
   renderRecovered(); renderDiskWarning();
 });
 
+// Chats that have only their second copy left (lost_chats.go). Each person is asked about their own.
+let lostAll = false, lostBusy = false;
+const lostLater = () => sessionStorage.getItem('lost-later') || '';
+function renderLost() {
+  const all = (state && state.lost_chats) || [];
+  const later = lostLater().split(' ');
+  const list = all.some((l) => !later.includes(l.id)) ? all : []; // "Not now" holds until another one turns up
+  $('lost-banner').classList.toggle('hidden', !list.length);
+  if (!list.length) { setHTML('lost-banner', ''); return; }
+  const n = list.length, back = list.filter((l) => l.restore).length, short = n <= 5 || lostAll;
+  const off = lostBusy ? ' disabled' : '';
+  const rows = list.map((l) => `<li><span class="lost-title">${esc(l.title || 'A chat that cannot be shown')}</span>
+    <span class="lost-meta">${l.messages ? `${l.messages} message${l.messages === 1 ? '' : 's'} · ${ago(l.updated)}` : ''}</span>
+    ${l.restore ? `<button class="small" data-lost="restore" data-id="${esc(l.id)}"${off}>Restore</button>` : ''}
+    <button class="small" data-lost="delete" data-id="${esc(l.id)}"${off}>Delete</button></li>`).join('');
+  setHTML('lost-banner', `<div class="lost-head"><span><b>${n === 1 ? '1 chat is' : n + ' chats are'} missing ${n === 1 ? 'its file' : 'their files'}.</b>
+      ${back ? `A second copy of ${n === 1 ? 'it' : 'each'} is still here. Delete what you had deleted, and restore the rest.` : 'Nothing can be restored from what is left.'}</span>
+    <span class="lost-acts">${back > 1 ? `<button class="small" data-lost="restore"${off}>Restore all</button>` : ''}
+      ${n > 1 ? `<button class="small" data-lost="delete"${off}>Delete all</button>` : ''}
+      ${n > 5 ? `<button class="small" data-lost="show" aria-expanded="${lostAll}">${lostAll ? 'Hide list' : 'Show list'}</button>` : ''}
+      <button class="small" data-lost="later">Not now</button></span></div>
+    ${short ? `<ul class="lost-list">${rows}</ul>` : ''}`);
+}
+$('lost-banner').addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-lost]');
+  if (!b || lostBusy) return;
+  const action = b.dataset.lost, list = (state && state.lost_chats) || [];
+  if (action === 'show') { lostAll = !lostAll; renderLost(); return; }
+  if (action === 'later') { sessionStorage.setItem('lost-later', list.map((l) => l.id).join(' ')); renderLost(); return; }
+  const ids = list.filter((l) => (b.dataset.id ? l.id === b.dataset.id : action === 'delete' || l.restore)).map((l) => l.id);
+  if (!ids.length) return;
+  if (action === 'delete') {
+    const what = b.dataset.id ? `“${(list.find((l) => l.id === b.dataset.id) || {}).title || 'this chat'}”` : `${ids.length} chats`;
+    if (!await askConfirm(`Delete ${what} for good? The messages and files go and cannot be brought back.`)) return;
+  }
+  lostBusy = true; renderLost();
+  try {
+    const r = await post('/api/lost-chats', { action, ids });
+    toast(`${r.done === 1 ? '1 chat' : r.done + ' chats'} ${action === 'delete' ? 'deleted' : 'restored'}`);
+  } catch (x) { toast(x.message, 5000); }
+  await refresh();
+  lostBusy = false; renderLost();
+  refreshGroups(true);
+});
+
 // ---------- polling ----------
 let failures = 0;
 async function refresh(first) {
@@ -874,7 +919,7 @@ function renderAll() {
   versionWatch();
   announceTaskChanges();
   $('hdr-meta').textContent = `v${state.version}`;
-  renderRecovered(); renderDiskWarning();
+  renderRecovered(); renderLost(); renderDiskWarning();
   $('hdr-meta').title = state.advertise;
   $('src-link').href = `https://github.com/outpost-mp/outpost/tree/v${state.version}`; // AGPL section 13: source of the running version
   $('ctl-info').textContent = `Controller ${state.advertise} · ${state.platform} · certificate SHA-256 ${state.fingerprint}`;

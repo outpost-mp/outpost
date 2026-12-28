@@ -597,6 +597,12 @@ connectors, SSH servers, HTTP APIs, Artifacts), so that something you removed is
 `node.json` and its record of the installed llama.cpp. A file that is damaged, missing or unreadable at the start is put back from its copy.
 
 - **What a notice at the top of the web UI means.** It names the file, whether its copy was used, and what is missing. It stays until you dismiss it.
+- **A chat whose file is missing** while its second copy is still there is not taken back by itself: a version before
+  1.5.16 leaves that when it deletes a chat. A notice at the top lists these chats with **Restore** and **Delete**
+  buttons, and **Restore all** and **Delete all** when there are several. Each person is asked about their own chats.
+  An admin is also asked about ones nobody else can be (the account is gone, or the copy cannot be read), which can
+  only be deleted. A restored chat whose project has been deleted comes back as a plain chat. **Not now** hides the
+  notice in that browser tab. No restart is needed.
 - **The damaged file is kept** beside the new one: as `<name>.damaged` when the copy was used, as `<name>.bad` when nothing could be. Delete it once you do not need it.
 - **When both copies are damaged,** only what that file held is lost: a chat is left out and its file stays where it is; a project is listed as *Recovered project* with its files, tasks and chats and default settings;
   a task is moved to `tasks/_damaged/`; a list starts empty. Take the file from a backup and restart the controller to get it back.

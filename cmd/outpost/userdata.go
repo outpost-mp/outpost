@@ -103,7 +103,7 @@ var userAny = map[string]bool{
 	"GET /api/sessions": true, "GET /api/tls/authority.crt": true, // the authority's certificate is public: each person adds it to their own devices
 	"DELETE /api/sessions/{id}": true, "POST /api/sessions/logout-all": true,
 	"GET /api/apitokens": true, "POST /api/apitokens": true, "DELETE /api/apitokens/{id}": true,
-	"POST /api/password": true, "GET /api/scorecard": true, "GET /api/node-history": true, "POST /api/chats/doc-url": true, "POST /api/speech/transcribe": true,
+	"POST /api/password": true, "POST /api/lost-chats": true, "GET /api/scorecard": true, "GET /api/node-history": true, "POST /api/chats/doc-url": true, "POST /api/speech/transcribe": true,
 	"GET /api/cluster/check": true, "GET /api/search": true, "GET /api/settings": true,
 	"GET /api/notifications": true, "GET /api/models": true,
 	"GET /api/placement": true, "GET /api/spending": true, "GET /api/openrouter/models": true,

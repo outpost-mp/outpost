@@ -343,6 +343,7 @@ project:owner            POST /api/projects/{id}/share
 project:owner            POST /api/projects/{id}/stash
 project:edit             POST /api/projects/{id}/suggestions/{sid}/{act}
 admin                    POST /api/recovered/dismiss
+account                  POST /api/lost-chats
 admin                    POST /api/releases
 admin                    POST /api/runtime/check
 admin                    POST /api/schedules/pause

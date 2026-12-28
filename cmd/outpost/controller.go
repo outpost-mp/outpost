@@ -267,6 +267,7 @@ type Controller struct {
 	tasks         map[string]*Task
 	move          moveState            // notices about a moved controller and the line of its starts (controller_move.go)
 	recovered     recoveredNotes       // damaged state files found at start-up (recovered.go)
+	lost          lostChats            // chats with only their second copy (lost_chats.go)
 	asks          askWaiters           // node.ask requests waiting for their answer (node_ask.go)
 	check         clusterCheck         // the last Check cluster run (clustercheck.go)
 	lastBackup    *backupCheck         // the newest scheduled backup, read back after writing
@@ -557,6 +558,7 @@ func (c *Controller) controllerRoutes() *http.ServeMux {
 	c.drillRoutes(mux) // test builds only (drill_e2e.go)
 	mux.HandleFunc("GET /api/state/events", c.authSession(c.handleStateEvents))
 	mux.HandleFunc("POST /api/recovered/dismiss", c.auth(c.handleDismissRecovered))
+	mux.HandleFunc("POST /api/lost-chats", c.auth(c.handleLostChats))
 	mux.HandleFunc("POST /api/diagnostics", c.authSession(c.handleDiagnostics))
 	mux.HandleFunc("GET /api/scorecard", c.auth(c.handleScorecard))
 	mux.HandleFunc("GET /api/storage", c.auth(c.handleStorage))
