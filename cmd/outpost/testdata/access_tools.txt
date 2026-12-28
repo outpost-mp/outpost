@@ -83,7 +83,7 @@ account mcp      task_status
 account mcp      get_files
 account mcp      start_task         # in the caller's own projects; a paid planner only with "MCP may use paid planners"
 account mcp      answer_task
-account mcp      approve_plan       # only with "Let MCP approve plans"; never a plan held for a click, never from Hermes or OpenClaw
+account mcp      approve_plan       # only with "Let MCP approve plans"; never a plan held for a click
 account mcp      list_models
 account mcp      start_chat
 account mcp      chat_reply         # the caller's own chats started through MCP
