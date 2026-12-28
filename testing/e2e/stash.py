@@ -57,8 +57,7 @@ async def main():
         await pg.click("[data-sh=paste]")
         await pg.wait_for_selector("text=Troubleshooting FAQ.txt")
         await wait_ready(pg)
-        head = await pg.locator("#sh-d-head").inner_text()
-        assert "3 files" in head, head
+        await pg.wait_for_selector("#sh-d-head >> text=3 files")   # the count at the top is drawn a moment after the list
         # a search
         await pg.fill("#sh-q-in", "how long do customers have to ask for a refund"); await pg.click("#sh-q button")
         await pg.wait_for_selector(".sh-hit")

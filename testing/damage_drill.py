@@ -270,7 +270,8 @@ def view(port, keep):
     out["model"] = {m["name"]: m["status"] for m in c.get("/api/models")["models"]}
     out["3d model"] = {x["id"]: x.get("title") for x in listof(c.get("/api/cad"))}
     out["picture"] = {x["id"]: x.get("prompt") for x in listof(c.get("/api/images"))}
-    out["notes"] = st.get("recovered") or []
+    # a chat with only its second copy left is told as a list of its own, to be restored or deleted (lost_chats.go)
+    out["notes"] = (st.get("recovered") or []) + [f"chat {x['id']} is missing" for x in st.get("lost_chats") or []]
     return out
 
 

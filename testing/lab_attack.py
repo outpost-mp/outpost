@@ -539,11 +539,44 @@ class Stage:
                 a.call("DELETE", f"{path if path != '/api/chats/task' else '/api/tasks'}/{new}")
             # The OpenAI-compatible APIs with the plain account's token: answers must not carry the others' text.
             look(self.full_token, "POST", "/v1/responses", {"model": "auto", "input": "hi", "previous_response_id": ch or "x", "max_output_tokens": 8}, note=f" ({whose}'s chat as the earlier response)")
-        # MCP works with the whole cluster's tasks, so a plain account's MCP token gets nothing from it.
+        # A plain account's MCP token is answered, and reaches only that account's own tasks and chats.
         mcp = Caller(self.lab, "the attacker's MCP token", token=self.token(a, "mcp", "mcp tools")[1])
-        for body in ({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}, {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "list_tasks", "arguments": {}}}):
-            code, _ = look(mcp, "POST", "/mcp", body)
-            self.ok(code in (401, 403), f"a plain account's MCP token was answered by the MCP server ({code})")
+
+        def tool(c, name, args):
+            """(status, is it a refusal, the answer's text) of one tool call."""
+            body = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": args}}
+            code, raw = look(c, "POST", "/mcp", body, note=f" ({name})") if c is mcp else c.raw("POST", "/mcp", body, timeout=60)
+            try:
+                res = (json.loads(raw or b"null") or {}).get("result") or {}
+            except ValueError:
+                res = {}
+            return code, res.get("isError") is True, json.dumps(res)
+        code, refused, listed = tool(mcp, "list_tasks", {"limit": 50})
+        self.ok(code == 200 and not refused, f"the plain account's MCP token could not list its own tasks ({code})")
+        for whose, ids, session in (("admin", self.admin_ids, self.admin), ("victim", self.victim_ids, self.victim)):
+            theirs = Caller(self.lab, f"the {whose}'s MCP token", token=self.token(session, "mcp", f"mcp {whose}")[1])
+            task = ids.get("task")
+            if task:
+                # A new task may have no title yet, so a marker would not show it: look for its id too.
+                self.ok(task not in listed, f"the plain account's MCP list_tasks shows the {whose}'s task")
+                for name in ("task_status", "get_files"):
+                    code, refused, _ = tool(theirs, name, {"task_id": task})
+                    self.ok(code == 200 and not refused, f"the {whose} cannot use {name} on their own task, so a refusal below would prove nothing ({code})")
+                for name, args in (("task_status", {}), ("get_files", {}), ("answer_task", {"text": "attacker"}), ("approve_plan", {})):
+                    code, refused, text = tool(mcp, name, {"task_id": task, **args})
+                    self.ok(code == 200 and refused and ("no such task" in text or (name == "approve_plan" and "approv" in text.lower())),
+                            f"the plain account's MCP token reached the {whose}'s task through {name} ({code})")
+            # Only a chat started over MCP can be read or written over MCP, so each owner starts one.
+            code, refused, started = tool(theirs, "start_chat", {"prompt": PREFIX + "answer with the word ok"})
+            m = re.search(r"chat_[0-9a-f]+", started)
+            if refused or not m:
+                say("info", f"attack data: no MCP chat for the {whose} (no model answered), so chat_reply and send_chat were not tried")
+                continue
+            chat = m.group(0)
+            self.later(lambda w=whose, c=chat: self.drop(w, f"/api/chats/{c}"))
+            for name, args in (("chat_reply", {}), ("send_chat", {"text": "attacker"})):
+                code, refused, text = tool(mcp, name, {"chat_id": chat, **args})
+                self.ok(code == 200 and refused and "no such chat" in text, f"the plain account's MCP token reached the {whose}'s chat through {name} ({code})")
         look(a, "GET", "/api/notifications?since=0")
         # The live page feed: while the attacker listens, the others rename a chat and add to memory.
         import threading
