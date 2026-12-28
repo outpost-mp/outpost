@@ -89,6 +89,7 @@ func TestAsyncFilesStrictSaveThatFails(t *testing.T) {
 	}
 	reached, release := stallDisk(t, "x.json")
 	var a asyncFiles
+	t.Cleanup(func() { release(); a.flush() }) // before the folder is removed
 	a.write(p, []byte(`"first"`), 0o600, keepPlain)
 	waitChan(t, reached, "the first save")
 	kept := a.write(p, []byte(`"in effect"`), 0o600, keepPlain)
@@ -123,6 +124,7 @@ func TestAsyncFilesDrop(t *testing.T) {
 	}
 	reached, release := stallDisk(t, "x.json")
 	var a asyncFiles
+	t.Cleanup(func() { release(); a.flush() }) // before the folder is removed
 	a.write(p, []byte(`1`), 0o600, keepPlain)
 	waitChan(t, reached, "the first save")
 	waits := a.write(p, []byte(`2`), 0o600, keepPlain)
