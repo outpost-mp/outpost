@@ -99,6 +99,15 @@ func TestPickReviewer(t *testing.T) {
 	if got := pickReviewer(writer, []nodeScore{weak, strong, same}); got != "same" {
 		t.Errorf("want the fastest node at least as strong, got %q", got)
 	}
+	// Reading decides when it is known for all of them, writing speed until then.
+	quick := nodeScore{ID: "quickwrite", Tier: tierMedium, Speed: 12, Read: 30}
+	reader := nodeScore{ID: "reader", Tier: tierMedium, Speed: 10, Read: 200}
+	if got := pickReviewer(writer, []nodeScore{quick, reader}); got != "reader" {
+		t.Errorf("want the faster reader, got %q", got)
+	}
+	if got := pickReviewer(writer, []nodeScore{quick, reader, same}); got != "same" {
+		t.Errorf("one without a reading speed: writing speed decides, got %q", got)
+	}
 	if got := pickReviewer(writer, []nodeScore{weak}); got != "weak" {
 		t.Errorf("want fallback to any free node, got %q", got)
 	}

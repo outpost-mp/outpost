@@ -35,6 +35,14 @@ const (
 	bonCheckTime = 2 * time.Minute // syntax check time limit
 )
 
+// bonJudgeMin is the least time a judge gets to answer (judgeTime). A variable for tests.
+var bonJudgeMin = 3 * time.Minute
+
+// judgeTime is how long the judge may take once it has its node: three times what the primary copy took to write,
+// so a cluster where everything is slow gives it longer. A slow judge beside a fast writer used to hold a step for
+// many minutes, and without its answer the strongest node's copy is as good a choice as the run has.
+func judgeTime(write time.Duration) time.Duration { return max(bonJudgeMin, 3*write) }
+
 func normBestOf(s string) string {
 	switch strings.ToLower(strings.TrimSpace(s)) {
 	case bonOff:
@@ -148,7 +156,11 @@ func (c *Controller) launchExtras(ctx context.Context, t *Task, g *bonGroup, spe
 		}
 		t.logf("info", "%s: spare node %s also writes it (best of %d).", spec.ID, c.nodeLabel(n), 1+len(nodes))
 		go func(n string, cd *bonCand) {
+			start := time.Now()
 			cd.res, cd.err = c.generateSubtask(cctx, t, spec, n, " (extra copy)", false)
+			if cctx.Err() == nil { // a copy given up is logged where it is given up
+				c.logCopy(t, spec.ID, n, start, cd.err)
+			}
 			cd.cancel()
 			c.releaseNode(n)
 			close(cd.done)
@@ -182,9 +194,17 @@ func (c *Controller) cancelExtras(t *Task, g *bonGroup, subID string, n int, on 
 // release gives back the primary's node; it is called as soon as the primary's
 // own copy is done so the node is free for the judge.
 func (c *Controller) runBestOf(ctx context.Context, t *Task, spec PlanSubtask, node string, g *bonGroup, release func()) (string, error) {
+	start := time.Now()
 	res, perr := c.generateSubtask(ctx, t, spec, node, "", true)
+	wrote := time.Since(start)
+	if perr != nil {
+		wrote = 0 // the time spent failing says nothing about how long this cluster needs
+	}
 	release()
 	extras := g.seal()
+	if len(extras) > 0 && ctx.Err() == nil && !errors.Is(perr, errCancelled) && !errors.Is(perr, errRequeue) {
+		c.logCopy(t, spec.ID, node, start, perr)
+	}
 	stopAll := func() {
 		for _, e := range extras {
 			e.cancel()
@@ -205,6 +225,9 @@ func (c *Controller) runBestOf(ctx context.Context, t *Task, spec PlanSubtask, n
 			select {
 			case <-e.done:
 			case <-grace.C:
+				for _, late := range g.running() {
+					t.logf("info", "%s: stopped waiting for the copy from %s, %s after the copy from %s ended.", spec.ID, c.nodeLabel(late.node), bonGrace, c.nodeLabel(node))
+				}
 				stopAll()
 				<-e.done
 			case <-ctx.Done():
@@ -266,7 +289,7 @@ func (c *Controller) runBestOf(ctx context.Context, t *Task, spec PlanSubtask, n
 	if len(pool) == 1 {
 		win = pool[0]
 	} else {
-		win, reason, judge = c.judgeCandidates(ctx, t, spec, pool)
+		win, reason, judge = c.judgeCandidates(ctx, t, spec, pool, judgeTime(wrote))
 		if ctx.Err() != nil {
 			return node, errCancelled
 		}
@@ -296,6 +319,16 @@ func (c *Controller) setBestOfNote(t *Task, id, winner, reason string) {
 	st.BestOf = fmt.Sprintf("%s won: %s", c.nodeLabel(winner), reason)
 	t.saveLocked()
 	t.mu.Unlock()
+}
+
+// logCopy says when one best-of-N copy ended: without it the log shows only the winner, after judging.
+func (c *Controller) logCopy(t *Task, sub, node string, start time.Time, err error) {
+	took := time.Since(start).Round(time.Second)
+	if err != nil {
+		t.logf("info", "%s: the copy from %s failed after %s: %s", sub, c.nodeLabel(node), took, firstLine(err.Error(), 120))
+		return
+	}
+	t.logf("info", "%s: the copy from %s is written (%s).", sub, c.nodeLabel(node), took)
 }
 
 // ---------- syntax check ----------
@@ -455,9 +488,9 @@ func parseJudge(text string, n int) (idx int, reason string, ok bool) {
 }
 
 // judgeCandidates asks a free node to pick one candidate. When no judge is
-// available or it gives no usable answer, the candidate from the strongest
-// node wins.
-func (c *Controller) judgeCandidates(ctx context.Context, t *Task, spec PlanSubtask, cands []*bonCand) (*bonCand, string, string) {
+// available, or it gives no usable answer within limit, the candidate from the
+// strongest node wins.
+func (c *Controller) judgeCandidates(ctx context.Context, t *Task, spec PlanSubtask, cands []*bonCand, limit time.Duration) (*bonCand, string, string) {
 	ids := make([]string, len(cands))
 	for i, cd := range cands {
 		ids[i] = cd.node
@@ -513,11 +546,17 @@ func (c *Controller) judgeCandidates(ctx context.Context, t *Task, spec PlanSubt
 	}
 	prompt := c.subtaskPromptWith(t, spec, budget-body.Len(), false)
 	prompt = strings.Replace(prompt, "Write these files:", "Files in this subtask:", 1)
-	resp, err := c.nodeCall(ctx, t, judge, llmRequest{System: judgeSystem, User: prompt + "\nThe versions:\n" + body.String(), MaxTokens: maxOut, Temperature: 0.1,
+	t.logf("info", "%s: %s judges %d versions.", spec.ID, c.nodeLabel(judge), len(cands))
+	jctx, stop := context.WithTimeout(ctx, limit)
+	defer stop()
+	resp, err := c.nodeCall(jctx, t, judge, llmRequest{System: judgeSystem, User: prompt + "\nThe versions:\n" + body.String(), MaxTokens: maxOut, Temperature: 0.1,
 		Label: fmt.Sprintf("%s · judge %s", t.Title, spec.ID), Sub: spec.ID}, false)
 	if err != nil {
 		if ctx.Err() != nil {
 			return fallback, "", ""
+		}
+		if jctx.Err() != nil {
+			return fb("the judge took longer than " + limit.Round(time.Second).String())
 		}
 		return fb("the judge failed: " + firstLine(err.Error(), 80))
 	}

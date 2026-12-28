@@ -118,6 +118,7 @@ type nodeScore struct {
 	ID    string
 	Tier  int
 	Speed float64 // tokens per second, 0 if unknown
+	Read  float64 // prompt tokens read per second, 0 if not measured
 	// From the scorecard (scorecard.go): the loaded model and how often its
 	// subtasks in the task's language came out clean. Only counts once CleanN
 	// reaches scoreMinSubtasks; the zero value means "no data" and changes nothing.
@@ -312,7 +313,14 @@ func pickReviewer(writer nodeScore, free []nodeScore) string {
 		}
 	}
 	if len(strong) > 0 {
+		// A review or a judgement is mostly reading: the whole prompt for a short answer. A node can write faster
+		// and read far slower than another (on the lab the faster writer took 6 to 11 minutes for a review, the
+		// other 1 to 2). By reading speed only when all of them have one, so the order stays consistent.
+		byRead := !slices.ContainsFunc(strong, func(n nodeScore) bool { return n.Read <= 0 })
 		return bestOf(strong, func(a, b nodeScore) bool {
+			if byRead && a.Read != b.Read {
+				return a.Read > b.Read
+			}
 			if a.Speed != b.Speed {
 				return a.Speed > b.Speed
 			}
@@ -369,6 +377,9 @@ func (c *Controller) scoreLocked(id string) nodeScore {
 		s.Tiny = p > 0 && p < tinyParams
 	}
 	_, s.Speed = c.speedLocked(id)
+	if n := c.nodes[id]; n != nil {
+		s.Read = n.ReadTPS[hb.LoadedModel]
+	}
 	return s
 }
 
