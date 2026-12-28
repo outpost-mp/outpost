@@ -274,3 +274,26 @@ func FuzzOutsideWorkspace(f *testing.F) {
 		dropJobFolderCd(s, func(string) bool { return true })
 	})
 }
+
+func TestNoSuchFolderNote(t *testing.T) {
+	for _, c := range []struct{ command, output string }{
+		{"cd /testbed && python -m pytest", "sh: 1: cd: can't cd to /testbed"},
+		{"cd /testbed && ls", "bash: line 1: cd: /testbed: No such file or directory"},
+		{`cd "my app"; npm test`, "bash: line 1: cd: my app: No such file or directory\nok"},
+		{"cd /testbed; ls", "cd : Cannot find path 'C:\\testbed' because it does not exist."},
+	} {
+		if !strings.Contains(noSuchFolderNote(c.command, c.output), "already in the project folder") {
+			t.Errorf("%q with %q: no note", c.command, c.output)
+		}
+	}
+	for _, c := range []struct{ command, output string }{
+		{"cd src && ls", "a.py"},
+		{"cd src && cat x", "cat: x: No such file or directory"},
+		{"pytest", "cd: /testbed: No such file or directory"},
+		{"cd src && ./run.sh", "./run.sh: line 2: cd: /data: No such file or directory"},
+	} {
+		if n := noSuchFolderNote(c.command, c.output); n != "" {
+			t.Errorf("%q with %q: %q", c.command, c.output, n)
+		}
+	}
+}

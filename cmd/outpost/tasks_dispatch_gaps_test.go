@@ -390,7 +390,8 @@ func TestNodesWithRoomForTheFiles(t *testing.T) {
 		waited   time.Duration
 		want     string
 	}{
-		{10, 10, 0, "big small weak"}, {room, 0, 0, "big small weak"}, {room + 1, 0, 0, "big weak"}, {room - 10, 11, 0, "big weak"}, {room + 1, 0, weakWait, "big small weak"},
+		{10, 10, 0, "big small weak"}, {room - 1500, 0, 0, "big small weak"}, {room, 0, 0, "big weak"}, // the rest of the prompt has no room left
+		{room + 1, 0, 0, "big weak"}, {room - 10, 11, 0, "big weak"}, {room + 1, 0, weakWait, "big small weak"},
 		{200000, 0, 0, "big small weak"}, // no node has room, so any will do
 	} {
 		if got := pick(x.own, x.dep, x.waited, all); got != x.want {

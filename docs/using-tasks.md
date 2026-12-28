@@ -473,7 +473,10 @@ running the step).
   subtask or no test command, the planner is asked again. Saved tasks remember the option.
 - **Context warnings:** when a worker's prompt had to be cut to fit the model's context window, the task log
   now says so (once per subtask), and before the first model call it lists subtasks whose existing files alone
-  will not fit. The fix is a bigger context on the Nodes page; Outpost does not split the subtask for you.
+  do not fit in the biggest context loaded among the nodes that can work. A subtask is kept off a node that would
+  have to cut its files while a node at least as strong has room for them (for up to 10 minutes). The fix for a
+  warning is a bigger context on the Nodes page; Outpost does not split the subtask for you.
+- **In the log after tests:** a run that hit the test time limit says so ("The tests timed out after 10 minutes").
 - **Model scorecard** (Settings → Models): per model and language, how many subtasks it wrote, how many were *clean*
   (accepted on the first try, not changed by the reviewer, and the task's tests passed without a fix round),
   retries and reviewer changes. Counted when a task finishes. Routing uses it too: once a model has 20 or more scored subtasks in the task's language, its clean rate, compared with the average of the ready models that have enough data, moves it up or down by as much as one tier when a node is chosen (and for hard subtasks, whether to wait for the strongest one). With less data, or in another language, routing is unchanged, and the task log says when the scorecard changed a pick.

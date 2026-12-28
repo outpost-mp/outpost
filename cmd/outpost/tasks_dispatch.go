@@ -380,7 +380,7 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 		if unplaced == 0 {
 			for i, grp := range newGroups {
 				free = slices.DeleteFunc(free, func(n nodeScore) bool { return c.line.wanted(spot, n.ID) }) // somebody else's call goes first
-				picked := pickExtraNodes(free)
+				picked := pickExtraNodes(free, c.roomyNodes(t, newSpecs[i], free, scores, 0, needs))
 				var got []string
 				for _, n := range picked {
 					if c.tryReserve(n) {
@@ -388,7 +388,7 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 					}
 				}
 				if len(got) < 1 {
-					break
+					continue // the next subtask's files may fit where these did not
 				}
 				c.launchExtras(ctx, t, grp, newSpecs[i], got)
 				free = c.freeScores(scores, "")
@@ -575,11 +575,7 @@ func mayBeEmpty(f string) bool {
 // as an attempt on the subtask.
 func (c *Controller) generateSubtask(ctx context.Context, t *Task, spec PlanSubtask, node, extra string, primary bool) (*subtaskResult, error) {
 	ctxTokens := c.nodeCtx(node)
-	maxOut := 4096
-	if maxOut > ctxTokens/2 {
-		maxOut = ctxTokens / 2
-	}
-	budget := (ctxTokens-maxOut)*3 - len(workerSystem) - 1500
+	budget, maxOut := workerBudget(ctxTokens)
 	feedback := ""
 	ask, temp := spec.Files, 0.2
 	kept := map[string]string{} // files earlier answers finished

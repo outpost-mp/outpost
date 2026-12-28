@@ -132,12 +132,13 @@ func (c *Controller) testAndFix(ctx context.Context, t *Task) {
 			continue
 		}
 		var output string
-		passed := false
+		passed, timedOut := false, ""
 		switch {
 		case err != nil && status == "timed_out":
 			limit := countOf(int(t.testLimit()/time.Minute), "minute")
 			output = "The test command timed out after " + limit + "." + printedBefore(out, 11000)
-			t.actEnd("bad", "The tests timed out after "+limit)
+			timedOut = "The tests timed out after " + limit
+			t.actEnd("bad", timedOut)
 		case err != nil:
 			t.actEnd("bad", "Could not run the tests: "+firstLine(err.Error(), 120))
 			t.logf("warn", "Could not run the tests: %v", err)
@@ -206,11 +207,19 @@ func (c *Controller) testAndFix(ctx context.Context, t *Task) {
 			t.mu.Lock()
 			t.TestStatus = "failing"
 			t.mu.Unlock()
-			t.logf("warn", "Tests still fail after %d fix rounds. The result is available, with the last test output.", t.fixLimit())
+			said := "Tests still fail"
+			if timedOut != "" {
+				said = timedOut + " and still fail"
+			}
+			t.logf("warn", "%s after %d fix rounds. The result is available, with the last test output.", said, t.fixLimit())
 			c.finishTask(t)
 			return
 		}
-		t.logf("warn", "Tests failed; fix round %d of %d.", round+1, t.fixLimit())
+		said := "Tests failed"
+		if timedOut != "" {
+			said = timedOut
+		}
+		t.logf("warn", "%s; fix round %d of %d.", said, round+1, t.fixLimit())
 		t.setStatus("fixing")
 		t.actBegin(fmt.Sprintf("Fix round %d of %d: the planner is reading the failures", round+1, t.fixLimit()), "")
 		if gone := agentSees(t.repoDir(), t.deletedFiles()); len(gone) > 0 {

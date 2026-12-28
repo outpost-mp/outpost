@@ -74,12 +74,13 @@ func bonEligible(mode string, spec PlanSubtask) bool {
 }
 
 // pickExtraNodes chooses the nodes for extra copies from the idle ones: none
-// unless at least two are idle, then up to bonExtras, strongest first.
-func pickExtraNodes(free []nodeScore) []string {
+// unless at least two are idle, then up to bonExtras, strongest first, out of
+// fit: the idle ones with room for the subtask's files.
+func pickExtraNodes(free, fit []nodeScore) []string {
 	if len(free) < 2 {
 		return nil
 	}
-	sorted := append([]nodeScore(nil), free...)
+	sorted := append([]nodeScore(nil), fit...)
 	sort.Slice(sorted, func(i, j int) bool { return betterNode(sorted[i], sorted[j]) })
 	if len(sorted) > bonExtras {
 		sorted = sorted[:bonExtras]
