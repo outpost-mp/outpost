@@ -113,6 +113,11 @@ func (c *Controller) transfersLocked() []string {
 		}
 		out = append(out, fmt.Sprintf(format, op.Target, c.nodeLabelLocked(id)))
 	}
+	for _, h := range c.sealed { // Hermes or OpenClaw: a large download, then everyone's copy is restarted
+		if line := h.underWay(); line != "" {
+			out = append(out, line)
+		}
+	}
 	sort.Strings(out)
 	if n := c.serving.Load(); n > 0 && len(out) == 0 {
 		// A file is streaming to a node that the lines above do not name (a task's inputs, a node fetching by itself).
@@ -122,6 +127,13 @@ func (c *Controller) transfersLocked() []string {
 		out = append(out, "a release upload")
 	}
 	return out
+}
+
+// restartSoon: work that starts by itself and would be cut off waits until the controller is back.
+func (c *Controller) restartSoon() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.restartHold.active()
 }
 
 func (c *Controller) transfers() []string {

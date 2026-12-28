@@ -11,6 +11,7 @@ The owner asked for it on 2026-12-27: an on and off switch, a button in the side
 - **Work for Outpost:** model calls go to the controller, which picks a node with room for 64,000 tokens; tasks go through the MCP server, as the account.
 - **The seal:** one systemd unit per account with no network, no rights, a root folder of its own and sockets that belong to the account. See `docs/security.md`.
 - **The page:** a port of its own (8446), opened by Outpost's sign-in.
+- **Made at the first click:** installing puts only the program on the controller; an account's copy and token come when that person first opens it, and the card lists only those (the owner asked, 2026-12-27).
 - **Code:** `sealed*.go`, `internal/ociimage`, `web/apps.js` (shared with [OpenClaw](openclaw-in-the-web-ui.md)). No new library, nothing added to the binary but code.
 - **Later:** backups of what Hermes remembers; the makers' signature on the image.
 - **Untested:** the real cluster, arm64, other Linux versions, a night's update with the real registry.

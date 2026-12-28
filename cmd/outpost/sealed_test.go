@@ -22,6 +22,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -548,8 +549,10 @@ func TestSealedInstallsUpdatesAndGoesBack(t *testing.T) {
 	if one == nil || one.Name != "1.0" || !h.st.On || host.runs(h.kind.unit(0)) || fileExists(sealedHome(h.dir, 0)) {
 		t.Fatalf("installed: %+v, on %v", one, h.st.On)
 	}
-	h.st.Accounts["u1"] = nil
-	delete(h.st.Accounts, "u1")
+	h.keep()
+	if homes, _ := os.ReadDir(filepath.Join(h.dir, "home")); len(h.st.Accounts) != 0 || len(homes) != 0 {
+		t.Fatalf("a copy was made before anybody opened it: %v, %v", h.st.Accounts, homes)
+	}
 	sealedReady(t, h, "u1")
 	keep := filepath.Join(sealedHome(h.dir, h.st.Accounts["u1"].N), "memory")
 	if err := os.WriteFile(keep, []byte("x"), 0o600); err != nil {
@@ -792,5 +795,145 @@ func TestSealedLimits(t *testing.T) {
 	api.ServeHTTP(w, httptest.NewRequest("POST", "/v1/chat/completions", io.LimitReader(zeros{}, sealedAPIBody+1)))
 	if w.Code != 413 {
 		t.Errorf("a large request: %d", w.Code)
+	}
+}
+
+// A person who restarts, deletes or switches something off while everyone is moved to a new version says nothing about the version.
+func TestSealedUpdateIsNotJudgedByAPerson(t *testing.T) {
+	press := map[string]func(*sealedApp) error{
+		"restart": func(h *sealedApp) error { return h.stop("u1") },
+		"delete":  func(h *sealedApp) error { return h.forget("u1") },
+	}
+	for name, press := range press {
+		t.Run(name, func(t *testing.T) {
+			h, host := sealedFixture(t)
+			h.st.Version = nil
+			set := sealedRegistry(t)
+			set("1.0")
+			if err := h.install(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			sealedReady(t, h, "u1")
+			one := h.st.Version.ID
+			var hold atomic.Bool // sam's page does not get ready until the press
+			token, page := h.st.Accounts["u1"].Token, host.page
+			host.page = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if hold.Load() && strings.Contains(r.Header.Get("Authorization"), token) {
+					w.WriteHeader(503)
+					return
+				}
+				page.ServeHTTP(w, r)
+			})
+			hold.Store(true)
+			set("1.1")
+			done := make(chan error, 1)
+			go func() { done <- h.install(t.Context()) }()
+			waitUntil(t, "the copy to start on the new version", func() bool {
+				h.mu.Lock()
+				defer h.mu.Unlock()
+				b := h.boxes["u1"]
+				return b != nil && b.version != one
+			})
+			if err := press(h); err != nil {
+				t.Fatal(err)
+			}
+			hold.Store(false)
+			if err := <-done; err != nil {
+				t.Fatal(err)
+			}
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			if h.st.Version.Name != "1.1" || h.st.Bad != "" {
+				t.Errorf("now %s, bad %q", h.st.Version.Name, h.st.Bad)
+			}
+			if a := h.st.Accounts["u1"]; (a == nil) != (name == "delete") {
+				t.Errorf("the account's record: %+v", a)
+			}
+		})
+	}
+}
+
+// Check now in the evening does not cost that night's update; one look a night is enough.
+func TestSealedLooksEveryNight(t *testing.T) {
+	h, _ := sealedFixture(t)
+	t.Setenv("OUTPOST_HERMES_REGISTRY", "http://127.0.0.1:1") // a look fails at once, and is noted
+	night := time.Date(2031, 3, 5, 3, 0, 0, 0, time.Local)
+	for _, x := range []struct {
+		name    string
+		checked time.Time
+		now     time.Time
+		look    bool
+	}{
+		{"the evening before", night.Add(-4 * time.Hour), night, true},
+		{"just before the window", night.Add(-time.Hour - time.Minute), night, true},
+		{"already this night", night.Add(-time.Minute), night, false},
+		{"by day", night.Add(-24 * time.Hour), night.Add(9 * time.Hour), false},
+		{"noted while the clock was ahead", night.Add(1000 * time.Hour), night, true},
+	} {
+		h.st.Checked, h.st.CheckErr = x.checked, ""
+		h.c.restartHold = &restartHold{State: "waiting"}
+		if h.nightly(x.now); h.st.CheckErr != "" {
+			t.Errorf("%s: looked although the controller is about to restart", x.name)
+		}
+		h.c.restartHold = nil
+		h.nightly(x.now)
+		if (h.st.CheckErr != "") != x.look {
+			t.Errorf("%s: looked %v", x.name, !x.look)
+		}
+	}
+}
+
+func TestSealedIsNotSwitchedOnWhileItIsRemoved(t *testing.T) {
+	h, _ := sealedFixture(t)
+	h.st.On = false
+	set := func(body string) int {
+		w := httptest.NewRecorder()
+		h.handleSettings(w, httptest.NewRequest("POST", "/api/apps/hermes/settings", strings.NewReader(body)))
+		return w.Code
+	}
+	h.begin("Removing Hermes")
+	if code := set(`{"on":true}`); code != 409 || h.st.On {
+		t.Errorf("during a removal: %d, on %v", code, h.st.On)
+	}
+	if code := set(`{"on":false}`); code != 200 {
+		t.Errorf("switching it off: %d", code)
+	}
+	h.end(nil)
+	if code := set(`{"on":true}`); code != 200 || !h.st.On {
+		t.Errorf("after it: %d, on %v", code, h.st.On)
+	}
+}
+
+// A restart of the controller would cut off the download, or leave an update half done.
+func TestSealedInstallHoldsTheRestart(t *testing.T) {
+	h, _ := sealedFixture(t)
+	if got := h.c.transfers(); len(got) != 0 {
+		t.Fatalf("nothing runs: %v", got)
+	}
+	h.begin("Looking for the newest version")
+	h.step("Downloading", 43, 100)
+	if got := h.c.transfers(); !slices.Equal(got, []string{"Hermes: Downloading (43%)"}) {
+		t.Errorf("a download: %v", got)
+	}
+	h.end(errors.New("it broke"))
+	if got := h.c.transfers(); len(got) != 0 {
+		t.Errorf("after it: %v", got)
+	}
+}
+
+// The app's own prompts need a long context. A short question that it hands on does not.
+func TestSealedHandsAShortQuestionToAnyModel(t *testing.T) {
+	h, _ := sealedFixture(t)
+	api := h.api(newSealedBox(h.kind, "u1", 1, "tok"), h.st.Version)
+	ask := func(path, body string) string {
+		w := httptest.NewRecorder()
+		api.ServeHTTP(w, httptest.NewRequest("POST", "http://outpost"+path, strings.NewReader(body)))
+		return w.Body.String()
+	}
+	if got := ask("/mcp", `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"ask_local_model","arguments":{"prompt":"hi there"}}}`); !strings.Contains(got, "echo: hi there") {
+		t.Errorf("a question over MCP: %s", got)
+	}
+	if got := ask("/v1/chat/completions", `{"model":"auto","messages":[{"role":"user","content":"hi there"}]}`); !strings.Contains(got, "64000") {
+		t.Errorf("its own prompt went to a small model: %s", got)
 	}
 }

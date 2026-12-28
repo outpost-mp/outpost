@@ -179,6 +179,7 @@ func (h *sealedApp) prepareRoot(rootfs string, v *sealedVersion, im *ociimage.Im
 func (h *sealedApp) trial(v *sealedVersion) error {
 	h.turn.Lock()
 	b := newSealedBox(h.kind, "", 0, strings.Repeat("0", 64)) // number 0, which no account has
+	b.version = v.ID
 	clean := func() error {
 		b.close()
 		return errors.Join(h.host.stop(h.kind.unit(0)), os.RemoveAll(sealedHome(h.dir, 0)), os.RemoveAll(sealedBoxDir(h.dir, 0)))
@@ -197,6 +198,9 @@ func (h *sealedApp) trial(v *sealedVersion) error {
 	return errors.Join(err, clean())
 }
 
+// errSealedStopped: somebody stopped the box while it started, which says nothing about its version.
+var errSealedStopped = errors.New("it was stopped")
+
 // untilReady waits for a box that was started. watchBox keeps the time limit.
 func (b *sealedBox) untilReady() error {
 	for {
@@ -211,7 +215,7 @@ func (b *sealedBox) untilReady() error {
 			if state, why := b.stateNow(); state == "failed" {
 				return errors.New(why)
 			}
-			return errors.New("it was stopped")
+			return errSealedStopped
 		case <-time.After(200 * time.Millisecond):
 		}
 	}
@@ -252,15 +256,11 @@ func (h *sealedApp) use(v, prev *sealedVersion) (up, failed int, first, err erro
 	for id, wasUp := range ran {
 		h.step("Restarting each "+h.kind.Name, int64(done), int64(len(ran)))
 		done++
-		err := h.stop(id)
-		var b *sealedBox
+		tried, err := true, h.stop(id)
 		if err == nil {
-			b, err = h.start(id, true)
+			tried, err = h.comesUp(id)
 		}
-		if err == nil {
-			err = b.untilReady()
-		}
-		if !wasUp || !h.onNow() || h.c.currentUser(id) == nil { // or it was switched off meanwhile
+		if !wasUp || !tried || !h.onNow() || h.c.currentUser(id) == nil { // or it was switched off meanwhile
 			continue
 		}
 		up++
@@ -272,6 +272,21 @@ func (h *sealedApp) use(v, prev *sealedVersion) (up, failed int, first, err erro
 		}
 	}
 	return up, failed, first, nil
+}
+
+// comesUp starts an account's copy and waits until it is ready. tried is false when it was not started at all: its data
+// was deleted, or something else than the version is in the way (start says what). A person who restarts it meanwhile only
+// makes this wait for the next start.
+func (h *sealedApp) comesUp(id string) (tried bool, err error) {
+	for {
+		b, err := h.startKnown(id, true)
+		if b == nil {
+			return false, err
+		}
+		if err := b.untilReady(); !errors.Is(err, errSealedStopped) {
+			return true, err
+		}
+	}
 }
 
 // sealedSwitch moves everybody to v, and back to old when most do not start on it. One that does not start alone stays
@@ -330,10 +345,12 @@ func (h *sealedApp) unused() (names []string) {
 
 // nightly looks for a new version once a night and installs it, unless that is switched off.
 func (h *sealedApp) nightly(now time.Time) {
+	tonight := time.Date(now.Year(), now.Month(), now.Day(), 2, 0, 0, 0, now.Location())
 	h.mu.Lock()
-	due := h.st.On && !h.st.NoAuto && h.st.Version != nil && !h.working && now.Hour() >= 2 && now.Hour() < 5 && now.Sub(h.st.Checked).Abs() > 12*time.Hour
+	looked := !h.st.Checked.Before(tonight) && !h.st.Checked.After(now.Add(time.Hour)) // after: the clock was wrong then
+	due := h.st.On && !h.st.NoAuto && h.st.Version != nil && !h.working && now.Hour() >= 2 && now.Hour() < 5 && !looked
 	h.mu.Unlock()
-	if !due || netguard.On() {
+	if !due || netguard.On() || h.c.restartSoon() {
 		return
 	}
 	_, im, err := h.look(context.Background())
@@ -344,6 +361,10 @@ func (h *sealedApp) nightly(now time.Time) {
 	skip := !h.st.Newer || h.st.Bad == sealedID(im.Digest)
 	h.mu.Unlock()
 	if skip || !h.begin("Updating "+h.kind.Name) {
+		return
+	}
+	if h.c.restartSoon() { // it began while this looked; from here on it waits for the update
+		h.end(nil)
 		return
 	}
 	go func() { h.end(h.install(context.Background())) }()

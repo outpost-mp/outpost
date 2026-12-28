@@ -48,7 +48,13 @@ func runTimedLlamaServer(args []string) {
 		}
 		fmt.Fprintf(w, `{"timings":{"predicted_n":64,"predicted_per_second":%s}}`, speed)
 	})
-	fmt.Fprintln(os.Stderr, http.ListenAndServe("127.0.0.1:"+port, nil))
+	err := http.ListenAndServe("127.0.0.1:"+port, nil)
+	// Another program took the port since the node chose it: said in llama-server's words, so that the node takes another.
+	fmt.Fprintf(os.Stderr, "couldn't bind HTTP server socket, hostname: 127.0.0.1, port: %s (%v)\n", port, err)
+	if f, err := os.OpenFile(filepath.Join(filepath.Dir(os.Getenv("OUTPOST_FAKE_SPEEDS")), "started"), os.O_APPEND|os.O_WRONLY, 0o644); err == nil {
+		fmt.Fprintln(f, startTaken)
+		f.Close()
+	}
 	os.Exit(1)
 }
 
