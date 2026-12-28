@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
+	"time"
 )
 
 func linkedZip(t *testing.T, files map[string]string) []byte {
@@ -153,6 +155,59 @@ func TestReadArchiveLargeAndOddNames(t *testing.T) {
 	for _, want := range []string{"odd/go.mod:1:", "long.js:1: …", "needle", "25 files were not searched"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("search lacks %q: %s", want, got)
+		}
+	}
+}
+
+const largePattern = "a.{999}x|a.{998}y|a.{997}z|a.{996}x|a.{995}y|a.{994}z|a.{993}x|a.{992}y|a.{991}z|a.{990}x"
+
+// A large pattern on a long line ends at the time limit, and what was not searched is said: "no matches" alone would be taken for an answer.
+func TestReadArchiveSearchEndsInTime(t *testing.T) {
+	was := archiveSearchTime
+	defer func() { archiveSearchTime = was }()
+	archiveSearchTime = 100 * time.Millisecond
+	raw := linkedZip(t, map[string]string{"min.js": strings.Repeat("a", 3<<20)})
+	pattern := largePattern
+	for _, entry := range []string{"", "min.js"} {
+		start := time.Now()
+		got := readArchive("a.zip", raw, entry, pattern, 0, 0, 4000)
+		if took := time.Since(start); took > 90*time.Second {
+			t.Errorf("entry %q took %v", entry, took)
+		}
+		if !strings.Contains(got, "no matches") || !strings.Contains(got, "were not searched") {
+			t.Errorf("entry %q: %s", entry, got)
+		}
+	}
+}
+
+func TestGrepFindsAMatchOnTheBorderOfAStep(t *testing.T) {
+	re := regexp.MustCompile("needle|" + largePattern)
+	step, _ := grepStep(re)
+	if step > 16<<10 {
+		t.Fatalf("a large pattern gets steps of %d", step)
+	}
+	line := strings.Repeat("b", step-3) + "needle" + strings.Repeat("b", step)
+	var b strings.Builder
+	listed := 0
+	if n, all := grepInto(&b, re, "f", line, &listed, time.Now().Add(time.Minute)); n != 1 || !all || !strings.Contains(b.String(), "needle") {
+		t.Fatalf("%d %v %s", n, all, b.String())
+	}
+}
+
+// The border of a step is no start or end of a line or word, and a long line without a hit is said to be searched in part.
+func TestGrepStepsAreNoEdges(t *testing.T) {
+	for _, p := range []string{"^needle", "needle$", `\\bneedle`} {
+		p = strings.ReplaceAll(p, `\\`, `\`)
+		re := regexp.MustCompile("(?:" + p + ")|" + largePattern)
+		step, _ := grepStep(re)
+		over := step / 16
+		for _, at := range []int{step - over, step - len("needle")} { // where the second step starts, and where the first ends
+			line := strings.Repeat("b", at) + "needle" + strings.Repeat("b", step)
+			var b strings.Builder
+			listed := 0
+			if n, all := grepInto(&b, re, "f", line, &listed, time.Now().Add(time.Minute)); n != 0 || all {
+				t.Errorf("%s at %d: %d hits, all %v", p, at, n, all)
+			}
 		}
 	}
 }

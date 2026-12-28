@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"regexp/syntax"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -193,7 +195,10 @@ func readArchive(rel string, data []byte, entry, search string, from, to, resCap
 			case err != nil:
 				oneErr = "error: " + cleanName(name) + " could not be read: " + err.Error()
 			case re != nil:
-				matched += grepInto(&hits, re, cleanName(name), text, &listed, deadline)
+				n, all := grepInto(&hits, re, cleanName(name), text, &listed, deadline)
+				if matched += n; !all && whole {
+					unread++
+				}
 			default:
 				if !whole {
 					text += "\n…(cut: the file is longer)"
@@ -227,11 +232,10 @@ func readArchive(rel string, data []byte, entry, search string, from, to, resCap
 		opened++
 		text, got, whole, err := entryText(name, maxZipReadUnpacked-unpacked, read)
 		unpacked += got
-		if err != nil || !whole {
+		n, all := grepInto(&hits, re, cleanName(name), text, &listed, deadline)
+		matched += n
+		if err != nil || !whole || !all {
 			unread++
-		}
-		if text != "" {
-			matched += grepInto(&hits, re, cleanName(name), text, &listed, deadline)
 		}
 		return true
 	})
@@ -293,15 +297,57 @@ func readArchive(rel string, data []byte, entry, search string, from, to, resCap
 	return head + body.String()
 }
 
-// grepInto writes the lines of text that match as "name:line: text" and returns how many there were.
-func grepInto(b *strings.Builder, re *regexp.Regexp, name, text string, listed *int, deadline time.Time) int {
-	n := 0
+// grepStep is how much text is searched between two looks at the clock. The time a pattern takes grows with its size
+// times the text, and nothing can end it halfway, so a large one gets short steps. edges is set for a pattern that asks
+// for the start or end of a line or word, which the border of a step would pass for.
+func grepStep(re *regexp.Regexp) (step int, edges bool) {
+	size := 1
+	if p, err := syntax.Parse(re.String(), syntax.Perl); err == nil {
+		if prog, err := syntax.Compile(p.Simplify()); err == nil {
+			size = max(1, len(prog.Inst))
+			edges = slices.ContainsFunc(prog.Inst, func(in syntax.Inst) bool { return in.Op == syntax.InstEmptyWidth })
+		}
+	}
+	return max(4<<10, (64<<20)/size), edges
+}
+
+// grepInto writes the lines of text that match as "name:line: text" and returns how many there were. all is false when
+// the time was up before the end of the text, or a match in a very long line can have been missed.
+func grepInto(b *strings.Builder, re *regexp.Regexp, name, text string, listed *int, deadline time.Time) (n int, all bool) {
+	step, edges := grepStep(re)
+	since, unsure := 0, false
+	over := step / 16 // each step of a long line starts a little before the end of the last, for a match on the border
+	late := func(more int) bool {
+		if since += more; since < step {
+			return false
+		}
+		since = 0
+		return time.Now().After(deadline)
+	}
 	for i, line := range strings.Split(text, "\n") {
-		if *listed >= maxArchiveHits || i%1000 == 999 && time.Now().After(deadline) {
+		if *listed >= maxArchiveHits {
 			break
 		}
-		at := re.FindStringIndex(line)
+		var at []int
+		// A long line (minified code, a document without line breaks) is searched in steps (grepStep).
+		for from := 0; at == nil; from += step - over {
+			if late(min(len(line)-from, step) + 1) {
+				return n, false
+			}
+			end := min(from+step, len(line))
+			if at = re.FindStringIndex(line[from:end]); at != nil {
+				if edges && (at[0] == 0 && from > 0 || from+at[1] == end && end < len(line)) {
+					at = nil // the border of a step, not of a line or word
+				} else {
+					at[0] += from
+				}
+			}
+			if end == len(line) {
+				break
+			}
+		}
 		if at == nil {
+			unsure = unsure || len(line) > step // one longer than what two steps share is not seen
 			continue
 		}
 		if len(line) > 240 { // show the part that matched: minified code is one long line
@@ -322,5 +368,5 @@ func grepInto(b *strings.Builder, re *regexp.Regexp, name, text string, listed *
 		n++
 		*listed++
 	}
-	return n
+	return n, !unsure
 }
