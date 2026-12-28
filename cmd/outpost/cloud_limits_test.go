@@ -8,6 +8,9 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -149,5 +152,36 @@ func TestStoppedCallIsCounted(t *testing.T) {
 	}
 	if tk.ClaudeIn != 5000 || tk.CostUSD < 0.02 {
 		t.Fatalf("counted %d tokens, $%v", tk.ClaudeIn, tk.CostUSD)
+	}
+}
+
+// A plan of Outpost's own with a Go project that has no tests only builds it, says so, and runs the tests that a fix
+// round adds.
+func TestCompileCheckIsNotPassingTests(t *testing.T) {
+	for _, x := range []struct {
+		name   string
+		runs   []ExecOutput
+		fix    string
+		status string
+		last   string
+		says   string
+	}{
+		{"no tests", []ExecOutput{{}}, "", "skipped", "go vet ./...", "The code compiles"},
+		{"a fix round adds one", []ExecOutput{{ExitCode: 1, StderrTail: "vet: broken"}, {StdoutTail: "ok"}},
+			"<<<FILE db_test.go>>>\npackage db\n<<<END>>>", "passed", "go vet ./... && go test ./...", "tests pass"},
+	} {
+		r := newFixRig(t, x.runs, []string{x.fix})
+		r.c.nodes["n1"].Hello.Tools = []ToolInfo{{Name: "go", Path: "/usr/bin/go"}}
+		repo := r.task.repoDir()
+		os.Remove(filepath.Join(repo, "test_dice.py"))
+		os.Remove(filepath.Join(repo, "dice.py"))
+		writeAt(t, filepath.Join(repo, "go.mod"), "module db\n")
+		writeAt(t, filepath.Join(repo, "db.go"), "package db\n")
+		r.task.Plan.Fallback, r.task.Plan.TestCommand = true, ""
+		r.c.testAndFix(shortCtx(t), r.task)
+		_, tests, _ := r.state()
+		if tests != x.status || len(r.cmds) != len(x.runs) || !strings.Contains(r.cmds[len(r.cmds)-1], x.last) || !strings.Contains(resultText(r.task), x.says) {
+			t.Errorf("%s: tests %q, ran %q, says %q\n%s", x.name, tests, r.cmds, resultText(r.task), r.logs())
+		}
 	}
 }

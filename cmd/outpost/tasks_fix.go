@@ -31,11 +31,21 @@ func (c *Controller) testAndFix(ctx context.Context, t *Task) {
 	t.mu.Lock()
 	plan := t.Plan
 	t.mu.Unlock()
-	testCmd, fmtCmd := c.effectiveTestCommand(t, plan)
-	cmd := testCmd
-	if setup := strings.TrimSpace(plan.SetupCommand); setup != "" && cmd != "" {
-		cmd = setup + " && " + cmd
+	// choose picks the command from the files as they are now. compileOnly: it is the stand-in that only builds the code.
+	choose := func() (testCmd, fmtCmd, cmd string, compileOnly bool) {
+		testCmd, fmtCmd = c.effectiveTestCommand(t, plan)
+		cmd = testCmd
+		if setup := strings.TrimSpace(plan.SetupCommand); setup != "" && cmd != "" {
+			cmd = setup + " && " + cmd
+		}
+		compileOnly = plan.Fallback && strings.TrimSpace(plan.TestCommand) == "" && strings.TrimSpace(c.projectTestCommand(t)) == "" &&
+			usualTestCommand(t.repoDir()) == compileCheck
+		return
 	}
+	testCmd, fmtCmd, cmd, compileOnly := choose()
+	t.mu.Lock()
+	t.CompileOnly = false
+	t.mu.Unlock()
 	if cmd == "" {
 		t.mu.Lock()
 		t.TestStatus = "skipped"
@@ -57,6 +67,9 @@ func (c *Controller) testAndFix(ctx context.Context, t *Task) {
 	for round := 0; ; round++ {
 		if ctx.Err() != nil {
 			return
+		}
+		if compileOnly {
+			testCmd, fmtCmd, cmd, compileOnly = choose() // a fix round may have added the first tests
 		}
 		execs := c.execNodesFor(t)
 		if len(execs) == 0 {
@@ -84,8 +97,12 @@ func (c *Controller) testAndFix(ctx context.Context, t *Task) {
 		}
 		node := c.leastBusyFrom(execs, round)
 		t.setStatus("testing")
-		t.actBegin(fmt.Sprintf("Running the tests: %s", firstLine(cmd, 100)), node)
-		t.logf("info", "Running tests on %s: %s", c.nodeLabel(node), cmd)
+		doing, what := "Running the tests", "Running tests"
+		if compileOnly {
+			doing, what = "Checking that the code compiles", "Checking that the code compiles"
+		}
+		t.actBegin(fmt.Sprintf("%s: %s", doing, firstLine(cmd, 100)), node)
+		t.logf("info", "%s on %s: %s", what, c.nodeLabel(node), cmd)
 		inputs, srcs, skipped := repoJobInputs(t.repoDir())
 		if len(skipped) > 0 {
 			t.logf("warn", "Not sent to the test node (over the 2 GiB limit): %s", strings.Join(skipped, ", "))
@@ -135,7 +152,11 @@ func (c *Controller) testAndFix(ctx context.Context, t *Task) {
 			if !passed {
 				st = "bad"
 			}
-			t.actEnd(st, fmt.Sprintf("Ran the tests on %s: %s", c.nodeLabel(node), testSummary(output, out.ExitCode)))
+			if compileOnly && passed {
+				t.actEnd(st, fmt.Sprintf("The code compiles on %s; there are no tests", c.nodeLabel(node)))
+			} else {
+				t.actEnd(st, fmt.Sprintf("Ran the tests on %s: %s", c.nodeLabel(node), testSummary(output, out.ExitCode)))
+			}
 		}
 		if len(output) > 12000 {
 			output = "…" + strings.ToValidUTF8(output[len(output)-12000:], "")
@@ -165,8 +186,15 @@ func (c *Controller) testAndFix(ctx context.Context, t *Task) {
 		if passed {
 			t.mu.Lock()
 			t.TestStatus = "passed"
+			if compileOnly { // no test ran, so none passed
+				t.TestStatus, t.CompileOnly = "skipped", true
+			}
 			t.mu.Unlock()
-			t.logf("info", "Tests passed.")
+			if compileOnly {
+				t.logf("info", "The code compiles. There are no tests, so none were run.")
+			} else {
+				t.logf("info", "Tests passed.")
+			}
 			if !c.runBuild(ctx, t) {
 				return
 			}
@@ -334,6 +362,9 @@ func (c *Controller) effectiveTestCommand(t *Task, plan *Plan) (cmd, fmtCmd stri
 	return fmtCmd + " && " + cmd, fmtCmd
 }
 
+// compileCheck stands in for tests where a Go project has none: it only shows that the code builds.
+const compileCheck = "go vet ./..."
+
 // usualTestCommand is how a project of this kind is normally tested, "" when that is not clear. It is for the plan the
 // controller makes itself after the planner failed: nobody wrote a test command there, and without one a program that
 // does not even compile was handed over as done.
@@ -358,7 +389,7 @@ func usualTestCommand(repo string) string {
 	}
 	switch {
 	case has["go.mod"] && !hasTestFiles(repo):
-		return "go vet ./..." // at least it compiles
+		return compileCheck // at least it compiles
 	case has["go.mod"]:
 		return "go vet ./... && go test ./..."
 	case has["Cargo.toml"]:
@@ -366,7 +397,7 @@ func usualTestCommand(repo string) string {
 	case has["package.json"] && py == "":
 		return npmTestCommand(filepath.Join(repo, "package.json"))
 	case py == "" && looseGo:
-		return "go vet ./..." // without go.mod it fails and says so, and the fix round adds the file
+		return compileCheck // without go.mod it fails and says so, and the fix round adds the file
 	}
 	return py
 }
