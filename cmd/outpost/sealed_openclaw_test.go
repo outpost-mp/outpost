@@ -57,9 +57,9 @@ func TestSealedAppsAreApart(t *testing.T) {
 		if k.UIDs < sealedKinds[0].UIDs || k.UIDs+1_000_000 > 1<<31-1 {
 			t.Errorf("%s: system accounts from %d", k.Name, k.UIDs)
 		}
-		l := k.launchFor(&sealedVersion{Env: []string{"PATH=/image"}}, "tok")
+		l := k.launchFor(&sealedVersion{Env: []string{"PATH=/image"}}, "tok", "Asia/Tokyo")
 		env := strings.Join(l.Env, "\n")
-		if l.WebPort == 0 || l.Name != k.Name || !strings.Contains(env, "PATH=/image") || !strings.Contains(env, "HTTPS_PROXY=http://127.0.0.1:19002") || !strings.Contains(env, "HOME=/opt/data") {
+		if l.WebPort == 0 || l.Name != k.Name || !strings.Contains(env, "PATH=/image") || !strings.Contains(env, "\nTZ=Asia/Tokyo") || !strings.Contains(env, "HTTPS_PROXY=http://127.0.0.1:19002") || !strings.Contains(env, "HOME=/opt/data") {
 			t.Errorf("%s: %+v", k.Name, l)
 		}
 	}

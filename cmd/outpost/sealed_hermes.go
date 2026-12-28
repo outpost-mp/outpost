@@ -23,7 +23,7 @@ var hermesKind = &sealedKind{
 	ID: "hermes", Name: "Hermes",
 	Registry: "https://registry-1.docker.io", Image: "nousresearch/hermes-agent", Tag: "stable",
 	RegistryEnv: "OUTPOST_HERMES_REGISTRY", PortEnv: "OUTPOST_HERMES_PORT", Port: 8446,
-	UIDs: 1_900_000_000, Format: "1",
+	UIDs: 1_900_000_000, Format: "2",
 	Program: "opt/hermes/.venv/bin/hermes", Host: hermesHost, Ready: "/api/status", MinCtx: hermesMinCtx,
 	SkillDir: "skills",
 	version: func(root *os.Root, _ *ociimage.Image) string {
@@ -47,12 +47,15 @@ var hermesKind = &sealedKind{
 // hermesManaged is Hermes's managed settings: they win over what is set inside it, so it always thinks with the models of
 // this cluster and always has Outpost's tools. JSON is YAML too.
 func hermesManaged() []byte {
+	room := map[string]any{"auto": map[string]any{"context_window": hermesMinCtx}}
 	b, _ := json.MarshalIndent(map[string]any{
-		"model":       map[string]any{"provider": "custom:outpost", "default": "auto", "api_mode": "chat_completions", "context_length": hermesMinCtx},
-		"providers":   map[string]any{"outpost": map[string]any{"name": "outpost", "api": sealedAPI + "/v1", "key_env": "OUTPOST_KEY", "api_mode": "chat_completions", "default_model": "auto"}},
-		"mcp_servers": map[string]any{"outpost": map[string]any{"url": sealedAPI + "/mcp"}},
-		"webapp":      map[string]any{"enabled": true, "host": "127.0.0.1", "port": hermesWebPort, "public_url": "https://" + hermesHost},
-		"telemetry":   map[string]any{"shared_metrics": map[string]any{"enabled": false}},
+		"model":     map[string]any{"provider": "custom:outpost", "default": "auto", "api_mode": "chat_completions", "context_length": hermesMinCtx},
+		"providers": map[string]any{"outpost": map[string]any{"name": "outpost", "api": sealedAPI + "/v1", "key_env": "OUTPOST_KEY", "api_mode": "chat_completions", "default_model": "auto", "models": map[string]any{"auto": map[string]any{"context_length": hermesMinCtx}}}},
+		// Some parts of Hermes ask how much "auto" holds by the provider's name alone, and assume 256,000 tokens when nothing says.
+		"model_overrides": map[string]any{"custom:outpost": room, "outpost": room, "custom": room},
+		"mcp_servers":     map[string]any{"outpost": map[string]any{"url": sealedAPI + "/mcp"}},
+		"webapp":          map[string]any{"enabled": true, "host": "127.0.0.1", "port": hermesWebPort, "public_url": "https://" + hermesHost},
+		"telemetry":       map[string]any{"shared_metrics": map[string]any{"enabled": false}},
 	}, "", "  ")
 	return b
 }
