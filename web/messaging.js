@@ -23,7 +23,7 @@ const mgLast = (l) => (l.last && !l.last.startsWith('0001') ? 'last message ' + 
 function mgAccount(a) {
   const p = a.pending, how = mgHow[a.id];
   if (p && p.name) {
-    return `<div class="mg-box mg-ask" role="group" aria-label="Confirm the account"><span>${mgWho(p)} sent your code. Is this you?</span><span class="spacer"></span><button type="button" data-mg="deny">Not me</button><button type="button" class="primary" data-mg="confirm" data-ext="${esc(p.ext)}">Link this account</button></div>`;
+    return `<div class="mg-box mg-ask" role="group" aria-label="Confirm the account"><span>${mgWho(p)} sent your code. Is this you?</span><span class="mg-acts"><button type="button" data-mg="deny">Not me</button><button type="button" class="primary" data-mg="confirm" data-ext="${esc(p.ext)}">Link this account</button></span></div>`;
   }
   if (p) {
     const min = Math.max(1, Math.round((new Date(p.expires) - srvNow()) / 60000));
@@ -44,6 +44,7 @@ function mgCard(a) {
       <label for="mg-tok-${a.id}">2. Paste the bot token <span class="muted">· kept encrypted on the controller, never shown again</span></label><div class="btns mg-tok"><input id="mg-tok-${a.id}" type="password" placeholder="${how.place}" autocomplete="off"><button type="button" class="primary" data-mg="connect">Connect</button></div>
       <p class="hint">One bot serves everyone on this controller. Each person then links their own account.</p>`
       : `<p class="sub">Not set up yet. An admin connects a ${esc(a.name)} bot here first.</p>`;
+    if (!admin) return h; // nothing is sent to anyone yet, and there is nothing to decide
   } else {
     h += `<div class="mg-row"><span><b>${how.at}${esc(a.bot)}</b> <span class="pill ${a.error ? 'st-failed' : a.trying ? '' : 'st-done'}">${a.error ? 'Not connected' : a.trying ? 'Connecting…' : 'Connected'}</span></span><span class="spacer"></span>${admin ? '<button type="button" class="small danger" data-mg="disconnect">Disconnect…</button>' : ''}</div>${a.error ? `<div class="note bad">${esc(a.error)}</div>` : ''}${a.invite ? `
       <p class="hint">Discord lets people write to the bot only when they share a server with it. A private server of your own is enough. ${admin ? `<a href="${esc(a.invite)}" target="_blank" rel="noopener noreferrer">Add the bot to a server</a>` : 'Ask an admin which server it is in'}. It needs no rights there and reads nothing but its direct messages.</p>` : ''}

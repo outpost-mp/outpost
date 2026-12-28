@@ -752,7 +752,7 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape') document.q
 // Long help text: .clamp shows two lines and a "More" link appears when the text is cut.
 function clampHints() {
   // Help text that holds a link stays whole: a link on a folded-away line cannot be clicked (seen in Firefox, whose wider text put one there).
-  document.querySelectorAll('[data-page=models] > p.hint, .set-main p.hint').forEach((p) => { if (!p.querySelector('a') && !p.hasAttribute('role')) p.classList.add('clamp'); }); // role: a line that changes (a result), shown whole
+  document.querySelectorAll('[data-page=models] > p.hint, .set-main p.hint').forEach((p) => { if (!p.querySelector('a') && !p.hasAttribute('role') && !p.classList.contains('whole') && !p.closest('.ig-card')) p.classList.add('clamp'); }); // role: a line that changes (a result), shown whole
   document.querySelectorAll('.clamp:not([data-cl])').forEach((el) => {
     if (!el.offsetParent) return; // hidden page or section: measure when it shows
     el.dataset.cl = '1';
@@ -798,6 +798,7 @@ function renderLost() {
     <span class="lost-meta">${l.messages ? `${l.messages} message${l.messages === 1 ? '' : 's'} · ${ago(l.updated)}` : ''}</span>
     ${l.restore ? `<button class="small" data-lost="restore" data-id="${esc(l.id)}"${off}>Restore</button>` : ''}
     <button class="small" data-lost="delete" data-id="${esc(l.id)}"${off}>Delete</button></li>`).join('');
+  const at = $('lost-banner').querySelector('.lost-list')?.scrollTop || 0; // the list scrolls, and a redraw must not start it over
   setHTML('lost-banner', `<div class="lost-head"><span><b>${n === 1 ? '1 chat is' : n + ' chats are'} missing ${n === 1 ? 'its file' : 'their files'}.</b>
       ${back ? `A second copy of ${n === 1 ? 'it' : 'each'} is still here. Delete what you had deleted, and restore the rest.` : 'Nothing can be restored from what is left.'}</span>
     <span class="lost-acts">${back > 1 ? `<button class="small" data-lost="restore"${off}>Restore all</button>` : ''}
@@ -805,6 +806,7 @@ function renderLost() {
       ${n > 5 ? `<button class="small" data-lost="show" aria-expanded="${lostAll}">${lostAll ? 'Hide list' : 'Show list'}</button>` : ''}
       <button class="small" data-lost="later">Not now</button></span></div>
     ${short ? `<ul class="lost-list">${rows}</ul>` : ''}`);
+  if (at) { const ul = $('lost-banner').querySelector('.lost-list'); if (ul) ul.scrollTop = at; }
 }
 $('lost-banner').addEventListener('click', async (e) => {
   const b = e.target.closest('[data-lost]');

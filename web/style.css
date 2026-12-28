@@ -481,6 +481,7 @@ fieldset.q[disabled] .opt span { opacity: .6; cursor: default; }
 
 .rowline { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
 .rowline > span { min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 640px) { .tls-ca-file { flex-wrap: wrap; } .tls-ca-file > span { flex-basis: 100%; } }
 label.check { display: flex; align-items: center; gap: 8px; }
 label.check input { width: auto; }
 
@@ -890,7 +891,7 @@ details.live summary { cursor: pointer; font-size: 12px; color: var(--muted); }
 .recovered-banner { margin: 0; border-radius: 0; }
 .lost-head { max-width: 860px; display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; justify-content: space-between; }
 .lost-acts { display: flex; flex-wrap: wrap; gap: 6px; }
-.lost-list { list-style: none; margin: 6px 0 0; padding: 0; max-width: 860px; }
+.lost-list { list-style: none; margin: 6px 0 0; padding: 0; max-width: 860px; max-height: min(30vh, 260px); overflow-y: auto; }
 .lost-list li { display: flex; align-items: center; gap: 8px; padding: 3px 0; border-top: 1px solid var(--line); }
 .lost-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lost-meta { color: var(--muted); white-space: nowrap; }
@@ -2084,7 +2085,7 @@ details.menu > summary { border: 1px solid var(--line); border-radius: 8px; padd
 @media (max-width: 640px) { .us-table th:nth-child(5), .us-table td:nth-child(5) { display: none; } .us-act { white-space: normal; } }
 
 /* Settings: "Mine" for everyone, "Cluster" for admins; plain users never see the admin parts (the controller refuses them too) */
-body.is-user [data-admin] { display: none !important; }
+body.is-user [data-admin], body:not(.is-user) [data-member] { display: none !important; }
 /* An admin-only wrapper inside a settings section must not take part in the layout, or Settings search cannot rank the cards inside it (it orders the section's direct children) */
 .set-sec > div[data-admin] { display: contents; }
 .set-nav-h { display: block; font-size: 11px; text-transform: uppercase; letter-spacing: .8px; color: var(--muted); margin: 10px 0 4px; }
@@ -2969,6 +2970,7 @@ button.upd-chip:hover { background: color-mix(in srgb, var(--accent) 24%, var(--
 .mg-box.mg-ask { border-color: var(--accent); background: var(--tint); }
 .mg-code { font-size: 14px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; user-select: all; }
 .mg-wide { flex-basis: 100%; margin: 0; }
+.mg-acts { display: flex; gap: 8px; margin-left: auto; }
 .mg-tok input { flex: 1; min-width: 0; }
 
 /* Settings → Integrations: one folding card per app. */

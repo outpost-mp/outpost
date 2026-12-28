@@ -33,7 +33,9 @@ async def walk(cx, pg, id):
     # 1. the real answer of this controller
     await pg.goto(U + "/#/settings"); await pg.click("#set-nav [data-sec=integrations]")
     card = pg.locator(f"#ig-{id}")
-    await card.get_by_text("Not available").wait_for()
+    await card.get_by_text("Not available").wait_for()  # said on the closed card, which opens like the others
+    if not await card.evaluate("e => e.open"):
+        await card.locator("summary").click()
     await card.get_by_text("installed as a service").wait_for()
     assert await card.get_by_role("button", name=f"Install {name}").is_disabled()
 
@@ -170,12 +172,21 @@ async def main():
         pg.on("pageerror", lambda e: None if console_noise(str(e)) else errors.append(str(e)))
         await pg.goto(U + "/"); await pg.fill("#pw", open(E + "pw.txt").read().strip()); await pg.click("button[type=submit]")
         await pg.wait_for_selector("#chat-text")
+        await pg.goto(U + "/#/settings"); await pg.click("#set-nav [data-sec=integrations]")
+        assert not await pg.evaluate("[...document.querySelectorAll('#set-integrations details')].filter(d => d.open).length"), "a card starts open"
         for id in APPS: await walk(cx, pg, id)
 
         # Home Assistant's steps are beside it, folded
         ha = pg.locator("#ig-ha"); await ha.locator("summary").click()
         await ha.get_by_role("link", name="Open the guide").wait_for()
         await ha.screenshot(path=E + "chat/apps-ha.png")
+        # an ordinary account is not told to do an admin's steps
+        step = ha.get_by_text("Ask an admin to load a model")
+        assert not await step.is_visible()
+        await pg.evaluate("document.body.classList.add('is-user')")
+        assert await step.is_visible() and not await ha.get_by_text("HTTPS certificate").is_visible()
+        assert not await ha.get_by_role("link", name="Connections").count()
+        await pg.evaluate("document.body.classList.remove('is-user')")
 
         assert not errors, errors
         await b.close()
