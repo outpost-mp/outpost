@@ -116,7 +116,11 @@ func (c *Controller) relPath(p string) string {
 func checkDataFolders(dataDir string) error {
 	for _, name := range []string{"chats", "projects", "tasks"} {
 		p := filepath.Join(dataDir, name)
-		if _, err := os.ReadDir(p); err != nil && !errors.Is(err, os.ErrNotExist) {
+		_, err := os.ReadDir(p)
+		if err == nil {
+			continue
+		}
+		if _, there := os.Lstat(p); there == nil || !errors.Is(err, os.ErrNotExist) { // Windows says "not found" for a file in the folder's place
 			return fmt.Errorf("the folder %s cannot be read (%s). Nothing was changed: give it back to the account that runs Outpost, or check the disk, then start again", p, explainErr(err))
 		}
 	}

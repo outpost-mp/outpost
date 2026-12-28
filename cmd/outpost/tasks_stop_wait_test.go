@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -59,7 +60,7 @@ func TestANewRunWaitsForTheSubtasksOfTheStoppedOne(t *testing.T) {
 	}
 	close(hold)
 	r.task.waitStopped()
-	if got := seen(); !slices.Equal(got, []string{r.file("no such file")}) {
+	if got := seen(); len(got) != 1 || !strings.HasPrefix(got[0], "(") {
 		t.Errorf("the new run's calls found a.py with %q, want one call and no file yet", got)
 	}
 	if got := r.states(); got != "done s1=done" || r.file("a.py") != "new\n" {

@@ -19,6 +19,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -146,6 +147,9 @@ func sealedFixture(t *testing.T, kinds ...*sealedKind) (*sealedApp, *stubSealed)
 
 func sealedReady(t *testing.T, h *sealedApp, uid string) *sealedBox {
 	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("these programs only run on a Linux controller (notHere in sealed_run.go); without this each test waits five minutes")
+	}
 	b, err := h.start(uid, true)
 	if err == nil {
 		err = b.untilReady()

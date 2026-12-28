@@ -354,6 +354,7 @@ func TestExtraFoldersOfTheService(t *testing.T) {
 
 // Installing again without options keeps the ones in the service file, but only from a file that Outpost wrote.
 func TestInstallAgainKeepsOnlyKnownOptions(t *testing.T) {
+	unixOnly(t) // reads a systemd unit
 	oldOut := os.Stdout
 	r, w, err := os.Pipe()
 	if err != nil {

@@ -152,7 +152,8 @@ func TestDailyLimitOnRemovals(t *testing.T) {
 	if p, _ := c.planChatLoadWith(needVision, false); p != nil {
 		t.Error("a node lost more models in a day than the limit")
 	}
-	if got := c.chatSw.removalsSince("n", time.Nanosecond); got != 0 {
+	time.Sleep(50 * time.Millisecond) // longer than a step of the clock of Windows
+	if got := c.chatSw.removalsSince("n", time.Millisecond); got != 0 {
 		t.Errorf("old removals are counted: %d", got)
 	}
 }

@@ -497,7 +497,7 @@ func TestHandoffSaysWhereATaskStands(t *testing.T) {
 	for _, f := range zr.File {
 		modes[strings.TrimPrefix(f.Name, "task_h-handoff/")] = fmt.Sprintf("%o", f.Mode().Perm())
 	}
-	if modes["main.go"] != "755" || modes["README.md"] != "644" || modes["HANDOFF.md"] != "644" || modes[".git/HEAD"] != "" {
+	if unixModes() && modes["main.go"] != "755" || modes["README.md"] != "644" || modes["HANDOFF.md"] != "644" || modes[".git/HEAD"] != "" {
 		t.Errorf("%v", modes)
 	}
 	if w := do("/task_h/patch"); w.Code != 200 || !strings.Contains(w.Header().Get("Content-Disposition"), `"task_h.patch"`) || !strings.HasPrefix(w.Header().Get("Content-Type"), "text/x-diff") || !strings.Contains(w.Body.String(), "main.go") {

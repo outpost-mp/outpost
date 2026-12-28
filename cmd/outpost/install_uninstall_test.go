@@ -7,6 +7,7 @@ import (
 
 // Uninstalling keeps chats and models: the person has to be told where they are to get rid of them.
 func TestUninstallNamesWhatItKeeps(t *testing.T) {
+	unixOnly(t) // reads a systemd unit
 	unit := unitText("node", "Outpost node", "admin", "/home/admin", []string{"node", "--data", "/srv/my models/node"})
 	got := uninstalledText("node", unit)
 	for _, want := range []string{"outpost-node service", "/srv/my models/node", installedBinary} {

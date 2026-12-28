@@ -1,37 +1,34 @@
 package store
 
 import (
+	"archive/tar"
 	"bytes"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
 // What a backup never holds is not taken from one either: a file made by hand to look like a backup must
 // not be able to put programs or keys where the controller starts or uses them.
 func TestRestoreLeavesOutWhatABackupNeverHolds(t *testing.T) {
-	src := t.TempDir()
-	for _, f := range []string{"settings.json", "agent/outpost-linux-amd64", "Agent/other", "agent./dot", "agent /blank", "local-node/config.json", "git-keys/k", "chats/c1.json"} {
-		os.MkdirAll(filepath.Dir(filepath.Join(src, f)), 0o700)
-		if err := os.WriteFile(filepath.Join(src, f), []byte("x"), 0o700); err != nil {
-			t.Fatal(err)
-		}
+	files := []string{"settings.json", "agent/outpost-linux-amd64", "Agent/other", "agent./dot", "agent /blank", "local-node/config.json", "git-keys/k", "chats/c1.json"}
+	if runtime.GOOS == "windows" { // two more spellings of the same folder
+		files = append(files, "agent::$INDEX_ALLOCATION/x", "agent:$I30:$INDEX_ALLOCATION/x")
 	}
-	never := backupNever
-	backupNever = nil // as a file made by hand would be
-	var buf bytes.Buffer
-	err := WriteBackup(&buf, src, "pass", false)
-	backupNever = never
-	if err != nil {
-		t.Fatal(err)
+	var hdr []*tar.Header
+	for _, f := range files { // made by hand: Windows cannot have all of these names in a folder
+		hdr = append(hdr, &tar.Header{Name: f, Typeflag: tar.TypeReg})
 	}
+	b := sealArchive(t, hdr, "x")
 	for _, staged := range []bool{false, true} {
 		dst := t.TempDir()
 		var n int
+		var err error
 		if staged {
-			n, _, err = RestoreStagedChecked(bytes.NewReader(buf.Bytes()), dst, "pass", nil)
+			n, _, err = RestoreStagedChecked(bytes.NewReader(b), dst, gapPass, nil)
 		} else {
-			n, err = RestoreBackup(bytes.NewReader(buf.Bytes()), dst, "pass")
+			n, err = RestoreBackup(bytes.NewReader(b), dst, gapPass)
 		}
 		if err != nil || n != 2 {
 			t.Fatalf("staged %v: restored %d files, %v", staged, n, err)

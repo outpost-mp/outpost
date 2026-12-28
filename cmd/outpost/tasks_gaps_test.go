@@ -498,7 +498,7 @@ func TestSeeingAndUndoingARound(t *testing.T) {
 	if there(filepath.Join(repo, "sub")) {
 		t.Error("an empty folder is left")
 	}
-	if st, err := os.Stat(filepath.Join(repo, "run.sh")); err != nil || st.Mode().Perm() != 0o755 {
+	if st, err := os.Stat(filepath.Join(repo, "run.sh")); err != nil || unixModes() && st.Mode().Perm() != 0o755 {
 		t.Errorf("run.sh can no longer be run: %v %v", st, err)
 	}
 	if tk.Touched != nil || tk.ResultBytes != 0 || !slices.Equal(tk.roundNumbers(), []int{1}) {

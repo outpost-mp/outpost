@@ -335,6 +335,7 @@ func TestInstallRefusesFlagsTheControllerCannotRunWith(t *testing.T) {
 	if checkControllerFlags(":8443", "", []string{"backups"}) == nil || checkControllerFlags(":8443", "", []string{"/etc"}) == nil {
 		t.Error("--allow-write took a folder it must not")
 	}
+	unixOnly(t) // the folder is written the Linux way
 	for _, l := range []string{":8443", "0.0.0.0:443", "[::]:8443", "192.0.2.10:8443", "localhost:https"} {
 		if err := checkControllerFlags(l, "https://192.0.2.10:8443", []string{"/srv/backups"}); err != nil {
 			t.Error(err)

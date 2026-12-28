@@ -465,7 +465,7 @@ func TestBrowserWithoutGraphicsCardList(t *testing.T) {
 	if pciHidden() {
 		t.Error("a missing list is not a hidden one")
 	}
-	if os.Getuid() != 0 {
+	if os.Getuid() != 0 && unixModes() {
 		pciList = t.TempDir()
 		os.Chmod(pciList, 0)
 		list := pciList

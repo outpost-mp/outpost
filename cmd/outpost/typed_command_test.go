@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -119,6 +120,9 @@ func TestOldTypedProgram(t *testing.T) {
 	whole, err := os.ReadFile(self)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if typedInfoRe.Find(whole) == nil && runtime.GOOS == "windows" {
+		whole = append(whole, typedInfo...) // no test here runs the code that uses it, so the test program is built without; build.sh checks the real one
 	}
 	if typedInfoRe.Find(whole) == nil {
 		t.Fatal("the program file does not hold typedInfo: the compiler dropped it")

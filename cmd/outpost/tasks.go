@@ -222,6 +222,7 @@ type Task struct {
 	placeMu      sync.Mutex // held while the attached files go into the project; taken with no other lock held
 
 	saveTimer *time.Timer // pending delayed save (saveSoonLocked)
+	zipMu     sync.Mutex  // one result.zip at a time (taskResultZip); taken before mu
 	mu        sync.Mutex
 	dir       string
 	repo      string // working files; the project's repo for a project task, else <dir>/repo

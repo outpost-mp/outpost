@@ -495,6 +495,9 @@ func TestSyntaxCheckOfESModules(t *testing.T) {
 	if _, err := exec.LookPath("node"); err != nil {
 		t.Skip("no Node.js here")
 	}
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("no sh here, as on a Windows without Git's: the stand-in node is a Linux one")
+	}
 	const strictNode = "--no-experimental-detect-module"
 	r := newBonRig(t, map[string]string{"n1": "big-32b"})
 	r.c.nodes["n1"].ExecEnabled = true

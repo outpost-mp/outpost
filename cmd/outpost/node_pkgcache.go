@@ -1061,8 +1061,11 @@ func copyTree(src, dst string) error {
 			return nil
 		}
 		rel, _ := filepath.Rel(src, p)
-		if err := copyFileAtomic(p, filepath.Join(dst, rel)); err != nil && !errors.Is(err, fs.ErrNotExist) && first == nil {
-			first = err
+		if err := copyFileAtomic(p, filepath.Join(dst, rel)); err != nil && first == nil {
+			// A file that went away meanwhile is no fault. Asked of the file itself: Windows says "not found" for a bad target, too.
+			if _, gone := os.Lstat(p); gone == nil {
+				first = err
+			}
 		}
 		return nil
 	})

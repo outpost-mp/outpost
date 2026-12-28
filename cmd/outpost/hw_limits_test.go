@@ -7,6 +7,7 @@ import (
 )
 
 func TestMemoryLimitOfAContainer(t *testing.T) {
+	unixOnly(t) // control groups are a thing of Linux
 	const gb = 1 << 30
 	files := func(kv ...string) string {
 		dir := t.TempDir()

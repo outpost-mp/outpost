@@ -945,7 +945,7 @@ func TestConnectGitRefusals(t *testing.T) {
 	if tok, _ := c.decrypt(p.GitTokenEnc); tok != "tok-sekret\n" || p.GitUser != "bot" || !p.GitPR || p.GitPush || p.Name != "Shed" || p.GitBranch != defaultGitBranch {
 		t.Errorf("connected as %+v", p)
 	}
-	if st, err := os.Stat(filepath.Join(p.repoDir(), "run.sh")); err != nil || st.Mode().Perm() != 0o755 {
+	if st, err := os.Stat(filepath.Join(p.repoDir(), "run.sh")); err != nil || unixModes() && st.Mode().Perm() != 0o755 {
 		t.Errorf("the project's own file changed: %v", err)
 	}
 	if s := g.want(t, 409, "POST", "/api/projects/proj_a/git", body, "sB"); !strings.Contains(s, "already connected") {

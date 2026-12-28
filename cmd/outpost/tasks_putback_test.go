@@ -239,7 +239,7 @@ func TestPatchLeavesOutOtherTasksOfTheProject(t *testing.T) {
 	}
 	fresh := t.TempDir()
 	writeAt(t, filepath.Join(fresh, "app.py"), "v0\n")
-	cmd := exec.Command(git, "apply", "-")
+	cmd := exec.Command(git, "-c", "core.autocrlf=false", "apply", "-") // Git for Windows turns it on
 	cmd.Dir, cmd.Stdin = fresh, strings.NewReader(all)
 	if out, err := cmd.CombinedOutput(); err != nil || textAt(filepath.Join(fresh, "app.py")) != textAt(filepath.Join(p.repoDir(), "app.py")) {
 		t.Errorf("git apply: %v %s", err, out)

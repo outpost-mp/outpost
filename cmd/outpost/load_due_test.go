@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/coder/websocket"
 )
@@ -106,6 +107,7 @@ func TestLoadStillUnderWayAfterARestart(t *testing.T) {
 			t.Errorf("while the node loads: goes back to %q (still loading %v), want the model that was asked for", prev, loading)
 		}
 		// The load ends before the node's next report, which would still name the earlier model.
+		time.Sleep(50 * time.Millisecond) // longer than a step of the clock of Windows, where both would be at the same time
 		send("node.op_status", OpStatus{Op: "model.load", Target: "asked", State: "ready"})
 		waitUntil(t, "the load to end", func() bool { _, loading := look(); return !loading })
 		if prev, _ := look(); prev != "asked" {

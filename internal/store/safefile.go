@@ -16,6 +16,8 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"syscall"
+	"time"
 )
 
 // WriteFileAtomic replaces path with b. The file gets mode (subject to umask
@@ -144,12 +146,27 @@ func writeAtomic(path string, b []byte, mode os.FileMode, backup bool) error {
 			}
 		}
 	}
-	if err := os.Rename(tmp, path); err != nil {
+	if err := RenameOver(tmp, path); err != nil {
 		return err
 	}
 	ok = true
 	SyncDir(dir)
 	return nil
+}
+
+// renamePatience is how long RenameOver waits for a reader to close the file.
+const renamePatience = 500 * time.Millisecond
+
+// RenameOver is os.Rename for a file that others may be reading. Windows refuses to replace a file while it is open, and
+// a read takes a moment, so there the rename is tried again for a short while.
+func RenameOver(from, to string) error {
+	const accessDenied, sharingViolation = syscall.Errno(5), syscall.Errno(32) // the numbers of Windows
+	err := os.Rename(from, to)
+	for wait := time.Millisecond; runtime.GOOS == "windows" && wait < renamePatience && (errors.Is(err, accessDenied) || errors.Is(err, sharingViolation)); wait *= 2 {
+		time.Sleep(wait)
+		err = os.Rename(from, to)
+	}
+	return err
 }
 
 // SyncDir flushes a folder's entries (the rename) to disk. Windows cannot

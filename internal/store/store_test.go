@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestWriteFileAtomicKeepsBackup(t *testing.T) {
@@ -392,5 +393,25 @@ func TestBackupSkipsFileThatVanished(t *testing.T) {
 	}
 	if _, err := tr.Next(); err != io.EOF {
 		t.Fatalf("expected one entry only, got %v", err)
+	}
+}
+
+// Windows does not replace a file that somebody has open. A save that meets a reader waits for it instead of failing.
+func TestASaveWaitsForAReader(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "chat.json")
+	for i, want := range []string{"one", "two", "three"} {
+		if i > 0 {
+			f, err := os.Open(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			time.AfterFunc(100*time.Millisecond, func() { f.Close() })
+		}
+		if err := WriteFileAtomicBackup(p, []byte(want), 0o600); err != nil {
+			t.Fatalf("%s: %v", want, err)
+		}
+		if b, _ := os.ReadFile(p); string(b) != want {
+			t.Errorf("%q, want %q", b, want)
+		}
 	}
 }

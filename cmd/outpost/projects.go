@@ -583,7 +583,12 @@ func (c *Controller) handleUpdateProject(w http.ResponseWriter, r *http.Request)
 // moveAll renames each folder that exists to its new place; when one fails, those already moved go back.
 func moveAll(moves [][2]string) error {
 	for i, m := range moves {
-		err := os.Rename(m[0], m[1])
+		var err error
+		if st, there := os.Lstat(m[1]); there == nil && !st.IsDir() {
+			err = &os.PathError{Op: "move", Path: m[1], Err: os.ErrExist} // Windows would put the folder in the file's place
+		} else {
+			err = os.Rename(m[0], m[1])
+		}
 		if err == nil || errors.Is(err, os.ErrNotExist) {
 			continue
 		}

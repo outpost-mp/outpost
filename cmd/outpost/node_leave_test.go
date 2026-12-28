@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 )
 
@@ -28,7 +29,7 @@ func TestJoiningAnotherControllerWipesTheOldClustersThings(t *testing.T) {
 		key := put("engine.key", "typed-in-the-old-web-ui\n")
 		return []string{
 			key,
-			put("engine.json", `{"url":"http://127.0.0.1:8000","key_file":"`+filepath.ToSlash(key)+`"}`),
+			put("engine.json", `{"url":"http://127.0.0.1:8000","key_file":`+strconv.Quote(key)+`}`),
 			put(filepath.Join("kvcache", "0123456789abcdef0123456789abcdef.kv"), "sealed"),
 			put(filepath.Join("cache", "task1", "gomod", "x"), "x"),
 			n.rpcConfigPath(), n.autoloadPath(),
