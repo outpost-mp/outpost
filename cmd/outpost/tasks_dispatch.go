@@ -590,9 +590,12 @@ func (c *Controller) generateSubtask(ctx context.Context, t *Task, spec PlanSubt
 		t.mu.Lock()
 		plan := t.Plan
 		t.mu.Unlock()
+		// Judged before the rest of the project is added: that part shortens files to its own fixed limit, whatever the
+		// model's context, and a bigger context would not change it.
+		cut := promptWasCut(user)
 		user += restOfProject(t.repoDir(), plan, spec, budget-len(feedback)-len(user))
 		user += deletedText(t, budget-len(feedback)-len(user)) + feedback + answerSkeleton(ask)
-		if attempt == 1 && promptWasCut(user) {
+		if attempt == 1 && cut {
 			c.warnContextCut(t, cutWarned, spec, node, ctxTokens)
 		}
 		label := fmt.Sprintf("%s · %s%s (attempt %d)", t.Title, spec.ID, extra, attempt)

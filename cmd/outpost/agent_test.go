@@ -114,7 +114,10 @@ func TestAgentLimits(t *testing.T) {
 	n := 0
 	a := c.newAgent(tk, "", "Fix", "sys", "go", "", []agentTool{toolReadFile})
 	a.step = func(ctx context.Context, req llmRequest) (*llmResponse, error) {
-		if len(req.Tools) == 0 { // the wrap-up request
+		if strings.HasSuffix(req.Label, "(wrap-up)") {
+			if len(req.Tools) != 1 {
+				t.Errorf("the wrap-up must keep the tools, so the prompt cache holds: %d", len(req.Tools))
+			}
 			return &llmResponse{Text: "ran out; found nothing"}, nil
 		}
 		n++
@@ -125,6 +128,16 @@ func TestAgentLimits(t *testing.T) {
 	}
 	if a.Calls != maxAgentCalls || n != maxAgentCalls || !strings.Contains(a.Stopped, "tool calls") || a.Summary != "ran out; found nothing" {
 		t.Fatalf("calls=%d n=%d stopped=%q summary=%q", a.Calls, n, a.Stopped, a.Summary)
+	}
+
+	// A model that calls a tool although told not to: the call is not run, and its text is not taken for a summary.
+	a = c.newAgent(tk, "", "Fix", "sys", "go", "", []agentTool{toolReadFile})
+	a.active = maxAgentTime
+	a.step = func(ctx context.Context, req llmRequest) (*llmResponse, error) {
+		return &llmResponse{Text: "Let me look.", Calls: []toolCall{call("w", "read_file", `{"path":"a.txt"}`)}}, nil
+	}
+	if err := a.loop(context.Background()); err != nil || a.Calls != 0 || a.Summary != "Stopped: it ran for 20 minutes." {
+		t.Fatalf("err=%v calls=%d summary=%q", err, a.Calls, a.Summary)
 	}
 
 	// The time limit counts active time.
@@ -154,7 +167,7 @@ func TestAgentStopsRepeatingItself(t *testing.T) {
 		a := (&Controller{}).newAgent(tk, "", "Fix", "sys", "go", "", []agentTool{toolReadFile, toolWriteFile})
 		i := 0
 		a.step = func(ctx context.Context, req llmRequest) (*llmResponse, error) {
-			if len(req.Tools) == 0 || i == len(tc.calls) {
+			if strings.HasSuffix(req.Label, "(wrap-up)") || i == len(tc.calls) {
 				return &llmResponse{Text: "done"}, nil
 			}
 			i++

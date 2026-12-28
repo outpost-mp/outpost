@@ -821,11 +821,14 @@ func (a *agentRun) loop(ctx context.Context) error {
 			a.t.mu.Unlock()
 		}
 	}
-	// Out of budget: ask for a wrap-up without tools.
+	// Out of budget: ask for a wrap-up. The tools are sent all the same: they are the start of the prompt, and without
+	// them a paid model's cache (and a local model's) misses on the whole conversation. A call it makes anyway is not run.
 	a.msgs = append(a.msgs, agentMsg{Role: "user", Text: "You are out of budget (" + a.Stopped + "). Do not call tools. In a few sentences, say what you found or changed and what is still open."})
-	resp, err := a.step(ctx, llmRequest{System: a.system, Msgs: a.msgs, MaxTokens: a.maxOut, Temperature: 0.2, Label: a.label + " (wrap-up)"})
+	resp, err := a.step(ctx, llmRequest{System: a.system, Msgs: a.msgs, Tools: a.tools, MaxTokens: a.maxOut, Temperature: 0.2, Label: a.label + " (wrap-up)"})
 	if err == nil {
-		a.Summary = strings.TrimSpace(resp.Text)
+		if len(resp.Calls) == 0 { // text beside a tool call only announces it
+			a.Summary = strings.TrimSpace(resp.Text)
+		}
 	} else if errors.Is(err, errCancelled) || ctx.Err() != nil {
 		return errCancelled
 	}

@@ -24,3 +24,17 @@ func TestExistingFilesWarning(t *testing.T) {
 		t.Fatalf("fits, got %q", w)
 	}
 }
+
+// restOfProject shortens large files to its own limit whatever the context, so that is no reason to say the model's
+// context is too small (a 22 KB project got the warning on a node with a 64K context).
+func TestAShortenedOtherFileIsNoContextWarning(t *testing.T) {
+	r := newWorkRig(t, map[string]string{"n1": "coder-30b"}, sub("s1", []string{"a.py"}))
+	writeAt(t, filepath.Join(r.task.repoDir(), "data.txt"), strings.Repeat("row\n", 2000))
+	r.c.executeTask(shortCtx(t), r.task)
+	if !strings.Contains(r.asks["s1"], "data.txt (shortened)") || !strings.Contains(r.asks["s1"], "…(truncated)") {
+		t.Fatalf("the worker was not shown a shortened file:\n%s", r.asks["s1"])
+	}
+	if strings.Contains(r.logs(), "some file content was cut") {
+		t.Errorf("warned:\n%s", r.logs())
+	}
+}
