@@ -13,6 +13,9 @@ Found in fix rounds on a real cluster: the check that keeps an agent's commands 
 - `node -e '...'` and `python3 -c '...'` with a `/` that is no path: a division, `<br />`, `s.split("/")`. A path in
   quotes (`readdirSync("/")`) stays refused. In doubt nothing changes: code that can start other programs, output piped
   into a shell or `xargs`, `$(...)`, and quoting the check does not follow all keep the old, stricter rule.
+- `sed -i 's/f(a)/f(g(a))/' file`: the check cut the expression at its brackets and took the last `/` for a path. The
+  slashes of `s/old/new/` are no longer read as paths when the whole script is such substitutions with plain flags. Scripts
+  that write (`w`), run (`e`) or do anything else keep the old rule, and the files given to sed are checked as before.
 
 The check reads commands as `sh` does. On a Windows node `cmd` and PowerShell quote differently, so an odd command could
 pass there with a bare `/`; the sandbox is what holds a command, this check only saves a model from exploring.
