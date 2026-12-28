@@ -36,7 +36,7 @@ name (under 9B, under 25B, larger); change it in the Tier column on the Models p
 The planner tags every subtask `easy`, `normal` or `hard`, and the plan card lets you change the tag
 before you approve. Normal and hard subtasks wait up to 10 minutes for a busy large model when only small ones are free, and any subtask waits as long for a node with room for its files when they do not fit the context of the free ones. After two answers without the files a subtask moves to a stronger model. Hard subtasks go to the strongest free model and wait up to 2 minutes for it
 before taking any free node. Easy ones go to the fastest free node. Models under 3B parameters write and review nothing while a medium or large one is ready, unless you choose their node with Redo or set their tier by hand. Normal ones take the best mix of
-tier and speed. Reviews prefer a node at least as strong as the one that wrote the code, and are skipped when only much weaker ones are left (a small model never reviews a large one's work).
+tier and speed. Reviews and best-of-N judging prefer a node at least as strong as the one that wrote the code, and among those the one that reads prompts fastest (writing speed decides while some have no reading speed measured). Reviews are skipped when only much weaker ones are left (a small model never reviews a large one's work).
 Pooled models are not benchmarked: a pool reads prompts across the network, so a test there is slow and says little about one node, and it would keep chat waiting. The same goes for a node that is lending memory.
 
 The benchmark runs once for each node and model, when the model is ready; it is not repeated on
@@ -54,12 +54,13 @@ task at first. Each one that has a quick syntax check is run through it on an ex
 (`python -m py_compile` for `.py`, `node --check` for `.js`, `gofmt -e` for `.go`, and a JSON
 validity check; other file types have no check) and is dropped if it fails. If more than one
 copy is left, a free node acts as judge, compares them against the subtask's instructions and picks
-one. The task log and the subtask line say which node won and why. If the judge is not available
-or gives no usable answer, the copy from the strongest node is kept. The usual peer review of the winner follows.
+one. The task log and the subtask line say which node won and why. If the judge is not available,
+takes too long or gives no usable answer, the copy from the strongest node is kept. The usual peer review of the winner follows.
 
 It never takes a node from other work: extra copies start only on nodes nothing is waiting for, and
 they give up their node as soon as a ready subtask finds none free. The primary copy waits at most
-3 minutes for the others. Only local nodes take part, so it adds no Claude cost, but the judge step
+3 minutes for the others. The judge gets three times as long as the primary copy took to write, and at
+least 3 minutes; after that the strongest node's copy is kept. Only local nodes take part, so it adds no Claude cost, but the judge step
 makes hard subtasks a little slower. Choose **Off**, **Hard subtasks** (default) or **All subtasks**
 under **Best of N on local nodes** in Settings. Tested against stub nodes only, not on a real cluster; the syntax check
 needs an exec-enabled node with the language installed and is skipped otherwise.

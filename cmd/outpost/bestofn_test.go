@@ -520,3 +520,31 @@ func TestSyntaxCheckOfESModules(t *testing.T) {
 		}
 	}
 }
+
+// A slow judge is given up on: its node is released and the strongest node's copy is kept.
+func TestBestOfGivesUpOnASlowJudge(t *testing.T) {
+	old := bonJudgeMin
+	bonJudgeMin = 50 * time.Millisecond
+	defer func() { bonJudgeMin = old }()
+	r := newBonRig(t, map[string]string{"n1": "coder-30b", "n2": "coder-3b", "n3": "coder-3b"})
+	r.c.inferStub = func(ctx context.Context, node string, spec InferenceSpec) (*InferenceOutput, error) {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	cands := []*bonCand{
+		{node: "n2", label: "A", res: &subtaskResult{files: map[string]string{"dice.py": "a\n"}}},
+		{node: "n1", label: "B", res: &subtaskResult{files: map[string]string{"dice.py": "b\n"}}},
+	}
+	win, why, judge := r.c.judgeCandidates(shortCtx(t), r.task, r.spec, cands, judgeTime(0))
+	if win != cands[1] || judge != "" || !strings.Contains(why, "the judge took longer than") {
+		t.Errorf("%+v %q %q", win, why, judge)
+	}
+	for _, n := range []string{"n1", "n2", "n3"} {
+		if r.c.isReserved(n) {
+			t.Error("still held:", n)
+		}
+	}
+	if judgeTime(time.Hour) != 3*time.Hour {
+		t.Error("a slow cluster's judge gets longer")
+	}
+}
