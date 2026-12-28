@@ -436,6 +436,8 @@ sudo outpost engine detach
 - Only an admin can attach or detach from the web UI. The address must be this machine (`127.0.0.1`, `::1`,
   `localhost`); `--allow-remote` exists only on the node's command line, and a server set up that way can
   only be changed or detached there. Redirects are not followed. With `--allow-remote` use `https`, or the prompts and the key cross the network in the clear.
+- A server that checks a JSON answer only after writing it (Strata) may refuse it. The node then asks once
+  more without the JSON form. A server that says it is too busy (429) is tried again like a lost node.
 - Without `--key-file` anything on the machine can use the server, including commands Outpost runs for tasks.
 - Not available on an attached server: Load, Change, Unload, Pick best and automatic model switching for that
   node, memory pooling, encrypted chat caches, idle unload, the reading-progress bar, context-fit estimates and
