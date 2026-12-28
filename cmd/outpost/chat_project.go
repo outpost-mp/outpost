@@ -233,7 +233,11 @@ func (c *Controller) removeChat(id string) bool {
 	delete(c.chats, id)
 	c.chatMu.Unlock()
 	if ch == nil {
-		return false
+		if !c.takeLost(id) {
+			return false
+		}
+		c.forgetChat(id)
+		return true
 	}
 	ch.mu.Lock()
 	ch.deleted = true // saveLocked does nothing from now on, so an answer still streaming cannot bring the file back
@@ -243,6 +247,13 @@ func (c *Controller) removeChat(id string) bool {
 		ch.cancel()
 	}
 	ch.mu.Unlock()
+	c.forgetChat(id)
+	return true
+}
+
+// forgetChat removes what is kept of a chat that is no longer in the list.
+func (c *Controller) forgetChat(id string) {
+	c.takeLost(id)
 	forgetUnsaved(filepath.Join(c.chatsDir(), id+".json"))
 	c.forgetJobs(id)   // the job records of its answers hold them too (forget.go)
 	c.dropCaptures(id) // the kept model calls of its answers hold the whole conversation (callcapture.go)
@@ -250,13 +261,13 @@ func (c *Controller) removeChat(id string) bool {
 	// documents without a chat would stay on the disk with nothing to show them.
 	c.dropChatFiles(id)
 	os.Remove(filepath.Join(c.chatsDir(), id+".json.bak")) // before the chat itself, or it would be left as a missing chat
+	syncDir(c.chatsDir())                                  // in that order on the disk too
 	os.Remove(filepath.Join(c.chatsDir(), id+".json"))
 	syncDir(c.chatsDir()) // or a power cut brings the deleted chat back
 	c.recallForget(id)    // its search vectors too
 	c.spendChatDeleted(id)
 	c.kvForgetChat(id)             // its cache key goes with it, and the nodes delete the file
 	taskLive.changed("chat_" + id) // whoever has it open elsewhere is told that it is gone
-	return true
 }
 
 // dropChatFiles removes what lies beside a chat's own file: pictures, documents, code runs and set-aside copies.
@@ -274,12 +285,17 @@ func (c *Controller) dropChatFiles(id string) {
 
 // removeProjectChats deletes the conversations of a project that is being deleted.
 func (c *Controller) removeProjectChats(projectID string) {
+	c.lost.op.Lock() // a missing chat being restored is listed before or after this, not in between
+	defer c.lost.op.Unlock()
 	c.chatMu.Lock()
 	all := make([]*Chat, 0, len(c.chats))
 	for _, ch := range c.chats {
 		all = append(all, ch)
 	}
 	c.chatMu.Unlock()
+	for _, id := range c.lostWhere(func(l lostChat) bool { return l.project == projectID }) {
+		c.removeChat(id)
+	}
 	for _, ch := range all {
 		ch.mu.Lock() // ProjectID is written under the chat's own lock (a conversation can be moved out)
 		id, in := ch.ID, ch.ProjectID == projectID

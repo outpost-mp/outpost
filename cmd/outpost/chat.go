@@ -244,9 +244,9 @@ func (c *Controller) loadChats() {
 	}()
 	for _, e := range ents {
 		if main, ok := strings.CutSuffix(e.Name(), ".json.bak"); ok {
-			// Not taken back by itself: an older version deletes a chat without its second copy.
+			// Not taken back by itself: an older version deletes a chat without its second copy (lost_chats.go).
 			if _, err := os.Lstat(filepath.Join(c.chatsDir(), main+".json")); errors.Is(err, os.ErrNotExist) {
-				c.noteRecovered(fmt.Sprintf("chats/%s.json is missing and its second copy is still there. If you did not delete that chat, rename chats/%s to %s.json and restart the controller; otherwise delete it.", main, e.Name(), main))
+				c.noteLostChat(main)
 			}
 			continue
 		}
@@ -268,19 +268,24 @@ func (c *Controller) loadChats() {
 			log.Printf("chat %s could not be read and is left out: %v", e.Name(), explainErr(err))
 			continue
 		}
-		if n := len(ch.Messages); ch.Busy != "" && n > 0 && (ch.Messages[n-1].Role == "user" || len(ch.PendingAlts) > 0) {
-			// Saved while an answer was on its way and never finished: say so,
-			// so the message does not sit there unanswered without a word.
-			// The versions of an answer that was being written again go on the note,
-			// so the old answer can still be picked.
-			ch.Messages = append(ch.Messages, ChatMsg{ID: newID("m"), Role: "assistant", Error: chatRestartNote, At: time.Now(), Alts: ch.PendingAlts, Ver: ch.PendingVer})
-		}
-		ch.PendingAlts, ch.PendingVer = nil, 0
-		stopCutOffResearch(ch.Messages, "stopped: the controller restarted while this research was running")
-		opinionCutOff(ch.Messages)
-		ch.dir, ch.Busy, ch.Ahead, ch.RunOn, ch.Research, ch.Prompt, ch.Reading, ch.Loading = c.chatsDir(), "", 0, "", nil, nil, nil, ""
+		c.readyLoadedChat(ch)
 		c.chats[ch.ID] = ch
 	}
+}
+
+// readyLoadedChat sets right a chat that was just read from disk: nothing of what was running for it runs now.
+func (c *Controller) readyLoadedChat(ch *Chat) {
+	if n := len(ch.Messages); ch.Busy != "" && n > 0 && (ch.Messages[n-1].Role == "user" || len(ch.PendingAlts) > 0) {
+		// Saved while an answer was on its way and never finished: say so,
+		// so the message does not sit there unanswered without a word.
+		// The versions of an answer that was being written again go on the note,
+		// so the old answer can still be picked.
+		ch.Messages = append(ch.Messages, ChatMsg{ID: newID("m"), Role: "assistant", Error: chatRestartNote, At: time.Now(), Alts: ch.PendingAlts, Ver: ch.PendingVer})
+	}
+	ch.PendingAlts, ch.PendingVer = nil, 0
+	stopCutOffResearch(ch.Messages, "stopped: the controller restarted while this research was running")
+	opinionCutOff(ch.Messages)
+	ch.dir, ch.Busy, ch.Ahead, ch.RunOn, ch.Research, ch.Prompt, ch.Reading, ch.Loading = c.chatsDir(), "", 0, "", nil, nil, nil, ""
 }
 
 // chatRestartNote stands in for an answer that a controller restart cut off.

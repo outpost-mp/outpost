@@ -92,6 +92,7 @@ func (c *Controller) ownedBy(uid string) *userOwned {
 		}
 	}
 	c.chatMu.Unlock()
+	o.chats = append(o.chats, c.lostWhere(func(l lostChat) bool { return l.readable && owns(uid, l.owner) })...)
 	o.Chats = len(o.chats)
 	all := c.stashAll()
 	c.stash.mu.Lock()
@@ -177,9 +178,11 @@ func (c *Controller) deleteUserData(uid string, o *userOwned) error {
 	for _, t := range o.tasks {
 		c.deleteTaskNow(t)
 	}
+	c.lost.op.Lock() // not while one of them is being restored
 	for _, id := range o.chats {
 		c.removeChat(id)
 	}
+	c.lost.op.Unlock()
 	for _, id := range o.stashes {
 		c.stashDelete(id)
 	}

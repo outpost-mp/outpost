@@ -157,7 +157,10 @@ func TestDamagedChats(t *testing.T) {
 	if len(c.chats) != 2 || c.chats["a"] == nil || c.chats["b"] == nil {
 		t.Fatalf("loaded %v", c.chats)
 	}
-	for _, want := range []string{`chat "B": b.json was damaged; loaded the previous copy`, "1 chat could not be read and left out: chats/c.json", "chats/d.json is missing and its second copy is still there"} {
+	if !c.takeLost("d") {
+		t.Error("the chat with only its second copy is not asked about")
+	}
+	for _, want := range []string{`chat "B": b.json was damaged; loaded the previous copy`, "1 chat could not be read and left out: chats/c.json"} {
 		if !strings.Contains(notesOf(c), want) {
 			t.Errorf("no notice with %q in:\n%s", want, notesOf(c))
 		}
