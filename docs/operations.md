@@ -182,6 +182,13 @@ Every machine keeps the last few Outpost versions it has run in its data folder 
 stays there across reboots until you install an update. Each node also keeps its previous llama.cpp
 build on disk.
 
+**What a newer version added stays on the disk.** An older version leaves it alone and it works again after the
+next update: a Telegram or Discord bot and its linked accounts are silent in the meantime, and a certificate from the
+controller's own authority is still served but not renewed. With Hermes or OpenClaw installed, a controller rolled
+back to 1.6.7 or older puts their files (several GB) in its backups and reports each backup as made without the links
+among them. Remove the app under **Settings → Integrations** before such a rollback if that matters; removing it
+deletes what its accounts keep there.
+
 **Automatic rollback.** A freshly installed update is on trial for its first 90 seconds. If it starts more
 than three times without staying up that long (it crashes on start), it rolls back to the version that
 installed it by itself, as if you had pressed Roll back: automatic install skips that version, and you get an

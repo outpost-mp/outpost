@@ -10,7 +10,10 @@
 # stub Claude refuses any other key). Data written by the new version must also survive the rollback.
 # After every restart two browsers are still signed in and one that signed out stays out, a join code from before the
 # restart is refused, and a new computer joins with a new code, which works once. A finished task keeps its files and
-# one that waits for approval still waits. At the end the controller is stopped, and killed, and started again.
+# one that waits for approval still waits. What only newer versions have is set up on the new one before the rollback:
+# the controller's own certificate authority and a linked Telegram account (stood in for here). The older version must
+# run on the certificate the authority issued, and after the next update the authority and the link are still there.
+# At the end the controller is stopped, and killed, and started again.
 #
 #   python3 testing/e2e/upgrade_drill.py                       # 1.0.0, 1.0.19, 1.3.18, 1.5.0 and the newest release
 #   python3 testing/e2e/upgrade_drill.py 1.5.0 latest          # just these
@@ -19,13 +22,14 @@
 # Releases come from GitHub (api.github.com, GITHUB_TOKEN used when set) and are cached in testing/e2e/run-drill/cache.
 # State is in testing/e2e/run-drill/<version>/ and is kept after a failure; each run starts it fresh.
 # Needs Linux amd64, Go and Python 3. About 3 minutes per release. Runs nightly in .github/workflows/upgrade-drill.yml.
-import base64, hashlib, http.cookiejar, json, os, re, shutil, signal, ssl, subprocess, sys, tempfile, time, urllib.parse, urllib.request
+import base64, hashlib, http.cookiejar, json, os, re, shutil, signal, ssl, subprocess, sys, tempfile, threading, time, urllib.parse, urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(HERE + "/../..")
 RUN = os.environ.get("OUTPOST_DRILL_DIR", HERE + "/run-drill")
 REPO = os.environ.get("OUTPOST_DRILL_REPO", "outpost-mp/outpost")
-CPORT, CLAUDE_PORT = 18470, 18702
+CPORT, CLAUDE_PORT, TG_PORT = 18470, 18702, 18703
 U = f"https://127.0.0.1:{CPORT}"
 PW, PW2 = "drill-admin-password", "drill-user-password"
 DEFAULT_FROM = ["1.0.0", "1.0.19", "1.3.18", "1.5.0", "latest"]
@@ -139,13 +143,110 @@ def stub_runtime(D):
     m["sha256"], m["bytes"] = hashlib.sha256(b).hexdigest(), len(b)
     json.dump(m, open(rt + "/runtime.json", "w"))
 
+# ---- what only newer versions have ----
+
+TG_TOKEN, TG_PHONE = "123456789:AAdrillStandInTokenForTheRig_0123456", 4242
+tg_sent, tg_updates, tg_asked, tg_lock = [], [], [], threading.Condition()
+
+class Telegram(BaseHTTPRequestHandler):
+    """Enough of Telegram's bot API for connecting, linking and a test message (messaging.py has the whole of it)."""
+    protocol_version = "HTTP/1.1"
+    def do_POST(self):
+        _, tok, method = self.path.split("/")
+        body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+        res = True
+        if tok != "bot" + TG_TOKEN:
+            return self.reply(401, {"ok": False, "error_code": 401, "description": "Unauthorized"})
+        if method == "getMe":
+            res = {"id": 123456789, "username": "example_outpost_bot"}
+        elif method == "getUpdates":
+            with tg_lock:
+                tg_asked.append(body["offset"])
+                tg_lock.wait_for(lambda: any(u["update_id"] >= body["offset"] for u in tg_updates), timeout=3)
+                res = [u for u in tg_updates if u["update_id"] >= body["offset"]]
+        elif method == "sendMessage":
+            with tg_lock:
+                tg_sent.append(body.get("text", ""))
+                res = {"message_id": len(tg_sent)}
+        self.reply(200, {"ok": True, "result": res})
+    def reply(self, code, v):
+        b = json.dumps(v).encode()
+        try:
+            self.send_response(code); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
+        except OSError:
+            pass
+    def log_message(self, *a):
+        pass
+
+def tg_say(text):
+    with tg_lock:
+        tg_updates.append({"update_id": 1000 + len(tg_updates), "message": {"message_id": 9000 + len(tg_updates), "date": int(time.time()), "text": text,
+                           "from": {"id": TG_PHONE, "first_name": "Dana"}, "chat": {"id": TG_PHONE, "type": "private"}}})
+        tg_lock.notify_all()
+
+def telegram(a):
+    return next(x for x in a.call("GET", "/api/messaging")["apps"] if x["id"] == "telegram")
+
+def trusted(ca):
+    """A program that checks certificates the usual way, with nothing but this authority."""
+    with urllib.request.urlopen(U + "/api/setup", context=ssl.create_default_context(cadata=ca), timeout=10) as r:
+        return r.status == 200
+
+def new_features(a, st, nid):
+    """Sets up on the new version what older ones do not have, as far as this build has it. Returns what to keep."""
+    made = {}
+    if a.has("GET", "/api/messaging"):
+        a.call("POST", "/api/messaging/telegram/bot", {"token": TG_TOKEN})
+        code = a.call("POST", "/api/messaging/telegram/link", {})
+        code = next(x for x in code["apps"] if x["id"] == "telegram")["pending"]["code"]
+        tg_say("/start " + code)
+        ext = until("the bot to get the code", lambda: (telegram(a).get("pending") or {}).get("ext"), 60)
+        a.call("POST", "/api/messaging/telegram/confirm", {"yes": True, "ext": ext})
+        until("the welcome message", lambda: any("Linked to Outpost" in t for t in tg_sent), 60)
+        made["telegram"] = telegram(a)["me"]["handle" if "handle" in telegram(a)["me"] else "name"]
+    if a.has("POST", "/api/tls/authority"):
+        before = a.call("GET", "/api/tls")["fingerprint"]
+        a.call("POST", "/api/tls/authority", {"names": ["127.0.0.1", "localhost"]})
+        check(a.call("GET", "/api/tls")["fingerprint"] != before, "the authority issued no new certificate")
+        until("the node to take the new certificate", lambda: not a.call("GET", "/api/tls").get("needs_repin"), 90)
+        st_, ca = a.raw("GET", "/api/tls/authority.crt")
+        check(st_ == 200, f"the authority's certificate cannot be downloaded ({st_})")
+        made["ca"] = ca.decode()
+        check(trusted(made["ca"]), "the issued certificate is refused with the authority's file")
+    return made
+
+def check_new_files(dir):
+    """Hashes of the files only newer versions write; an older version must leave them alone."""
+    out = {}
+    for f in ("ca.crt", "ca.key"):
+        if os.path.exists(f"{dir}/ctl/{f}"):
+            out[f] = hashlib.sha256(open(f"{dir}/ctl/{f}", "rb").read()).hexdigest()
+    if os.path.exists(f"{dir}/ctl/messaging.json"):  # its cursor moves while the bot runs
+        m = json.load(open(f"{dir}/ctl/messaging.json"))
+        out["messaging.json"] = json.dumps([{k: b.get(k) for k in ("token_enc", "id", "name")} for b in m["bots"].values()] +
+                                           [{k: l.get(k) for k in ("app", "user", "ext", "to", "linked")} for l in m["links"]], sort_keys=True)
+    return out
+
+def features_back(a, st, made):
+    """After the next update: the link still works, without old messages handled twice."""
+    if "telegram" in made:
+        until("the bot connected again", lambda: telegram(a).get("connected") and not telegram(a).get("error") and telegram(a).get("me"), 90)
+        n = len(tg_sent)
+        a.call("POST", "/api/messaging/telegram/test", {})
+        check(any("Test message" in t for t in tg_sent[n:]), "no test message to the linked account after the next update")
+        check(sum("Linked to Outpost" in t for t in tg_sent) == 1, "a message from before the rollback was handled again")
+    if "ca" in made:
+        check(a.raw("GET", "/api/tls/authority.crt")[1].decode() == made["ca"], "the authority changed across the rollback")
+        check(trusted(made["ca"]), "after the next update the certificate is refused with the authority's file")
+
 # ---- processes ----
 
 procs = []
 
 def spawn(args, log, cwd, peer_port="18471"):
     env = dict(os.environ, OUTPOST_ANTHROPIC_URL=f"http://127.0.0.1:{CLAUDE_PORT}", OUTPOST_GITHUB_API="http://127.0.0.1:1",
-               OUTPOST_NO_PYLIBS="1", OUTPOST_PEER_PORT=peer_port)
+               OUTPOST_NO_PYLIBS="1", OUTPOST_PEER_PORT=peer_port,
+               OUTPOST_TELEGRAM_URL=f"http://127.0.0.1:{TG_PORT}")
     p = subprocess.Popen(args, stdout=open(log, "a"), stderr=subprocess.STDOUT, cwd=cwd, env=env, start_new_session=True)
     procs.append(p)
     return p
@@ -321,6 +422,7 @@ def stored_secrets(ctl):
         if f.endswith(".json") and not f.endswith(".bak"):
             try: walk(f, "", json.load(open(f"{ctl}/{f}")))
             except Exception: pass
+    out.update(check_new_files(os.path.dirname(ctl)))
     for f in ("secret.key", "tls.crt", "tls.key"):
         out[f] = hashlib.sha256(open(f"{ctl}/{f}", "rb").read()).hexdigest()
     return out
@@ -475,7 +577,13 @@ def drill(old, new_bin, new_ver, results):
     step("write data on " + new_ver)
     chat(a, "drill: written by " + new_ver)
     a.call("POST", "/api/memory", {"text": "drill memory from " + new_ver})
+    made = new_features(a, st, nid)
     newer = snapshot(a, st)
+    if "ca" in made:  # the certificate was changed on purpose; everything else must be as it was
+        before["fingerprint"] = newer["fingerprint"]
+        for f in ("tls.crt", "tls.key"):
+            before["stored_secrets"][f] = newer["stored_secrets"][f]
+    print(f"  [{old}] set up on {new_ver}: {', '.join(sorted(made)) or 'nothing'}", flush=True)
 
     step(f"roll node back to {old}")
     idle(a, "the node rollback"); a.call("POST", f"/api/nodes/{nid}/rollback")
@@ -485,10 +593,13 @@ def drill(old, new_bin, new_ver, results):
     idle(a, "the controller rollback"); a.call("POST", "/api/controller/rollback")
     time.sleep(2)
     verify("controller rollback", old, a, newer, signed_out_ok=tuple(int(x) for x in old.split("-")[0].split(".")) <= (1, 5, 10))
+    if "ca" in made:
+        check(trusted(made["ca"]), f"on {old} the certificate is refused with the authority's file")
 
     step(f"update again to {new_ver}")
     idle(a, "the second update"); a.call("POST", "/api/controller/update")
     verify("second update", new_ver, a, newer)
+    features_back(a, st, made)
     idle(a, "the second node update"); a.call("POST", f"/api/nodes/{nid}/update")
     until("node on " + new_ver + " again", lambda: [n for n in a.call("GET", "/api/state")["nodes"] if n.get("online") and n["hello"]["agent_version"] == new_ver], 180)
 
@@ -499,6 +610,7 @@ def drill(old, new_bin, new_ver, results):
         except FileNotFoundError: pass
         spawn(ctl, D + "/ctl.log", D)
         verify(f"{how} and start", new_ver, a, newer)
+    features_back(a, st, made)
     step("ok")
 
 def main():
@@ -517,10 +629,15 @@ def main():
     # Old releases send Claude a temperature, which the stub otherwise refuses as today's models do.
     claude = subprocess.Popen([sys.executable, HERE + "/mock_claude.py", str(CLAUDE_PORT)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                               env=dict(os.environ, MOCK_CLAUDE_OLD_CLIENTS="1"))
+    ThreadingHTTPServer.allow_reuse_address = True
+    tg = ThreadingHTTPServer(("127.0.0.1", TG_PORT), Telegram)
+    tg.daemon_threads = True
+    threading.Thread(target=tg.serve_forever, daemon=True).start()
     results = {}
     try:
         for old in olds:
             print(f"drill {old} -> {new_ver}", flush=True)
+            tg_sent.clear(); tg_updates.clear(); tg_asked.clear()
             try:
                 drill(old, new_bin, new_ver, results)
                 results[old] = "ok"
