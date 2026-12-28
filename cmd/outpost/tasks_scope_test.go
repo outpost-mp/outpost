@@ -149,6 +149,48 @@ func TestOutsideWorkspaceInlineCode(t *testing.T) {
 	}
 }
 
+// The slashes of a sed substitution are no paths, whatever stands between them. Any other sed script stays as it was:
+// one that writes or runs something, one that is not read to its end, and the files that sed is given.
+func TestOutsideWorkspaceSed(t *testing.T) {
+	for _, c := range []string{
+		`sed -i 's/f.Truncate(good)/f.Truncate(int64(good))/' logfile.go && go vet ./... ; go test ./... 2>&1 | tail -20`,
+		`sed -i.bak -E "s/f(a)/g(b)/g; 3,5s/(x)/(y)/" a.go`, `sed -n -e 's/f(a)/f(b)/gp' -e '$s/(c)/(d)/' a.go`,
+		`cd src && sed --in-place 's/a\/(b)/c\/(d)/2' a.go`, `sed 's/[(a)]/(b)/' a.go`, `sed 's/[^[:space:]_]*(a)\[/(b)/' a.go`, `sed -i 's/(/etc/' a.go`,
+	} {
+		if w := outsideWorkspace(c); w != "" {
+			t.Errorf("%q wrongly refused because of %q", c, w)
+		}
+	}
+	for c, want := range map[string]string{
+		`sed -i 's/f(a)/f(b)/' /etc/passwd`:      "/etc/passwd",
+		`sed 's/f(a)/f(b)/' a.go ../b.go`:        "../b.go",
+		`sed 's/f(a)/f(b)/' a.go > /tmp/x`:       "/tmp/x",
+		`sed 's/f(a)/f(b)/' a.go; ls /`:          "/",
+		`sed 's/f(a)/f(b)/w /etc/x' a.go`:        "/etc/x",
+		`sed 's/(a)/ls / e' a.go`:                "/",
+		`sed 's/f(a)/f(b)/;r /etc/passwd' a.go`:  "/",
+		`sed -n 's/f(a)/f(b)/' -f /etc/x a.go`:   "/etc/x",
+		"sed 's/f(a)/f(b)/\nr /etc/passwd' a.go": "/",
+		`sed "s/f(a)/$(cat /etc/passwd)/" a.go`:  "/etc/passwd",
+		`sed 's/(a)/ls (b)/' a.go | sh`:          "/",
+		`sed 's/[/]/(b)/' a.go`:                  "/",
+		// each of these slipped through the first version: a "/" in brackets, then a command of sed's own
+		`sed 's/[[:upper:]/]/;s/;e ls -d /etc/' f`: "/etc/",
+		`sed -n 's/[[:upper:]/]/g;s/w /tmp/g' f`:   "/tmp/g",
+		`sed -n 's/[[:upper:]/]/g;s/w ../x/g' f`:   "../x/g",
+		`sed 's/[[.X.]/]/;s/;r /etc/' f`:           "/etc/",
+		`sed 's/[[=X=]/]/;s/;r /etc/' f`:           "/etc/",
+		`sed 's/[]/]/;s/;r /etc/' f`:               "/etc/",
+		`sed 's/f(a)/f(b)/'"$(ls / )" a.go`:        "/",
+		`echo sed 's/f(a)/f(b)/'`:                  "/",
+		`sed 's/f(a)/f(b)/`:                        "/",
+	} {
+		if got := outsideWorkspace(c); got != want {
+			t.Errorf("%q: %q, want %q", c, got, want)
+		}
+	}
+}
+
 func TestDropJobFolderCd(t *testing.T) {
 	const mine, other = "/home/u/.outpost/node/work/ws_job_0a1", "/home/u/.outpost/node/work/ws_job_0b2"
 	own := func(id string) bool { return id == "job_0a1" }
@@ -224,6 +266,7 @@ func TestShellWords(t *testing.T) {
 func FuzzOutsideWorkspace(f *testing.F) {
 	f.Add(`X=1 timeout 5 node -e 'f(1 / 2)' | head`)
 	f.Add(`node -e`)
+	f.Add(`sed -n -e 's/f(a)/f(b)/gp; 2s/a/b/' -e`)
 	f.Fuzz(func(t *testing.T, s string) {
 		if got := blankCodeSlashes(s); len(got) != len(s) {
 			t.Errorf("%q became %q", s, got)

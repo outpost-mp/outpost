@@ -92,7 +92,7 @@ var (
 // outsideWorkspace returns the first word of a command that points outside the
 // project folder ("/", "/tmp/x", "..", "../x", "~", "C:\"), or "". Programs
 // under /usr/bin, /bin and /usr/local/bin and /dev/null-style files are fine, and
-// so is a "/" that is a division in inline code (blankCodeSlashes).
+// so is a "/" that is no path in inline code or a sed substitution (blankCodeSlashes).
 func outsideWorkspace(command string) string {
 	for _, w := range cmdWordRe.Split(blankCodeSlashes(command), -1) {
 		w = strings.Trim(w, `"'`)
@@ -176,6 +176,7 @@ var (
 
 // blankCodeSlashes returns the command without the "/" that are no paths in code given to node -e or python3 -c: a
 // division (a / b), a tag's end (<br />), s.split("/"). A path in code stands in quotes of its own ('/'), and those stay.
+// The "/" of sed substitutions are masked too (maskSedScripts).
 // It changes nothing when in doubt: code that can start programs ("find / -name x"), a command that runs what the code
 // prints, and one that shellWords cannot read. It reads a command as sh does; the shells of Windows quote differently.
 func blankCodeSlashes(command string) string {
@@ -212,11 +213,73 @@ func blankCodeSlashes(command string) string {
 				}
 			}
 		}
+		if i < len(words) && text(i) == "sed" {
+			var rest [][]byte
+			for _, w := range words[i+1:] {
+				rest = append(rest, out[w.from:w.to])
+			}
+			maskSedScripts(rest)
+		}
 		for i < len(words) && !strings.Contains("\n;&|", text(i)) { // on to the next one
 			i++
 		}
 	}
 	return string(out)
+}
+
+var (
+	sedOptionRe = regexp.MustCompile(`^(?:-[nErsuz]*e?|-i[.A-Za-z0-9_]*|--in-place|--quiet|--silent|--regexp-extended|--expression)$`)
+	sedScriptRe = regexp.MustCompile(`^(?:-[nErsuz]*e|--expression)$`)
+	// sedSubstRe is one s/old/new/ with nothing but line numbers before it and g, p, i or a number after it, so not the
+	// flags that write a file (w) or run the result (e).
+	sedSubstRe = regexp.MustCompile(`^(\s*[0-9,$]*\s*s)/((?:[^/\\\n]|\\[^\n])*)/(?:[^/\\\n]|\\[^\n])*/[0-9gpIi]*[ \t]*(?:;|$)`)
+	// sedOldRe is an old text whose [...] all close in it, and simply: sed takes a "/" inside [...] for a character, not
+	// for the end of the text, so in s/[[:upper:]/]/;s/;e ls / the last part is a command.
+	sedOldRe = regexp.MustCompile(`^(?:[^\[\\]|\\.|\[\^?(?:[^\]\[\\^]|\[:[a-z]+:\])+\])*$`)
+)
+
+// maskSedScripts masks the "/" of the scripts in one sed command. words are the words of the command line from the one
+// after "sed" on, as parts of the line.
+func maskSedScripts(words [][]byte) {
+	given := false // an option gave a script, so the next plain word is a file
+	i := 0
+	for ; i < len(words) && sedOptionRe.Match(words[i]); i++ {
+		if sedScriptRe.Match(words[i]) {
+			if i++; i == len(words) {
+				return
+			}
+			given = true
+			maskSedSlashes(words[i])
+		}
+	}
+	if !given && i < len(words) {
+		maskSedSlashes(words[i])
+	}
+}
+
+// maskSedSlashes puts "_" for the three "/" of each s/old/new/ in a sed script, one word of a command. They only part the
+// texts, but cmdWordRe cuts at a bracket in those and leaves a "/" of its own. The script must be one text in quotes that
+// is substitutions to its end; any other stays as it is.
+func maskSedSlashes(word []byte) {
+	n, q := len(word), word[0]
+	if q != '\'' && q != '"' || quoteEnd(string(word), 0) != n-1 || q == '"' && strings.ContainsAny(string(word), "\\$`") {
+		return
+	}
+	var slashes []int
+	for at := 1; at < n-1; {
+		m := sedSubstRe.FindSubmatchIndex(word[at : n-1])
+		if m == nil {
+			return
+		}
+		if !sedOldRe.Match(word[at+m[4] : at+m[5]]) {
+			return
+		}
+		slashes = append(slashes, at+m[3], at+m[5], at+strings.LastIndexByte(string(word[at:at+m[1]]), '/'))
+		at += m[1]
+	}
+	for _, i := range slashes {
+		word[i] = '_'
+	}
 }
 
 // blankSlashesIn blanks them in one word of a command, which must be one text in quotes, those included.
