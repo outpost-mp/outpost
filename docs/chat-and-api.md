@@ -409,12 +409,13 @@ again. Nothing changes until you click. The model is told which features are off
 plain phrases such as "I can't browse the internet" also count, for small models that skip the mark.
 Models of 3B or smaller are not told which features are off, because they tend to answer with nothing but the
 mark; for them the card appears only when the answer says in plain words that it cannot do something.
+Asked where a switch is, the model is told the exact place (for Run code: the **＋** button at the left of the message box, in plain and project chats alike; a node also needs **Allow commands** on the Nodes page).
 Offered today:
 
 | Card | Changes | Where to change it back |
 | --- | --- | --- |
 | Turn on web search | *Let chats search the web*, for every chat and project. With no Claude key saved, *Search with* becomes the free built-in search | Settings → Chat |
-| Turn on Run code | This chat only. Offered only when some node allows commands | **Run code** in the ＋ menu |
+| Turn on Run code | This chat only. With no node that allows commands, you are also shown where to switch that on | **Run code** in the ＋ menu |
 | Turn on memory | *Use memory*, everywhere | Settings → Memory |
 | Turn on cluster tools | *Let chats use cluster tools*, everywhere | Settings → Chat |
 | Turn on skills | *Let chats use skills*, everywhere | Settings → Chat |
