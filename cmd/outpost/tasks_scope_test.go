@@ -1,6 +1,10 @@
 package main
 
-import "testing"
+import (
+	"slices"
+	"strings"
+	"testing"
+)
 
 func TestNoTestsToRun(t *testing.T) {
 	src := []repoFile{{Path: "main.py"}, {Path: "util/helpers.py"}}
@@ -86,5 +90,115 @@ func TestFallbackPlanGetsTheUsualTestCommand(t *testing.T) {
 		if got, _ := c.effectiveTestCommand(tk, &Plan{}); got != "" {
 			t.Errorf("a planner's plan without tests got %q", got)
 		}
+	}
+}
+
+// Inline code divides and splits texts at "/": that is no path. What names a path, or can start a program that gets one,
+// is refused as before.
+func TestOutsideWorkspaceInlineCode(t *testing.T) {
+	for _, c := range []string{
+		`node -e 'console.log(6 / 2)'`,
+		`node -e "const {sum} = require('./stats'); console.log(sum([1, 2]) / 2 / 1)"`,
+		"cd app && node --input-type=module -e '\nimport {a} from \"./a.mjs\";\nconsole.log(a / 2)\n' && npm test",
+		`node -pe "'a/b'.split('/').length"`, `node -e 'console.log("a/b".split("/"))'`, `node -e 'html("<br />")'`,
+		"node -e 'console.log(`${a / b}`)'", `node -e "x = ` + "${a / b}" + `"`,
+		`python3 -c "print(1 / 2)"`, `/usr/bin/python3.12 -uc 'print(7 / 2)'`, `X=1 timeout 5 node -e 'f(1 / 2)' # it's fine`,
+	} {
+		if w := outsideWorkspace(c); w != "" {
+			t.Errorf("%q wrongly refused because of %q", c, w)
+		}
+	}
+	for c, want := range map[string]string{
+		`node -e 'fs.readdirSync("/")'`: "/", `node -e "fs.readdirSync('/')"`: "/", `python3 -c "import os; print(os.listdir('/'))"`: "/",
+		`node -e 'fs.readFileSync("/etc/passwd"); 1 / 2'`:               "/etc/passwd",
+		`node -e 'open("../x"); 1 / 2'`:                                 "../x",
+		`node -e 'require("child_process").execSync("find / -name x")'`: "/",
+		`python3 -c 'import os; os.system("ls / ")'`:                    "/",
+		`python3 -c 'import subprocess as s; s.run("ls / ", 1)'`:        "/",
+		`node -e "$(ls / )"`:                                            "/",
+		"node -e \"`ls / `\"":                                           "/",
+		`node -e 'f(1 / 2)' && ls /`:                                    "/",
+		`node -e 'f(1 / 2)'; ls / ; node -e 'f(1 / 2)'`:                 "/",
+		`node x.js -e ' / '`:                                            "/", // the script's own option
+		`node -e / `:                                                    "/",
+		`sh -c 'ls / '`:                                                 "/", `bash -c "node -e 'f(1)'; ls / "`: "/",
+		`find / -exec node -e 'f(1 / 2)' ";"`:     "/",
+		"cat <<E\nnode -e '\nE\nls / ; echo '":    "/",
+		"echo # don't\nls / ; node -e 'f(1)' # '": "/",
+		`node -e 'f(1 / 2)`:                       "/", // not closed
+		`echo \'node -e ' ; ls / ; echo '`:        "/",
+	} {
+		if got := outsideWorkspace(c); got != want {
+			t.Errorf("%q: %q, want %q", c, got, want)
+		}
+	}
+}
+
+func TestDropJobFolderCd(t *testing.T) {
+	const mine, other = "/home/u/.outpost/node/work/ws_job_0a1", "/home/u/.outpost/node/work/ws_job_0b2"
+	own := func(id string) bool { return id == "job_0a1" }
+	for c, want := range map[string]string{
+		"cd " + mine + " && npm test":        "npm test",
+		"cd " + mine + "/ ; npm test":        "npm test",
+		" cd '" + mine + "'\nnpm test":       "npm test",
+		`cd "` + mine + `" && npm test && x`: "npm test && x",
+		`cd "/Users/u/Library/Application Support/outpost/work/ws_job_0a1" && npm test`: "npm test",
+		`cd C:\ProgramData\outpost\node\work\ws_job_0a1; npm test`:                      "npm test",
+		"cd " + mine + " && cat /etc/passwd":                                            "cat /etc/passwd",
+		"cd " + mine + " && cd " + mine + " && ls":                                      "cd " + mine + " && ls",
+	} {
+		if got := dropJobFolderCd(c, own); got != want {
+			t.Errorf("%q: %q, want %q", c, got, want)
+		}
+	}
+	for _, c := range []string{
+		"cd " + other + " && ls", "cd " + mine + "/../ws_job_0b2 && ls", "cd " + other + "/../ws_job_0a1 && ls", "cd " + mine + "/src && ls",
+		"cd " + mine, "cd " + mine + " &&", "cd " + mine + " || ls", "cd " + mine + " & ls", "cd " + mine + " | ls", "ls && cd " + mine + " && ls",
+		"cd /tmp && ls", "cd /home/u/ws_job_0a1 && ls", `cd "$(ls /)/work/ws_job_0a1" && ls`, "cd $HOME/work/ws_job_0a1 && ls",
+		"cd /home/x && cat /work/ws_job_0a1 && ls", "cd " + mine + " " + other + " && ls",
+	} {
+		if got := dropJobFolderCd(c, own); got != c {
+			t.Errorf("%q became %q", c, got)
+		}
+		if outsideWorkspace(c) == "" && !strings.Contains(c, "$") {
+			t.Errorf("%q should be refused", c)
+		}
+	}
+}
+
+// The agent repeats a path it read in an earlier run's output: the rest of the command runs. Another task's folder, and
+// one nobody knows, are refused.
+func TestAgentRunsWithoutTheJobFolderCd(t *testing.T) {
+	r, a := agentRig(t, nil)
+	r.c.jobs = map[string]*JobRec{"job_0a1": {ID: "job_0a1", item: r.task.ID}, "job_0b2": {ID: "job_0b2", item: "task_other"}, "job_0c3": {ID: "job_0c3"}}
+	run := func(id, rest string) string {
+		return a.do("run", map[string]any{"command": "cd /home/u/.outpost/node/work/ws_" + id + " && " + rest})
+	}
+	if got := run("job_0a1", "python3 dice.py"); !strings.HasPrefix(got, "exit code 0") || len(r.cmds) != 1 || strings.Contains(r.cmds[0], "ws_job") {
+		t.Errorf("%q %q", got, r.cmds)
+	}
+	n := len(r.cmds)
+	for _, id := range []string{"job_0b2", "job_0c3", "job_0d4"} {
+		if got := run(id, "ls"); !strings.HasPrefix(got, "skipped: ") || len(r.cmds) != n {
+			t.Errorf("%s: %q", id, got)
+		}
+	}
+	if got := run("job_0a1", "cat /etc/passwd"); got != scopeRefusal("/etc/passwd") || len(r.cmds) != n {
+		t.Errorf("%q", got)
+	}
+}
+
+func TestShellWords(t *testing.T) {
+	const s = `a "b c"'d' e\ f;g # h 'i` + "\n" + `"\"" j`
+	words, ok := shellWords(s)
+	var got []string
+	for _, w := range words {
+		got = append(got, s[w.from:w.to])
+	}
+	if want := []string{"a", `"b c"'d'`, `e\ f`, ";", "g", "\n", `"\""`, "j"}; !ok || !slices.Equal(got, want) {
+		t.Errorf("%q %v", got, ok)
+	}
+	if _, ok := shellWords(`a \`); !ok {
+		t.Error("a backslash at the end")
 	}
 }

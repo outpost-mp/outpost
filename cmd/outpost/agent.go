@@ -512,6 +512,7 @@ func (a *agentRun) run(ctx context.Context, command string) string {
 		return "error: command is required"
 	}
 	c, t := a.c, a.t
+	command = dropJobFolderCd(command, func(jobID string) bool { return c.jobOf(jobID, t.ID) })
 	if w := outsideWorkspace(command); w != "" {
 		t.logf("info", "%s: skipped a command outside the project (%s): %s", a.label, w, commandLine(command, 120))
 		return scopeRefusal(w)

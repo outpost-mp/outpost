@@ -91,9 +91,10 @@ var (
 
 // outsideWorkspace returns the first word of a command that points outside the
 // project folder ("/", "/tmp/x", "..", "../x", "~", "C:\"), or "". Programs
-// under /usr/bin, /bin and /usr/local/bin and /dev/null-style files are fine.
+// under /usr/bin, /bin and /usr/local/bin and /dev/null-style files are fine, and
+// so is a "/" that is a division in inline code (blankCodeSlashes).
 func outsideWorkspace(command string) string {
-	for _, w := range cmdWordRe.Split(command, -1) {
+	for _, w := range cmdWordRe.Split(blankCodeSlashes(command), -1) {
 		w = strings.Trim(w, `"'`)
 		if w == "" {
 			continue
@@ -122,4 +123,141 @@ func outsideWorkspace(command string) string {
 // scopeRefusal is the tool result for a command that was not run.
 func scopeRefusal(word string) string {
 	return fmt.Sprintf("skipped: this command was not run because it uses %q, which is outside the project. Only the project folder exists on the build node, and every command starts there: use relative paths, and use the list_files and search tools to look around.", word)
+}
+
+// jobFolderCdRe matches a command that first changes into the folder of a job on a node (<data>/work/ws_<job id>), and
+// takes the job id, bare or in quotes. Only the whole folder: not one inside it, and nothing the shell would expand.
+var jobFolderCdRe = regexp.MustCompile(`^\s*cd\s+(?:` +
+	`"(?:/|[A-Za-z]:[\\/])[^"'$` + "`" + `\n]*[\\/]work[\\/]ws_(job_[0-9a-z]+)[\\/]?"|` +
+	`'(?:/|[A-Za-z]:[\\/])[^"'\n]*[\\/]work[\\/]ws_(job_[0-9a-z]+)[\\/]?'|` +
+	`(?:/|[A-Za-z]:[\\/])[^\s"'$` + "`" + `;&|<>()*?\[\]{}]*[\\/]work[\\/]ws_(job_[0-9a-z]+)[\\/]?` +
+	`)[ \t]*(?:&&|;|\n)\s*`)
+
+// dropJobFolderCd takes a leading "cd <job folder> &&" off a command when own says that the job was this task's. A model
+// reads that path in the output of an earlier run, such as a traceback. Every run gets a folder of its own, which is gone
+// when it ends, and starts in it: so the path is never the coming run's, and the rest of the command alone does what was
+// meant. The folder of any other job stays in the command, for outsideWorkspace to refuse.
+func dropJobFolderCd(command string, own func(jobID string) bool) string {
+	m := jobFolderCdRe.FindStringSubmatch(command)
+	if m == nil || strings.Contains(m[0], "..") || !own(m[1]+m[2]+m[3]) { // one of the three is set
+		return command
+	}
+	if rest := command[len(m[0]):]; rest != "" {
+		return rest
+	}
+	return command
+}
+
+// jobOf reports whether a job was one of this item's (a task's, a chat's). A job too old to be kept is nobody's.
+func (c *Controller) jobOf(jobID, item string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	j := c.jobs[jobID]
+	return j != nil && item != "" && j.item == item
+}
+
+var (
+	codeProgramRe = regexp.MustCompile(`^(?:\S*/)?(?:node|nodejs|python[0-9.]*)$`)
+	codeOptionRe  = regexp.MustCompile(`^(?:-[A-Za-z]*[cep]|--eval|--print)$`)
+	// startsProgramsRe: code that can start another program, whose command line may be in one of its strings.
+	startsProgramsRe = regexp.MustCompile(`(?i)child_process|process\.binding|spawn|exec|shell|system|popen|subprocess|\bpty\b|\bzx\b|\bsh\b`)
+	// slashArgRe is a text method that is given "/": s.split("/").
+	slashArgRe = regexp.MustCompile(`\.(?:split|rsplit|join|startsWith|endsWith|startswith|endswith|includes|indexOf|lastIndexOf|strip|lstrip|rstrip)\((?:'/'|"/")\)`)
+)
+
+// blankCodeSlashes returns the command without the "/" that are no paths in code given to node -e or python3 -c: a
+// division (a / b), a tag's end (<br />), s.split("/"). A path in code stands in quotes of its own ('/'), and those stay.
+// Code that can start programs keeps them all ("find / -name x"), and so does a command that shellWords cannot read.
+func blankCodeSlashes(command string) string {
+	words, ok := shellWords(command)
+	if !ok {
+		return command
+	}
+	out := []byte(command)
+	for i := 0; i < len(words); i++ {
+		if !codeProgramRe.MatchString(command[words[i].from:words[i].to]) {
+			continue
+		}
+		for i++; i < len(words) && command[words[i].from] == '-'; i++ {
+			if !codeOptionRe.MatchString(command[words[i].from:words[i].to]) {
+				continue
+			}
+			if i++; i < len(words) {
+				blankSlashesIn(out[words[i].from:words[i].to])
+			}
+			break
+		}
+	}
+	return string(out)
+}
+
+// blankSlashesIn blanks them in one word of a command, its quotes included.
+func blankSlashesIn(code []byte) {
+	if code[0] != '\'' && code[0] != '"' || startsProgramsRe.Match(code) {
+		return
+	}
+	if code[0] == '"' && strings.ContainsAny(strings.ReplaceAll(string(code), "${", ""), "$`") {
+		return // the shell runs $(...) and `...` in double quotes
+	}
+	for _, m := range slashArgRe.FindAllIndex(code, -1) {
+		code[m[1]-3] = ' '
+	}
+	const around = " \t\r\n;&|<>()" // what cmdWordRe splits at
+	for i := 1; i < len(code)-1; i++ {
+		if code[i] == '/' && strings.IndexByte(around, code[i-1]) >= 0 && strings.IndexByte(around, code[i+1]) >= 0 {
+			code[i] = ' '
+		}
+	}
+}
+
+// shellWord is where a word of a command stands, its quotes included. An operator (; & | < > and brackets) or the end of
+// a line is a word of its own.
+type shellWord struct{ from, to int }
+
+// shellWords splits a command as sh does. ok is false for what it does not follow: a quote that is not closed, and <<,
+// whose lines are not commands.
+func shellWords(s string) (words []shellWord, ok bool) {
+	start := -1
+	end := func(i int) {
+		if start >= 0 {
+			words = append(words, shellWord{start, i})
+			start = -1
+		}
+	}
+	for i := 0; i < len(s); i++ {
+		switch b := s[i]; {
+		case b == ' ' || b == '\t' || b == '\r':
+			end(i)
+		case strings.IndexByte("\n;&|<>()", b) >= 0:
+			if strings.HasPrefix(s[i:], "<<") {
+				return nil, false
+			}
+			end(i)
+			words = append(words, shellWord{i, i + 1})
+		case b == '#' && start < 0: // a comment
+			for i+1 < len(s) && s[i+1] != '\n' {
+				i++
+			}
+		default:
+			if start < 0 {
+				start = i
+			}
+			if b == '\\' {
+				i++
+			}
+			if b != '\'' && b != '"' {
+				continue
+			}
+			for i++; i < len(s) && s[i] != b; i++ {
+				if b == '"' && s[i] == '\\' {
+					i++
+				}
+			}
+			if i >= len(s) {
+				return nil, false
+			}
+		}
+	}
+	end(len(s))
+	return words, true
 }
