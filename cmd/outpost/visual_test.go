@@ -487,6 +487,7 @@ func TestBrowserWithoutGraphicsCardList(t *testing.T) {
 // An app that started where the browser crashed, and not on the node the screenshot moved to, is not a broken app:
 // no fix round may follow (appNoStart).
 func TestAppThatStartedBeforeTheMoveIsNotBroken(t *testing.T) {
+	unixOnly(t) // the stand-in browser and the app are sh scripts
 	for _, tool := range []string{"curl", "python3"} {
 		if _, err := exec.LookPath(tool); err != nil {
 			t.Skip("needs " + tool)
