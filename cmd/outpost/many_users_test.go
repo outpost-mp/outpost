@@ -159,6 +159,8 @@ func TestPicturesTakeTurns(t *testing.T) {
 		return out.Generation.ID
 	}
 	big := create("hog", `{"model":"flux1-schnell-q8","prompt":"many","count":4,"seed":100}`)
+	for t0 := time.Now(); !time.Now().After(t0); { // the clock of Windows stands still for a while: which one was first must be known
+	}
 	one := create("one", `{"model":"flux1-schnell-q8","prompt":"single","count":1,"seed":900}`)
 	runGenLoop(t, c)
 	waitGen(t, c, big, "done")
