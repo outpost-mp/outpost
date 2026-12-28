@@ -407,3 +407,76 @@ func TestScreenshotsUseAShortTempFolder(t *testing.T) {
 		t.Errorf("no sh on Windows: %v", a)
 	}
 }
+
+// A browser that crashes is tried once more, on another node when there is one, without OpenGL, and the
+// log names the node that crashed and the one that took over.
+func TestCrashedBrowserIsRetriedElsewhere(t *testing.T) {
+	dir := t.TempDir()
+	png := filepath.Join(dir, "p.png")
+	os.WriteFile(png, []byte("\x89PNG\r\n\x1a\nxxxx"), 0o644)
+	script := func(name, body string) string {
+		p := filepath.Join(dir, name)
+		os.WriteFile(p, []byte("#!/bin/sh\n"+body), 0o755)
+		return p
+	}
+	crash := script("crash", "echo 'x:FATAL:gpu.cc(1)] GPU process is not usable.' >&2\nexit 134\n")
+	// works only with the retry's flag, so the second page shows that the call stayed on the node and kept it
+	good := script("good", `case "$*" in *--use-gl=disabled*) ;; *) exit 1;; esac
+for a in "$@"; do case "$a" in --screenshot=*) cp `+png+` "${a#--screenshot=}";; esac; done
+`)
+	for _, two := range []bool{true, false} {
+		c := newShotController(crash)
+		fakeExecNode(t, c, "n")
+		want := "once more, on n."
+		if two {
+			c.nodes["z"] = &NodeRec{ID: "z", Name: "z", ExecEnabled: true,
+				Hello: &Hello{Shell: shellSh, Tools: []ToolInfo{{Name: "chromium", Cmd: "chromium", Path: good}}}}
+			fakeExecNode(t, c, "z")
+			want = "once more, on z."
+		}
+		c.nodes["n"].Hello.Tools[0].Path = crash
+		tk := shotTask(t)
+		tk.writeFile("index.html", "x")
+		tk.writeFile("two.html", "x")
+		targets := []shotTarget{{Label: "index", Page: "index.html"}, {Label: "two", Page: "two.html"}}
+		shots, err := c.renderShots(context.Background(), tk, targets)
+		if !two && (err == nil || !strings.Contains(err.Error(), "the browser failed on n (exit 134)")) {
+			t.Fatalf("one node: %v", err)
+		}
+		if two && (err != nil || len(shots) != 2) {
+			t.Fatalf("two nodes: %v %+v", err, shots)
+		}
+		logs := ""
+		for _, l := range tk.Events {
+			logs += l.Text + "\n"
+		}
+		if !strings.Contains(logs, want) {
+			t.Errorf("want %q in the log:\n%s", want, logs)
+		}
+	}
+}
+
+// Where the sandbox shows /sys/bus/pci and refuses to list it, the browser is started without OpenGL: the driver asks
+// pciHidden, the screenshot commands ask the same thing in shell.
+func TestBrowserWithoutGraphicsCardList(t *testing.T) {
+	was := pciList
+	t.Cleanup(func() { pciList = was })
+	pciList = filepath.Join(t.TempDir(), "none")
+	if pciHidden() {
+		t.Error("a missing list is not a hidden one")
+	}
+	if os.Getuid() != 0 {
+		pciList = t.TempDir()
+		os.Chmod(pciList, 0)
+		list := pciList
+		t.Cleanup(func() { os.Chmod(list, 0o700) })
+		if !pciHidden() {
+			t.Error("a list that may not be read is hidden")
+		}
+	}
+	for _, sh := range []string{shotArgv([]string{"/usr/bin/chromium"})[2], appShotScript} {
+		if !strings.Contains(sh, "gl="+noGLFlag) || !strings.Contains(sh, was) || !strings.Contains(sh, "$gl") {
+			t.Errorf("a screenshot command does not check for hidden graphics cards:\n%s", sh)
+		}
+	}
+}

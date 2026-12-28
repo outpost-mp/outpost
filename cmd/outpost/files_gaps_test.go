@@ -531,12 +531,12 @@ func TestPreviewOfAnApp(t *testing.T) {
 		t.Errorf("not its fault: %q", s)
 	}
 	res = execDone(ExecOutput{ExitCode: 1, StderrTail: "chrome crashed\nmore"})
-	if _, err := c.renderShots(t.Context(), tk, targets); err == nil || !strings.Contains(err.Error(), "the browser failed (exit 1): chrome crashed") {
+	if _, err := c.renderShots(t.Context(), tk, targets); err == nil || !strings.Contains(err.Error(), "the browser failed on lin (exit 1): chrome crashed") {
 		t.Errorf("browser: %v", err)
 	}
 	noise := "[1:2:ERROR:dbus/bus.cc:405] Failed to connect to the bus: x\n"
 	for tail, want := range map[string]string{noise: "it did not say why", noise + "odd\n[1:2:FATAL:zygote.cc:1] no memory\nmore": "[1:2:FATAL:zygote.cc:1] no memory", noise + "odd": "odd"} {
-		if got := browserFailed(&ExecOutput{ExitCode: 134, StderrTail: tail}).Error(); got != "the browser failed (exit 134): "+want {
+		if got := browserFailed("n1", &ExecOutput{ExitCode: 134, StderrTail: tail}).Error(); got != "the browser failed on n1 (exit 134): "+want {
 			t.Errorf("%q", got)
 		}
 	}
