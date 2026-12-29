@@ -318,7 +318,7 @@ function msgItem(t, m, liveQuestions, livePlan) {
     }
     const edited = m.edited ? '<span class="edited-mark">edited</span>' : '';
     const btn = canEditMsg(t, m) ? `<button class="msg-tool" data-act="task-msg-edit" data-msg="${esc(m.id)}" title="Edit message" aria-label="Edit message">${PENCIL}</button>` : '';
-    return { key, cls: 'from-user', html: `<div class="bubble-row">${btn}<div class="bubble">${tag}${esc(m.text)}${pics}${edited}</div></div>` };
+    return { key, cls: 'from-user', html: `<div class="bubble-row">${btn}<div class="bubble">${tag}${mdTyped(m.text)}${pics}${edited}</div></div>` };
   }
   if (m.role === 'event' || m.kind === 'event') return { key, cls: 'event-row', html: `<span>${esc(m.text)}</span>` };
   switch (m.kind) {
@@ -527,7 +527,7 @@ function planCard(t, m, live) {
   const diffSel = (s) => live && planAdjust === t.id ? `<select class="small" data-diff="${esc(s.id)}" aria-label="Difficulty of ${esc(s.title)}" title="Hard subtasks go to the strongest model; easy ones to the fastest node">${['easy', 'normal', 'hard'].map((d) => `<option value="${d}" ${(s.difficulty || 'normal') === d ? 'selected' : ''}>${d}</option>`).join('')}</select>`
     : (s.difficulty && s.difficulty !== 'normal' ? `<span class="tag">${esc(s.difficulty)}</span>` : '');
   const subs = (p.subtasks || []).map((s) => `<li><details><summary><span class="st-title" dir="auto">${esc(s.title)}</span>${diffSel(s)}<span class="st-files">${s.kind === 'investigate' ? (s.edits ? 'works with tools, may change files' : 'investigates, writes no files') : s.files.map(esc).join(', ')}</span>${subEst(s)}</summary>
-      <p class="st-ins">${esc(s.instructions)}</p>${s.depends_on && s.depends_on.length ? `<p class="st-dep">Starts after ${s.depends_on.map((d) => esc(subTitle(p, d))).join(', ')}</p>` : ''}</details></li>`).join('');
+      <div class="st-ins">${mdTyped(s.instructions)}</div>${s.depends_on && s.depends_on.length ? `<p class="st-dep">Starts after ${s.depends_on.map((d) => esc(subTitle(p, d))).join(', ')}</p>` : ''}</details></li>`).join('');
   const facts = [p.language ? esc(p.language) : '', p.test_command ? `tests: <code>${esc(p.test_command)}</code>` : 'no automated tests', p.build_command ? `build: <code>${esc(p.build_command)}</code>` : '', p.fallback ? 'one agent task' : `${(p.subtasks || []).length} subtasks`,
     est ? `<span class="plan-est" title="${esc(`From each node's measured speed and the expected size of the files${est.rough ? '; some nodes have no measured speed yet, so this is rough' : ''}. Fix rounds after failing tests are not included.`)}">about ${estMin(est.seconds)} on ${est.nodes} node${est.nodes === 1 ? '' : 's'}${est.seconds - est.write_seconds > 1 ? ` (writing ${estMin(est.write_seconds)}, tests ${estMin(est.seconds - est.write_seconds)})` : ''}${est.rough ? ', rough' : ''}</span>` : ''].filter(Boolean).join(' · ');
   let actions = '';
@@ -562,7 +562,7 @@ function planCard(t, m, live) {
   }
   const pencil = editable ? `<button class="msg-tool shown" data-act="task-pe-open" data-msg="${esc(m.id)}" title="Edit plan" aria-label="Edit plan">${PENCIL}</button>` : '';
   return `<div class="card-msg plan ${live ? 'live' : ''}"><div class="card-head">Plan · ${esc(p.title || '')}${m.edited ? ' <span class="edited-mark inline">edited</span>' : ''}${pencil}</div>
-    ${planByLine(t, live)}${assumedBox(t, m, live)}${m.text ? `<p>${esc(m.text)}</p>` : ''}<p class="plan-summary">${esc(p.summary || '')}</p><p class="plan-facts">${facts}</p>
+    ${planByLine(t, live)}${assumedBox(t, m, live)}${m.text ? `<div class="plan-note">${mdTyped(m.text)}</div>` : ''}<div class="plan-summary">${mdTyped(p.summary || '')}</div><p class="plan-facts">${facts}</p>
     <ol class="plan-steps">${subs}</ol>${fileOpsNote(p)}${actions}</div>`;
 }
 // Files the plan removes or moves (fileops.go), shown before approval.
@@ -590,7 +590,7 @@ function progressCard(t) {
     else if (x.status === 'running') who = `writing on ${esc(x.node_name || '…')}${x.attempts ? ` · try ${x.attempts + 1}` : ''}`;
     else if (s.kind === 'investigate' && (x.status === 'written' || x.status === 'done')) who = `${s.edits ? 'worked' : 'investigated'} on ${esc(x.node_name || 'the planner')}${x.agent_calls ? ` · ${x.agent_calls} tool calls` : ''}`;
     else if (x.status === 'reviewing' || x.status === 'written') who = `${esc(x.node_name || '')} wrote it · ${esc(x.reviewer || 'another node')} is checking`;
-    else if (x.status === 'done') who = `${x.by_planner ? 'written by the planner' : esc(x.node_name || '')}${x.reviewer ? ` · checked by ${esc(x.reviewer)}${x.review_fixed ? ', who fixed it' : ''}` : ''}${x.best_of ? ` · best of several: ${esc(x.best_of)}` : ''}`;
+    else if (x.status === 'done') who = `${x.by_planner ? 'written by the planner' : esc(x.node_name || '')}${x.reviewer ? ` · checked by ${esc(x.reviewer)}${x.review_fixed ? ', who fixed it' : ''}` : ''}${x.best_of ? ` · best of several: ${esc(x.best_of_n > 1 ? x.best_of.split(' won: ')[0] + ' won' : x.best_of)}` : ''}`; // the judge's reason is long: Compare shows it
     else if (x.status === 'failed') who = esc(x.error || 'failed');
     else who = s.depends_on && s.depends_on.length ? `waits for ${s.depends_on.map((d) => esc(subTitle(plan, d))).join(', ')}` : 'waiting for a free node';
     const lives = liveFor((c) => c.sub === s.id).map(([id, c]) => livePane(c, id, x.status)).join('');

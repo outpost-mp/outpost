@@ -255,7 +255,7 @@ there; under an answer, **Regenerate** asks again, **Try on…** asks again on a
 **Branch** starts a new chat with the conversation up to that point (its images, files and instructions come
 too; a branch of a project conversation is a conversation of the same project, and the chat's connectors come along). Nothing is thrown away: the earlier message or answer, and everything that followed it, stays as a
 version, and the **‹ 1 / 2 ›** arrows switch between versions (up to 100 per message; beyond that the oldest
-goes). Only the version on screen is sent to the model. A research report in a project conversation cannot be regenerated on its own: ask for the research again. **Copy** copies a message's text.
+goes). Only the version on screen is sent to the model. A research report in a project conversation cannot be regenerated on its own: ask for the research again. **Copy** copies a message's text. The messages you send show `code`, **bold**, lists and fenced code blocks formatted (so do a task's plan and its subtask instructions); everything else stays as you typed it, and Copy, Edit and the model get the original text.
 
 **The same chat in several places.** You can have a chat open in several tabs, on a phone and on a computer at once. Each place
 shows new messages, names and answers by itself, also after a laptop slept or the network was away. When two places send in the
