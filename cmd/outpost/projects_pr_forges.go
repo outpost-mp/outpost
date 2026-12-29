@@ -153,6 +153,7 @@ type forgeStatus struct {
 	Status      string `json:"status"`
 	Description string `json:"description"`
 	MayFail     bool   `json:"allow_failure"`
+	TargetURL   string `json:"target_url"` // Gitea: the job's page
 }
 
 func (h forgeHost) Checks(ctx context.Context, sha string) (ciResult, error) {
@@ -161,7 +162,15 @@ func (h forgeHost) Checks(ctx context.Context, sha string) (ciResult, error) {
 	if err != nil {
 		return res, err
 	}
-	settled := !slices.ContainsFunc(list, func(s forgeStatus) bool { return s.Status != "success" && s.Status != "skipped" })
+	settled := !slices.ContainsFunc(list, func(s forgeStatus) bool {
+		switch s.Status {
+		case "success", "warning", "skipped", "manual":
+			return false
+		case "failed":
+			return !s.MayFail
+		}
+		return true
+	})
 	if h.gitlab() && settled { // before saying that nothing failed: a pipeline of the merged result is not among the commit's own
 		more, err := h.mergedJobs(ctx, sha)
 		if err != nil {
@@ -170,6 +179,7 @@ func (h forgeHost) Checks(ctx context.Context, sha string) (ciResult, error) {
 		list = append(list, more...)
 	}
 	ran := 0
+	var pages []string // of res.Failed, in the same order
 	for _, s := range list {
 		name := firstNonEmpty(s.Name, s.Context)
 		switch s.Status {
@@ -181,6 +191,7 @@ func (h forgeHost) Checks(ctx context.Context, sha string) (ciResult, error) {
 				break
 			}
 			res.Failed = append(res.Failed, ciFailure{Name: name, Text: s.Description})
+			pages = append(pages, s.TargetURL)
 			if h.gitlab() && len(res.Failed) <= 5 {
 				if log := h.log(ctx, fmt.Sprintf("%s/jobs/%d/trace", h.src.repoAPI(), s.ID)); log != "" {
 					res.Failed[len(res.Failed)-1].Text = log
@@ -195,7 +206,7 @@ func (h forgeHost) Checks(ctx context.Context, sha string) (ciResult, error) {
 	}
 	res.None = ran == 0 && res.Unread == ""
 	if len(res.Failed) > 0 && !h.gitlab() {
-		h.giteaLogs(ctx, sha, res.Failed)
+		h.giteaLogs(ctx, sha, res.Failed, pages)
 	}
 	return res, nil
 }
@@ -276,8 +287,9 @@ func (h forgeHost) mergedJobs(ctx context.Context, sha string) ([]forgeStatus, e
 }
 
 // giteaLogs adds the logs of failed Actions jobs, where the server has a way to get them (Gitea from 1.25 on; Forgejo
-// has none yet). A status is named "<workflow> / <job> (<event>)".
-func (h forgeHost) giteaLogs(ctx context.Context, sha string, failed []ciFailure) {
+// has none yet). A status is named "<workflow> / <job> (<event>)" and links to its job's page (pages, as long as
+// failed). Two workflows may have a job of the same name, so the page decides; the name only where it can mean one job.
+func (h forgeHost) giteaLogs(ctx context.Context, sha string, failed []ciFailure, pages []string) {
 	var runs struct {
 		List []struct {
 			ID int64 `json:"id"`
@@ -287,27 +299,45 @@ func (h forgeHost) giteaLogs(ctx context.Context, sha string, failed []ciFailure
 	if h.get(ctx, api+"/runs?limit=20&head_sha="+url.QueryEscape(sha), &runs) != nil {
 		return
 	}
-	left := 5
+	type job struct {
+		ID         int64  `json:"id"`
+		Name       string `json:"name"`
+		Conclusion string `json:"conclusion"`
+		Page       string `json:"html_url"`
+	}
+	var all []job
 	for _, r := range runs.List {
 		var jobs struct {
-			List []struct {
-				ID         int64  `json:"id"`
-				Name       string `json:"name"`
-				Conclusion string `json:"conclusion"`
-			} `json:"jobs"`
+			List []job `json:"jobs"`
 		}
 		if h.get(ctx, fmt.Sprintf("%s/runs/%d/jobs?limit=50", api, r.ID), &jobs) != nil {
 			continue
 		}
 		for _, j := range jobs.List {
-			i := slices.IndexFunc(failed, func(f ciFailure) bool { return strings.Contains(f.Name, "/ "+j.Name+" (") })
-			if j.Conclusion != "failure" || i < 0 || left == 0 {
+			if j.Conclusion == "failure" {
+				all = append(all, j)
+			}
+		}
+	}
+	named := func(name string, j job) bool { return strings.Contains(name, "/ "+j.Name+" (") }
+	left := 5
+	for i := range failed {
+		k := slices.IndexFunc(all, func(j job) bool {
+			return pages[i] != "" && j.Page != "" && strings.HasSuffix(j.Page, "/"+strings.TrimPrefix(pages[i], "/"))
+		})
+		if k < 0 {
+			same := func(j job) bool { return named(failed[i].Name, j) }
+			k = slices.IndexFunc(all, same)
+			if k < 0 || slices.ContainsFunc(all[k+1:], same) || slices.ContainsFunc(failed, func(f ciFailure) bool { return f.Name != failed[i].Name && named(f.Name, all[k]) }) {
 				continue
 			}
-			left--
-			if log := h.log(ctx, fmt.Sprintf("%s/jobs/%d/logs", api, j.ID)); log != "" {
-				failed[i].Text = log
-			}
+		}
+		if left == 0 {
+			break
+		}
+		left--
+		if log := h.log(ctx, fmt.Sprintf("%s/jobs/%d/logs", api, all[k].ID)); log != "" {
+			failed[i].Text = log
 		}
 	}
 }

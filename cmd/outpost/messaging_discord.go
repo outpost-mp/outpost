@@ -56,20 +56,32 @@ type discord struct {
 	base   string
 	token  string
 	forms  []string
-	chats  func() []string // the chats of the people who are linked
-	skew   atomic.Int64    // Discord's clock less ours, ns
-	limits sync.Map        // chat -> the largest file Discord takes there, int64
-	me     atomic.Value    // the bot's own id, string
-	signin time.Time       // the last one; only run's goroutine uses it
-	again  time.Duration   // before the next connection, doubled for every one that did not last
+	chats  func() map[string]dcPlace // the chats of the people who are linked, and how far each was read
+	skew   atomic.Int64              // Discord's clock less ours, ns
+	limits sync.Map                  // chat -> the largest file Discord takes there, int64
+	me     atomic.Value              // the bot's own id, string
+	signin time.Time                 // the last one; only run's goroutine uses it
+	again  time.Duration             // before the next connection, doubled for every one that did not last
 }
 
-func newDiscord(token string, chats func() []string) *discord {
+func newDiscord(token string, chats func() map[string]dcPlace) *discord {
 	base, again := "https://discord.com/api/v10", 2*time.Second
 	if u := os.Getenv("OUTPOST_DISCORD_URL"); u != "" { // tests: a stand-in server
 		base, again = strings.TrimRight(u, "/"), 10*time.Millisecond
 	}
 	return &discord{base: base, token: token, forms: secretForms(token), chats: chats, again: again}
+}
+
+// dcPlace is how far a linked chat was read, and what past that was handled already.
+type dcPlace struct {
+	read  int64
+	ahead []int64
+}
+
+// hasChat reports whether somebody linked writes in this chat.
+func (d *discord) hasChat(ch string) bool {
+	_, ok := d.chats()[ch]
+	return ok
 }
 
 // dcError is a refusal by Discord.
@@ -272,7 +284,7 @@ func (d *discord) fromInteraction(i *dcInteraction) (in msgIn, ok bool) {
 	}
 	in = msgIn{Seq: dcSeq(i.ID), Ext: i.User.ID, To: i.Channel, Name: firstNonEmpty(i.User.Global, i.User.Name), Handle: i.User.Name,
 		Ack: i.ID + "/" + i.Token, Direct: i.Guild == "" && (i.Context == nil || *i.Context == 1) && !i.User.Bot && isDigits(i.User.ID) && isDigits(i.Channel)}
-	if i.Limit > 0 && in.Direct && slices.Contains(d.chats(), i.Channel) {
+	if i.Limit > 0 && in.Direct && d.hasChat(i.Channel) {
 		d.limits.Store(i.Channel, i.Limit)
 	}
 	if i.Type == 2 {
@@ -309,19 +321,40 @@ type dcInbox struct {
 	seen   map[int64]bool
 	order  []int64
 	unread map[string]int64 // chat -> the id after which it still has to be read
+	begun  bool             // there was a connection before in this run
 }
 
-func (x *dcInbox) take(ctx context.Context, in msgIn) {
-	x.mu.Lock()
-	defer x.mu.Unlock() // got only saves and queues
-	if ctx.Err() != nil || x.seen[in.Seq] {
+// noteLocked remembers that a message was handled. x.mu must be held.
+func (x *dcInbox) noteLocked(id int64) {
+	if x.seen[id] {
 		return
 	}
-	x.seen[in.Seq] = true
-	if x.order = append(x.order, in.Seq); len(x.order) > dcHandled {
+	x.seen[id] = true
+	if x.order = append(x.order, id); len(x.order) > dcHandled {
 		delete(x.seen, x.order[0])
 		x.order = slices.Clone(x.order[1:])
 	}
+}
+
+// take gives a message on. read: it came from reading a chat, oldest first.
+func (x *dcInbox) take(ctx context.Context, in msgIn, read bool) {
+	x.mu.Lock()
+	defer x.mu.Unlock() // got only saves and queues
+	if ctx.Err() != nil {
+		return
+	}
+	if x.seen[in.Seq] {
+		if read { // it came live while older ones were unread: now they are not
+			x.got(msgIn{Seq: x.last, Own: in.Seq, Seen: true, Ext: in.Ext, To: in.To, Direct: in.Direct})
+		}
+		return
+	}
+	if _, behind := x.unread[in.To]; read || !behind {
+		in.Own = in.Seq
+	} else {
+		in.Ahead = in.Seq
+	}
+	x.noteLocked(in.Seq)
 	// The number that is saved only grows, though messages of two chats can come out of order.
 	x.last = max(x.last, in.Seq)
 	in.Seq = x.last
@@ -477,19 +510,20 @@ func (d *discord) session(ctx context.Context, up func(), box *dcInbox) error {
 				d.me.Store(r.User.ID)
 				ready = true
 				up()
-				reading.Go(func() { d.catchUp(ctx, box) })
+				chats := d.behind(box) // before a live message is taken
+				reading.Go(func() { d.catchUp(ctx, box, chats) })
 			case "MESSAGE_CREATE":
 				var m dcMessage
 				if json.Unmarshal(e.Data, &m) == nil && m.Author.ID != d.me.Load() {
 					if in, ok := d.fromMessage(&m); ok {
-						box.take(ctx, in)
+						box.take(ctx, in, false)
 					}
 				}
 			case "INTERACTION_CREATE":
 				var i dcInteraction
 				if json.Unmarshal(e.Data, &i) == nil {
 					if in, ok := d.fromInteraction(&i); ok {
-						box.take(ctx, in)
+						box.take(ctx, in, false)
 					}
 				}
 			}
@@ -510,20 +544,37 @@ func dcClosed(err error, ready bool) error {
 	return hideAddr(err)
 }
 
+// behind marks the linked chats as unread from where each was left, and names them. The first connection of a run goes
+// by what was saved for each chat: the newest number of all chats may be past messages of one that was not read yet.
+func (d *discord) behind(box *dcInbox) (chats []string) {
+	saved := d.chats()
+	box.mu.Lock()
+	defer box.mu.Unlock()
+	for ch, place := range saved {
+		read := place.read
+		if !isDigits(ch) {
+			continue
+		}
+		chats = append(chats, ch)
+		for _, id := range place.ahead {
+			box.noteLocked(id)
+		}
+		if _, ok := box.unread[ch]; ok || box.last == 0 { // box.last 0: a new bot, nothing was ever handled
+			continue
+		}
+		if box.begun || read == 0 {
+			read = box.last
+		}
+		box.unread[ch] = read
+	}
+	box.begun = true
+	return chats
+}
+
 // catchUp reads what linked people wrote while there was no connection. A chat that cannot be read is tried again, also
 // after the next connection.
-func (d *discord) catchUp(ctx context.Context, box *dcInbox) {
+func (d *discord) catchUp(ctx context.Context, box *dcInbox, chats []string) {
 	day := (time.Now().Add(time.Duration(d.skew.Load())).Add(-dcCatchUp).UnixMilli() - dcEpoch) << 22
-	chats := slices.DeleteFunc(d.chats(), func(ch string) bool { return !isDigits(ch) })
-	box.mu.Lock()
-	if box.last > 0 { // otherwise a new bot: nothing was ever handled
-		for _, ch := range chats {
-			if _, ok := box.unread[ch]; !ok {
-				box.unread[ch] = box.last
-			}
-		}
-	}
-	box.mu.Unlock()
 	for wait := 2 * d.again; ; wait = min(wait*3, 10*time.Minute) {
 		left := false
 		for _, ch := range chats {
@@ -573,7 +624,7 @@ func (d *discord) readChat(ctx context.Context, ch string, after int64, box *dcI
 				continue
 			}
 			if in, ok := d.fromMessage(&list[i]); ok {
-				box.take(ctx, in)
+				box.take(ctx, in, true)
 			}
 		}
 		if ctx.Err() != nil {
@@ -656,8 +707,11 @@ func dcParts(m msgOut) []msgOut {
 }
 
 func (d *discord) send(ctx context.Context, to string, m msgOut) (id string, err error) {
-	for _, p := range dcParts(m) {
+	for i, p := range dcParts(m) {
 		if id, err = d.sendOne(ctx, to, p); err != nil {
+			if i > 0 {
+				err = msgPartly{err}
+			}
 			return "", err
 		}
 	}

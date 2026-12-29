@@ -55,6 +55,7 @@ func ciServerAPI(a *HTTPAPI) bool {
 // (/repos/{owner}/{repo}); same tells two servers apart, so a change while a card waits is seen.
 type workflowServer struct {
 	name, repo, same string
+	github           bool   // it runs .github/workflows only
 	token            string // to scrub from file contents (the saved APIs' replies are scrubbed by apiDo)
 	do               func(ctx context.Context, method, path string, body any) (status int, reply []byte, err error)
 }
@@ -75,7 +76,7 @@ func (c *Controller) workflowServers(p *Project, uid string) []workflowServer {
 	}
 	if repo, token, ok := c.ciCredentials(p); ok {
 		h := githubHost{repo: repo, token: token}
-		out = append(out, workflowServer{name: "GitHub", repo: repo, token: token, same: "github\x00" + repo + "\x00" + token,
+		out = append(out, workflowServer{name: "GitHub", github: true, repo: repo, token: token, same: "github\x00" + repo + "\x00" + token,
 			do: func(ctx context.Context, method, path string, body any) (int, []byte, error) {
 				var raw json.RawMessage
 				status, msg, err := h.api(ctx, method, path, body, rawInto(method, &raw))
@@ -97,7 +98,7 @@ func rawInto(method string, raw *json.RawMessage) any {
 }
 
 func (c *Controller) apiWorkflows(a *HTTPAPI, repo string) workflowServer {
-	return workflowServer{name: a.Name, repo: repo, same: strings.Join([]string{a.ID, a.BaseURL, a.CertPin, a.HeaderEnc, repo}, "\x00"),
+	return workflowServer{name: a.Name, github: a.Kind == apiKindGitHub, repo: repo, same: strings.Join([]string{a.ID, a.BaseURL, a.CertPin, a.HeaderEnc, repo}, "\x00"),
 		do: func(ctx context.Context, method, path string, body any) (int, []byte, error) {
 			res, err := c.apiDo(ctx, a, &apiRequest{Method: method, Path: "/repos/" + repo + path, Body: body})
 			switch {
@@ -195,7 +196,11 @@ func (s workflowServer) Files(ctx context.Context, branch string) (map[string]st
 		q = "?ref=" + url.QueryEscape(branch)
 	}
 	out := map[string]string{}
-	for _, dir := range workflowDirs {
+	dirs := workflowDirs
+	if s.github {
+		dirs = []string{".github/workflows"} // the other folders mean nothing there
+	}
+	for _, dir := range dirs {
 		status, b, err := s.do(ctx, http.MethodGet, "/contents/"+dir+q, nil)
 		if status == 404 {
 			continue

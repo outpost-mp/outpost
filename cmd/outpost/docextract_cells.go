@@ -6,6 +6,7 @@ package main
 import (
 	"bytes"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -377,6 +378,7 @@ func csvSepOf(name string, data []byte) (sep byte, skip int) {
 	seps := []byte{';', '\t', ','} // of two that fit equally well the first
 	want, same := make([]int, len(seps)), []bool{true, true, true}
 	n, quoted, some := 0, false, false
+	titled := false // a first line without any separator is a title over the table
 	count := make([]int, len(seps))
 	// decimals: every comma so far stands between two digits, one to a column of the other separators (1,5;2,5).
 	decimals, inCol := true, false
@@ -384,6 +386,10 @@ func csvSepOf(name string, data []byte) (sep byte, skip int) {
 	digit := func(i int) bool { return i >= 0 && i < len(head) && head[i] >= '0' && head[i] <= '9' }
 	end := func() {
 		if !some {
+			return
+		}
+		if n == 0 && !titled && !slices.ContainsFunc(count, func(c int) bool { return c > 0 }) {
+			titled, some = true, false
 			return
 		}
 		for i := range seps {
@@ -419,6 +425,9 @@ func csvSepOf(name string, data []byte) (sep byte, skip int) {
 		end() // one line without an end
 	}
 	best := -1
+	if titled && n < 2 { // one line below it says too little
+		return ',', 0
+	}
 	for i := range seps {
 		if same[i] && want[i] > 0 && (best < 0 || want[i] > want[best] && !(seps[i] == ',' && decimals)) {
 			best = i

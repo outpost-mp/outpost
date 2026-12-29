@@ -10,7 +10,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"regexp"
+	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 const (
@@ -82,15 +86,25 @@ type stashFound struct {
 	searched string
 }
 
+// citationRe is how an answer names passages: [2], or several at once as in [1, 3].
+var citationRe = regexp.MustCompile(`\[\s*(\d+(?:\s*[,;]\s*\d+)*)\s*\]`)
+
 // apply puts the sources the answer cited (all of them when it cited none) and the "Searched" line on the message.
 func (f *stashFound) apply(m *ChatMsg) {
 	if f == nil {
 		return
 	}
 	m.Searched = f.searched
+	named := map[int]bool{}
+	for _, group := range citationRe.FindAllStringSubmatch(m.Text, -1) {
+		for _, n := range strings.FieldsFunc(group[1], func(r rune) bool { return !unicode.IsDigit(r) }) {
+			i, _ := strconv.Atoi(n)
+			named[i] = true
+		}
+	}
 	var cited []StashSource
 	for _, s := range f.sources {
-		if strings.Contains(m.Text, fmt.Sprintf("[%d]", s.N)) {
+		if named[s.N] {
 			cited = append(cited, s)
 		}
 	}
@@ -241,10 +255,10 @@ func passagesFor(hits []hitView, most, chars int, folder func(hitView) string) (
 		top = max(top, h.Fused) // not always the first: a reranker may have changed the order
 	}
 	for _, h := range hits {
-		if !h.relevant() || h.Fused < stashMinPart*top || len(given) >= most || size+len(h.Text) > chars && len(given) > 0 {
+		if !h.relevant() || h.Fused < stashMinPart*top || len(given) >= most || size+utf8.RuneCountInString(h.Text) > chars && len(given) > 0 {
 			continue
 		}
-		given, size = append(given, h), size+len(h.Text)
+		given, size = append(given, h), size+utf8.RuneCountInString(h.Text)
 		from := h.ResName
 		if folder != nil {
 			if n := folder(h); n != "" {
