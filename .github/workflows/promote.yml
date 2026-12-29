@@ -24,7 +24,11 @@ name: Promote dev to main
 # A promotion that changes only documentation moves main but publishes no release.
 on:
   schedule:
-    - cron: '30 7 * * *'   # 02:30 Indianapolis in winter, 03:30 in summer (cron is UTC)
+    # Cron is UTC: 6:17 and 10:17 PM Indianapolis in winter, an hour later in summer. GitHub started this workflow 7 to 10
+    # hours late at the old time (07:30 UTC), after the lab's nightly runs (08:30 to 09:15 UTC), which test main. The second
+    # start is a spare one: it does nothing when the first of that evening ran.
+    - cron: '17 23 * * *'
+    - cron: '17 3 * * *'
   workflow_dispatch:
     inputs:
       min_age_hours:
@@ -77,6 +81,14 @@ jobs:
           set -eu
           case "$MIN_AGE_HOURS" in ''|*[!0-9]*) echo "::error::min_age_hours must be a whole number"; exit 1;; esac
           note() { echo "$1"; printf '%s\n' "- $1" >> "$GITHUB_STEP_SUMMARY"; }
+          # One scheduled promotion a night, whichever start comes first; a run by hand does not count. A night begins at 23:00
+          # UTC. The concurrency group above lets a run that is still going finish before this one gets here.
+          if [ "$GITHUB_EVENT_NAME" = schedule ]; then
+            NIGHT=$(date -u -d "$(date -u -d '23 hours ago' +%F) 23:00" +%FT%TZ)
+            RAN=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/promote.yml/runs?event=schedule&created=%3E%3D$NIGHT&per_page=20" \
+              --jq "[.workflow_runs[]|select(.id!=$GITHUB_RUN_ID and .status==\"completed\" and .conclusion!=\"cancelled\")]|length")
+            if [ "$RAN" -gt 0 ]; then echo "Tonight's scheduled promotion ran already (since $NIGHT); nothing to do."; exit 0; fi
+          fi
           git fetch origin main dev
           DEV=$(git rev-parse origin/dev)
           MAIN=$(git rev-parse origin/main)
