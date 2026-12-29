@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -205,8 +206,8 @@ func (pp *projectPulls) startWorkflow(s workflowServer, a workflowArgs, branch s
 	file, fileOK := workflowText(fileCtx, s, a.Workflow, branch)
 	fileCancel()
 	canonical, _ := json.Marshal(inputs)
-	grant := grantID("workflow", s.same, a.Workflow, file, string(canonical))
-	auto := fileOK && granted(pp.p, grant) && pp.asksToStart(a.Workflow, branch, inputs)
+	grant := grantID("workflow", s.same, a.Workflow, branch, file, string(canonical))
+	auto := fileOK && granted(pp.p, grant) && pp.asksToStart(s.name, a.Workflow, branch, inputs)
 	card := &ChatPrompt{State: "action", Kind: toolStartWorkflow, NoAlways: !fileOK, ID: newID("act"),
 		Title:   fmt.Sprintf("Start %s on %s?", a.Workflow, s.name),
 		What:    fmt.Sprintf("%s, branch %s", s.repo, branch),
@@ -219,8 +220,8 @@ func (pp *projectPulls) startWorkflow(s workflowServer, a workflowArgs, branch s
 		card.Note = "Inputs not shown take the workflow's defaults. " + card.Note
 	}
 	if fileOK {
-		card.AlwaysTitle = fmt.Sprintf("Start it, and from now on start %s with these inputs without this card when you ask. It asks again if the workflow file changes. Take it back in Project settings.", a.Workflow)
-		card.Note += " Always allow would cover this workflow file, as it is now, with these inputs."
+		card.AlwaysTitle = fmt.Sprintf("Start it, and from now on start %s on %s with these inputs without this card when you ask. It asks again if the workflow file changes. Take it back in Project settings.", a.Workflow, branch)
+		card.Note += " Always allow would cover this workflow file, as it is now, on this branch with these inputs."
 	}
 	ans := "yes"
 	if !auto {
@@ -249,9 +250,12 @@ func (pp *projectPulls) startWorkflow(s workflowServer, a workflowArgs, branch s
 			return "error: the workflow file changed, so nothing was started. The person can ask again."
 		}
 	}
+	if auto && !granted(pp.p, grant) {
+		return "error: Always allow was taken back, so nothing was started"
+	}
 	also := ""
 	if ans == "always" && fileOK {
-		label := fmt.Sprintf("Start %s on %s", a.Workflow, s.name)
+		label := fmt.Sprintf("Start %s on %s, branch %s", a.Workflow, s.name, branch)
 		if shown != "" {
 			label += " with " + oneLine(shown)
 		}
@@ -264,7 +268,6 @@ func (pp *projectPulls) startWorkflow(s workflowServer, a workflowArgs, branch s
 	if auto {
 		how = " without asking (Always allow)"
 		detail += " (without a card)"
-		pp.noStart[key] = true // once for one message
 	}
 	if err := now.Start(ctx, a.Workflow, branch, inputs); err != nil {
 		pp.c.auditAs(who.ID, who.Name, "", "workflow.start", clipText(detail+": failed", 400))
@@ -272,6 +275,7 @@ func (pp *projectPulls) startWorkflow(s workflowServer, a workflowArgs, branch s
 		return "error: " + err.Error()
 	}
 	pp.c.auditAs(who.ID, who.Name, "", "workflow.start", clipText(detail, 400))
+	pp.c.markDone(pp.chatID, pp.asked.id, "start:"+a.Workflow)
 	note(fmt.Sprintf("Started %s on %s%s", a.Workflow, branch, how))
 	return fmt.Sprintf("Started %s on branch %s on %s%s. The run shows up in workflows within a few seconds; how it ends is there too.%s", a.Workflow, branch, s.name, how, also)
 }
@@ -325,23 +329,12 @@ func workflowText(ctx context.Context, s workflowServer, workflow, branch string
 	return text, err == nil && text != ""
 }
 
-// asksToStart reports whether the person's own words order this run: they name the workflow or one of
-// its inputs, and the branch is one they named or the project's base branch.
-func (pp *projectPulls) asksToStart(workflow, branch string, inputs map[string]string) bool {
-	text := pp.c.typedText(pp.chatID)
-	if !plainRequest(text, askStartRe) {
-		return false
-	}
-	stem := strings.TrimSuffix(strings.TrimSuffix(workflow, ".yml"), ".yaml")
-	named := hasWord(text, workflow) || hasWord(text, stem) || hasWord(text, strings.TrimSuffix(stem, "s"))
-	for _, v := range inputs {
-		named = named || len(v) >= 3 && v != "true" && v != "false" && hasWord(text, v)
-	}
+// asksToStart reports whether the person's own words order this run. One start for one message goes
+// without a card.
+func (pp *projectPulls) asksToStart(server, workflow, branch string, inputs map[string]string) bool {
 	pp.p.mu.Lock()
 	base := pp.p.GitBase
 	pp.p.mu.Unlock()
-	elsewhere := onBranchRe.MatchString(text) // "on x" or "branch x": then it has to be this one
-	return named && (hasWord(text, branch) || branch == base && !elsewhere)
+	started := slices.ContainsFunc(pp.c.doneFor(pp.chatID, pp.asked.id), func(d string) bool { return strings.HasPrefix(d, "start:") })
+	return pp.asked.ours && !started && startOrdered(pp.asked.text, server, workflow, branch, base, inputs)
 }
-
-var onBranchRe = regexp.MustCompile(`(?i)\b(?:on|branch)\s+\S`)

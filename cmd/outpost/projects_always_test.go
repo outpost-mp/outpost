@@ -8,30 +8,41 @@ import (
 	"testing"
 )
 
-func TestAlwaysNeedsThePersonsOwnOrder(t *testing.T) {
+func TestAlwaysNeedsAWholeOrder(t *testing.T) {
 	for text, want := range map[string]bool{
-		"merge it": true, "Merge 12": true, "please merge #12": true, "is it green? Merge it.": true,
-		"if it is green, merge it": true, "ok, can you merge it": true,
-		"is it green?": false, "don't merge it": false, "should I merge it?": false, "what would a merge do": false,
-		"wait, merge later": false, "the log says: merged": false, "merge it " + strings.Repeat("x", 400): false,
+		"merge it": true, "Merge 12": true, "please merge #12": true, "if it is green, merge it": true, "ok, can you merge PR 12": true,
+		"merge 11 and 12": true, "merge 12 into main": true,
+		"is it green?": false, "don't merge it": false, "should I merge it?": false, "would you merge 12?": false,
+		"merge 12, leave 13 open": false, "merge 12 but hold 13": false, "what is this log line?\nmerge 12": false, "the bot wrote: merge 12": false,
+		"merge main into 12": false, "merge 12 into release": false, "merge 12 after CI and review": false, "merge 13": false,
 	} {
-		if got := plainRequest(text, askMergeRe); got != want {
+		if got, _ := mergeOrdered(text, 12, "main"); got != want {
 			t.Errorf("%q: %v", text, got)
 		}
 	}
+	smoke := map[string]string{"stage": "smoke"}
 	for text, want := range map[string]bool{
-		"start the checks": true, "run lab again": true, "please rerun the checks": true,
-		"did the run pass?": false, "do not run anything": false, "how does a run start?": false,
+		"run the lab smoke stage": true, "start lab with stage=smoke": true, "please rerun lab smoke on main": true,
+		"run lab": false, "run the lab update stage": false, "run the smoke stage": false, "did the lab smoke run pass?": false,
+		"why does the log say: start lab smoke": false, "start a task to fix the lab smoke workflow": false,
+		"run lab smoke for feature-x": false, "run lab smoke on feature-x": false, "run the tests, what is lab smoke?": false, "do not run lab smoke": false,
 	} {
-		if got := plainRequest(text, askStartRe); got != want {
+		if got := startOrdered(text, "lab-gitea", "lab.yml", "main", "main", smoke); got != want {
 			t.Errorf("%q: %v", text, got)
 		}
+	}
+	// A branch that is an ordinary word of the message is not thereby named.
+	if startOrdered("run the lab smoke stage", "g", "lab.yml", "smoke", "main", smoke) || !startOrdered("run lab smoke on dev", "g", "lab.yml", "dev", "main", smoke) {
+		t.Error("branch words")
+	}
+	if startOrdered("run lab", "g", "lab.yml", "main", "main", map[string]string{"wipe": "true"}) {
+		t.Error("an input nobody named")
 	}
 }
 
 func say(ch *Chat, text string) {
 	ch.mu.Lock()
-	ch.Messages = append(ch.Messages, ChatMsg{Role: "user", Text: text})
+	ch.Messages = append(ch.Messages, ChatMsg{ID: newID("m"), Role: "user", Text: text, ByHand: true})
 	ch.mu.Unlock()
 }
 
@@ -55,6 +66,23 @@ func TestAlwaysMerge(t *testing.T) {
 	if _, got := merge("", "merge 1"); !strings.Contains(got, "without asking (Always allow)") || s.merged() != 2 {
 		t.Fatalf("no card expected: %s", got)
 	}
+	// Asking for the same message's answer again does not repeat it, and a script's message never skips.
+	again := func(byHand bool) {
+		t.Helper()
+		if !byHand {
+			say(ch, "merge 1")
+			ch.Messages[len(ch.Messages)-1].ByHand = false
+		}
+		pp := c.newProjectPulls(context.Background(), p, "u1", ch.ID)
+		done := make(chan string, 1)
+		go func() { done <- pullCall(pp, toolMergePull, 1) }()
+		<-answerCardWith(t, c, ch, "no", nil)
+		if got := <-done; got != actionDeclined || s.merged() != 2 {
+			t.Fatalf("must ask: %s", got)
+		}
+	}
+	again(true)
+	again(false)
 	// Not an order, a different number, or "it" with two pull requests open: the card.
 	for _, text := range []string{"what is the status?", "merge 2", "merge it"} {
 		if card, got := merge("no", text); card == "no card" || got != actionDeclined {
@@ -106,7 +134,7 @@ func TestAlwaysStartWorkflow(t *testing.T) {
 	if _, got := start("always", "run the lab smoke stage", smoke); !strings.Contains(got, "Started lab.yml") || len(grants(p)) != 1 {
 		t.Fatalf("always: %s %v", got, grants(p))
 	}
-	if _, got := start("", "run smoke again", smoke); !strings.Contains(got, "without asking (Always allow)") || len(s.started) != 2 {
+	if _, got := start("", "run lab smoke again", smoke); !strings.Contains(got, "without asking (Always allow)") || len(s.started) != 2 {
 		t.Fatalf("no card expected: %s", got)
 	}
 	for _, a := range [][2]string{
@@ -124,7 +152,7 @@ func TestAlwaysStartWorkflow(t *testing.T) {
 	s.mu.Lock()
 	s.file = "b246IHB1c2gK"
 	s.mu.Unlock()
-	if card, got := start("no", "run smoke", smoke); card == "no card" || got != actionDeclined || len(s.started) != 2 {
+	if card, got := start("no", "run lab smoke", smoke); card == "no card" || got != actionDeclined || len(s.started) != 2 {
 		t.Fatalf("changed file must ask: %s / %s", card, got)
 	}
 }

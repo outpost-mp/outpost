@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -122,44 +123,140 @@ func (c *Controller) handleAlways(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"grants": out})
 }
 
-// typedText is the newest message of the chat when a person typed it, else "".
-func (c *Controller) typedText(chatID string) string {
+// byHand reports whether a request is a person at the web UI: a signed-in session, not a token, a
+// script, a connected program or a messaging app. Only such a message can skip a card.
+func (c *Controller) byHand(r *http.Request) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	k, found := c.liveSessionLocked(r)
+	return found && c.sessionUserLocked(k) != nil
+}
+
+// markByHand marks the message a request adds when a person at the web UI sent it.
+func (c *Controller) markByHand(r *http.Request) func(*ChatMsg) {
+	ours := c.byHand(r)
+	return func(m *ChatMsg) { m.ByHand = ours }
+}
+
+// askedMessage is the message this answer is to, as it was when the answer began.
+type askedMessage struct {
+	id, text string
+	ours     bool // typed by a person at the web UI
+}
+
+func (c *Controller) askedMessage(chatID string) askedMessage {
 	ch := c.getChat(chatID)
 	if ch == nil {
-		return ""
+		return askedMessage{}
 	}
 	ch.mu.Lock()
 	defer ch.mu.Unlock()
 	for i := len(ch.Messages) - 1; i >= 0; i-- {
 		if m := ch.Messages[i]; m.Role == "user" {
-			if m.notWritten() {
-				return ""
-			}
-			return m.Text
+			return askedMessage{id: m.ID, text: m.Text, ours: m.ByHand && !m.notWritten()}
 		}
 	}
-	return ""
+	return askedMessage{}
 }
 
-const askLead = `(?:^|[.!?;,:\n]\s*|\b(?:and|then)\s+)(?:(?:please|pls|ok|okay|yes|now|just|also|go ahead and|can you|could you|will you|would you)[\s,]+)*`
+// doneFor are the merges and starts already made on a message, with or without a card. They are kept
+// on the message, so that asking for its answer again does not repeat one without a card.
+func (c *Controller) doneFor(chatID, msgID string) []string {
+	ch := c.getChat(chatID)
+	if ch == nil {
+		return nil
+	}
+	ch.mu.Lock()
+	defer ch.mu.Unlock()
+	if i := ch.msgIndex(msgID); i >= 0 {
+		return slices.Clone(ch.Messages[i].Done)
+	}
+	return nil
+}
+
+func (c *Controller) markDone(chatID, msgID, what string) {
+	ch := c.getChat(chatID)
+	if ch == nil {
+		return
+	}
+	ch.mu.Lock()
+	defer ch.mu.Unlock()
+	if i := ch.msgIndex(msgID); i >= 0 {
+		ch.Messages[i].Done = append(ch.Messages[i].Done, what)
+		ch.saveLocked()
+	}
+}
+
+// A card is skipped only when the whole message is an order of one of these shapes. Anything else,
+// a second sentence, a second line, a quote or a condition, shows the card.
+const politeWords = `(?:(?:please|pls|ok|okay|yes|now|then|also|go ahead and|can you|could you|if (?:it is|it's|it’s) green)[ ,]+)*`
 
 var (
-	askMergeRe = regexp.MustCompile(`(?i)` + askLead + `merge\b`)
-	askStartRe = regexp.MustCompile(`(?i)` + askLead + `(?:run|start|trigger|launch|rerun|re-run|restart|kick off)\b`)
-	negationRe = regexp.MustCompile(`(?i)\b(?:no|not|never|don['’]?t|doesn['’]?t|without|wait|stop)\b`)
-	numberRe   = regexp.MustCompile(`\d+`)
+	mergeOrderRe = regexp.MustCompile(`(?i)^` + politeWords + `merge (it|this|(?:the )?(?:pr|pull request)|(?:(?:the )?(?:prs?|pull requests?) )?#?\d+(?:(?:, ?|,? and )#?\d+)*)(?: into ([\w./-]*[\w/-]))?(?:[ ,]+(?:please|now))?[.!]?$`)
+	startOrderRe = regexp.MustCompile(`(?i)^` + politeWords + `(?:run|start|trigger|launch|rerun|re-run|restart|kick off) ([^\n:;?!"'` + "`" + `]+?)[.!]?$`)
+	numberRe     = regexp.MustCompile(`\d+`)
 )
 
-// plainRequest reports whether text is a short request that uses the verb as an order.
-func plainRequest(text string, verb *regexp.Regexp) bool {
-	return utf8.RuneCountInString(text) <= maxAskingText && verb.MatchString(text) && !negationRe.MatchString(text)
+func orderText(text string) string {
+	text = strings.TrimSpace(text)
+	if utf8.RuneCountInString(text) > maxAskingText || strings.ContainsAny(text, "\n\r") {
+		return ""
+	}
+	return text
 }
 
-// hasWord reports whether word stands by itself in text, in any case.
-func hasWord(text, word string) bool {
-	if word == "" {
+// mergeOrdered reports whether text orders the merge of pull request n into base. it is true when the
+// message names no number: then the caller has to know which one is meant.
+func mergeOrdered(text string, n int, base string) (ok, it bool) {
+	m := mergeOrderRe.FindStringSubmatch(orderText(text))
+	if m == nil || m[2] != "" && m[2] != base {
+		return false, false
+	}
+	nums := numberRe.FindAllString(m[1], -1)
+	if len(nums) == 0 {
+		return true, true
+	}
+	return slices.Contains(nums, strconv.Itoa(n)), false
+}
+
+// startOrdered reports whether text orders this run and says nothing that the run does not: every word
+// is the workflow's name, one of its inputs, the branch (after "on" or "branch") or a filler word.
+// The workflow and every input value must be there. A branch other than the base must be named.
+func startOrdered(text, server, workflow, branch, base string, inputs map[string]string) bool {
+	m := startOrderRe.FindStringSubmatch(orderText(text))
+	if m == nil {
 		return false
 	}
-	re, err := regexp.Compile(`(?i)(?:^|[^\w./-])` + regexp.QuoteMeta(word) + `(?:$|[^\w/-])`)
-	return err == nil && re.MatchString(text)
+	stem := strings.ToLower(strings.TrimSuffix(strings.TrimSuffix(workflow, ".yml"), ".yaml"))
+	names := []string{strings.ToLower(workflow), stem, strings.TrimSuffix(stem, "s")}
+	filler := []string{"the", "a", "workflow", "check", "checks", "stage", "again", "please", "now", "with", "and", "gitea", "forgejo", "github", "server", strings.ToLower(server)}
+	words := strings.FieldsFunc(m[1], func(r rune) bool { return r == ' ' || r == ',' || r == '=' })
+	named, onBranch := false, false
+	said := map[string]bool{}
+	for i := 0; i < len(words); i++ {
+		w := strings.ToLower(words[i])
+		switch {
+		case (w == "on" || w == "branch") && i+1 < len(words) && words[i+1] == branch:
+			onBranch = true
+			i++
+		case (w == "on" || w == "branch") && i+2 < len(words) && strings.EqualFold(words[i+1], "branch") && words[i+2] == branch:
+			onBranch = true
+			i += 2
+		case slices.Contains(names, w):
+			named = true
+		default:
+			known := slices.Contains(filler, w)
+			for k, v := range inputs {
+				if w == strings.ToLower(v) || v == "true" && w == strings.ToLower(k) {
+					said[k], known = true, true
+				} else if w == strings.ToLower(k) {
+					known = true
+				}
+			}
+			if !known {
+				return false
+			}
+		}
+	}
+	return named && len(said) == len(inputs) && (onBranch || branch == base)
 }

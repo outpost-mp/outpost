@@ -27,9 +27,13 @@ import (
 )
 
 type ChatMsg struct {
-	ID     string    `json:"id"`
-	Role   string    `json:"role"` // user | assistant
-	Text   string    `json:"text"`
+	ID   string `json:"id"`
+	Role string `json:"role"` // user | assistant
+	Text string `json:"text"`
+	// ByHand: sent from the web UI by a signed-in person. Done: merges and starts made on this message
+	// (projects_always.go).
+	ByHand bool      `json:"by_hand,omitempty"`
+	Done   []string  `json:"done,omitempty"`
 	Images []string  `json:"images,omitempty"` // user: screenshots saved with the chat (chat_images.go)
 	Docs   []DocInfo `json:"docs,omitempty"`   // user: documents read into text (chat_docs.go)
 	// Outside: the text of this message came from, or an answer that read, text from outside the cluster (web
@@ -649,7 +653,7 @@ func (c *Controller) handleChatSend(w http.ResponseWriter, r *http.Request) {
 		ch.needOverride = req.Need
 	}
 	ch.mu.Unlock()
-	if err := c.startChatReplyPicked(ch, req.Text, imgs, docs, req.ReplyTo, sk, req.Node, req.Once); err != nil {
+	if err := c.startChatReplyPicked(ch, req.Text, imgs, docs, req.ReplyTo, sk, req.Node, req.Once, c.markByHand(r)); err != nil {
 		code := 507
 		if errors.Is(err, errChatBusy) {
 			code = 409
@@ -734,7 +738,7 @@ var errChatBusy = errors.New("an answer is still being written: wait for it, or 
 // startChatReplyPicked also takes the picker's choice, under the same lock: an automatic answer that starts just before
 // must not be given a paid model picked for this message. node "" leaves the choice as it is.
 // It returns errChatBusy, or why the pictures could not be saved; then nothing was sent.
-func (c *Controller) startChatReplyPicked(ch *Chat, text string, imgs []llmImage, docs []chatDoc, replyTo string, sk *Skill, node string, once bool) error {
+func (c *Controller) startChatReplyPicked(ch *Chat, text string, imgs []llmImage, docs []chatDoc, replyTo string, sk *Skill, node string, once bool, mark ...func(*ChatMsg)) error {
 	ch.mu.Lock()
 	if ch.Busy != "" {
 		ch.mu.Unlock()
@@ -756,6 +760,9 @@ func (c *Controller) startChatReplyPicked(ch *Chat, text string, imgs []llmImage
 	msg := ChatMsg{ID: id, Role: "user", Text: text, Images: names, Docs: ch.saveDocs(id, docs), ReplyTo: replyTo, At: time.Now()}
 	if sk != nil {
 		msg.Skill, msg.SkillName = sk.ID, sk.Name
+	}
+	for _, f := range mark {
+		f(&msg)
 	}
 	ch.Messages = append(ch.Messages, msg)
 	c.beginAnswerLocked(ch, nil, 0)

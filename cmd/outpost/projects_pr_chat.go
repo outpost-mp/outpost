@@ -45,6 +45,7 @@ type projectPulls struct {
 	declined    map[int]bool    // cards of this answer the person did not say yes to: not shown again
 	noStart     map[string]bool // the same for workflow cards
 	pulls       bool            // the project has a host with pull requests
+	asked       askedMessage    // what this answer is to
 }
 
 // newProjectPulls is nil unless the person asking owns the project and it has a repository with a
@@ -53,11 +54,12 @@ func (c *Controller) newProjectPulls(ctx context.Context, p *Project, uid, chatI
 	if chatID == "" || c.currentUser(ownerID(uid)) == nil || !owns(uid, p.Owner) {
 		return nil
 	}
+	asked := c.askedMessage(chatID) // before anything slow: another message may be added meanwhile
 	_, pulls := c.hostFor(ctx, p)
 	if !pulls && len(c.workflowServers(p, uid)) == 0 {
 		return nil
 	}
-	return &projectPulls{pulls: pulls, noStart: map[string]bool{}, c: c, ctx: ctx, p: p, uid: uid, chatID: chatID, mayMerge: c.ownersTurn(ctx, chatID) && c.typedByPerson(chatID), declined: map[int]bool{}}
+	return &projectPulls{asked: asked, pulls: pulls, noStart: map[string]bool{}, c: c, ctx: ctx, p: p, uid: uid, chatID: chatID, mayMerge: c.ownersTurn(ctx, chatID) && c.typedByPerson(chatID), declined: map[int]bool{}}
 }
 
 // typedByPerson reports whether the newest message of the chat was typed by a person.
@@ -285,8 +287,8 @@ func (pp *projectPulls) merge(h codeHost, n int, note func(string)) string {
 	remote := pp.p.GitURL
 	pp.p.mu.Unlock()
 	grant := grantID("merge", remote, h.Repo(), pr.Base)
-	canAlways := passed && !pr.Blocked
-	auto := canAlways && granted(pp.p, grant) && pp.asksToMerge(h, n)
+	canAlways := passed && !pr.Blocked && !pr.Unsettled
+	auto := canAlways && granted(pp.p, grant) && pp.asksToMerge(h, n, pr.Base)
 	card := &ChatPrompt{State: "action", Kind: toolMergePull, NoAlways: !canAlways, ID: newID("act"),
 		Title:   fmt.Sprintf("Merge pull request #%d into %s?", n, pr.Base),
 		What:    fmt.Sprintf("%s: %s into %s, commit %s", h.Repo(), pr.Branch, pr.Base, shortSHA(pr.SHA)),
@@ -329,6 +331,9 @@ func (pp *projectPulls) merge(h codeHost, n int, note func(string)) string {
 	case now.SHA != pr.SHA || now.Base != pr.Base || nowState != state:
 		return fmt.Sprintf("error: pull request #%d changed while the card waited (checks now: %s), so it was not merged. Say so; the person can ask again.", n, nowState)
 	}
+	if auto && !granted(pp.p, grant) {
+		return "error: Always allow was taken back, so nothing was merged"
+	}
 	also = ""
 	if ans == "always" && canAlways { // on a card without the button it is a plain yes
 		if err := pp.c.addGrant(pp.p, pp.uid, grant, fmt.Sprintf("Merge green pull requests of %s into %s", h.Repo(), pr.Base)); err != nil {
@@ -341,6 +346,7 @@ func (pp *projectPulls) merge(h codeHost, n int, note func(string)) string {
 		note(fmt.Sprintf("Merging #%d failed", n))
 		return "error: " + err.Error()
 	}
+	pp.c.markDone(pp.chatID, pp.asked.id, "merge:"+strconv.Itoa(n))
 	how := ""
 	if auto {
 		how = " without asking (Always allow)"
@@ -352,18 +358,19 @@ func (pp *projectPulls) merge(h codeHost, n int, note func(string)) string {
 	return fmt.Sprintf("Merged pull request #%d into %s (%s)%s. Checks at the time: %s.%s", n, pr.Base, mergeMethodWords[method], how, state, also)
 }
 
-// asksToMerge reports whether the person's own words order this merge: they name its number, or no
-// number at all while it is the only pull request open.
-func (pp *projectPulls) asksToMerge(h codeHost, n int) bool {
-	text := pp.c.typedText(pp.chatID)
-	if !plainRequest(text, askMergeRe) {
+// asksToMerge reports whether the person's own words order this merge, and it was not made on this
+// message before. Without a number it has to be the only pull request open and the first action.
+func (pp *projectPulls) asksToMerge(h codeHost, n int, base string) bool {
+	ok, it := mergeOrdered(pp.asked.text, n, base)
+	if !ok || !pp.asked.ours {
 		return false
 	}
-	if nums := numberRe.FindAllString(text, -1); len(nums) > 0 {
-		return slices.Contains(nums, strconv.Itoa(n))
+	done := pp.c.doneFor(pp.chatID, pp.asked.id)
+	if !it {
+		return !slices.Contains(done, "merge:"+strconv.Itoa(n))
 	}
 	ctx, cancel := context.WithTimeout(pp.ctx, time.Minute)
 	defer cancel()
 	own, more, err := pp.c.openPulls(ctx, pp.p, h)
-	return err == nil && !more && len(own) == 1 && own[0].Number == n
+	return len(done) == 0 && err == nil && !more && len(own) == 1 && own[0].Number == n
 }
