@@ -455,3 +455,30 @@ func TestLinkedFolderIsToldOnceNotEveryNight(t *testing.T) {
 	case <-time.After(time.Second):
 	}
 }
+
+// With bot tokens as the only thing stored, a wrong secret.key was not noticed.
+func TestMessagingTokensShowWhetherTheKeyFits(t *testing.T) {
+	c := testController(t)
+	c.dataDir = t.TempDir()
+	enc, err := c.encrypt("123:bot-token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.MarshalIndent(msgState{Bots: map[string]*msgBot{"telegram": {TokenEnc: enc, ID: "1"}}}, "", " ")
+	if err := os.WriteFile(filepath.Join(c.dataDir, "messaging.json"), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if notes := healKeyFiles(c.dataDir); len(notes) != 0 {
+		t.Fatalf("nothing is wrong yet: %v", notes)
+	}
+	p := filepath.Join(c.dataDir, "secret.key")
+	good := fileBytes(t, p)
+	bad := bytes.Clone(good)
+	bad[3] ^= 1
+	if err := os.WriteFile(p, bad, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if notes := healKeyFiles(c.dataDir); len(notes) != 1 || !bytes.Equal(fileBytes(t, p), good) {
+		t.Errorf("the key was not put back from its copy: %v", notes)
+	}
+}

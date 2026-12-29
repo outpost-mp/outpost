@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"reflect"
 	"strings"
 	"time"
 )
@@ -56,6 +57,26 @@ func stripSecrets(v any) any {
 	return v
 }
 
+// exportedOnlyOn are switches that a file only ever turns on. Off is left out, because turning one off here for the sake
+// of another controller's file does harm: connections out of the network open, a node stops, paused schedules start, or
+// the controller's copies of models are deleted.
+var exportedOnlyOn = map[string]bool{"local_only": true, "local_node": true, "schedules_paused": true, "keep_model_copies": true}
+
+// addSwitchesOff writes the switches of t that are off into its settings m. The settings file leaves them out, and an
+// import that does not find a switch leaves it on where it is on. Not those that are stored the other way round
+// (memory_off): false would switch on what somebody switched off here, such as deleting models when a disk is full.
+func addSwitchesOff(m map[string]any, t reflect.Type) {
+	for i := range t.NumField() {
+		name, _, _ := strings.Cut(t.Field(i).Tag.Get("json"), ",")
+		if _, there := m[name]; there || strings.HasSuffix(name, "_off") {
+			continue
+		}
+		if t.Field(i).Type.Kind() == reflect.Bool && !exportedOnlyOn[name] && importedSettingFields[name] != "keep" {
+			m[name] = false
+		}
+	}
+}
+
 func (c *Controller) buildConfigExport() (*configExport, error) {
 	c.mu.Lock()
 	sb, err := json.Marshal(c.settings)
@@ -77,6 +98,10 @@ func (c *Controller) buildConfigExport() (*configExport, error) {
 	var settings map[string]any
 	if err := json.Unmarshal(sb, &settings); err != nil {
 		return nil, err
+	}
+	addSwitchesOff(settings, reflect.TypeFor[Settings]())
+	if notify, ok := settings["notify"].(map[string]any); ok {
+		addSwitchesOff(notify, reflect.TypeFor[NotifySettings]())
 	}
 	stripSecrets(settings)
 	delete(settings, "last_backup") // what happened to this controller's own backup, with its folder: no setting

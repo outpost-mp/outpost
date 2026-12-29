@@ -154,7 +154,7 @@ After the first nodes, the others follow in waves, so that the cluster keeps wor
 - **Every wave is checked.** The next wave starts when each node of this one is back on the new version and has passed the same check as a first node. If one does not come back, or fails its check, it is rolled back when it can be reached (jobs that are running on it get two minutes to finish first), automatic install skips that version, and the nodes that have not had their turn, and the controller, stay as they are. The nodes that passed stay updated.
 - **Loaded models stay available.** When several nodes serve the same model, the last one waits until another has it loaded again. If that takes longer than 20 minutes (more for a big or pooled model), the last one is left on its version and named; press Update again later. A model that only one node serves still pauses while that node restarts. This counts for first nodes too: two systems with one node each and the same model go one after the other.
 - **Pools go together.** Any node of a pool that restarts stops the pooled model, so its nodes update in the same wave, and wait together when one of them has running jobs. A node that is in no pool goes first when its system has one. If a pool node has to go first, the rest of its pool follows as soon as it has passed, without waiting for the first nodes of other systems, and a new version with which the pooled model no longer loads stops the update there. The update ends, and the controller restarts, only when the pooled models it stopped are loaded again. A pool that does not come back in the time a load may take, or that has a node offline, is named in the result and holds nothing up any longer.
-- **What does not stop the others:** a node with running jobs (it gets a second chance at the end), one that is offline, switched off or removed before it got to the new version, a download that broke off, and one that is removed during its check. They are left as they are and named in the controller's log. A paused node, one where a game has taken the GPU, or one that is busy answering other calls passes by coming back. So does a laptop that was unplugged while it updated. A *first* node that is removed during its check does stop the update, because nothing has tried the version then, but automatic install does not skip the version for it. A node that goes offline during its check and stays away for two minutes stops the update like a failed one, because the new version may be what took it down.
+- **What does not stop the others:** a node with running jobs (once the others are done, the update waits up to 10 minutes for them to finish), one that is offline, switched off or removed before it got to the new version, a download that broke off, and one that is removed during its check. They are left as they are and named in the controller's log. A paused node, one where a game has taken the GPU, or one that is busy answering other calls passes by coming back. So does a laptop that was unplugged while it updated. A *first* node that is removed during its check does stop the update, because nothing has tried the version then, but automatic install does not skip the version for it. A node that goes offline during its check and stays away for two minutes stops the update like a failed one, because the new version may be what took it down.
 - **A newer release waits.** The check for updates does not replace the stored release while nodes are being updated. If you upload one by hand meanwhile, the update stops after the current wave, because nothing has tried the new build.
 - **A rollback stops it.** When you roll a node back from the version, or a node cannot connect on it and goes back by itself, no further wave starts.
 
@@ -316,9 +316,9 @@ controller. Nothing changes on a controller where the button is never pressed.
   renewal is in `audit.log`. A certificate you paste yourself is never renewed or replaced by Outpost.
 - **What the authority may vouch for** is limited, and written into its certificate: private network addresses
   (`10.x`, `172.16` to `172.31`, `192.168.x`, `100.64.0.0/10`, link-local and loopback, and the IPv6 ranges `fc00::/7`
-  and `fe80::/10`), names ending in `.local`, `.lan`, `.home.arpa` and `.internal`, the machine's own name, and the
+  and `fe80::/10`), names ending in `.local`, `.lan`, `.home.arpa` and `.internal`, the machine's own name (unless a listed name is under it), and the
   names and addresses that were in the list when the authority was made. A listed name covers the names under it (`example.com` also allows `nas.example.com`); a one-word name, such as
-  the machine's, covers only itself. A device that has `outpost-ca.crt` refuses a server certificate from it for
+  the machine's, covers only itself. So a one-word name and a name under it (`nas` and `media.nas`) do not fit in one certificate: list one of the two. A device that has `outpost-ca.crt` refuses a server certificate from it for
   anything else, so a copy of the authority's key is of little use for posing as a website. A name
   outside the limits needs **Make a new authority…**, and the new file on every device that had the old one. Use that
   too if the key may have been copied; whoever could copy it could copy the controller's own key (`tls.key`) as
@@ -347,7 +347,7 @@ chmod +x outpost-linux-amd64
 sudo ./outpost-linux-amd64 install controller --restore outpost-backup-….opb
 ```
 
-(On a machine that already has Outpost, `sudo outpost install controller --restore …` does the same.)
+(On a machine that already has Outpost, `sudo outpost install controller --restore …` does the same. It keeps the data folder, address and port of the installed service unless you give others.)
 
 Add `--force` to overwrite an existing controller's data, or `--no-service` to only unpack the data into `--data DIR` without installing the program or the service, for example to inspect it or to test a backup, or on Windows, macOS and machines without systemd, where it needs no administrator rights; if that stops a running controller service it starts it again afterwards, or prints the command; set `OUTPOST_BACKUP_PASSPHRASE` to skip the
 prompt.
@@ -451,7 +451,7 @@ only the admin's own tasks. Every message links to the task (or the Nodes page).
 
 - **Browser:** desktop notifications while an Outpost tab is open (the browser asks permission when you save).
 - **ntfy:** paste the topic URL (`https://ntfy.sh/my-topic` or your own server). Add an access token only for
-  protected topics. Tapping the push opens the task.
+  protected topics; it is removed when you clear the address or change it to another server, so type the new server's token with it. Tapping the push opens the task.
   - **Approve and answer from the notification** (off until ticked): the ntfy message for a plan that is ready gets an
     **Approve** button, and the one for the planner's questions gets an **Answer** button, next to **Open**. The button
     opens a small page on the controller that needs no sign-in. It shows the plan's steps and the commands the nodes
@@ -486,6 +486,9 @@ you fill it in (set it if you reach the controller by a name or IP different fro
   readable JSON file with no keys, tokens or passwords. Import merges a file back in and keeps the secrets
   already on that controller. An import never changes where updates and llama.cpp builds come from or whether they
   install by themselves (set those on each controller), and it can make the command sandbox stricter but not weaker.
+  A switch that is off in the file is turned off here too, with four exceptions that a file only ever turns on: *Local-only mode*, the built-in
+  node, *Pause all* for schedules, and keeping the controller's copies of models. What is on unless somebody switches it off (such as memory,
+  update checks, and removing unused models from a full disk) stays off here when the file has it on: switch it on by hand. (Files exported by older versions leave out what is off.)
   The switches that let MCP approve plans or use paid planners, let web lookups reach internal addresses, and the lists
   of trusted proxies and of sites allowed to call the API are not taken from a file either: set them by hand.
   A schedule that is paused in the file or here stays paused. A saved task planned by a node this controller does not have is planned by a node here (*Auto*). What a saved task starts next and its *Start when* events are not taken over: set them again.
