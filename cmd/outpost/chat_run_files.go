@@ -80,7 +80,8 @@ func (f *chatFiles) loadMade() {
 func (r *codeRunner) untouched(run *CodeRun, name string, data []byte) bool {
 	r.loadMade()
 	old, ok := r.made[name]
-	return ok && r.carry[name] == nil && bytes.Equal(old, data) && !strings.Contains(run.Code, name)
+	_, written := r.carry[name] // nil there: rewritten, and too large to carry on
+	return ok && !written && bytes.Equal(old, data) && !strings.Contains(run.Code, name)
 }
 
 func (s *runSource) content() (docContent, bool) {

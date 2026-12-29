@@ -382,7 +382,7 @@ through each step, including data written by the newer version before the rollba
 sign-ins were stored hashed signs browsers out; see *Sign-in security*.) It then runs clusters of mixed versions (*Nodes and controllers on different versions*).
 *Nightly backup* writes a copy to a folder on the controller (for example an NFS mount) about every
 24 hours and keeps the last 7. Two controllers may share the folder: each names its copies after itself and
-removes only its own. (A controller set up from another one's backup counts as the same controller, so give it its own
+removes only its own, once both run a version that does this: an older one still removes any copy there. (A controller set up from another one's backup counts as the same controller, so give it its own
 folder.) Copies from earlier versions have no name of their own; one is removed only when it opens with the current
 passphrase and was made by this controller, so older ones with another passphrase stay until you delete them.
 Its passphrase is stored encrypted with `secret.key`. Each copy is read back

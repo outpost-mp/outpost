@@ -161,3 +161,21 @@ func TestTooLargeRewriteLeavesNoOldVersion(t *testing.T) {
 		t.Errorf("%q, %d", r.carry["a.txt"], r.carryBytes)
 	}
 }
+
+// A rewrite that does not come back (too large) takes the old version out of out/ too; the same file again does not.
+func TestRewriteNotReturnedLeavesNoOldVersion(t *testing.T) {
+	r := &codeRunner{}
+	r.keep("a.csv", []byte("old"))
+	r.keep("b.csv", []byte("same"))
+	run := &CodeRun{}
+	out := r.report(run, &ExecOutput{}, &JobResult{Files: []FileEntry{
+		{Path: "out/a.csv", Bytes: maxRunFile + 1, SHA256: "0"},
+		{Path: "out/b.csv", Bytes: 4, SHA256: sha256Hex([]byte("same"))},
+	}}, "")
+	if r.carry["a.csv"] != nil || string(r.carry["b.csv"]) != "same" || r.carryBytes != 4 {
+		t.Errorf("%v, %d", r.carry, r.carryBytes)
+	}
+	if !strings.Contains(out, "out/a.csv is too large to carry on") || strings.Contains(out, "out/b.csv is too") {
+		t.Error(out)
+	}
+}

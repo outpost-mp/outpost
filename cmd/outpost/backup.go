@@ -373,24 +373,31 @@ func (c *Controller) runScheduledBackup() error {
 		os.Remove(path + ".part")
 		return err
 	}
-	if err := os.Rename(path+".part", path); err != nil {
-		return err
-	}
-	log.Printf("backup: wrote %s", path)
 	without := ""
 	if part != nil {
 		without = part.Error()
 	}
 	failed, _ := filepath.Glob(filepath.Join(dir, "outpost-backup-*-"+owner+".opb.failed"))
-	if !c.checkBackup(path, pass, without) {
-		for _, p := range failed { // one is enough to look at
-			os.Remove(p)
-		}
-		return os.Rename(path, path+".failed")
+	// Read back under the .part name: a copy gets a backup's name only once it is known to be one, also when the
+	// controller ends in the middle of the check.
+	bc := readBackBackup(path+".part", pass, without)
+	as := path
+	if !bc.Verified {
+		as += ".failed"
 	}
-	for _, p := range failed {
+	if err := os.Rename(path+".part", as); err != nil {
+		os.Remove(path + ".part")
+		return err
+	}
+	for _, p := range failed { // one is enough to look at
 		os.Remove(p)
 	}
+	bc.File = filepath.Base(as)
+	c.recordBackup(bc)
+	if !bc.Verified {
+		return nil
+	}
+	log.Printf("backup: wrote %s", path)
 	c.mu.Lock()
 	if c.settings.BackupAnew && c.settings.BackupPassEnc == enc { // else it was changed again meanwhile
 		c.settings.BackupAnew = false
@@ -413,15 +420,22 @@ func (c *Controller) runScheduledBackup() error {
 	return nil
 }
 
-// checkBackup reads back a backup just written and records the result for
-// Settings; a failure is also sent as a notification. without says what the backup was made without ("": nothing). It is
-// recorded together with the check: a good result in between made the same problem news again every night. It reports
-// whether the backup could be read.
-func (c *Controller) checkBackup(path, pass, without string) bool {
+// checkBackup reads back a backup and records the result for Settings; a failure is also sent as a notification.
+// without says what the backup was made without ("": nothing). It is recorded together with the check: a good result in
+// between made the same problem news again every night.
+func (c *Controller) checkBackup(path, pass, without string) {
+	c.recordBackup(readBackBackup(path, pass, without))
+}
+
+// unreadable begins the error of a copy that cannot be read back.
+const unreadable = "could not be read back: "
+
+// readBackBackup is the check of one backup file.
+func readBackBackup(path, pass, without string) *backupCheck {
 	n, err := verifyBackup(path, pass)
 	bc := &backupCheck{File: filepath.Base(path), At: time.Now(), Files: n, Verified: err == nil}
 	if err != nil {
-		bc.Error = "could not be read back: " + explainErr(err)
+		bc.Error = unreadable + explainErr(err)
 		log.Printf("backup: %s failed its check: %v", path, explainErr(err))
 	} else {
 		log.Printf("backup: %s verified (%d files)", path, n)
@@ -430,8 +444,7 @@ func (c *Controller) checkBackup(path, pass, without string) bool {
 			log.Printf("backup: %s: %s", path, without)
 		}
 	}
-	c.recordBackup(bc)
-	return bc.Verified
+	return bc
 }
 
 // recordBackup keeps the result for Settings and sends a notification when a
@@ -449,7 +462,9 @@ func (c *Controller) recordBackup(bc *backupCheck) {
 		c.saveSettingsKeptLocked()
 	}
 	c.mu.Unlock()
-	if bc.Error != "" && (prev == nil || prev.Error != bc.Error) {
+	// Every retry of a disk that damages copies fails at another place: that is one failure, told once.
+	same := prev != nil && (prev.Error == bc.Error || strings.HasPrefix(prev.Error, unreadable) && strings.HasPrefix(bc.Error, unreadable))
+	if bc.Error != "" && !same {
 		what := "The nightly backup"
 		if bc.File != "" {
 			what = bc.File

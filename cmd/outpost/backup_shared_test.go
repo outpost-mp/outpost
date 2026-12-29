@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"io"
@@ -186,4 +187,36 @@ func ownerMark(t *testing.T, c *Controller) string {
 		t.Fatal(err)
 	}
 	return "-" + o + ".opb"
+}
+
+// A backup folder inside the data folder: a failed copy does not go into the next one, and is told once.
+func TestFailedCopiesStayOutOfTheNextBackup(t *testing.T) {
+	c := testController(t)
+	dir := filepath.Join(c.dataDir, "copies")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	backupTo(t, c, dir, "a long passphrase")
+	big := make([]byte, 1<<20)
+	rand.Read(big) // does not compress: a copy of a copy shows in the size
+	writeAt(t, filepath.Join(c.dataDir, "big.json"), string(big))
+	real := verifyBackup
+	t.Cleanup(func() { verifyBackup = real })
+	verifyBackup = func(string, string) (int, error) { return 0, errors.New("bad sector") }
+	var first int64
+	for i := range 3 {
+		time.Sleep(1100 * time.Millisecond) // another name
+		if err := c.runScheduledBackup(); err != nil {
+			t.Fatal(err)
+		}
+		st, err := os.Stat(filepath.Join(dir, c.lastBackup.File))
+		if err != nil || filepath.Ext(c.lastBackup.File) != ".failed" {
+			t.Fatalf("%+v: %v", c.lastBackup, err)
+		}
+		if i == 0 {
+			first = st.Size()
+		} else if st.Size() > first+first/2 {
+			t.Fatalf("copy %d is %d bytes, the first %d: it holds the failed one", i+1, st.Size(), first)
+		}
+	}
 }

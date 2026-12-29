@@ -484,11 +484,18 @@ func (r *codeRunner) report(run *CodeRun, out *ExecOutput, res *JobResult, node 
 					why = " (over 1 MB, and the controller could not fetch it from the node within a minute: is the node's port 8444 open to it?)"
 				}
 				skipped = append(skipped, name+why)
+				if r.held(name, f) == nil && r.drop(name) {
+					problems = append(problems, notCarried(name))
+				}
 				continue
 			}
 			data, err := base64.StdEncoding.DecodeString(f.InlineB64)
 			if err != nil || len(data) > maxRunFile || len(run.Files) >= maxRunFiles {
 				skipped = append(skipped, name)
+				f.Bytes, f.SHA256 = int64(len(data)), sha256Hex(data)
+				if r.held(name, f) == nil && r.drop(name) {
+					problems = append(problems, notCarried(name))
+				}
 				continue
 			}
 			r.mu.Lock()
@@ -498,7 +505,7 @@ func (r *codeRunner) report(run *CodeRun, out *ExecOutput, res *JobResult, node 
 				continue
 			}
 			if !r.keep(name, data) {
-				problems = append(problems, fmt.Sprintf("out/%s is too large to carry on: it will not be in out/ for the next run.", name))
+				problems = append(problems, notCarried(name))
 			}
 			broken := officeFileProblem(name, data)
 			if broken != "" {
@@ -581,22 +588,44 @@ func (r *codeRunner) keep(name string, data []byte) bool {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.carry == nil {
-		r.carry = map[string][]byte{}
-	}
 	old := len(r.carry[name])
 	if r.carryBytes-old+len(data) > maxRunCarry {
-		r.loadMade()
-		if _, had := r.carry[name]; had || r.made[name] != nil {
-			r.carry[name], r.carryBytes = nil, r.carryBytes-old
-		}
+		r.dropLocked(name)
 		return false
+	}
+	if r.carry == nil {
+		r.carry = map[string][]byte{}
 	}
 	if data == nil {
 		data = []byte{}
 	}
 	r.carry[name], r.carryBytes = data, r.carryBytes-old+len(data)
 	return true
+}
+
+// drop forgets the version of a file that a run has replaced with one that is not carried on. It reports whether there
+// was one.
+func (r *codeRunner) drop(name string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.dropLocked(name)
+}
+
+func (r *codeRunner) dropLocked(name string) bool {
+	r.loadMade()
+	if _, had := r.carry[name]; !had && r.made[name] == nil {
+		return false
+	}
+	if r.carry == nil {
+		r.carry = map[string][]byte{}
+	}
+	r.carryBytes -= len(r.carry[name])
+	r.carry[name] = nil
+	return true
+}
+
+func notCarried(name string) string {
+	return fmt.Sprintf("out/%s is too large to carry on: it will not be in out/ for the next run.", name)
 }
 
 // runFileName makes the name of a file a program wrote safe to store and to send in a header. The name

@@ -66,7 +66,7 @@ func backupSkipTop(name string) bool {
 // isBackupFile reports a backup or a half-written one. A nightly-backup
 // folder set inside the data folder must not be swallowed by the next backup.
 func isBackupFile(name string) bool {
-	return strings.HasSuffix(name, ".opb") || strings.HasSuffix(name, ".opb.part")
+	return strings.HasSuffix(name, ".opb") || strings.HasSuffix(name, ".opb.part") || strings.HasSuffix(name, ".opb.failed")
 }
 
 // backupItems lists the top-level names of dir that go into a backup, files before folders.
