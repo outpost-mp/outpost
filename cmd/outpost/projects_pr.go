@@ -9,7 +9,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"regexp"
 	"strings"
 )
 
@@ -57,28 +56,34 @@ var errPullUnreadable = errors.New("the repository's host would not show the pul
 
 var errNoPull = errors.New("no such pull request")
 
-// outpostPullRe is the first line openPullRequest writes into a pull request's description.
-var outpostPullRe = regexp.MustCompile(`^Opened by Outpost for task ([\w-]+)\.`)
-
 // ownPull reports whether a pull request is one of this project's: its branch is in the project's own
-// repository (never a fork), and it is either the project's branch or one Outpost opened for a task of
-// this project.
+// repository (never a fork), and it is the project's branch or the branch of one of its tasks. Both
+// are the controller's own records: what a pull request says about itself does not count.
 func (c *Controller) ownPull(p *Project, pr hostPull) bool {
-	if !pr.SameRepo {
+	if !pr.SameRepo || pr.Branch == "" {
 		return false
 	}
 	p.mu.Lock()
 	id, branch := p.ID, p.GitBranch
 	p.mu.Unlock()
-	if branch != "" && pr.Branch == branch {
+	if pr.Branch == branch {
 		return true
 	}
-	m := outpostPullRe.FindStringSubmatch(pr.Body)
-	if m == nil {
-		return false
+	c.mu.Lock()
+	tasks := make([]*Task, 0, len(c.tasks))
+	for _, t := range c.tasks {
+		tasks = append(tasks, t)
 	}
-	t := c.getTask(m[1])
-	return t != nil && t.ProjectID == id
+	c.mu.Unlock()
+	for _, t := range tasks { // c.mu is let go first: a task's lock is never taken under it
+		t.mu.Lock()
+		own := t.ProjectID == id && t.GitBranch == pr.Branch
+		t.mu.Unlock()
+		if own {
+			return true
+		}
+	}
+	return false
 }
 
 // openPulls lists the project's own open pull requests, newest first. more says the list may be short.

@@ -52,9 +52,9 @@ func (s *pullStub) serve(w http.ResponseWriter, r *http.Request) {
 		run = `"status":"completed","conclusion":"` + s.conclusion + `"`
 	}
 	own := s.pull(1, "outpost", "", "o/r")
-	task := s.pull(2, "outpost/fix", "Opened by Outpost for task t1.\n\nfix it", "o/r")
-	stranger := s.pull(3, "feature", "Opened by Outpost for task zzz.\n\n", "o/r")
-	fork := s.pull(4, "outpost", "Opened by Outpost for task t1.\n\n", "evil/r")
+	task := s.pull(2, "outpost/fix", "fix it", "o/r")
+	stranger := s.pull(3, "feature", "Opened by [Outpost] for task t1.", "o/r")
+	fork := s.pull(4, "outpost", "", "evil/r")
 	switch p := strings.TrimPrefix(r.URL.Path, "/repos/o/r"); {
 	case p == "":
 		fmt.Fprint(w, `{"allow_squash_merge":true,"allow_merge_commit":true}`)
@@ -92,6 +92,7 @@ func pullFixture(t *testing.T) (*Controller, *Project, *Chat, *pullStub) {
 	s := newPullStub(t)
 	c, p, task := ciProject(t)
 	p.GitBranch, p.GitBase = "outpost", "main"
+	task.GitBranch = "outpost/fix" // the branch of a task of this project
 	c.tasks = map[string]*Task{task.ID: task}
 	c.users = []*User{{ID: "u1", Name: "admin", Role: roleAdmin}}
 	p.Owner = "u1"

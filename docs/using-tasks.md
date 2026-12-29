@@ -781,7 +781,7 @@ watch is noted on the controller, so it carries on after a restart. Not used for
 
 **Is it green? Merge it.** In a project's chat the project's **owner** can ask about the project's own pull requests
 and have one merged. *Own* means the branch is in the project's repository (never a fork) and it is the project's branch or
-a pull request Outpost opened for one of this project's tasks; anything else is left to GitHub. "Is it green?" lists the open
+the branch of one of this project's tasks; anything else is left to GitHub. "Is it green?" lists the open
 ones with their checks. "Merge it" always shows a card with the pull request, the branch it goes into, the commit and
 the check state, and merges only on **Merge**; there is no *Always allow*, and it cannot be answered from a script with an
 API token or from a messaging app. A state that could not be read says *unknown*, never that it passed. If the branch, the
