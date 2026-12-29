@@ -574,6 +574,10 @@ class Stage:
                 continue
             chat = m.group(0)
             self.later(lambda w=whose, c=chat: self.drop(w, f"/api/chats/{c}"))
+            # Wait for the answer: the node may run one job at a time, and the node stage starts its own next.
+            # It also shows the owner can read the chat, so a refusal below means something.
+            code, refused, _ = tool(theirs, "chat_reply", {"chat_id": chat, "wait_seconds": 50})
+            self.ok(code == 200 and not refused, f"the {whose} cannot use chat_reply on their own chat ({code})")
             for name, args in (("chat_reply", {}), ("send_chat", {"text": "attacker"})):
                 code, refused, text = tool(mcp, name, {"chat_id": chat, **args})
                 self.ok(code == 200 and refused and "no such chat" in text, f"the plain account's MCP token reached the {whose}'s chat through {name} ({code})")
