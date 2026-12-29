@@ -1802,6 +1802,7 @@ func readChatStream(outer, ctx context.Context, cancelReq context.CancelFunc, bo
 	var text strings.Builder
 	var calls []WireToolCall
 	var firstAny time.Time        // first token of any kind (the wait the person sees)
+	promptN := 0                  // the prompt's length, from the progress reports
 	genN, genMS := 0, 0.0         // llama-server's own count and time of what it wrote
 	reasonN, thinkCut := 0, false // thinking chunks seen (about one token each); budget spent
 	var think strings.Builder     // the thinking text, kept with the answer (capped)
@@ -1922,6 +1923,7 @@ func readChatStream(outer, ctx context.Context, cancelReq context.CancelFunc, bo
 		if chunk.Progress != nil {
 			if chunk.Progress.Total > 0 {
 				out.CachedTokens, cacheSource = chunk.Progress.Cache, "progress"
+				promptN = chunk.Progress.Total
 			}
 			if prog != nil {
 				prog(*chunk.Progress)
@@ -2008,6 +2010,8 @@ func readChatStream(outer, ctx context.Context, cancelReq context.CancelFunc, bo
 	}
 	if thinkCut && outer.Err() == nil {
 		out.FinishReason, out.Reasoning = "think_limit", think.String()
+		// The server counts at the end of an answer, which does not come: about one token a piece.
+		out.PromptTokens, out.OutputTokens = max(out.PromptTokens, promptN), max(out.OutputTokens, genN, pieces)
 		log.Printf("chat thinking used its %d token budget with no answer; asking the caller to answer without thinking", o.thinkBudget)
 		return out, nil
 	}

@@ -46,12 +46,12 @@ type projectPulls struct {
 }
 
 // newProjectPulls is nil unless the person asking owns the project and it has a repository with a
-// token, or a server for its workflows.
+// token on a server that Outpost can talk to, or a server for its workflows.
 func (c *Controller) newProjectPulls(ctx context.Context, p *Project, uid, chatID string) *projectPulls {
 	if chatID == "" || c.currentUser(ownerID(uid)) == nil || !owns(uid, p.Owner) {
 		return nil
 	}
-	_, pulls := c.hostFor(p)
+	_, pulls := c.hostFor(ctx, p)
 	if !pulls && len(c.workflowServers(p, uid)) == 0 {
 		return nil
 	}
@@ -121,7 +121,7 @@ func (pp *projectPulls) run(call toolCall, resCap int, note func(string)) string
 	if call.Name == toolListWorkflows || call.Name == toolStartWorkflow {
 		return pp.runWorkflowTool(call, resCap, note)
 	}
-	h, ok := pp.c.hostFor(pp.p)
+	h, ok := pp.c.hostFor(pp.ctx, pp.p)
 	if !ok {
 		return "error: the project has no repository with a token (Project settings, Git)"
 	}
@@ -296,7 +296,7 @@ func (pp *projectPulls) merge(h codeHost, n int, note func(string)) string {
 	if pp.c.currentUser(ownerID(pp.uid)) == nil || !owns(pp.uid, pp.p.Owner) || pp.c.getProject(pp.p.ID) != pp.p {
 		return "error: this project is no longer yours to act in, so nothing was merged"
 	}
-	if now, ok := pp.c.hostFor(pp.p); !ok || now != h {
+	if now, ok := pp.c.hostFor(pp.ctx, pp.p); !ok || now != h {
 		return "error: the project's git settings changed while the card waited, so nothing was merged"
 	}
 	ctx1, cancel1 := context.WithTimeout(pp.ctx, time.Minute)

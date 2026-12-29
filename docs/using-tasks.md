@@ -783,20 +783,20 @@ server does not tell the account's address for commits, or the account hides it,
 
 <a id="git-servers"></a>**Which git servers.** Any server works that `git` reaches over HTTPS or SSH. What Outpost can do beyond pushing depends on the server, which it finds out by itself:
 
-| Server | Clone, push, a branch for each task | Opens pull requests, notices a merged one | Follows checks, drafts reviews | The token needs |
-| --- | --- | --- | --- | --- |
-| github.com | yes | yes | yes | *Contents* and *Pull requests*, read and write (classic: `repo`) |
-| GitHub Enterprise Server | yes | yes | no | the same |
-| GitLab, gitlab.com or your own | yes | yes, as merge requests | no | the `api` and `write_repository` scopes, Developer role or higher |
-| Gitea and Forgejo, Codeberg or your own | yes | yes | no | `write:repository`; also `read:user` for commits in your name |
-| Any other git server | yes | no: merge the pushed branches yourself | no | whatever its pushes need |
+| Server | Clone, push, a branch for each task | Opens pull requests, notices a merged one | Follows checks, merges from the project chat | Drafts reviews | The token needs |
+| --- | --- | --- | --- | --- | --- |
+| github.com | yes | yes | yes | yes | *Contents* and *Pull requests*, read and write (classic: `repo`) |
+| GitHub Enterprise Server | yes | yes | no | no | the same |
+| GitLab, gitlab.com or your own | yes | yes, as merge requests | yes | no | the `api` and `write_repository` scopes, Developer role or higher |
+| Gitea and Forgejo, Codeberg or your own | yes | yes | yes | no | `write:repository`; also `read:user` for commits in your name |
+| Any other git server | yes | no: merge the pushed branches yourself | no | no | whatever its pushes need |
 
 - Pull requests need an HTTPS token, also when the repository is cloned with an SSH key. The server's web address is then taken to be `https://` on the same host.
 - Turning pull requests on for a server that is none of these, or that does not answer, is refused with the reason.
 - On a server without pull requests a branch for each task means that the next task has the work only after you merged its branch. The one shared branch may suit you better there: leave *give each task its own branch* off.
 - A server with a certificate from your own authority works if the controller's operating system trusts that authority. `http://` addresses are refused, because the token would travel readable.
 
-**Watching CI.** With *open PR* on, Outpost also watches the GitHub checks (check runs and commit statuses) on each
+**Watching CI.** With *open PR* on, Outpost also watches the checks (on GitHub check runs and commit statuses, on GitLab a commit's jobs and statuses, on Gitea and Forgejo commit statuses) on each
 commit it pushes, using the same token, every 30 seconds for up to 60 minutes; the token also needs read access to
 Actions and commit statuses (a fine-grained token: Actions and Commit statuses read-only), or the thread says it cannot see them and stops. GitHub
 gives fine-grained tokens no access to *check runs*, so with one, on a private repository, Outpost reads the GitHub Actions runs
@@ -807,11 +807,11 @@ the failing logs (the end of each, GitHub Actions job logs where they can be rea
 and the result is committed and pushed, which starts a new watch. Local models read CI logs poorly, hence the cap; after
 it the thread says the pull request needs a look. Checks that were cancelled count as neither passed nor failed: the thread
 names them and the watch ends. A saved task that runs next, triggers and the project chat follow the end of the request itself, not the end of a CI fix, with one exception: when the next saved task did not start only because the tests failed, it starts once a CI fix makes them pass. The fix is skipped if you started a follow-up or the branch moved on. The
-watch is noted on the controller, so it carries on after a restart. Not used for projects without a GitHub URL or token.
+watch is noted on the controller, so it carries on after a restart. On GitLab a job that may fail does not count, nor one that waits for a person to start it. The logs of failed jobs come from GitHub Actions, GitLab and Gitea 1.25 or newer; from Forgejo and older Gitea the fix gets only the check's name and its one-line description. Not used for projects without a token, or on servers whose checks Outpost does not follow ([table](#git-servers)).
 
 **Is it green? Merge it.** In a project's chat the project's **owner** can ask about the project's own pull requests
 and have one merged. *Own* means the branch is in the project's repository (never a fork) and it is the project's branch or
-the branch of one of this project's tasks; anything else is left to GitHub. "Is it green?" lists the open
+the branch of one of this project's tasks; anything else is left to the server. "Is it green?" lists the open
 ones with their checks. "Merge it" always shows a card with the pull request, the branch it goes into, the commit and
 the check state, and merges only on **Merge**; there is no *Always allow*, and it cannot be answered from a script with an
 API token or from a messaging app. A state that could not be read says *unknown*, never that it passed. If the branch, the

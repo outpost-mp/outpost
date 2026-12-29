@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -137,7 +138,9 @@ func (s *dcStub) gateway(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer conn.CloseNow()
-	_ = conn.Write(r.Context(), websocket.MessageText, []byte(`{"op":10,"d":{"heartbeat_interval":150}}`))
+	// A heartbeat that is not answered before the next one ends the connection, and a button pressed just then is lost. At
+	// 150 ms a busy test machine did that; Discord itself asks for one every 41 s.
+	_ = conn.Write(r.Context(), websocket.MessageText, []byte(`{"op":10,"d":{"heartbeat_interval":2000}}`))
 	for {
 		_, b, err := conn.Read(r.Context())
 		if err != nil {
@@ -319,7 +322,9 @@ func TestDiscordApprovesAPlanAndSendsAFile(t *testing.T) {
 	if err := cl.sendFile(t.Context(), "977", "a.zip", strings.NewReader("12345"), 5); err != nil {
 		t.Fatal(err)
 	}
-	s.until("the file", func() bool { x := s.sent[len(s.sent)-1]; return x["file"] == "a.zip" && x["size"] == 5 })
+	s.until("the file", func() bool { // the task's own news can come after it
+		return slices.ContainsFunc(s.sent, func(x map[string]any) bool { return x["file"] == "a.zip" && x["size"] == 5 })
+	})
 	// A command from the menu is repeated in the chat, then answered.
 	s.interact("77", 2, map[string]any{"name": "help"})
 	s.wait(n, "to chat with your models")
@@ -327,7 +332,7 @@ func TestDiscordApprovesAPlanAndSendsAFile(t *testing.T) {
 		x, _ := s.acks[len(s.acks)-1]["data"].(map[string]any)
 		return x != nil && x["content"] == "/help"
 	})
-	s.until("heartbeats", func() bool { return s.beats > 2 && s.signins == 1 })
+	s.until("heartbeats", func() bool { return s.beats > 1 && s.signins == 1 })
 }
 
 func TestDiscordLinksWithTheCodeAlone(t *testing.T) {

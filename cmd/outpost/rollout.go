@@ -721,13 +721,13 @@ var errStillLoading = errors.New(modelNotBack)
 // errPoolAway: a node of its pool is offline, so the pooled model cannot load. That says nothing about the build.
 var errPoolAway = errors.New("a node of its pool is offline")
 
-// busyWithOthers says whether the node works on anything but the update check. A node that is back gets work at once, and
+// busyWithOthers says whether the node works on anything but a check of its Outpost or llama.cpp version. A node that is back gets work at once, and
 // the check then waits in line behind it.
 func (c *Controller) busyWithOthers(id string) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for _, j := range c.jobs {
-		if j.NodeID == id && j.Command != updateCheckLabel && j.active() {
+		if j.NodeID == id && j.Command != updateCheckLabel && j.Command != trialCheckLabel && j.active() {
 			return true
 		}
 	}

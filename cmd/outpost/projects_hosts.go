@@ -138,6 +138,27 @@ func checkPulls(ctx context.Context, remote string, hasToken bool) error {
 	return nil
 }
 
+// request is a request to the server with the token, which goes nowhere else.
+func (h repoHost) request(ctx context.Context, method, rawURL string, body io.Reader) (*http.Request, error) {
+	req, err := http.NewRequestWithContext(ctx, method, rawURL, body)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Accept", h.src.jsonAccept())
+	req.Header.Set("User-Agent", "outpost/"+Version)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if h.token != "" && sameOrigin(rawURL, h.src.tokenOrigin()) {
+		scheme := "Bearer "
+		if h.src.Kind == kindGitea {
+			scheme = "token "
+		}
+		req.Header.Set("Authorization", scheme+h.token)
+	}
+	return req, nil
+}
+
 // call asks the server's API. The answer is decoded into out for a 2xx status. Any other status is an error only in
 // code: the caller may expect it.
 func (h repoHost) call(ctx context.Context, method, rawURL string, in, out any) (code int, body string, err error) {
@@ -151,21 +172,9 @@ func (h repoHost) call(ctx context.Context, method, rawURL string, in, out any) 
 		}
 		rd = strings.NewReader(string(b))
 	}
-	req, err := http.NewRequestWithContext(ctx, method, rawURL, rd)
+	req, err := h.request(ctx, method, rawURL, rd)
 	if err != nil {
 		return 0, "", err
-	}
-	req.Header.Set("Accept", h.src.jsonAccept())
-	req.Header.Set("User-Agent", "outpost/"+Version)
-	if in != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	if h.token != "" && sameOrigin(rawURL, h.src.tokenOrigin()) {
-		scheme := "Bearer "
-		if h.src.Kind == kindGitea {
-			scheme = "token "
-		}
-		req.Header.Set("Authorization", scheme+h.token)
 	}
 	resp, err := updClient().Do(req)
 	if err != nil {
@@ -221,6 +230,9 @@ func (h repoHost) pullsAPI() string {
 // pullAnswer is a pull request as the servers describe it. Gitea and Forgejo use GitHub's names.
 type pullAnswer struct {
 	Number int    `json:"number"`
+	Title  string `json:"title"`
+	Body   string `json:"body"`
+	Draft  bool   `json:"draft"`
 	URL    string `json:"html_url"`
 	State  string `json:"state"`
 	Merged bool   `json:"merged"`
@@ -236,11 +248,19 @@ type pullAnswer struct {
 		Ref string `json:"ref"`
 	} `json:"base"`
 
+	Mergeable *bool `json:"mergeable"` // not GitLab
+
 	// GitLab
-	IID    int    `json:"iid"`
-	Squash string `json:"squash_commit_sha"`
-	SHA    string `json:"sha"`
-	Target string `json:"target_branch"`
+	IID         int    `json:"iid"`
+	Description string `json:"description"`
+	Squash      string `json:"squash_commit_sha"`
+	SHA         string `json:"sha"`
+	Source      string `json:"source_branch"`
+	Target      string `json:"target_branch"`
+	SourceID    int64  `json:"source_project_id"`
+	TargetID    int64  `json:"target_project_id"`
+	Conflicts   bool   `json:"has_conflicts"`
+	Status      string `json:"detailed_merge_status"`
 }
 
 // link is the pull request's page. It is put together here, because what a server says goes into the UI as a link, and

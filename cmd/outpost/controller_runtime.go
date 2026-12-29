@@ -164,6 +164,7 @@ type runtimeCache struct {
 	fetching sync.Mutex // held while the list is fetched, before mu: mu is never held during a request
 	failed   time.Time  // when the last fetch could not reach GitHub, and why (relRetryWait)
 	failErr  error
+	compat   []ghRelease // the last list of compatible builds that could be looked up
 	locks    map[string]*sync.Mutex
 	ceiling  map[string]string       // node|variant -> newest build known to run on that node (older glibc)
 	cudaBad  map[string]time.Time    // node -> when a CUDA install last failed there
@@ -249,6 +250,9 @@ func (c *Controller) ghAPIBase() string {
 // also when the node has the model and llama.cpp: without this each of them waited for a connection that hangs.
 const relRetryWait = 3 * time.Minute
 
+// compatRetryWait is how long a list without a fresh look at the compatible builds is used.
+const compatRetryWait = 10 * time.Minute
+
 // latestReleases lists recent llama.cpp releases (cached for an hour, per repository). While GitHub cannot be reached
 // it answers with the last error at once for relRetryWait; force asks again.
 func (c *Controller) latestReleases(ctx context.Context, force bool) ([]ghRelease, error) {
@@ -275,10 +279,11 @@ func (c *Controller) latestReleases(ctx context.Context, force bool) ([]ghReleas
 	base := c.ghAPIBase()
 	// The compatible-builds list does not depend on the upstream one, so fetch both at once.
 	var compat []ghRelease
+	var compatErr error
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		compat = c.fetchCompatReleases(ctx, base)
+		compat, compatErr = c.fetchCompatReleases(ctx, base)
 	}()
 	rels, err := fetchGHReleases(ctx, base+"/repos/"+repo+"/releases?per_page=20")
 	<-done
@@ -291,8 +296,15 @@ func (c *Controller) latestReleases(ctx context.Context, force bool) ([]ghReleas
 		}
 		return nil, err
 	}
+	checked := time.Now()
+	if compatErr == nil {
+		rc.compat = compat
+	} else { // not "there are none": what was there before still is, and it is looked up again soon
+		log.Printf("the compatible llama.cpp builds could not be looked up: %v", explainErr(compatErr))
+		compat, checked = rc.compat, checked.Add(compatRetryWait-time.Hour)
+	}
 	rels = mergeCompat(rels, compat)
-	rc.releases, rc.checked, rc.repo = rels, time.Now(), repo
+	rc.releases, rc.checked, rc.repo = rels, checked, repo
 	return rels, nil
 }
 
@@ -363,23 +375,22 @@ func compatRepo() string {
 }
 
 // fetchCompatReleases lists the compatible builds. A failure here only means nodes that need a
-// compatible build cannot get one yet; upstream builds are unaffected, so it returns nothing.
-func (c *Controller) fetchCompatReleases(ctx context.Context, base string) []ghRelease {
+// compatible build cannot get a new one yet; upstream builds are unaffected.
+func (c *Controller) fetchCompatReleases(ctx context.Context, base string) ([]ghRelease, error) {
 	// They share the list with Outpost's own releases, several a day, so the newest one can be past the first page.
 	for page := 1; page <= 3; page++ {
 		rels, err := fetchGHReleases(ctx, fmt.Sprintf("%s/repos/%s/releases?per_page=100&page=%d", base, compatRepo(), page))
 		if err != nil {
-			log.Printf("the compatible llama.cpp builds could not be looked up: %v", explainErr(err))
-			return nil
+			return nil, err
 		}
 		if slices.ContainsFunc(rels, func(r ghRelease) bool { return strings.HasPrefix(r.TagName, compatTagPrefix) && len(r.Assets) > 0 }) {
-			return rels
+			return rels, nil
 		}
 		if len(rels) < 100 {
 			break
 		}
 	}
-	return nil
+	return nil, nil
 }
 
 // compatTagPrefix comes before the llama.cpp tag in the name of a compatible build's release.
@@ -567,7 +578,9 @@ func (e *noBuildError) Error() string {
 }
 
 // ensureRuntimeBuild makes sure a build for variant is on the controller: the
-// given build, or the newest one when build is "".
+// given build, or the newest one when build is "". When that one cannot be looked up or
+// downloaded, it returns the build the controller has instead, without an error, so that a node
+// without llama.cpp still gets one: a caller that needs the given build compares rec.Build.
 func (c *Controller) ensureRuntimeBuild(ctx context.Context, variant, wantBuild string) (*RuntimeRec, error) {
 	if _, ok := runtimeAssets[variant]; !ok {
 		return nil, fmt.Errorf("there is no llama.cpp build called %s: update the controller", variant)
