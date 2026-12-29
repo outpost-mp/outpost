@@ -284,6 +284,7 @@ func (c *Controller) planTask(ctx context.Context, t *Task) {
 			continue
 		}
 		if !mockup {
+			c.useOwnSetupCommand(t, p)
 			c.useOwnTestCommand(t, p)
 		}
 		if testFirst && !mockup {
@@ -309,6 +310,7 @@ func (c *Controller) planTask(ctx context.Context, t *Task) {
 		// No usable plan after the retries: offer to run the request as one agent
 		// task instead of ending it. The plan card waits for the person's yes.
 		plan = singleAgentPlan(t, lastErr)
+		c.useOwnSetupCommand(t, plan)
 		c.useOwnTestCommand(t, plan)
 		t.logf("warn", "The planner did not produce a usable plan (%v); offering to run it as a single agent task.", lastErr)
 	}
@@ -388,7 +390,8 @@ func (c *Controller) planTask(ctx context.Context, t *Task) {
 }
 
 // approvesItselfLocked says whether the first plan of a task a schedule started is approved without anyone:
-// not once somebody answered or steered it from outside the web UI. t.mu is held.
+// not once somebody answered or steered it from outside the web UI. HoldReason does not stop it: nobody is there to
+// click, and the pages are ones the saved request names (docs/access.md, Known choices). t.mu is held.
 func (t *Task) approvesItselfLocked() bool {
 	return t.Unattended && t.Round == 1 && !t.LinkAnswered && !t.MCPSteered
 }

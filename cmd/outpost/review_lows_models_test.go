@@ -146,7 +146,7 @@ func TestReplacedModelStartsFresh(t *testing.T) {
 	content := []byte(strings.Repeat("gguf-bytes ", 5000))
 	useHF(t, fakeHF(t, content, false))
 	c := chatController(t)
-	m := &ModelRec{Name: "coder", Repo: "acme/coder-GGUF", HFFiles: []string{"coder-Q4_K_M.gguf"}, Storage: "controller", Status: "downloading", gen: 1, stale: []string{"coder-Q4_K_M.gguf"}}
+	m := &ModelRec{Name: "coder", Repo: "acme/coder-GGUF", HFFiles: []string{"coder-Q4_K_M.gguf"}, Storage: "controller", Status: "downloading", gen: 1, Stale: []string{"coder-Q4_K_M.gguf"}}
 	c.models[m.Name] = m
 	dir := filepath.Join(c.modelsStoreDir(), "coder")
 	os.MkdirAll(dir, 0o755)
@@ -155,7 +155,7 @@ func TestReplacedModelStartsFresh(t *testing.T) {
 	if m.Status != "ready" {
 		t.Fatalf("%s %q", m.Status, m.Error)
 	}
-	if m.stale != nil {
+	if m.Stale != nil {
 		t.Error("a later resume would start again too")
 	}
 }
@@ -164,7 +164,7 @@ func TestStaleFiles(t *testing.T) {
 	hf := func(repo string, files ...string) *ModelRec { return &ModelRec{Repo: repo, HFFiles: files} }
 	at := func(u string) *ModelRec { return &ModelRec{HFFiles: []string{"m.gguf"}, SourceURLs: []string{u}} }
 	never := at("https://example.com/new/m.gguf")
-	never.stale = []string{"m.gguf"}
+	never.Stale = []string{"m.gguf"}
 	for name, tc := range map[string]struct {
 		old, m *ModelRec
 		want   []string

@@ -319,14 +319,15 @@ func (c *Controller) chatSystemFor(ch *Chat, p *Project) string {
 // projectCtx is what one answer in a project conversation needs besides the chat: it travels in the
 // context to answerChatOnce.
 type projectCtx struct {
-	p     *Project
-	owner string // whose conversation it is
-	state string // tasks and files, put after the newest message
-	last  string // the owner's newest message as typed
-	reads *projectReads
-	ws    *webStats
-	webOn bool
-	help  string // tool help added to the system message with the tools
+	chatID string // the conversation being answered
+	p      *Project
+	owner  string // whose conversation it is
+	state  string // tasks and files, put after the newest message
+	last   string // the owner's newest message as typed
+	reads  *projectReads
+	ws     *webStats
+	webOn  bool
+	help   string // tool help added to the system message with the tools
 }
 
 type projectCtxKey struct{}
@@ -365,7 +366,7 @@ func (c *Controller) newProjectCtx(ch *Chat, p *Project) *projectCtx {
 	p.mu.Lock()
 	repo, gitURL, rules := p.repoDir(), p.GitURL, strings.TrimSpace(p.Instructions)
 	p.mu.Unlock()
-	pj := &projectCtx{p: p, owner: ch.Owner, state: "The project's current tasks and files (for your reference):" + c.projectState(p, ch.Owner), reads: newProjectReads(repo), ws: &webStats{}, webOn: c.projectWebOn()}
+	pj := &projectCtx{p: p, chatID: ch.ID, owner: ch.Owner, state: "The project's current tasks and files (for your reference):" + c.projectState(p, ch.Owner), reads: newProjectReads(repo), ws: &webStats{}, webOn: c.projectWebOn()}
 	if rules != "" {
 		// The state block is the last thing the model reads, a long way after the system prompt, with the person's
 		// memory and the list of tasks and files in between. Local models dropped the owner's rules when they were
@@ -425,8 +426,16 @@ func (c *Controller) answerWithProject(ctx context.Context, infer inferFn, model
 		}
 	}
 	var note string
+	pj.reads.pulls = nil
 	if !smallModel(model) {
+		pj.reads.pulls = c.newProjectPulls(ctx, pj.p, pj.owner, pj.chatID)
+		if pp := pj.reads.pulls; pp != nil && ctx.Value(opinionKey{}) != nil {
+			pp.mayMerge = false // a second opinion only talks
+		}
 		ts := chatToolset{project: pj.reads, help: pj.help}
+		if pj.reads.pulls != nil {
+			ts.help += pullsHelp
+		}
 		if run != nil {
 			if tool, ok := run.tool(); ok {
 				ts.run, ts.runTool = run, tool

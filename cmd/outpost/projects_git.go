@@ -1,7 +1,7 @@
 package main
 
 // Git for projects: clone at creation, one commit per finished round, optional push and
-// optional GitHub pull request. It runs the `git` command on the controller and works with any
+// optional pull request (projects_hosts.go). It runs the `git` command on the controller and works with any
 // HTTPS or SSH remote.
 //
 // Credentials are stored encrypted (secret.key). An HTTPS token is sent as an
@@ -12,19 +12,15 @@ package main
 import (
 	"context"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
-	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
-	"sync"
 	"time"
 
 	"outpost/internal/netguard"
@@ -442,12 +438,21 @@ func (c *Controller) exportRound(t *Task, p *Project) {
 		cancel()
 		ctx, cancel = context.WithTimeout(context.Background(), 10*time.Minute) // the wait for other tasks' fetches does not count
 		clearTreeLocks(p, t)
+		if c.halfMerged(p, t) {
+			note("warn", "Git export: nothing was committed, because a merge in this repository was cut off and could not be taken back.")
+			return "", false
+		}
 		unlinkEditedLinks(run, t.repoDir())
 		if _, err := run("add", "-A"); err != nil {
 			note("warn", "Git export: %v", err)
 			return "", false
 		}
 		if st, _ := run("status", "--porcelain"); strings.TrimSpace(st) == "" {
+			if push && owns(taskOwner, p.Owner) && c.waitingCommits(ctx, p, t, branch, base) {
+				note("info", "Git export: nothing changed this round, but an earlier commit was not pushed yet.")
+				sha, _ = run("rev-parse", "--short", "HEAD")
+				return sha, true
+			}
 			note("info", "Git export: nothing changed this round, so no commit.")
 			return "", false
 		}
@@ -470,7 +475,7 @@ func (c *Controller) exportRound(t *Task, p *Project) {
 		note("info", "Committed %s to branch %s (push is off for this project).", sha, branch)
 		return
 	}
-	if _, err := run("push", "--quiet", "origin", "HEAD:refs/heads/"+branch); err != nil {
+	if err := c.pushRound(ctx, p, t, branch); err != nil {
 		note("warn", "Committed %s but the push failed: %v", sha, err)
 		return
 	}
@@ -559,92 +564,6 @@ func pullRequestBody(t *Task, request string) string {
 	}
 	b.WriteString("\n\n---\nOpened by [Outpost](https://github.com/outpost-mp/outpost) for task " + t.ID + ".")
 	return b.String()
-}
-
-// tokenOwners remembers whose each project's token is, by the encrypted token.
-var tokenOwners sync.Map
-
-// tokenOwner is the GitHub account a project's token belongs to, as a commit's author, so that the commits count as
-// that person's on GitHub; Outpost stays the committer. "" when it is not a GitHub project or GitHub does not say.
-func (c *Controller) tokenOwner(ctx context.Context, p *Project) string {
-	_, token, ok := c.ciCredentials(p)
-	if !ok {
-		return ""
-	}
-	p.mu.Lock()
-	enc := p.GitTokenEnc
-	p.mu.Unlock()
-	if v, ok := tokenOwners.Load(enc); ok {
-		return v.(string)
-	}
-	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-	var u struct {
-		Login string `json:"login"`
-		ID    int64  `json:"id"`
-	}
-	if err := ciGet(ctx, token, githubAPI()+"/user", &u); err != nil || u.ID == 0 || !githubLogin.MatchString(u.Login) {
-		return ""
-	}
-	who := fmt.Sprintf("%s <%d+%s@users.noreply.github.com>", u.Login, u.ID, u.Login)
-	tokenOwners.Store(enc, who)
-	return who
-}
-
-var githubLogin = regexp.MustCompile(`^[A-Za-z0-9-]+(\[bot\])?$`)
-
-// openPullRequest opens a GitHub pull request. For a branch that has one open it returns that one's address, or ""
-// when GitHub does not say.
-func (c *Controller) openPullRequest(ctx context.Context, p *Project, pr pullRequest) (string, error) {
-	p.mu.Lock()
-	repo, ok := githubRepoOf(p.GitURL)
-	head, base, tokEnc := pr.Head, pr.Base, p.GitTokenEnc
-	p.mu.Unlock()
-	if !ok {
-		return "", errors.New("only github.com remotes are supported for pull requests")
-	}
-	token, _ := c.decrypt(tokEnc)
-	token = strings.TrimSpace(token)
-	if token == "" {
-		return "", errors.New("opening a pull request needs an HTTPS token with repo access")
-	}
-	if head == base {
-		return "", errors.New("the project commits straight to its base branch, " + base + ", so there is nothing to compare")
-	}
-	api := githubAPI()
-	body, _ := json.Marshal(map[string]string{
-		"title": strings.ToValidUTF8(firstLine(pr.Title, 200), ""), "head": head, "base": base, "body": pr.Body,
-	})
-	hr, _ := http.NewRequestWithContext(ctx, "POST", api+"/repos/"+repo+"/pulls", strings.NewReader(string(body)))
-	hr.Header.Set("Authorization", "Bearer "+token)
-	hr.Header.Set("Accept", "application/vnd.github+json")
-	hr.Header.Set("User-Agent", "outpost/"+Version)
-	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(hr)
-	if err != nil {
-		return "", err
-	}
-	defer resp.Body.Close()
-	b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	switch {
-	case resp.StatusCode == 201:
-		var out struct {
-			HTMLURL string `json:"html_url"`
-		}
-		_ = json.Unmarshal(b, &out)
-		return out.HTMLURL, nil
-	case resp.StatusCode == 422 && strings.Contains(string(b), "already exists"):
-		// The push updated the existing pull request.
-		var open []struct {
-			HTMLURL string `json:"html_url"`
-		}
-		owner, _, _ := strings.Cut(repo, "/")
-		_ = ciGet(ctx, token, api+"/repos/"+repo+"/pulls?state=open&head="+url.QueryEscape(owner+":"+head), &open)
-		if len(open) == 1 {
-			return open[0].HTMLURL, nil
-		}
-		return "", nil
-	}
-	return "", fmt.Errorf("GitHub answered %s: %s", httpSays(resp.StatusCode), firstLine(strings.ReplaceAll(string(b), token, "***"), 200))
 }
 
 var scpHost = regexp.MustCompile(`^(?:[^@/]+@)?([^:/]+):`)

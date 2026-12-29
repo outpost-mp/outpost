@@ -104,6 +104,28 @@ func (c *Controller) execArgv(id string, cmds ...string) []string {
 	return shellChainArgv(h, cmds...)
 }
 
+// setupArgv is execArgv(id, setup, command). A setup command of the project's own (own) was typed by a person for every
+// run, so under sh it gets a shell of its own: a comment or a "cd" in it cannot reach the command, and when it fails
+// the command does not run, however the command is written.
+func (c *Controller) setupArgv(id string, own bool, setup, command string) []string {
+	if own && setup != "" && c.shellOf(id) == shellSh {
+		return c.execArgv(id, "("+setup+"\n) || exit $?\n"+command)
+	}
+	return c.execArgv(id, setup, command)
+}
+
+// shellOf is the shell a node runs commands in.
+func (c *Controller) shellOf(id string) string {
+	argv := c.execArgv(id, "true")
+	switch argv[0] {
+	case "cmd":
+		return shellCmd
+	case "sh":
+		return shellSh
+	}
+	return shellPowerShell
+}
+
 // barePythonRe finds the bare word python where a command starts: at the start of the line or after ; & | ( { or a
 // newline, with any VAR=value words in front. A path such as .venv/bin/python is not matched.
 var barePythonRe = regexp.MustCompile(`((?:^|[;&|({\n])\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*)python(\s|$)`)

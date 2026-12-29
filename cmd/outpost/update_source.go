@@ -276,6 +276,9 @@ func detectHostKind(ctx context.Context, origin string) (string, error) {
 	if code == 0 {
 		return "", fmt.Errorf("could not reach %s: %w", origin, down)
 	}
+	if code >= 500 { // a proxy whose server is down says nothing about what that server is
+		return "", fmt.Errorf("could not reach %s: it answered %s", origin, httpSays(code))
+	}
 	if code == 200 && json.Unmarshal(b, &v) == nil && v.Version != "" {
 		return kindGitea, nil
 	}
@@ -286,7 +289,14 @@ func detectHostKind(ctx context.Context, origin string) (string, error) {
 	if _, h, _ := probe("/api/v3/meta"); h != nil && (h.Get("X-GitHub-Enterprise-Version") != "" || h.Get("X-GitHub-Request-Id") != "") {
 		return kindGitHub, nil
 	}
-	return "", fmt.Errorf("could not tell what kind of git server %s is; pick the server type next to the repository address", origin)
+	return "", hostKindError{origin}
+}
+
+// hostKindError is a server that answered, but not like one of the kinds that are known.
+type hostKindError struct{ origin string }
+
+func (e hostKindError) Error() string {
+	return "could not tell what kind of git server " + e.origin + " is; pick the server type next to the repository address"
 }
 
 func sameOrigin(raw, origin string) bool {

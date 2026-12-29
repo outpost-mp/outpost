@@ -381,9 +381,14 @@ settings, accounts, API tokens, saved keys and secrets, chats, saved servers, th
 through each step, including data written by the newer version before the rollback. (Rolling back to a version from before
 sign-ins were stored hashed signs browsers out; see *Sign-in security*.) It then runs clusters of mixed versions (*Nodes and controllers on different versions*).
 *Nightly backup* writes a copy to a folder on the controller (for example an NFS mount) about every
-24 hours and keeps the last 7. Its passphrase is stored encrypted with `secret.key`. Each copy is read back
+24 hours and keeps the last 7. Two controllers may share the folder: each names its copies after itself and
+removes only its own, once both run a version that does this: an older one still removes any copy there. (A controller set up from another one's backup counts as the same controller, so give it its own
+folder.) Copies from earlier versions have no name of their own; one is removed only when it opens with the current
+passphrase and was made by this controller, so older ones with another passphrase stay until you delete them.
+Its passphrase is stored encrypted with `secret.key`. Each copy is read back
 right after it is written (decrypted and unpacked in memory, nothing restored), and the Backup card says
-"read back and verified (N files)" or why it failed. A failed or unreadable copy also sends a *Backup failed*
+"read back and verified (N files)" or why it failed. Older copies are removed only after the new one has been read back;
+one that cannot be is renamed `….opb.failed` (the latest one is kept) and another is made within the hour. A failed or unreadable copy also sends a *Backup failed*
 notification (once per distinct failure). A file that cannot be read does not stop the backup: the card and the
 notification name what is missing from it, and up to 14 copies are kept while that lasts. Saving the schedule makes the first copy straight away, and saving another passphrase makes a new copy with it;
 the older copies still open only with the passphrase they were made with.

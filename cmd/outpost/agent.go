@@ -208,6 +208,9 @@ func (a *agentRun) execute(ctx context.Context, call toolCall) string {
 	case "search_docs":
 		return a.c.searchProjectDocs(ctx, a.t, s("query"))
 	case "edit_file":
+		if args["dropped"] != nil {
+			return droppedNote
+		}
 		p := strings.TrimPrefix(strings.TrimSpace(s("path")), "./")
 		if p == "" {
 			return "error: path is required"
@@ -240,6 +243,9 @@ func (a *agentRun) execute(ctx context.Context, call toolCall) string {
 		a.noteWritten(p)
 		return fmt.Sprintf("edited %s (%d bytes)", p, len(content))
 	case "write_file", "append_file":
+		if args["dropped"] != nil {
+			return droppedNote // a copy of a shortened call (dropWritten) would empty the file
+		}
 		p := strings.TrimPrefix(strings.TrimSpace(s("path")), "./")
 		content := s("content")
 		if p == "" {
@@ -309,6 +315,8 @@ func (a *agentRun) execute(ctx context.Context, call toolCall) string {
 	}
 	return "error: no such tool " + call.Name
 }
+
+const droppedNote = "error: that is a shortened copy of an earlier call, with no text in it: call the tool again with the full text"
 
 // makesProjectFile finds commands run for the project file they leave behind. A model that expected it to stay ran
 // `go mod init` again and again.
@@ -408,7 +416,11 @@ func clipLines(s string, max int) (out string, kept, total int, cut bool) {
 		n = i
 	}
 	out = s[:n]
-	return out, strings.Count(out, "\n") + 1, total, true
+	kept = strings.Count(out, "\n") + 1
+	if kept > 1 && s[n] != '\n' {
+		kept-- // the last line is only half there, so it is still to be read
+	}
+	return out, kept, total, true
 }
 
 // cutNote tells the model what a cut result holds and how to get the rest. first is the file line number of
@@ -506,6 +518,17 @@ func searchIn(repo string, files []repoFile, pattern, dir string) string {
 	return b.String()
 }
 
+// dropRepeatedSetup takes the setup command off the front of a command that chains it itself, as the run tool's
+// description and the failing command a fixer is shown suggest: a second "uv venv" fails.
+func dropRepeatedSetup(command, setup string) string {
+	if rest, ok := strings.CutPrefix(strings.TrimSpace(command), setup); ok && setup != "" {
+		if rest, ok = strings.CutPrefix(strings.TrimSpace(rest), "&&"); ok && strings.TrimSpace(rest) != "" {
+			return strings.TrimSpace(rest)
+		}
+	}
+	return command
+}
+
 // run executes a command on an exec node that has the tools it names.
 func (a *agentRun) run(ctx context.Context, command string) string {
 	if command == "" {
@@ -533,12 +556,14 @@ func (a *agentRun) run(ctx context.Context, command string) string {
 		}
 		return commandDeclined
 	}
+	setup := c.agentSetupCommand(t)
+	command = dropRepeatedSetup(command, setup)
 	execs := c.execNodesFor(t)
 	if len(execs) == 0 {
 		note := c.noExecNote(t, "commands cannot run")
 		return "error: " + strings.ToLower(note[:1]) + note[1:] + " Reason from the code instead."
 	}
-	capable, missing := c.nodesForCommand(ctx, t, execs, command)
+	capable, missing := c.nodesForCommand(ctx, t, execs, strings.TrimPrefix(setup+" && "+command, " && "))
 	if len(capable) == 0 {
 		return "error: no node that runs commands has " + missing + ". Reason from the code instead."
 	}
@@ -553,7 +578,7 @@ func (a *agentRun) run(ctx context.Context, command string) string {
 		limit = 10 * time.Second
 	}
 	t.logf("info", "%s: run on %s: %s", a.label, c.nodeLabel(node), commandLine(command, 160))
-	out, res, err := c.runExecJobFiles(ctx, node, c.execArgv(node, command), inputs, srcs, nil, t.Title+" · agent run", limit)
+	out, res, err := c.runExecJobFiles(ctx, node, c.setupArgv(node, setup != "", setup, command), inputs, srcs, nil, t.Title+" · agent run", limit)
 	status := ""
 	if res != nil {
 		status = res.Status
@@ -572,6 +597,9 @@ func (a *agentRun) run(ctx context.Context, command string) string {
 		text = "…" + strings.ToValidUTF8(text[len(text)-a.resCap:], "")
 	}
 	text = withSandboxNote(text, out)
+	if setup != "" { // so a failure of the setup is not taken for one of the command
+		text = "(the project's setup command runs before every command, so do not repeat it: " + firstLine(setup, 200) + ")\n" + text
+	}
 	return fmt.Sprintf("exit code %d\n%s", out.ExitCode, text) + noSuchFolderNote(command, text)
 }
 
@@ -683,7 +711,7 @@ func (t *Task) hasPendingAsk() bool {
 
 // ---------- the loop ----------
 
-// compact drops the oldest tool output once the conversation outgrows the
+// compact drops the oldest tool output, then what old write calls sent, once the conversation outgrows the
 // model's window, keeping the first prompt and the newest turns.
 // It reports whether it dropped any. Once over budget it makes room for several
 // turns: a local model has to read everything after a changed message again, minutes
@@ -708,11 +736,44 @@ func compactMsgs(msgs []agentMsg, budget int) (dropped bool) {
 			dropped = true
 		}
 	}
+	for i := 1; i < len(msgs)-4 && total() > budget*2/3; i++ {
+		for j, c := range msgs[i].Calls {
+			if short := dropWritten(c); len(short) < len(c.Args) {
+				msgs[i].Calls[j].Args = short
+				dropped = true
+			}
+		}
+	}
 	return dropped
+}
+
+// dropWritten is the arguments of a call that wrote a file without the text it wrote, which is in the file now.
+func dropWritten(c toolCall) string {
+	var args struct {
+		Path string `json:"path"`
+	}
+	switch c.Name {
+	case "write_file", "append_file", "edit_file":
+		if len(c.Args) > 300 && json.Unmarshal([]byte(c.Args), &args) == nil {
+			b, _ := json.Marshal(map[string]string{"path": args.Path, "dropped": "the text was left out to save room"})
+			return string(b)
+		}
+	}
+	return c.Args
 }
 
 // noChangeNote is the one reminder a fixer gets when it ends without having changed a file.
 const noChangeNote = "You have not changed any file, so the tests still fail. Describing a fix does not make it: call edit_file or write_file now. Only if you are sure that nothing in the project can be changed to fix this, say so in one sentence."
+
+// capWaitKey marks a call's context with where to add up the time it stood paused at a spending cap.
+type capWaitKey struct{}
+
+// countCapWait is deferred by pauseForCap.
+func countCapWait(ctx context.Context, since time.Time) {
+	if d, ok := ctx.Value(capWaitKey{}).(*time.Duration); ok {
+		*d += time.Since(since)
+	}
+}
 
 // loop runs the conversation until the model answers without a tool call, or
 // a limit is reached.
@@ -740,8 +801,9 @@ func (a *agentRun) loop(ctx context.Context) error {
 			a.t.actBeginQ(fmt.Sprintf("%s: the planner is working out the next step (%d tool calls so far)", a.label, a.Calls), "", true)
 		}
 		start := time.Now()
-		resp, err := a.step(ctx, llmRequest{System: a.system, Msgs: a.msgs, Tools: a.tools, MaxTokens: a.maxOut, Temperature: 0.2, Label: a.label})
-		a.active += time.Since(start)
+		var capped time.Duration
+		resp, err := a.step(context.WithValue(ctx, capWaitKey{}, &capped), llmRequest{System: a.system, Msgs: a.msgs, Tools: a.tools, MaxTokens: a.maxOut, Temperature: 0.2, Label: a.label})
+		a.active += time.Since(start) - capped // paused at a spending cap is waiting for the person too
 		if toolCallParseError(err) {
 			a.parseFails++
 			a.t.logf("warn", "%s: the model's tool call was cut off (%d of %d tries).", a.label, a.parseFails, maxToolParseRetries+1)

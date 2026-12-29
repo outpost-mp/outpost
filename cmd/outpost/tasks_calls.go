@@ -30,9 +30,10 @@ func (t *Task) switchedWhilePlanning(was string) bool {
 // OpenRouter it enforces the soft cap: the task pauses before a call that would exceed it and waits
 // for the user to raise the cap or switch to a local planner.
 func (c *Controller) plannerCall(ctx context.Context, t *Task, req llmRequest) (*llmResponse, error) {
+	waited := false
 	for {
 		t.mu.Lock()
-		planner, model, orModel, cost, cap, owner := t.Planner, t.ClaudeModel, t.ORModel, t.CostUSD, t.CapUSD, t.Owner
+		planner, model, orModel, cap, owner := t.Planner, t.ClaudeModel, t.ORModel, t.CapUSD, t.Owner
 		t.mu.Unlock()
 		if !isCloudPlanner(planner) {
 			node, err := c.plannerNode(t, planner)
@@ -73,22 +74,25 @@ func (c *Controller) plannerCall(ctx context.Context, t *Task, req llmRequest) (
 		if need <= 0 {
 			need = cloudDefaultNeed
 		}
-		room := cap - cost
-		if limit, spent := c.monthlyCap(); limit > 0 {
-			if _, est, ok := fitOutput(estFor, req.MaxTokens, need, limit-spent); !ok {
-				if err := c.pauseForCap(ctx, t, est, "monthly"); err != nil {
-					return nil, err
-				}
-				if t.switchedWhilePlanning(planner) {
-					return nil, errPlannerSwitched
-				}
-				continue
+		maxOut, release, wait, est, kind := c.capFit(t, cap, estFor, req.MaxTokens, need)
+		if wait != nil {
+			if !waited {
+				waited = true
+				t.logf("info", "%s: waiting for another paid call to end: the spending cap has no room for both.", req.Label)
 			}
-			room = min(room, limit-spent)
+			if err := waitForHold(ctx, wait); err != nil {
+				return nil, err
+			}
+			t.mu.Lock()
+			t.runStarted = time.Now() // as at the cap, the wait does not count towards the unattended limit
+			t.mu.Unlock()
+			if t.switchedWhilePlanning(planner) {
+				return nil, errPlannerSwitched
+			}
+			continue
 		}
-		maxOut, est, ok := fitOutput(estFor, req.MaxTokens, need, room)
-		if !ok {
-			if err := c.pauseForCap(ctx, t, est, ""); err != nil {
+		if release == nil {
+			if err := c.pauseForCap(ctx, t, est, kind); err != nil {
 				return nil, err
 			}
 			if t.switchedWhilePlanning(planner) {
@@ -96,6 +100,7 @@ func (c *Controller) plannerCall(ctx context.Context, t *Task, req llmRequest) (
 			}
 			continue
 		}
+		defer release() // the loop ends with this call: every path below returns
 		send := req
 		send.MaxTokens = maxOut
 		if maxOut < req.MaxTokens {
@@ -174,9 +179,11 @@ func fmtInt(n int) string {
 }
 
 // pauseForCap waits until the cap is raised or the planner switched. kind is ""
-// for the task's own cap and "monthly" for the monthly cap of all cloud calls
-// (spend.go), which also lifts on its own when the next month starts.
+// for the task's own cap, "monthly" for the monthly cap of all cloud calls
+// (spend.go) and "project" for the project's (project_cap.go); the monthly ones
+// also lift on their own when the next month starts.
 func (c *Controller) pauseForCap(ctx context.Context, t *Task, est float64, kind string) error {
+	defer countCapWait(ctx, time.Now())
 	t.mu.Lock()
 	from := t.Status
 	if from == "paused_cap" { // already paused (woken but still over a cap): keep where it came from
@@ -192,6 +199,9 @@ func (c *Controller) pauseForCap(ctx context.Context, t *Task, est float64, kind
 		}
 		if kind == "monthly" {
 			return errors.New("the monthly spending cap is reached: raise it on the Usage page, or use a planner on your nodes")
+		}
+		if kind == "project" {
+			return errors.New("the project's monthly spending cap is reached: raise it in the project's settings, or use a planner on your nodes")
 		}
 		return errors.New("this task's spending cap is reached: raise it on the task, or use a planner on your nodes")
 	}
@@ -212,6 +222,13 @@ func (c *Controller) pauseForCap(ctx context.Context, t *Task, est float64, kind
 		c.notifyTask(t, "cap", fmt.Sprintf("Paused at the monthly cap: %s of %s spent this month. Raise it on the Usage page or switch to a local planner.", fmtUSD(spent), fmtUSD(limit)))
 		t.logf("warn", "Paused: the next cloud model call (about %s) would pass the %s monthly cap (spent %s this month). Raise it on the Usage page, switch to a local planner, or wait for next month.", fmtUSD(est), fmtUSD(limit), fmtUSD(spent))
 		tm := time.NewTicker(time.Minute) // by the clock on the wall: one long timer stands still while the machine sleeps
+		defer tm.Stop()
+		nextMonth = tm.C
+	} else if kind == "project" {
+		// No amounts: the task may belong to a member of a shared project, and the cap is the owner's to see.
+		c.notifyTask(t, "cap", "Paused at the project's monthly cap. The project's owner can raise it in the project's settings; or switch to a local planner.")
+		t.logf("warn", "Paused: the next cloud model call (about %s) would pass the project's monthly cap. The project's owner can raise it in the project's settings; or switch to a local planner, or wait for next month.", fmtUSD(est))
+		tm := time.NewTicker(time.Minute)
 		defer tm.Stop()
 		nextMonth = tm.C
 	} else {
@@ -252,15 +269,30 @@ func (c *Controller) pauseForCap(ctx context.Context, t *Task, est float64, kind
 	return nil
 }
 
-// capKindLocked is the cap a paused task shows: the monthly one while any of its calls waits there, because raising
-// the monthly cap only wakes tasks that show it (wakeMonthlyPaused). t.mu must be held.
+// capKindLocked is the cap a paused task shows: the monthly one while any of its calls waits there, then the
+// project's, because raising one of those only wakes tasks that show it (wakeCapPaused). t.mu must be held.
 func (t *Task) capKindLocked() string {
+	shown := ""
 	for _, k := range t.capWaiting {
 		if k == "monthly" {
 			return k
 		}
+		if k == "project" {
+			shown = k
+		}
 	}
-	return ""
+	return shown
+}
+
+// waitsAtLocked: one of the task's calls waits at a cap of this kind, also when another one is what it shows. t.mu
+// must be held.
+func (t *Task) waitsAtLocked(kind string) bool {
+	for _, k := range t.capWaiting {
+		if k == kind {
+			return true
+		}
+	}
+	return false
 }
 
 // passResume hands a Resume on to the task's other calls that wait at a cap. Two can wait at once (a subtask being

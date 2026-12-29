@@ -17,9 +17,11 @@ import (
 	"encoding/json"
 	"io"
 	"io/fs"
+	"log"
 	"net/http"
 	"os"
 	"sync"
+	"time"
 
 	"outpost"
 )
@@ -144,6 +146,15 @@ func (c *Controller) handleProjectSaveFile(w http.ResponseWriter, r *http.Reques
 	if err := writeRepoFile(repo, rel, req.Content); err != nil { // keeps a script executable
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
 		return
+	}
+	p.mu.Lock()
+	if p.HandSaved == nil {
+		p.HandSaved = map[string]time.Time{}
+	}
+	p.HandSaved[rel] = time.Now()
+	p.mu.Unlock()
+	if err := p.save(); err != nil {
+		log.Printf("project %s: could not note a hand-saved file: %v", p.ID, explainErr(err))
 	}
 	writeJSON(w, 200, map[string]any{"path": rel, "replaced": statErr == nil})
 }

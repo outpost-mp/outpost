@@ -60,7 +60,7 @@ var controllerFieldGuard = map[string]string{
 
 	// A type with its own lock, an atomic, or a value made once behind a sync.Once.
 	"vllmUp": gOwn, "conn": gOwn, "mcp": gOwn, "sshs": gOwn, "apis": gOwn, "v1State": gOwn, "opWake": gOwn,
-	"line": gOwn, "embedTurns": gOwn, "nodeWake": gOwn, "loanKick": gOwn, "modelShares": gOwn, "spend": gOwn, "cmp": gOwn,
+	"line": gOwn, "holds": gOwn, "embedTurns": gOwn, "nodeWake": gOwn, "loanKick": gOwn, "modelShares": gOwn, "spend": gOwn, "cmp": gOwn,
 	"tryo": gOwn, "local": gOwn, "captures": gOwn, "loginWake": gOwn, "ownBuildC": gOwn, "sentOnce": gOwn,
 	"nt": gOwn, "msgr": gOwn, "links": gOwn, "move": gOwn, "recovered": gOwn, "lost": gOwn, "asks": gOwn, "check": gOwn, "storage": gOwn,
 	"stash": gOwn, "serving": gOwn, "relUploads": gOwn, "clk": gOwn, "chatSw": gOwn, "place": gOwn,
@@ -74,14 +74,14 @@ var controllerFieldGuard = map[string]string{
 	"apiTokens": gMu, "loginFails": gMu, "loginBusy": gMu, "jobs": gMu, "jobOrder": gMu, "forgotten": gMu,
 	"releases": gMu, "ghState": gMu, "ghRuns": gMu, "ghRunning": gMu, "ghAllQueued": gMu, "ghWantAll": gMu,
 	"settings": gMu, "settingsSaved": gMu, "settingsRev": gMu, "models": gMu, "runtimes": gMu,
-	"pipelines": gMu, "poolTry": gMu, "tasks": gMu, "lastBackup": gMu, "backupAnew": gMu, "rollout": gMu, "everything": gMu,
+	"pipelines": gMu, "poolTry": gMu, "tasks": gMu, "lastBackup": gMu, "rollout": gMu, "everything": gMu,
 	"restartHold": gMu, "modelServes": gMu, "releasing": gMu, "projects": gMu, "apiLoads": gMu,
 	"apiFails": gMu, "templates": gMu, "nodesDue": gMu,
 	"claudeModelsTry": gMu,
 
 	// Other locks of the Controller.
 	"auditHeld": gAudit, "auditDropped": gAudit,
-	"shares": gShare,
+	"shares": gShare, "sharesViewSaved": gShare, "sharesUnsaved": gShare,
 	"chats":  gChat,
 	"kvRecs": gKV, "kvStale": gKV,
 	"groups": gGroup,

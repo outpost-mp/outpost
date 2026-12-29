@@ -51,6 +51,7 @@ type Plan struct {
 	PreviewURL     string `json:"preview_url,omitempty"`     // where it listens, on the node
 	Mockup         bool   `json:"mockup,omitempty"`          // variants to pick from, no real code yet
 	TestEdited     bool   `json:"test_edited,omitempty"`     // a person changed the test command of this plan: it wins over the project's own
+	SetupEdited    bool   `json:"setup_edited,omitempty"`    // the same for the setup command
 	Fallback       bool   `json:"fallback,omitempty"`        // the planner failed; this is the one-step agent plan the controller made (tasks_plan.go)
 }
 
@@ -118,7 +119,7 @@ type Task struct {
 	KeepOpen   bool       `json:"keep_open,omitempty"`   // reopened by hand: the 24 h auto-resolve of successful tasks leaves it alone
 	Status     string     `json:"status"`
 	PausedFrom string     `json:"paused_from,omitempty"`
-	CapKind    string     `json:"cap_kind,omitempty"` // while paused_cap: "" = this task's cap, "monthly" = the monthly cap (spend.go)
+	CapKind    string     `json:"cap_kind,omitempty"` // while paused_cap: "" = this task's cap, "monthly" = the monthly cap (spend.go), "project" = the project's (project_cap.go)
 	Planner    string     `json:"planner"`            // "claude", "openrouter" or "node:<id>"
 	// AfterPlan: a paid planner makes only the plan; "auto" or "node:<id>" takes over once it is approved
 	// (planner_handover.go). PlannedBy is who made the plan, after that.
@@ -147,7 +148,7 @@ type Task struct {
 	Artifacts    []Artifact      `json:"artifacts,omitempty"`
 	Cleaned      *time.Time      `json:"cleaned,omitempty"` // old round copies (and maybe build outputs) removed by the clean-up
 	FixRounds    int             `json:"fix_rounds"`
-	CIFixes      int             `json:"ci_fixes,omitempty"` // fix attempts made after failing GitHub checks in CIRound (projects_ci.go)
+	CIFixes      int             `json:"ci_fixes,omitempty"` // fix attempts made after failing checks in CIRound (projects_ci.go)
 	CIRound      int             `json:"ci_round,omitempty"`
 	CIFixRun     int             `json:"ci_fix_run,omitempty"` // the round a CI fix runs for, until it ends (firstEnd)
 	ChainHeld    int             `json:"chain_held,omitempty"` // the round whose next saved task did not start only because its tests failed (chains.go)
@@ -233,10 +234,12 @@ type Task struct {
 
 	saveTimer *time.Timer // pending delayed save (saveSoonLocked)
 	zipMu     sync.Mutex  // one result.zip at a time (taskResultZip); taken before mu
-	mu        sync.Mutex
-	dir       string
-	repo      string // working files; the project's repo for a project task, else <dir>/repo
-	cancel    context.CancelFunc
+	// handWarned: the hand-saved files an Undo was last refused for (handSavedErr); under mu, replaced, never changed.
+	handWarned map[string]handWarning
+	mu         sync.Mutex
+	dir        string
+	repo       string // working files; the project's repo for a project task, else <dir>/repo
+	cancel     context.CancelFunc
 	// runStarted is when the current run began (startTask, or the end of a
 	// cost-cap pause). The unattended time limit counts from here, not from
 	// Created, so a follow-up on an old task gets its own time.

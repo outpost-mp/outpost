@@ -601,7 +601,15 @@ func (c *Controller) stashIndexResource(ctx context.Context, s *Stash, r *Resour
 		warning = firstNonEmpty(warning, fmt.Sprintf("Only the first %d passages were kept.", maxResourcePassages))
 	}
 	s.mu.Lock()
-	if s.passageCount()+len(ps) > maxStashPassages {
+	old := 0 // this file's own passages from before, which the new ones take the place of
+	if s.idx != nil {
+		for _, p := range s.idx.ps {
+			if p.Res == r.ID {
+				old++
+			}
+		}
+	}
+	if s.passageCount()-old+len(ps) > maxStashPassages {
 		s.mu.Unlock()
 		return fmt.Errorf("the Artifacts folder would pass %d passages", maxStashPassages)
 	}

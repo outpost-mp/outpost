@@ -36,7 +36,7 @@ func (c *Controller) testAndFix(ctx context.Context, t *Task) {
 	choose := func() (testCmd, fmtCmd, cmd string, compileOnly bool) {
 		testCmd, fmtCmd = c.effectiveTestCommand(t, plan)
 		cmd = testCmd
-		if setup := strings.TrimSpace(plan.SetupCommand); setup != "" && cmd != "" {
+		if setup := c.setupCommand(t, plan); setup != "" && cmd != "" {
 			cmd = setup + " && " + cmd
 		}
 		compileOnly = plan.Fallback && strings.TrimSpace(plan.TestCommand) == "" && c.ownTestCommand(t, plan) == "" &&
@@ -64,6 +64,16 @@ func (c *Controller) testAndFix(ctx context.Context, t *Task) {
 	}
 	var history []string
 	nodeRetries, plannerRetries := 0, 0
+	// notRun is the status when the tests cannot be run now: tests that already failed stay failing.
+	failed := false
+	notRun := func() {
+		t.mu.Lock()
+		t.TestStatus = "skipped"
+		if failed {
+			t.TestStatus = "failing"
+		}
+		t.mu.Unlock()
+	}
 	t.actClear()
 	for round := 0; ; round++ {
 		if ctx.Err() != nil {
@@ -74,9 +84,7 @@ func (c *Controller) testAndFix(ctx context.Context, t *Task) {
 		}
 		execs := c.execNodesFor(t)
 		if len(execs) == 0 {
-			t.mu.Lock()
-			t.TestStatus = "skipped"
-			t.mu.Unlock()
+			notRun()
 			t.logf("warn", "%s To have tests run, turn on Allow commands for a node on the Nodes page.", c.noExecNote(t, "the tests were not run"))
 			c.finishTask(t)
 			return
@@ -86,9 +94,7 @@ func (c *Controller) testAndFix(ctx context.Context, t *Task) {
 			return // stopped during the install: the task is cancelled, not done
 		}
 		if len(capable) == 0 {
-			t.mu.Lock()
-			t.TestStatus = "skipped"
-			t.mu.Unlock()
+			notRun()
 			t.logf("warn", "No node that runs commands has %s, so the tests were not run. Install it on a node (Go can be installed from the Nodes page: the node's All settings, Commands).", missing)
 			c.finishTask(t)
 			return
@@ -106,7 +112,7 @@ func (c *Controller) testAndFix(ctx context.Context, t *Task) {
 		if len(skipped) > 0 {
 			t.logf("warn", "Not sent to the test node (over the 2 GiB limit): %s", strings.Join(skipped, ", "))
 		}
-		out, res, err := c.runExecJobFiles(ctx, node, c.execArgv(node, plan.SetupCommand, testCmd), inputs, srcs, nil, t.Title+" · tests", t.testLimit())
+		out, res, err := c.runExecJobFiles(ctx, node, c.setupArgv(node, c.ownSetupCommand(t, plan) != "", c.setupCommand(t, plan), testCmd), inputs, srcs, nil, t.Title+" · tests", t.testLimit())
 		status := ""
 		if res != nil {
 			status = res.Status
@@ -129,6 +135,9 @@ func (c *Controller) testAndFix(ctx context.Context, t *Task) {
 			}
 			continue
 		}
+		if err == nil || status == "timed_out" {
+			nodeRetries = 0 // the limit is for one run of the tests, not for the whole task
+		}
 		var output string
 		passed, timedOut := false, ""
 		switch {
@@ -140,9 +149,7 @@ func (c *Controller) testAndFix(ctx context.Context, t *Task) {
 		case err != nil:
 			t.actEnd("bad", "Could not run the tests: "+firstLine(err.Error(), 120))
 			t.logf("warn", "Could not run the tests: %v", err)
-			t.mu.Lock()
-			t.TestStatus = "skipped"
-			t.mu.Unlock()
+			notRun()
 			c.finishTask(t)
 			return
 		default:
@@ -201,6 +208,7 @@ func (c *Controller) testAndFix(ctx context.Context, t *Task) {
 			c.finishTask(t)
 			return
 		}
+		failed = true
 		if round >= t.fixLimit() {
 			t.mu.Lock()
 			t.TestStatus = "failing"
@@ -321,9 +329,9 @@ func (c *Controller) fixOnce(ctx context.Context, t *Task, plan *Plan, shownCmd,
 		}
 	}
 	asked := fixRequest(t, budget)
+	files := repoSnapshotFirst(t.repoDir(), budget-len(asked)-len(shown)-earlier.Len()-4000, output)
 	user := t.instructionsBlock() + fmt.Sprintf("Project: %s\n%s\n%s\nTest command: %s\n\nTest output:\n%s%s\n\nProject files:\n%s",
-		plan.Title, plan.Summary, asked, shownCmd, shown, earlier.String(),
-		repoSnapshotFirst(t.repoDir(), budget-len(asked)-len(shown)-earlier.Len()-4000, output)) + t.steeringText()
+		plan.Title, plan.Summary, asked, shownCmd, shown, earlier.String(), files) + t.steeringText()
 	resp, err := c.plannerCall(ctx, t, llmRequest{System: fixSystem, User: user, MaxTokens: t.plannerOut(16000, cloudWriteOut), MinTokens: writeNeed, Temperature: 0.2, Label: fmt.Sprintf("Fix round %d", round+1)})
 	if err != nil {
 		if len(changed) > 0 && ctx.Err() == nil && !errors.Is(err, errCancelled) {
@@ -339,6 +347,11 @@ func (c *Controller) fixOnce(ctx context.Context, t *Task, plan *Plan, shownCmd,
 			t.logf("warn", "Ignored a fix for %s: it is hidden from models by %s, or that file itself.", p, ignoreFileName)
 			continue
 		}
+		// A file that was left out for size was never read: writing it whole would replace it with a guess.
+		if !slices.Contains(changed, p) && !shownWhole(t.repoDir(), files, p) {
+			t.logf("warn", "Ignored a fix for %s: the model was not shown the file, so it would have replaced it unread.", p)
+			continue
+		}
 		if err := t.writeFile(p, b.Content); err != nil {
 			t.logf("warn", "Ignored a fix for %s: %v", p, err)
 			continue
@@ -351,6 +364,20 @@ func (c *Controller) fixOnce(ctx context.Context, t *Task, plan *Plan, shownCmd,
 	return changed, nil
 }
 
+// shownWhole reports whether writing rel replaces nothing unread: it is a new file, or snapshot holds all of it.
+func shownWhole(repo, snapshot, rel string) bool {
+	rel = shortRel(rel)
+	full, err := safeJoin(repo, rel)
+	if err != nil {
+		return true // writeFile refuses it and says why
+	}
+	cur, err := os.ReadFile(full)
+	if os.IsNotExist(err) {
+		return true
+	}
+	return err == nil && strings.Contains(snapshot, fmt.Sprintf("<<<FILE %s>>>\n%s<<<END>>>\n", rel, cur))
+}
+
 // ownTestCommand is the project's own test command where it decides what this plan's test run executes, "" where the
 // plan does: the person changed the command in the plan, or the plan writes no code (mockups, questions about the project).
 func (c *Controller) ownTestCommand(t *Task, plan *Plan) string {
@@ -360,10 +387,56 @@ func (c *Controller) ownTestCommand(t *Task, plan *Plan) string {
 	return strings.TrimSpace(c.projectTestCommand(t))
 }
 
+// ownSetupCommand is the project's own setup command where it decides what runs, "" where the plan does: the person
+// changed it in the plan, or the plan is for mockups.
+func (c *Controller) ownSetupCommand(t *Task, plan *Plan) string {
+	if plan != nil && (plan.SetupEdited || plan.Mockup) {
+		return ""
+	}
+	return strings.TrimSpace(c.projectSetupCommand(t))
+}
+
+// setupCommand is what runs before the tests and the build: the project's own setup command, else the plan's.
+func (c *Controller) setupCommand(t *Task, plan *Plan) string {
+	return firstNonEmpty(c.ownSetupCommand(t, plan), strings.TrimSpace(plan.SetupCommand))
+}
+
+// agentSetupCommand goes in front of each command an agent runs, since every one gets a fresh copy of the project. It
+// is "" in a project without a setup command of its own: there the agent chains the steps it needs itself. A plan's
+// edited setup command takes the project's place here too.
+func (c *Controller) agentSetupCommand(t *Task) string {
+	if strings.TrimSpace(c.projectSetupCommand(t)) == "" {
+		return ""
+	}
+	t.mu.Lock()
+	plan := t.Plan
+	t.mu.Unlock()
+	if plan == nil {
+		return strings.TrimSpace(c.projectSetupCommand(t))
+	}
+	if plan.Mockup {
+		return ""
+	}
+	return c.setupCommand(t, plan)
+}
+
 // onlyReads reports whether the plan changes no file: every step looks at the project and reports.
 func (p *Plan) onlyReads() bool {
 	return len(p.Subtasks) > 0 && len(p.Delete)+len(p.Rename) == 0 &&
 		!slices.ContainsFunc(p.Subtasks, func(s PlanSubtask) bool { return s.Kind != "investigate" || s.Edits })
+}
+
+// useOwnSetupCommand is useOwnTestCommand for the setup command.
+func (c *Controller) useOwnSetupCommand(t *Task, plan *Plan) {
+	plan.SetupEdited = false
+	own := c.ownSetupCommand(t, plan)
+	if own == "" {
+		return
+	}
+	if was := strings.TrimSpace(plan.SetupCommand); was != "" && was != own {
+		t.logf("info", "Setup runs with the project's own command, %s, not the planner's (%s).", own, firstLine(was, 200))
+	}
+	plan.SetupCommand = own
 }
 
 // useOwnTestCommand puts the project's own test command into a plan just made, so that everything that shows or

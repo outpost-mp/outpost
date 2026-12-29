@@ -95,7 +95,9 @@ type ChatMsg struct {
 	// cost of a cloud planner's answer. Old versions ignore them.
 	Tasks []string `json:"tasks,omitempty"`
 	Reads []string `json:"reads,omitempty"`
-	Held  string   `json:"held,omitempty"` // what a paid model was not given, and why; always shown under the answer
+	// ReadsIn is the project whose files Reads names: a chat can be moved to another one.
+	ReadsIn string `json:"reads_in,omitempty"`
+	Held    string `json:"held,omitempty"` // what a paid model was not given, and why; always shown under the answer
 	// Cmd is the slash command this answer is the result of ("/status"); the result is the Text (chat_commands.go).
 	Cmd      string  `json:"cmd,omitempty"`
 	Question string  `json:"question,omitempty"`
@@ -119,6 +121,9 @@ type ChatMsg struct {
 	Threads  []string `json:"threads,omitempty"`
 	SentTo   []string `json:"sent_to,omitempty"` // the ones of Threads that were there already and got a message
 	research string   // the research question this answer asked for, started after it is saved
+	// filesFrom is the paid service that answered the message these files came with, "" for the nodes; checked again when
+	// a waiting message is delivered (filesAllowed).
+	filesFrom string
 }
 
 type Chat struct {
@@ -569,6 +574,9 @@ func (c *Controller) handleNewChat(w http.ResponseWriter, r *http.Request) {
 	}
 	ch.NetOpen = req.NetOpen && c.ownNetMode() == ownNetChat
 	ch.Agent = agentChatFrom(r.Context())
+	if validNeed(req.Need) && !req.Command {
+		ch.needOverride = req.Need
+	}
 	if req.Instructions != nil { // the person's own instructions are not copied in: chatSystemPromptIn adds them to every chat
 		ch.Instructions = clipChatInstructions(*req.Instructions)
 	}
@@ -934,6 +942,9 @@ func (c *Controller) beginAnswerLocked(ch *Chat, alts []ChatAlt, ver int) {
 		}
 		found.apply(&msg)
 		msg.Calls = kept.list()
+		if proj != nil && len(msg.Reads) > 0 {
+			msg.ReadsIn = proj.ID
+		}
 		if opinion != nil {
 			msg.Advised = opinion.model
 		}

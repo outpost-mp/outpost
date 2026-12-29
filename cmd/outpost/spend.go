@@ -43,11 +43,15 @@ type spendTask struct {
 	USD     float64 `json:"usd"`
 	Deleted bool    `json:"deleted,omitempty"`
 	Owner   string  `json:"owner,omitempty"` // account id of whoever the cost belongs to (the admin's id for an admin); empty on older entries
+	// What of USD each provider took: a task can use both. Both are zero on older entries (spendSplit).
+	ClaudeUSD float64 `json:"claude_usd,omitempty"`
+	ORUSD     float64 `json:"openrouter_usd,omitempty"`
 }
 
 type spendMonth struct {
-	Days  map[string]*spendDay  `json:"days"`  // "01".."31"
-	Tasks map[string]*spendTask `json:"tasks"` // by task id
+	Days     map[string]*spendDay  `json:"days"`               // "01".."31"
+	Tasks    map[string]*spendTask `json:"tasks"`              // by task id
+	Projects map[string]float64    `json:"projects,omitempty"` // what each project cost (project_cap.go)
 }
 
 type spendLedger struct {
@@ -55,6 +59,17 @@ type spendLedger struct {
 	path   string
 	clk    *clockWatch            // nil (tests) trusts the clock
 	Months map[string]*spendMonth `json:"months"` // "2026-11"
+}
+
+// addProject counts a cost under the project it belongs to, "" for none.
+func (m *spendMonth) addProject(id string, usd float64) {
+	if id == "" {
+		return
+	}
+	if m.Projects == nil {
+		m.Projects = map[string]float64{}
+	}
+	m.Projects[id] += usd
 }
 
 func monthKey(t time.Time) string { return t.Format("2006-01") }
@@ -111,6 +126,25 @@ func (l *spendLedger) addLocked(at time.Time, provider, taskID, title, planner s
 	ts.In += in
 	ts.Out += out
 	ts.USD += usd
+	if provider == "openrouter" {
+		ts.ORUSD += usd
+	} else {
+		ts.ClaudeUSD += usd
+	}
+}
+
+// spendSplit is the entry's cost by provider. What an older version recorded has no split, and counts for the planner
+// named last.
+func (ts *spendTask) spendSplit() (claude, openrouter float64) {
+	claude, openrouter = ts.ClaudeUSD, ts.ORUSD
+	if rest := ts.USD - claude - openrouter; rest > 1e-9 {
+		if strings.HasPrefix(ts.Planner, "Claude") {
+			claude += rest
+		} else {
+			openrouter += rest
+		}
+	}
+	return claude, openrouter
 }
 
 func (l *spendLedger) pruneLocked(now time.Time) {
@@ -186,6 +220,7 @@ func (c *Controller) seedSpend(l *spendLedger) {
 		id, title, planner, model, orModel, created := t.ID, t.Title, t.Planner, t.ClaudeModel, t.ORModel, t.Created
 		owner := ownerID(t.Owner)
 		calls, in, out, usd := t.ClaudeCalls, t.ClaudeIn+t.ClaudeCacheR+t.ClaudeCacheW, t.ClaudeOut, t.CostUSD
+		project := t.ProjectID
 		if title == "" {
 			title = firstLine(t.Prompt, 80)
 		}
@@ -198,6 +233,7 @@ func (c *Controller) seedSpend(l *spendLedger) {
 			provider = "openrouter"
 		}
 		l.addLocked(created, provider, id, title, c.spendPlannerLabel(provider, model, orModel), calls, in, out, usd, owner)
+		l.monthLocked(monthKey(created)).addProject(project, usd)
 	}
 	l.pruneLocked(time.Now())
 	_ = l.saveLocked()
@@ -220,25 +256,49 @@ func (c *Controller) recordSpend(t *Task, provider string, resp *llmResponse) {
 	}
 	t.mu.Lock()
 	id, title, model, orModel, owner := t.ID, t.Title, t.ClaudeModel, t.ORModel, ownerID(t.Owner)
+	project := t.ProjectID // from the task itself: it may have been deleted while the call ran
 	if title == "" {
 		title = firstLine(t.Prompt, 80)
 	}
 	t.mu.Unlock()
-	if err := c.recordSpendFor(provider, id, title, c.spendPlannerLabel(provider, model, orModel), resp, owner); err != nil {
+	if err := c.recordSpendIn(project, provider, id, title, c.spendPlannerLabel(provider, model, orModel), resp, owner); err != nil {
 		t.logf("warn", "Could not save the spending ledger: %v", err)
 	}
 }
 
 // recordSpendFor adds one cloud call under any id: a task, or a project
-// conversation ("projchat_<project id>").
+// conversation ("projchat_<project id>"). A caller whose chat can be deleted while the call runs uses recordSpendIn.
 func (c *Controller) recordSpendFor(provider, id, title, label string, resp *llmResponse, owner ...string) error {
+	return c.recordSpendIn(c.spendProject(id), provider, id, title, label, resp, owner...)
+}
+
+// recordSpendIn is recordSpendFor for a call whose project ("" for none) was looked up before it.
+func (c *Controller) recordSpendIn(project, provider, id, title, label string, resp *llmResponse, owner ...string) error {
 	if resp == nil {
 		return nil
 	}
+	// A call that ends after its task was deleted (OpenRouter's cost can take a while) keeps its cost, not its title.
 	l := c.spendLedger()
 	now := time.Now()
 	l.mu.Lock()
+	// Looked at under l.mu, so that a deletion either is seen here or finds this entry (l.mu is never taken under c.mu).
+	item := id
+	for _, prefix := range []string{"projchat_", "projdraft_", "prreview_"} {
+		item = strings.TrimPrefix(item, prefix)
+	}
+	c.mu.Lock()
+	_, gone := c.forgotten[item]
+	c.mu.Unlock()
+	if gone {
+		title = ""
+	}
 	l.addLocked(now, provider, id, title, label, 1, resp.InTokens+resp.CacheRead+resp.CacheWrite, resp.OutTokens, resp.CostUSD, owner...)
+	if gone {
+		if ts := l.Months[monthKey(now)].Tasks[id]; ts != nil {
+			ts.Deleted, ts.Title = true, ""
+		}
+	}
+	l.monthLocked(monthKey(now)).addProject(project, resp.CostUSD)
 	l.pruneLocked(now)
 	err := l.saveLocked()
 	l.mu.Unlock()
@@ -296,7 +356,11 @@ func (c *Controller) monthlyCap() (limit, spent float64) {
 
 // wakeMonthlyPaused nudges tasks paused by the monthly cap so they check it again
 // (after the cap is raised or turned off).
-func (c *Controller) wakeMonthlyPaused() {
+func (c *Controller) wakeMonthlyPaused() { c.wakeCapPaused("monthly", "") }
+
+// wakeCapPaused does that for the tasks paused at a cap of this kind, in this project when one is given.
+func (c *Controller) wakeCapPaused(kind, project string) {
+	c.holds.wake()
 	c.mu.Lock()
 	tasks := make([]*Task, 0, len(c.tasks))
 	for _, t := range c.tasks {
@@ -305,7 +369,7 @@ func (c *Controller) wakeMonthlyPaused() {
 	c.mu.Unlock()
 	for _, t := range tasks {
 		t.mu.Lock()
-		ch, hit := t.resume, t.Status == "paused_cap" && t.CapKind == "monthly"
+		ch, hit := t.resume, t.Status == "paused_cap" && (t.CapKind == kind || t.waitsAtLocked(kind)) && (project == "" || t.ProjectID == project)
 		if hit {
 			t.capWokenTo = t.capSeq // every call that waits now is woken by this (passResume)
 		}
@@ -434,11 +498,9 @@ func (c *Controller) spendViewFor(month string, now time.Time, forUser ...string
 				v.Tasks++
 				v.Calls += ts.Calls
 				v.Total += ts.USD
-				if strings.HasPrefix(ts.Planner, "Claude") {
-					v.Claude += ts.USD
-				} else {
-					v.OpenRouter += ts.USD
-				}
+				claude, openrouter := ts.spendSplit()
+				v.Claude += claude
+				v.OpenRouter += openrouter
 				v.Top = append(v.Top, spendTaskView{ID: id, spendTask: *ts})
 			}
 		}

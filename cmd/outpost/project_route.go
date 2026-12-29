@@ -22,6 +22,7 @@ Brief: Review the parser module and write up how it handles errors, with example
 - Files to build, change or fix: start a task, as described next. Example, "Add a --verbose flag to the CLI".
 - More for a thread that already exists ("also", "tell the X thread"): a [to thread] block, as described below.
 A review is never a task: tasks write files. Always say in a line what you started.
+Files attached to the owner's message go with the thread. To pass it a file attached earlier, name the file in the brief.
 
 `
 
@@ -164,6 +165,23 @@ func (ch *Chat) reviewOnly() bool {
 }
 
 const emptyAnswerError = "the model sent an empty answer; try again or pick another model"
+
+// paidEmptyReason says why a paid model's answer has nothing in it, from what the provider reported.
+func paidEmptyReason(r *llmResponse) string {
+	switch {
+	case r.Cut && r.Limit > 0:
+		return fmt.Sprintf("the model used up its limit of %d tokens (cut down to stay under the spending cap), thinking included, before it wrote anything; raise the cap, or ask for something smaller", r.Limit)
+	case r.Cut:
+		return "the model used up its whole answer limit, thinking included, before it wrote anything; ask again, or for something smaller"
+	case r.StopReason == "refusal" || r.StopReason == "content_filter":
+		return "the model refused to answer (" + r.StopReason + "); put it differently or pick another model"
+	case len(r.Calls) > 0:
+		return "the model kept asking to read files and never wrote an answer; try again or pick another model"
+	case r.StopReason != "":
+		return emptyAnswerError + " (it stopped with: " + clip(r.StopReason, 40) + ")"
+	}
+	return emptyAnswerError
+}
 
 // guardEmptyAnswer marks an answer with nothing in it (no text, no task, thread, research, offer
 // or code run) as failed, so the chat offers a retry instead of showing a blank message.

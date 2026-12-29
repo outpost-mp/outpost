@@ -55,6 +55,10 @@ type projectReads struct {
 	web func(call toolCall) string
 	// thread reads one of the project's threads for read_thread; nil outside project conversations (project_threads_coord.go).
 	thread func(ref string) string
+	// outsideBefore (may be nil) says that outside text reached the answer by another way (the web, an earlier turn).
+	outsideBefore func() bool
+	// pulls runs the pull request tools (projects_pr_chat.go); nil when the person may not use them.
+	pulls *projectPulls
 	// onNote (may be nil) is told the chips so far whenever one is added.
 	onNote func([]string)
 	// fromGit: the project was cloned from a git address, so its files are text an outsider may have
@@ -80,6 +84,9 @@ func (pr *projectReads) tools() []agentTool {
 	}
 	if pr.arts != "" {
 		t = append(append([]agentTool(nil), t...), toolListArtifacts, toolReadArtifact)
+	}
+	if pr.pulls != nil {
+		t = append(append([]agentTool(nil), t...), pr.pulls.tools()...)
 	}
 	if pr.web == nil {
 		return t
@@ -117,9 +124,14 @@ func (pr *projectReads) run(call toolCall, resCap int) string {
 		return "error: the arguments are not a JSON object: " + err.Error()
 	}
 	s := func(k string) string { v, _ := args[k].(string); return v }
-	if call.Name != "read_thread" && call.Name != "web_search" && call.Name != "read_page" {
+	isPull := call.Name == toolListPulls || call.Name == toolMergePull
+	if !isPull && call.Name != "read_thread" && call.Name != "web_search" && call.Name != "read_page" {
 		pr.outside = pr.outside || pr.fromGit
 		pr.carried = true
+	}
+	if pr.pulls != nil && isPull {
+		pr.outside = true // titles, check names and logs: anyone who can push or comment may have written them
+		return pr.pulls.run(call, resCap, pr.note)
 	}
 	if pr.web != nil && (call.Name == "web_search" || call.Name == "read_page") {
 		switch call.Name {
@@ -242,7 +254,11 @@ func projectToolLoop(ctx context.Context, step projectStep, system, user string,
 		}
 		if len(resp.Calls) == 0 {
 			// A model that writes its call as text instead of using the tool field.
-			if tc, rest := textToolCalls(resp.Text, pr.tools()); len(tc) > 0 {
+			textTools := pr.tools()
+			if pr.outside || (pr.outsideBefore != nil && pr.outsideBefore()) {
+				textTools = withoutAskingTools(textTools)
+			}
+			if tc, rest := textToolCalls(resp.Text, textTools); len(tc) > 0 {
 				if final {
 					// No more reading allowed: never show raw call syntax as the answer.
 					if rest == "" {
@@ -286,6 +302,8 @@ func webHost(raw string) string {
 	return raw
 }
 
+const maxSameName = 4 // files shown for a name that several share
+
 // namedPathRe finds things in a message that look like file paths.
 var namedPathRe = regexp.MustCompile(`[\w./-]+\.[A-Za-z0-9]{1,8}\b`)
 
@@ -293,26 +311,41 @@ var namedPathRe = regexp.MustCompile(`[\w./-]+\.[A-Za-z0-9]{1,8}\b`)
 // owner's last message names, in the file format, up to budget bytes.
 func namedFiles(repo, text string, budget int) (string, []string) {
 	known := map[string]bool{}
-	base := map[string]string{}
+	base := map[string][]string{}
 	for _, f := range promptFiles(repo) {
 		known[f.Path] = true
-		base[path.Base(f.Path)] = f.Path
+		base[path.Base(f.Path)] = append(base[path.Base(f.Path)], f.Path)
 	}
-	var want []string
+	var want, shared []string
 	seen := map[string]bool{}
 	for _, m := range namedPathRe.FindAllString(text, -1) {
 		m = readRel(m)
-		p := m
-		if !known[p] {
-			p = base[path.Base(m)]
+		found := []string{m}
+		if !known[m] {
+			// A name, or the end of a path: every file that ends so, or every file of that name.
+			all := base[path.Base(m)]
+			found = slices.DeleteFunc(slices.Clone(all), func(p string) bool { return !strings.HasSuffix(p, "/"+m) })
+			if len(found) == 0 {
+				found = all
+			}
+			if n := len(found); n > 1 {
+				found = found[:min(n, maxSameName)]
+				shared = append(shared, fmt.Sprintf("%d files are named %s. Taken here: %s. Say which one you used, and ask the owner if it matters.", n, path.Base(m), strings.Join(found, ", ")))
+			}
 		}
-		if p != "" && !seen[p] {
-			seen[p] = true
-			want = append(want, p)
+		for _, p := range found {
+			if !seen[p] {
+				seen[p] = true
+				want = append(want, p)
+			}
 		}
 	}
 	if len(want) == 0 {
 		return "", nil
 	}
-	return wantedFiles(repo, want, budget), want
+	text = wantedFiles(repo, want, budget)
+	if len(shared) > 0 && text != "" {
+		text = strings.Join(slices.Compact(shared), "\n") + "\n" + text
+	}
+	return text, want
 }

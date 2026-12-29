@@ -66,7 +66,7 @@ func backupSkipTop(name string) bool {
 // isBackupFile reports a backup or a half-written one. A nightly-backup
 // folder set inside the data folder must not be swallowed by the next backup.
 func isBackupFile(name string) bool {
-	return strings.HasSuffix(name, ".opb") || strings.HasSuffix(name, ".opb.part")
+	return strings.HasSuffix(name, ".opb") || strings.HasSuffix(name, ".opb.part") || strings.HasSuffix(name, ".opb.failed")
 }
 
 // backupItems lists the top-level names of dir that go into a backup, files before folders.
@@ -570,4 +570,34 @@ func VerifyBackup(path, pass string) (int, error) {
 		return n, dr.bad(n, last)
 	}
 	return n, nil
+}
+
+// ReadBackupEntry returns the start (up to 4 KB) of one file at the top of a backup, reading no further than to it.
+func ReadBackupEntry(path, pass, name string) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	dr, err := newBackupReader(f, pass)
+	if err != nil {
+		return nil, err
+	}
+	gz, err := gzip.NewReader(dr)
+	if err != nil {
+		return nil, dr.bad(0, "")
+	}
+	tr := tar.NewReader(gz)
+	for {
+		h, err := tr.Next()
+		if err == io.EOF {
+			return nil, os.ErrNotExist
+		}
+		if err != nil {
+			return nil, dr.bad(0, "")
+		}
+		if h.Name == name && h.Typeflag == tar.TypeReg {
+			return io.ReadAll(io.LimitReader(tr, 4096))
+		}
+	}
 }

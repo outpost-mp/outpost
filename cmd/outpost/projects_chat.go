@@ -513,6 +513,9 @@ func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *proj
 	}
 	if isCloudPlanner(planner) {
 		maxOut = cloudProjectChatOut
+		if m := openRouterCatalog().Get(orModel); planner == "openrouter" && m != nil && m.Ctx > 0 {
+			maxOut = min(maxOut, m.Ctx/4) // a small model's context has to hold the question too
+		}
 		budget += files.chars // or what the tools read would be dropped to make room for the documents
 		if planner == "openrouter" {
 			who = "OpenRouter · " + openRouterLabel(orModel)
@@ -529,10 +532,11 @@ func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *proj
 				}
 				return estimateCost(model, req.Size(), n)
 			}
-			if limit, spent := c.monthlyCap(); limit > 0 {
+			asked := req.MaxTokens
+			if limit, spent, name := c.capFor(p.ID); limit > 0 {
 				maxOut, est, ok := fitOutput(estFor, req.MaxTokens, cloudDefaultNeed, limit-spent)
 				if !ok {
-					return nil, fmt.Errorf("this answer (about %s more) would pass the monthly spending cap; raise it on the Usage page or give the project a node planner", fmtUSD(est))
+					return nil, fmt.Errorf("this answer (about %s more) would pass the %s; raise it or give the project a node planner", fmtUSD(est), name)
 				}
 				req.MaxTokens = maxOut
 			}
@@ -561,6 +565,9 @@ func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *proj
 				log.Printf("project chat: could not save the spending ledger: %v", explainErr(serr))
 			}
 			cost += resp.CostUSD
+			if req.MaxTokens < asked {
+				resp.Limit = req.MaxTokens // a spending cap cut it (paidEmptyReason)
+			}
 			return resp, nil
 		}
 	} else {
@@ -605,6 +612,13 @@ func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *proj
 	if pc.conv != nil {
 		pr.thread = func(ref string) string { return c.threadTranscript(p, uid, ref) }
 	}
+	pullHelp := ""
+	if pc.conv != nil {
+		if pr.pulls = c.newProjectPulls(ctx, p, uid, pc.chatID); pr.pulls != nil {
+			pr.pulls.mayMerge = pr.pulls.mayMerge && pc.opinion == nil // a second opinion only talks
+			pullHelp = pullsHelp
+		}
+	}
 	// prior: the conversation held outside text before this answer (not a mark on the answer itself)
 	// documents and pictures are text nobody typed here, as on the nodes (ChatMessage.carried)
 	ws := &webStats{carried: pc.opinion != nil || len(pc.att) > 0, prior: chatOutside(pc.conv)}
@@ -618,6 +632,7 @@ func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *proj
 			ws.ask = searchClip(m.Text, 1000)
 		}
 	}
+	pr.outsideBefore = func() bool { return ws.tainted() || ws.prior }
 	if webOn {
 		pr.web = func(call toolCall) string {
 			// What the read tools read counts for the web tools too: a file of a cloned project is outside
@@ -640,7 +655,7 @@ func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *proj
 	}
 	defer onNote(nil)
 	var text string
-	resp, err := projectToolLoop(ctx, step, system+projectToolsHelp+pr.artifactsHelp()+webHelp, user, maxOut, resCap, budget, pr, onNote)
+	resp, err := projectToolLoop(ctx, step, system+projectToolsHelp+pr.artifactsHelp()+webHelp+pullHelp, user, maxOut, resCap, budget, pr, onNote)
 	if errors.Is(err, errAgentUnsupported) && ctx.Err() == nil {
 		// No tools: put the files the owner's message names in front of the model.
 		u := user
@@ -683,6 +698,14 @@ func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *proj
 	scope.known = ws.knownURL
 	msg := c.projectBlocks(p, pc.chatID, text, scope, ws.tainted() || pr.outside || chatOutside(pc.conv))
 	guardEmptyAnswer(&msg, 0)
+	if isCloudPlanner(planner) {
+		switch {
+		case msg.Error == emptyAnswerError:
+			msg.Error = paidEmptyReason(resp)
+		case resp.Cut && msg.Error == "":
+			msg.Note = joinNotes(msg.Note, "The answer was cut off at the length limit, so its end is missing.")
+		}
+	}
 	msg.Who, msg.Cost, msg.Reads, msg.Held = who, cost, pr.Notes, joinNotes(files.note(), pr.held)
 	if memInfer != nil && c.memorySuggestOn() {
 		pc.mu.Lock()
