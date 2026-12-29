@@ -591,6 +591,11 @@ func (c *Controller) handleNodeMessageLocked(nodeID string, env *Envelope, res *
 				h.NodeID = nodeID
 				h.Hostname = cleanHostname(h.Hostname) // as at connect: the name is shown and logged
 				c.noteGPUsLocked(nodeID, n.Hello, &h)
+				if n.Hello != nil {
+					if from, to, ok := followHostname(n, n.Hello.Hostname, h.Hostname); ok {
+						c.recordNodeEvent(nodeID, "renamed", "Host name changed from "+from+" to "+to, "")
+					}
+				}
 				n.Hello = &h
 				if !slices.Contains(h.Ops, opKey("model.load", c.peekLiveLocked(nodeID).loading)) {
 					c.loadingEndedLocked(nodeID)

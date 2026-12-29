@@ -43,13 +43,18 @@ func TestShareLinksSurviveARestart(t *testing.T) {
 	if c := restart(); c.shares[0].Views != 1 || c.shares[0].LastUsed == nil {
 		t.Fatalf("a link that was opened comes back as %d views, last used %v", c.shares[0].Views, c.shares[0].LastUsed)
 	}
-	// Opened again within the minute: counted, not written each time. A minute later it is.
+	// Opened again within the minute: counted, not written each time. A minute later it is, and so it is at a stop.
 	s.call("GET", path, "", "")
-	if c := restart(); s.c.shares[0].Views != 2 || c.shares[0].Views != 1 {
-		t.Errorf("counted %d, saved %d; want 2 and 1", s.c.shares[0].Views, c.shares[0].Views)
+	s.c.files.flush()
+	disk := &Controller{dataDir: s.c.dataDir}
+	disk.loadTaskShares()
+	if s.c.shares[0].Views != 2 || disk.shares[0].Views != 1 {
+		t.Errorf("counted %d, saved %d; want 2 and 1", s.c.shares[0].Views, disk.shares[0].Views)
 	}
-	old := time.Now().Add(-2 * time.Minute)
-	s.c.shares[0].LastUsed = &old
+	if c := restart(); c.shares[0].Views != 2 {
+		t.Errorf("after a stop: %d views, want 2", c.shares[0].Views)
+	}
+	s.c.sharesViewSaved = time.Now().Add(-2 * time.Minute)
 	s.call("GET", path, "", "")
 	if c := restart(); c.shares[0].Views != 3 || time.Since(*c.shares[0].LastUsed) > time.Minute {
 		t.Errorf("a view after two minutes was not saved: %+v", c.shares[0])

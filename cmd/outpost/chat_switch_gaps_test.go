@@ -322,7 +322,7 @@ func TestSwitchCard(t *testing.T) {
 			time.Sleep(time.Millisecond)
 		}
 		c.chatSw.mu.Lock()
-		c.chatSw.prompts["c1"] <- answer
+		c.chatSw.prompts["c1"].ans <- answer
 		c.chatSw.mu.Unlock()
 		r := <-done
 		ch.mu.Lock()
@@ -539,7 +539,7 @@ func TestPromptAnswerMustBeForTheOpenCard(t *testing.T) {
 	ch := &Chat{ID: "c1", Prompt: &ChatPrompt{State: "action", ID: "card2"}}
 	c.chats = map[string]*Chat{"c1": ch}
 	ans := make(chan string, 1)
-	c.chatSw.prompts = map[string]chan string{"c1": ans}
+	c.chatSw.prompts = map[string]openCard{"c1": {"card2", ans}}
 	post := func(body string) int {
 		r := httptest.NewRequest("POST", "/api/chats/c1/prompt", strings.NewReader(body))
 		r.SetPathValue("id", "c1")

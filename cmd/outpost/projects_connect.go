@@ -64,6 +64,12 @@ func (c *Controller) handleConnectGit(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]string{"error": err.Error()})
 		return
 	}
+	if tmp.GitPR {
+		if err := checkPulls(r.Context(), tmp.GitURL, tmp.GitTokenEnc != ""); err != nil {
+			writeJSON(w, 400, map[string]string{"error": err.Error()})
+			return
+		}
+	}
 	os.RemoveAll(tmp.dir)
 	defer os.RemoveAll(tmp.dir)
 	if err := os.MkdirAll(tmp.dir, 0o700); err != nil {
