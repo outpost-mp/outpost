@@ -56,6 +56,7 @@ func (c *Controller) projectAccess(uid string, p *Project) string {
 // owner (the gate fails closed); TestProjectRoutesAreGated checks that every registered route has an entry.
 var projectRouteNeeds = map[string]string{
 	"GET /api/projects/{id}/overview":                 shareUse,
+	"GET /api/projects/{id}/suggested-commands":       shareUse,
 	"GET /api/projects/{id}/file":                     shareUse,
 	"GET /api/projects/{id}/download":                 shareUse,
 	"GET /api/projects/{id}/artifacts":                shareUse,
