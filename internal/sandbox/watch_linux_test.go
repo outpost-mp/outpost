@@ -198,7 +198,11 @@ func TestWatcherNamesTheSignal(t *testing.T) {
 
 // SB-10: without a /dev/shm of its own, what a command leaves in shared memory goes when it ends.
 func TestSharedMemoryIsCleaned(t *testing.T) {
-	k := &shmKeeper{dir: t.TempDir()}
+	real, link := t.TempDir(), filepath.Join(t.TempDir(), "shm")
+	if err := os.Symlink(real, link); err != nil { // as /dev/shm is on some machines
+		t.Fatal(err)
+	}
+	k := &shmKeeper{dir: link}
 	put := func(name string) string {
 		p := filepath.Join(k.dir, name)
 		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {

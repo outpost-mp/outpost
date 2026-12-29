@@ -222,3 +222,30 @@ func TestStandInKeepsTheRollback(t *testing.T) {
 		t.Fatalf("the next start takes %q %v, pin %q", c.version, ok, readPin(dir))
 	}
 }
+
+// A machine can have an old program in /usr/local/bin, newer than the version it was rolled back to. Its copy among the
+// installed ones would end the rollback.
+func TestAdoptedProgramKeepsTheRollback(t *testing.T) {
+	whole, err := os.ReadFile(os.Args[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	older := olderSameLength(t)
+	installed := filepath.Join(t.TempDir(), "outpost")
+	if err := os.WriteFile(installed, []byte(strings.ReplaceAll(string(whole), "OUTPOST_BUILD_INFO|"+Version+"|", "OUTPOST_BUILD_INFO|"+older+"|")), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	dir := agentWith(t, "0.0.1")
+	if err := os.WriteFile(pinPath(dir), []byte("0.0.1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	adoptBinary(dir, installed)
+	if c, ok := selectTarget(dir); !ok || c.version != "0.0.1" || readPin(dir) != "0.0.1" {
+		t.Errorf("rolled back: the next start takes %q %v, pin %q", c.version, ok, readPin(dir))
+	}
+	os.Remove(pinPath(dir))
+	adoptBinary(dir, installed)
+	if !slices.ContainsFunc(installedCopies(dir), func(c agentCopy) bool { return c.version == older }) {
+		t.Errorf("without a rollback version %s must be kept to go back to", older)
+	}
+}

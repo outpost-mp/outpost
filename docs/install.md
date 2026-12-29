@@ -477,7 +477,7 @@ apt step on a real machine; covered by unit tests with a stub download.
 
 **Command sandbox (Linux nodes).** Commands run in a sandbox, set in Settings → Security and tokens → *Command sandbox* and per
 node in its details under **All settings…** (*default*, *off*, *basic*, *strict*). *Basic* (the default): a command can only
-change files in its own job folder, a private temporary folder and its task's build cache; it can read
+change files in its own job folder, a private temporary folder beside it and its task's build cache; it can read
 system folders (`/usr`, `/lib`, `/bin`, `/opt`, a few files in `/etc`) and Outpost's toolchains but not
 your home folder, SSH keys, Outpost's data or other jobs; the environment is cleaned (no tokens from
 the node; proxy and Go module settings are kept); it has no special rights and cannot write huge

@@ -609,7 +609,11 @@ func TestVLLMUpdateThatDoesNotStartGoesBack(t *testing.T) {
 	}
 	// Only the new version fails: the node goes back, serves the model, and says so.
 	t.Setenv("FAKE_VLLM_MODE", "")
-	t.Setenv("FAKE_VLLM_CRASH_IN", filepath.Join(root, "0.36.0"))
+	real, err := filepath.EvalSymlinks(filepath.Join(root, "0.36.0")) // the stand-in asks the system where it runs, and the temporary folder can be a link
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("FAKE_VLLM_CRASH_IN", real)
 	vload(n, ModelLoad{Name: "folder-model", Engine: engineVLLM})
 	if hb := n.buildHeartbeat(); hb.LoadedModel != "folder-model" || !hb.InferenceRdy {
 		t.Fatalf("after going back: %+v", hb)

@@ -13,7 +13,7 @@ import (
 	"syscall"
 )
 
-// A short name for the command's temporary folder. That folder is inside the job's folder, so that it ends with it, and
+// A short name for the command's temporary folder. That folder is beside the job's folder, and
 // its path is long. A unix socket's path may have 107 characters at most, so every program that puts one into TMPDIR
 // failed with "invalid argument". Only the name is short: the files stay where they are.
 //

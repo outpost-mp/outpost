@@ -14,6 +14,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"outpost/internal/sandbox"
 )
 
 // A job's files on the node: what is brought back fits one message, and nothing is left when the job is over.
@@ -185,7 +187,7 @@ func TestReadOnlyFoldersAreDeletedAfterAJob(t *testing.T) {
 	}
 	untouched()
 
-	for _, id := range []string{"ws_left", "odd name"} { // from before a restart
+	for _, id := range []string{"ws_left", "ws_left.tmp", "odd name"} { // from before a restart
 		dir := filepath.Join(n.workRoot, id)
 		cmd := exec.Command("sh", "-c", lock)
 		cmd.Dir = dir
@@ -198,6 +200,40 @@ func TestReadOnlyFoldersAreDeletedAfterAJob(t *testing.T) {
 		t.Errorf("left after the sweep: %v", left)
 	}
 	untouched()
+}
+
+// Tests and tools that go through all files of a project must not find a command's temporary files among them. Those
+// files are there for the next command in the workspace, and go with it.
+func TestTemporaryFilesAreBesideTheProject(t *testing.T) {
+	n := workNode(t)
+	n.sandbox = sandboxBasic
+	if !n.filesConfined() {
+		t.Skip("needs the command sandbox")
+	}
+	run := func(id, ws, script string) string {
+		t.Helper()
+		n.mail.welcomed(true)
+		n.mail.drop(func(mailItem) bool { return true })
+		spec, _ := json.Marshal(ExecSpec{Argv: []string{"sh", "-c", script}})
+		n.runJob(JobDispatch{JobID: id, WorkspaceID: ws, Kind: "exec", TimeoutS: 60, Spec: spec})
+		return string(sentResult(t, n).Output)
+	}
+	if r := run("j1", "ws_1", `echo x > "$TMPDIR/t" && echo x > "$HOME/h" && echo "found:$(ls -A | tr '\n' ' ')."`); !strings.Contains(r, "found:.") {
+		t.Errorf("the project's folder is not empty: %s", r)
+	}
+	if r := run("j2", "ws_1", `cat "$TMPDIR/h" "$HOME/t" && echo kept`); !strings.Contains(r, "kept") {
+		t.Errorf("the next command does not find them: %s", r)
+	}
+	if r := run("j3", "ws_2", `ls "`+n.wsDir("ws_1")+`.tmp" >/dev/null && echo reached`); strings.Contains(r, "reached") {
+		t.Errorf("another workspace's temporary files can be read: %s", r)
+	}
+	n.closeWorkspace("ws_1", "closed")
+	n.wsLastUsed["ws_2"] = time.Now().Add(-2 * workspaceTTL)
+	n.closeIdleWorkspace("ws_2", time.Now)
+	run("j4", "", `echo x > "$TMPDIR/t"`)
+	if left, _ := os.ReadDir(n.workRoot); len(left) != 0 {
+		t.Errorf("left behind: %v", left)
+	}
 }
 
 // A folder that cannot be deleted now stays on the list, so that the janitor tries again.
@@ -213,7 +249,7 @@ func TestUndeletableWorkspaceIsTriedAgain(t *testing.T) {
 		}
 	}
 	t.Cleanup(func() { _ = os.Chmod(n.workRoot, 0o755) })
-	if err := os.Mkdir(n.wsDir("ws_1"), 0o700); err != nil {
+	if err := os.Mkdir(sandbox.TmpDir(n.wsDir("ws_1")), 0o700); err != nil { // the job's folder went, this one did not
 		t.Fatal(err)
 	}
 	for name, clean := range map[string]func(){"close": func() { n.closeWorkspace("ws_1", "ttl") }, "sweep": func() { n.sweepWorkRoot() }} {
@@ -226,7 +262,7 @@ func TestUndeletableWorkspaceIsTriedAgain(t *testing.T) {
 		stuck(false)
 	}
 	n.closeWorkspace("ws_1", "ttl")
-	if _, err := os.Stat(n.wsDir("ws_1")); !os.IsNotExist(err) || n.workspaceCount() != 0 {
+	if _, err := os.Stat(sandbox.TmpDir(n.wsDir("ws_1"))); !os.IsNotExist(err) || n.workspaceCount() != 0 {
 		t.Errorf("second try: %v, %d on the list", err, n.workspaceCount())
 	}
 	// One that a command is in again when it is closed stays on the list for what that command still writes.

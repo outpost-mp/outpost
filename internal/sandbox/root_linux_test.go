@@ -218,8 +218,8 @@ func TestSandboxPlantedTmpLink(t *testing.T) {
 	outside, dir, cache := t.TempDir(), t.TempDir(), t.TempDir()
 	os.WriteFile(filepath.Join(outside, "secret"), []byte("tls-key"), 0o600)
 	for _, target := range []string{outside, "/"} {
-		os.Remove(filepath.Join(dir, ".outpost-tmp"))
-		if err := os.Symlink(target, filepath.Join(dir, ".outpost-tmp")); err != nil {
+		os.Remove(TmpDir(dir))
+		if err := os.Symlink(target, TmpDir(dir)); err != nil {
 			t.Fatal(err)
 		}
 		cmd := exec.Command("sh")
