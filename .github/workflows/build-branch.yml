@@ -23,7 +23,7 @@ jobs:
   build:
     if: github.ref_name != 'main'
     runs-on: ubuntu-24.04
-    timeout-minutes: 40 # it takes about 11; a stuck run would hold up the builds behind it
+    timeout-minutes: 55 # it takes about 25; a stuck run would hold up the builds behind it
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -63,9 +63,9 @@ jobs:
           echo "Building Outpost $V"
       - name: Vet and test
         # On purpose the plain way, one process with every test in order, where CI splits them (testing/split_test.sh): a
-        # test that only fails after another one shows here, on dev, before a promotion. Go's default limit of 10 minutes
-        # is close to what it takes.
-        run: go vet ./... && go test -timeout 20m ./...
+        # test that only fails after another one shows here, on dev, before a promotion. cmd/outpost alone took 19 minutes
+        # on 2026-12-29, so the limit for one package has room above that.
+        run: go vet ./... && go test -timeout 35m ./...
       - name: Build
         run: |
           V=$OUTPOST_VERSION

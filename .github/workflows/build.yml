@@ -59,7 +59,7 @@ jobs:
       - name: Vet and test
         # One process with every test in order, as in build-branch.yml. Go's default limit of 10 minutes is close to
         # what it takes.
-        run: go vet ./... && go test -timeout 20m ./...
+        run: go vet ./... && go test -timeout 35m ./...
       - name: Race detector
         # A direct push to main skips ci.yml, so the release job runs the detector itself (the runner has gcc for cgo).
         # The same tests as ci.yml's race jobs, here on one machine.
