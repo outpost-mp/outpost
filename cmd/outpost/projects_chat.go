@@ -534,10 +534,10 @@ func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *proj
 				return estimateCost(model, req.Size(), n)
 			}
 			asked := req.MaxTokens
-			if limit, spent := c.monthlyCap(); limit > 0 {
+			if limit, spent, name := c.capFor(p.ID); limit > 0 {
 				maxOut, est, ok := fitOutput(estFor, req.MaxTokens, cloudDefaultNeed, limit-spent)
 				if !ok {
-					return nil, fmt.Errorf("this answer (about %s more) would pass the monthly spending cap; raise it on the Usage page or give the project a node planner", fmtUSD(est))
+					return nil, fmt.Errorf("this answer (about %s more) would pass the %s; raise it or give the project a node planner", fmtUSD(est), name)
 				}
 				req.MaxTokens = maxOut
 			}

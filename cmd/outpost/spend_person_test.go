@@ -19,6 +19,10 @@ func TestAMembersProjectChatCostIsTheirs(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	c.projects = map[string]*Project{p.ID: p}
+	if got := c.spendProject(spendIDFor("projchat_", p, "member")); got != p.ID {
+		t.Errorf("a member's cost is not the project's: %q", got)
+	}
 	for _, uid := range []string{"owner", "member"} {
 		if v := c.spendViewFor("", time.Now(), uid); v.Total != 1 {
 			t.Errorf("%s sees %v", uid, v.Total)
