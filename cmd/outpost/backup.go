@@ -390,7 +390,9 @@ func (c *Controller) runScheduledBackup() error {
 		return err
 	}
 	for _, p := range failed { // one is enough to look at
-		os.Remove(p)
+		if p != filepath.Join(dir, filepath.Base(as)) { // two runs in one second share a name: not the one just set aside
+			os.Remove(p)
+		}
 	}
 	bc.File = filepath.Base(as)
 	c.recordBackup(bc)
