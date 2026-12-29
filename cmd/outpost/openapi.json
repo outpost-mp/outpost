@@ -1,0 +1,2431 @@
+{
+ "openapi": "3.0.3",
+ "info": {
+  "title": "Outpost API",
+  "version": "0.0.0",
+  "license": {
+   "name": "AGPL-3.0"
+  },
+  "description": "The parts of an Outpost controller other programs use most: chats, tasks and models. Every route here takes an API token (Settings, API tokens) as a bearer token; each says which kinds. Fields may be added at any time, so ignore the ones you do not know. The model routes POST /v1/chat/completions, /v1/responses, /v1/embeddings and /v1/messages follow OpenAI's and Anthropic's own descriptions and are not repeated here."
+ },
+ "servers": [
+  {
+   "url": "https://{controller}",
+   "variables": {
+    "controller": {
+     "default": "controller.example.local:8443"
+    }
+   }
+  }
+ ],
+ "security": [
+  {
+   "token": []
+  }
+ ],
+ "paths": {
+  "/api/chats": {
+   "get": {
+    "operationId": "listChats",
+    "tags": [
+     "chats"
+    ],
+    "summary": "List chats, newest first",
+    "x-outpost-access": "account",
+    "parameters": [
+     {
+      "name": "project",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string"
+      },
+      "description": "A project id, or all. Without it: chats in no project."
+     },
+     {
+      "name": "archived",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string"
+      },
+      "description": "1 lists the archived chats instead."
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "array",
+         "items": {
+          "$ref": "#/components/schemas/ChatSummary"
+         }
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Refused or failed",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-outpost-token-kinds": [
+     "Full access"
+    ]
+   },
+   "post": {
+    "operationId": "createChat",
+    "tags": [
+     "chats"
+    ],
+    "summary": "Start a chat with a first message",
+    "x-outpost-access": "account",
+    "description": "The answer is made after this returns. Read the chat until busy is absent.",
+    "parameters": [
+     {
+      "name": "Idempotency-Key",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "type": "string"
+      },
+      "description": "Send the same key again after a lost answer, and nothing happens twice."
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ChatRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Id"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Refused or failed",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-outpost-token-kinds": [
+     "Full access"
+    ]
+   }
+  },
+  "/api/chats/{id}": {
+   "get": {
+    "operationId": "getChat",
+    "tags": [
+     "chats"
+    ],
+    "summary": "Read a chat",
+    "x-outpost-access": "own:chat,lost",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Chat"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Refused or failed",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-outpost-token-kinds": [
+     "Full access"
+    ]
+   },
+   "delete": {
+    "operationId": "deleteChat",
+    "tags": [
+     "chats"
+    ],
+    "summary": "Delete a chat",
+    "x-outpost-access": "own:chat,lost",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Ok"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Refused or failed",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-outpost-token-kinds": [
+     "Full access"
+    ]
+   }
+  },
+  "/api/chats/{id}/messages": {
+   "post": {
+    "operationId": "sendChatMessage",
+    "tags": [
+     "chats"
+    ],
+    "summary": "Send a message",
+    "x-outpost-access": "own:chat",
+    "description": "409 while an answer is still being made.",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "Idempotency-Key",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "type": "string"
+      },
+      "description": "Send the same key again after a lost answer, and nothing happens twice."
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ChatRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Ok"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Refused or failed",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-outpost-token-kinds": [
+     "Full access"
+    ]
+   }
+  },
+  "/api/chats/{id}/stop": {
+   "post": {
+    "operationId": "stopChat",
+    "tags": [
+     "chats"
+    ],
+    "summary": "Stop the answer being made",
+    "x-outpost-access": "own:chat,lost",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Ok"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Refused or failed",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-outpost-token-kinds": [
+     "Full access"
+    ]
+   }
+  },
+  "/api/chats/{id}/meta": {
+   "post": {
+    "operationId": "updateChat",
+    "tags": [
+     "chats"
+    ],
+    "summary": "Rename, move, group or archive a chat",
+    "x-outpost-access": "own:chat",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ChatMetaRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ChatMeta"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Refused or failed",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-outpost-token-kinds": [
+     "Full access"
+    ]
+   }
+  },
+  "/api/tasks": {
+   "get": {
+    "operationId": "listTasks",
+    "tags": [
+     "tasks"
+    ],
+    "summary": "List tasks",
+    "x-outpost-access": "account",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "array",
+         "items": {
+          "$ref": "#/components/schemas/TaskSummary"
+         }
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Refused or failed",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-outpost-token-kinds": [
+     "Full access"
+    ]
+   },
+   "post": {
+    "operationId": "createTask",
+    "tags": [
+     "tasks"
+    ],
+    "summary": "Start a task",
+    "x-outpost-access": "account",
+    "description": "The planner then asks questions (status awaiting_answers) or shows a plan (awaiting_approval).",
+    "parameters": [
+     {
+      "name": "Idempotency-Key",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "type": "string"
+      },
+      "description": "Send the same key again after a lost answer, and nothing happens twice."
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/TaskRequest"
+       }
+      },
+      "multipart/form-data": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "payload": {
+          "type": "string",
+          "description": "The TaskRequest as JSON."
+         },
+         "files": {
+          "type": "array",
+          "items": {
+           "type": "string",
+           "format": "binary"
+          }
+         }
+        },
+        "required": [
+         "payload"
+        ]
+       }
+      }
+     }
+    },
+    "x-outpost-decoded-in": "readCreateRequest",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Id"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Refused or failed",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-outpost-token-kinds": [
+     "Full access"
+    ]
+   }
+  },
+  "/api/tasks/{id}": {
+   "get": {
+    "operationId": "getTask",
+    "tags": [
+     "tasks"
+    ],
+    "summary": "Read a task",
+    "x-outpost-access": "own:task,lost",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Task"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Refused or failed",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-outpost-token-kinds": [
+     "Full access"
+    ]
+   },
+   "delete": {
+    "operationId": "deleteTask",
+    "tags": [
+     "tasks"
+    ],
+    "summary": "Delete a task",
+    "x-outpost-access": "own:task,lost",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Ok"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Refused or failed",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-outpost-token-kinds": [
+     "Full access"
+    ]
+   }
+  },
+  "/api/tasks/{id}/approve": {
+   "post": {
+    "operationId": "approveTask",
+    "tags": [
+     "tasks"
+    ],
+    "summary": "Approve the plan",
+    "x-outpost-access": "own:task",
+    "description": "A plan held for a click (text from outside was involved) needs a token made with \"May approve held plans\".",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": false,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ApproveRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Ok"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Refused or failed",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-outpost-token-kinds": [
+     "Full access"
+    ]
+   }
+  },
+  "/api/tasks/{id}/answers": {
+   "post": {
+    "operationId": "answerTask",
+    "tags": [
+     "tasks"
+    ],
+    "summary": "Answer the planner's questions",
+    "x-outpost-access": "own:task",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/AnswersRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Ok"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Refused or failed",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-outpost-token-kinds": [
+     "Full access"
+    ]
+   }
+  },
+  "/api/tasks/{id}/messages": {
+   "post": {
+    "operationId": "sendTaskMessage",
+    "tags": [
+     "tasks"
+    ],
+    "summary": "Send a message: a follow-up or a note",
+    "x-outpost-access": "own:task",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "Idempotency-Key",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "type": "string"
+      },
+      "description": "Send the same key again after a lost answer, and nothing happens twice."
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/MessageRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Ok"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Refused or failed",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-outpost-token-kinds": [
+     "Full access"
+    ]
+   }
+  },
+  "/api/tasks/{id}/cancel": {
+   "post": {
+    "operationId": "cancelTask",
+    "tags": [
+     "tasks"
+    ],
+    "summary": "Stop a task",
+    "x-outpost-access": "own:task,lost",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Ok"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Refused or failed",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-outpost-token-kinds": [
+     "Full access"
+    ]
+   }
+  },
+  "/api/tasks/{id}/resume": {
+   "post": {
+    "operationId": "resumeTask",
+    "tags": [
+     "tasks"
+    ],
+    "summary": "Resume a paused, interrupted or failed task",
+    "x-outpost-access": "own:task",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": false,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ResumeRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Ok"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Refused or failed",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-outpost-token-kinds": [
+     "Full access"
+    ]
+   }
+  },
+  "/api/tasks/{id}/meta": {
+   "post": {
+    "operationId": "updateTask",
+    "tags": [
+     "tasks"
+    ],
+    "summary": "Rename, pin, resolve or group a task",
+    "x-outpost-access": "own:task",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/TaskMetaRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/TaskSummary"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Refused or failed",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-outpost-token-kinds": [
+     "Full access"
+    ]
+   }
+  },
+  "/api/tasks/{id}/file": {
+   "get": {
+    "operationId": "getTaskFile",
+    "tags": [
+     "tasks"
+    ],
+    "summary": "Read one file of a task",
+    "x-outpost-access": "own:task",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "path",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string"
+      },
+      "description": "The file, as listed in the task's files."
+     },
+     {
+      "name": "download",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string"
+      },
+      "description": "1 sends the whole file as a download; without it a very long file is cut."
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "text/plain": {
+        "schema": {
+         "type": "string",
+         "format": "binary"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Refused or failed",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-outpost-token-kinds": [
+     "Full access"
+    ]
+   }
+  },
+  "/api/tasks/{id}/download": {
+   "get": {
+    "operationId": "downloadTask",
+    "tags": [
+     "tasks"
+    ],
+    "summary": "Download the result as a zip",
+    "x-outpost-access": "own:task",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "artifacts",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string"
+      },
+      "description": "1 adds the build outputs."
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/octet-stream": {
+        "schema": {
+         "type": "string",
+         "format": "binary"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Refused or failed",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-outpost-token-kinds": [
+     "Full access"
+    ]
+   }
+  },
+  "/api/models": {
+   "get": {
+    "operationId": "getLibrary",
+    "tags": [
+     "models"
+    ],
+    "summary": "The model library",
+    "x-outpost-access": "account",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Library"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Refused or failed",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-outpost-token-kinds": [
+     "Full access"
+    ]
+   }
+  },
+  "/v1/models": {
+   "get": {
+    "operationId": "listServedModels",
+    "tags": [
+     "models"
+    ],
+    "summary": "Models a chat request can name",
+    "x-outpost-access": "api",
+    "description": "With an anthropic-version header the answer has Anthropic's shape instead.",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ServedModels"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Refused or failed",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ModelError"
+        }
+       }
+      }
+     }
+    },
+    "x-outpost-token-kinds": [
+     "Chat only",
+     "Chat and pictures",
+     "Full access"
+    ]
+   }
+  },
+  "/v1/models/{id}": {
+   "get": {
+    "operationId": "getServedModel",
+    "tags": [
+     "models"
+    ],
+    "summary": "One of those models",
+    "x-outpost-access": "api",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ServedModel"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Refused or failed",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ModelError"
+        }
+       }
+      }
+     }
+    },
+    "x-outpost-token-kinds": [
+     "Chat only",
+     "Chat and pictures",
+     "Full access"
+    ]
+   }
+  }
+ },
+ "components": {
+  "securitySchemes": {
+   "token": {
+    "type": "http",
+    "scheme": "bearer"
+   }
+  },
+  "schemas": {
+   "Error": {
+    "type": "object",
+    "properties": {
+     "error": {
+      "type": "string",
+      "description": "What went wrong, in words for a person."
+     }
+    },
+    "required": [
+     "error"
+    ]
+   },
+   "ModelError": {
+    "type": "object",
+    "properties": {
+     "error": {
+      "type": "object",
+      "properties": {
+       "message": {
+        "type": "string"
+       },
+       "type": {
+        "type": "string"
+       },
+       "code": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "message"
+      ]
+     }
+    },
+    "required": [
+     "error"
+    ],
+    "description": "How the /v1 routes say what went wrong (the OpenAI shape)."
+   },
+   "Ok": {
+    "type": "object",
+    "properties": {
+     "ok": {
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "ok"
+    ]
+   },
+   "Id": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "id"
+    ]
+   },
+   "Upload": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string"
+     },
+     "data": {
+      "type": "string",
+      "description": "Base64, or a data: address."
+     },
+     "web": {
+      "type": "boolean",
+      "description": "A document fetched from a link: treated as text from outside."
+     }
+    },
+    "required": [
+     "name",
+     "data"
+    ],
+    "x-go-type": "imageUpload"
+   },
+   "ChatSummary": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string"
+     },
+     "title": {
+      "type": "string"
+     },
+     "updated": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "busy": {
+      "type": "string",
+      "description": "Empty when no answer is being made; else waiting, answering and the like."
+     },
+     "messages": {
+      "type": "integer",
+      "description": "How many messages the chat has."
+     },
+     "group_id": {
+      "type": "string"
+     },
+     "archived": {
+      "type": "boolean"
+     },
+     "project_id": {
+      "type": "string"
+     },
+     "parent_id": {
+      "type": "string",
+      "description": "The project chat this thread reports to."
+     },
+     "main": {
+      "type": "boolean",
+      "description": "The project's main chat."
+     }
+    },
+    "required": [
+     "id",
+     "title",
+     "updated",
+     "busy",
+     "messages",
+     "group_id"
+    ]
+   },
+   "ChatMessage": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string"
+     },
+     "role": {
+      "type": "string",
+      "description": "user or assistant"
+     },
+     "text": {
+      "type": "string"
+     },
+     "images": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "node": {
+      "type": "string",
+      "description": "Who answered."
+     },
+     "model": {
+      "type": "string",
+      "description": "The model that answered."
+     },
+     "tok_s": {
+      "type": "number"
+     },
+     "prompt_tokens": {
+      "type": "integer"
+     },
+     "cached_tokens": {
+      "type": "integer"
+     },
+     "cut": {
+      "type": "boolean",
+      "description": "The answer stopped at the length limit."
+     },
+     "think": {
+      "type": "string"
+     },
+     "think_s": {
+      "type": "integer"
+     },
+     "error": {
+      "type": "string"
+     },
+     "partial": {
+      "type": "string",
+      "description": "What was written before the answer stopped or failed."
+     },
+     "note": {
+      "type": "string"
+     },
+     "at": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "reply_to": {
+      "type": "string"
+     },
+     "cost_usd": {
+      "type": "number"
+     },
+     "tasks": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Tasks this answer started."
+     },
+     "threads": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     }
+    },
+    "required": [
+     "id",
+     "role",
+     "text",
+     "at"
+    ],
+    "x-go-type": "ChatMsg"
+   },
+   "Chat": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string"
+     },
+     "title": {
+      "type": "string"
+     },
+     "node": {
+      "type": "string",
+      "description": "\"auto\" or a node id."
+     },
+     "created": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "updated": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "messages": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/ChatMessage"
+      },
+      "nullable": true
+     },
+     "busy": {
+      "type": "string",
+      "description": "Absent once the answer is finished: poll the chat until it is."
+     },
+     "archived": {
+      "type": "boolean"
+     },
+     "group_id": {
+      "type": "string"
+     },
+     "project_id": {
+      "type": "string"
+     },
+     "parent_id": {
+      "type": "string"
+     },
+     "instructions": {
+      "type": "string"
+     },
+     "run_code": {
+      "type": "boolean"
+     },
+     "ahead": {
+      "type": "integer",
+      "description": "While waiting: how many calls get a node first."
+     }
+    },
+    "required": [
+     "id",
+     "title",
+     "node",
+     "created",
+     "updated",
+     "messages"
+    ],
+    "x-go-type": "Chat"
+   },
+   "ChatRequest": {
+    "type": "object",
+    "properties": {
+     "text": {
+      "type": "string"
+     },
+     "node": {
+      "type": "string",
+      "description": "\"auto\" or a node id; empty keeps the chat's choice."
+     },
+     "once": {
+      "type": "boolean",
+      "description": "The node is for this message only."
+     },
+     "images": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/Upload"
+      },
+      "nullable": true
+     },
+     "docs": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/Upload"
+      },
+      "nullable": true,
+      "description": "PDF, DOCX, XLSX, ODT or CSV."
+     },
+     "reply_to": {
+      "type": "string",
+      "description": "A message of this chat to quote."
+     },
+     "instructions": {
+      "type": "string",
+      "description": "New chats only.",
+      "nullable": true
+     },
+     "net_open": {
+      "type": "boolean",
+      "description": "New chats only: let code the model runs use the network."
+     },
+     "run_code": {
+      "type": "boolean",
+      "description": "New chats only: the model may run code on a node.",
+      "nullable": true
+     },
+     "need": {
+      "type": "string",
+      "description": "coding, vision or general (with node auto)."
+     },
+     "stashes": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "nullable": true,
+      "description": "New chats only."
+     },
+     "connectors": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "nullable": true,
+      "description": "New chats only."
+     },
+     "project_id": {
+      "type": "string",
+      "description": "New chats only."
+     },
+     "parent_id": {
+      "type": "string",
+      "description": "New chats only: a thread of this project chat."
+     },
+     "command": {
+      "type": "boolean",
+      "description": "New chats only: text is a slash command."
+     },
+     "skill": {
+      "type": "string"
+     }
+    },
+    "x-go-type": "chatReq"
+   },
+   "ChatMetaRequest": {
+    "type": "object",
+    "properties": {
+     "title": {
+      "type": "string",
+      "nullable": true
+     },
+     "group": {
+      "type": "string",
+      "nullable": true
+     },
+     "project_id": {
+      "type": "string",
+      "description": "\"\" takes the chat out of its project.",
+      "nullable": true
+     },
+     "archived": {
+      "type": "boolean",
+      "nullable": true
+     }
+    }
+   },
+   "ChatMeta": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string"
+     },
+     "title": {
+      "type": "string"
+     },
+     "group": {
+      "type": "string"
+     },
+     "project_id": {
+      "type": "string"
+     },
+     "archived": {
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "id",
+     "title",
+     "group",
+     "project_id",
+     "archived"
+    ]
+   },
+   "TaskSummary": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string"
+     },
+     "title": {
+      "type": "string"
+     },
+     "status": {
+      "type": "string",
+      "description": "planning, awaiting_answers, awaiting_approval, running, done, failed, cancelled, interrupted or paused_cap, among others."
+     },
+     "planner": {
+      "type": "string"
+     },
+     "cost_usd": {
+      "type": "number"
+     },
+     "cap_usd": {
+      "type": "number"
+     },
+     "done": {
+      "type": "integer",
+      "description": "Subtasks finished."
+     },
+     "total": {
+      "type": "integer"
+     },
+     "test_status": {
+      "type": "string",
+      "description": "\"\", passed, failing or skipped."
+     },
+     "created": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "ended": {
+      "type": "string",
+      "format": "date-time",
+      "nullable": true
+     },
+     "result_bytes": {
+      "type": "integer"
+     },
+     "needs_you": {
+      "type": "boolean",
+      "description": "Waiting for answers, approval, a higher cap or a resume."
+     },
+     "round": {
+      "type": "integer"
+     },
+     "project_id": {
+      "type": "string"
+     },
+     "chat_id": {
+      "type": "string"
+     },
+     "updated": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "pinned": {
+      "type": "boolean"
+     },
+     "group_id": {
+      "type": "string"
+     },
+     "auto_resume": {
+      "type": "boolean"
+     },
+     "cap_kind": {
+      "type": "string"
+     },
+     "resolved": {
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "id",
+     "title",
+     "status",
+     "planner",
+     "cost_usd",
+     "cap_usd",
+     "done",
+     "total",
+     "test_status",
+     "created",
+     "result_bytes",
+     "needs_you",
+     "round",
+     "updated"
+    ],
+    "x-go-type": "taskSummary"
+   },
+   "PlanSubtask": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string"
+     },
+     "title": {
+      "type": "string"
+     },
+     "files": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "nullable": true
+     },
+     "depends_on": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "nullable": true
+     },
+     "instructions": {
+      "type": "string"
+     },
+     "difficulty": {
+      "type": "string"
+     },
+     "kind": {
+      "type": "string"
+     },
+     "edits": {
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "id",
+     "title"
+    ],
+    "x-go-type": "PlanSubtask"
+   },
+   "Plan": {
+    "type": "object",
+    "properties": {
+     "title": {
+      "type": "string"
+     },
+     "summary": {
+      "type": "string"
+     },
+     "language": {
+      "type": "string"
+     },
+     "setup_command": {
+      "type": "string"
+     },
+     "test_command": {
+      "type": "string"
+     },
+     "build_command": {
+      "type": "string"
+     },
+     "artifacts": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "subtasks": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/PlanSubtask"
+      },
+      "nullable": true
+     },
+     "delete": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "note": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "title",
+     "summary",
+     "subtasks"
+    ],
+    "x-go-type": "Plan"
+   },
+   "Question": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string"
+     },
+     "question": {
+      "type": "string"
+     },
+     "options": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "nullable": true
+     },
+     "multi": {
+      "type": "boolean"
+     },
+     "recommended": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     }
+    },
+    "required": [
+     "id",
+     "question",
+     "options"
+    ],
+    "x-go-type": "Question"
+   },
+   "TaskMessage": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string"
+     },
+     "time": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "role": {
+      "type": "string",
+      "description": "user, assistant or event"
+     },
+     "kind": {
+      "type": "string"
+     },
+     "text": {
+      "type": "string"
+     },
+     "questions": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/Question"
+      }
+     },
+     "plan": {
+      "$ref": "#/components/schemas/Plan",
+      "nullable": true
+     },
+     "files": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "round": {
+      "type": "integer"
+     },
+     "pending": {
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "id",
+     "time",
+     "role",
+     "kind",
+     "round"
+    ],
+    "x-go-type": "TaskMessage"
+   },
+   "Subtask": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string"
+     },
+     "status": {
+      "type": "string",
+      "description": "pending, running, reviewing, done or failed"
+     },
+     "node": {
+      "type": "string"
+     },
+     "node_name": {
+      "type": "string"
+     },
+     "attempts": {
+      "type": "integer"
+     },
+     "error": {
+      "type": "string"
+     },
+     "model": {
+      "type": "string"
+     },
+     "tok_per_s": {
+      "type": "number"
+     },
+     "report": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "status",
+     "attempts"
+    ],
+    "x-go-type": "SubtaskState"
+   },
+   "TaskEvent": {
+    "type": "object",
+    "properties": {
+     "time": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "level": {
+      "type": "string",
+      "description": "info, warn, error or cost"
+     },
+     "text": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "time",
+     "level",
+     "text"
+    ],
+    "x-go-type": "TaskEvent"
+   },
+   "TaskFileEntry": {
+    "type": "object",
+    "properties": {
+     "path": {
+      "type": "string"
+     },
+     "bytes": {
+      "type": "integer"
+     }
+    },
+    "required": [
+     "path",
+     "bytes"
+    ],
+    "x-go-type": "repoFile"
+   },
+   "Task": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string"
+     },
+     "prompt": {
+      "type": "string"
+     },
+     "title": {
+      "type": "string"
+     },
+     "status": {
+      "type": "string",
+      "description": "As in TaskSummary."
+     },
+     "planner": {
+      "type": "string",
+      "description": "\"claude\", \"openrouter\" or \"node:<id>\""
+     },
+     "after_plan": {
+      "type": "string"
+     },
+     "review": {
+      "type": "boolean"
+     },
+     "claude_model": {
+      "type": "string"
+     },
+     "openrouter_model": {
+      "type": "string"
+     },
+     "cap_usd": {
+      "type": "number"
+     },
+     "cost_usd": {
+      "type": "number"
+     },
+     "plan": {
+      "$ref": "#/components/schemas/Plan",
+      "nullable": true
+     },
+     "subtasks": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/Subtask",
+       "nullable": true
+      },
+      "nullable": true
+     },
+     "events": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/TaskEvent"
+      },
+      "nullable": true
+     },
+     "test_status": {
+      "type": "string"
+     },
+     "test_output": {
+      "type": "string"
+     },
+     "build_status": {
+      "type": "string"
+     },
+     "error": {
+      "type": "string"
+     },
+     "result_bytes": {
+      "type": "integer"
+     },
+     "created": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "approved": {
+      "type": "string",
+      "format": "date-time",
+      "nullable": true
+     },
+     "ended": {
+      "type": "string",
+      "format": "date-time",
+      "nullable": true
+     },
+     "messages": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/TaskMessage"
+      },
+      "nullable": true
+     },
+     "round": {
+      "type": "integer"
+     },
+     "project_id": {
+      "type": "string"
+     },
+     "chat_id": {
+      "type": "string"
+     },
+     "hold_reason": {
+      "type": "string",
+      "description": "Why a plan waits for a person."
+     },
+     "files": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/TaskFileEntry"
+      },
+      "nullable": true,
+      "description": "The files the task has now."
+     },
+     "planner_label": {
+      "type": "string"
+     },
+     "workers_online": {
+      "type": "integer"
+     },
+     "exec_nodes": {
+      "type": "integer"
+     }
+    },
+    "required": [
+     "id",
+     "prompt",
+     "title",
+     "status",
+     "planner",
+     "cap_usd",
+     "cost_usd",
+     "subtasks",
+     "events",
+     "test_status",
+     "created",
+     "messages",
+     "round",
+     "files",
+     "planner_label",
+     "workers_online",
+     "exec_nodes"
+    ],
+    "x-go-type": "taskDetail"
+   },
+   "TaskRequest": {
+    "type": "object",
+    "properties": {
+     "prompt": {
+      "type": "string",
+      "description": "What the task should do."
+     },
+     "planner": {
+      "type": "string",
+      "description": "\"claude\", \"openrouter\", \"node:<id>\" or \"auto\"; empty takes the default."
+     },
+     "after_plan": {
+      "type": "string",
+      "description": "With a paid planner: \"auto\" or \"node:<id>\" does the work after the plan."
+     },
+     "claude_model": {
+      "type": "string"
+     },
+     "openrouter_model": {
+      "type": "string"
+     },
+     "cap_usd": {
+      "type": "number",
+      "description": "Spending cap in US dollars."
+     },
+     "review": {
+      "type": "boolean",
+      "nullable": true
+     },
+     "project": {
+      "type": "string",
+      "description": "A project id."
+     },
+     "mockup": {
+      "type": "boolean"
+     },
+     "test_first": {
+      "type": "boolean"
+     },
+     "fix_rounds": {
+      "type": "integer",
+      "description": "0 takes the default."
+     },
+     "test_minutes": {
+      "type": "integer",
+      "description": "0 takes the default."
+     },
+     "images": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/Upload"
+      },
+      "nullable": true
+     },
+     "node_label": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "prompt"
+    ],
+    "x-go-type": "createReq"
+   },
+   "ApproveRequest": {
+    "type": "object",
+    "properties": {
+     "cap_usd": {
+      "type": "number"
+     },
+     "auto_models": {
+      "type": "boolean",
+      "description": "Pick models for each node."
+     },
+     "keep_models": {
+      "type": "boolean"
+     },
+     "model_cap_gb": {
+      "type": "number"
+     },
+     "after_plan": {
+      "type": "string",
+      "description": "\"auto\", \"node:<id>\" or \"same\"."
+     },
+     "seen": {
+      "type": "string",
+      "description": "The id of the plan's message; a newer plan then answers 409."
+     }
+    }
+   },
+   "AnswersRequest": {
+    "type": "object",
+    "properties": {
+     "answers": {
+      "type": "object",
+      "additionalProperties": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       }
+      },
+      "nullable": true,
+      "description": "By question id."
+     },
+     "note": {
+      "type": "string"
+     },
+     "seen": {
+      "type": "string",
+      "description": "The id of the questions' message."
+     }
+    }
+   },
+   "MessageRequest": {
+    "type": "object",
+    "properties": {
+     "text": {
+      "type": "string"
+     },
+     "images": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/Upload"
+      },
+      "nullable": true
+     }
+    },
+    "required": [
+     "text"
+    ]
+   },
+   "ResumeRequest": {
+    "type": "object",
+    "properties": {
+     "cap_usd": {
+      "type": "number"
+     },
+     "planner": {
+      "type": "string"
+     }
+    }
+   },
+   "TaskMetaRequest": {
+    "type": "object",
+    "properties": {
+     "title": {
+      "type": "string",
+      "nullable": true
+     },
+     "pinned": {
+      "type": "boolean",
+      "nullable": true
+     },
+     "resolved": {
+      "type": "boolean",
+      "nullable": true
+     },
+     "group": {
+      "type": "string",
+      "nullable": true
+     }
+    }
+   },
+   "ModelFile": {
+    "type": "object",
+    "properties": {
+     "path": {
+      "type": "string"
+     },
+     "sha256": {
+      "type": "string"
+     },
+     "bytes": {
+      "type": "integer"
+     }
+    },
+    "required": [
+     "path",
+     "sha256",
+     "bytes"
+    ],
+    "x-go-type": "ModelFile"
+   },
+   "LibraryModel": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string"
+     },
+     "label": {
+      "type": "string"
+     },
+     "repo": {
+      "type": "string"
+     },
+     "files": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/ModelFile"
+      },
+      "nullable": true
+     },
+     "ctx": {
+      "type": "integer"
+     },
+     "storage": {
+      "type": "string",
+      "description": "\"controller\" or \"direct\""
+     },
+     "status": {
+      "type": "string",
+      "description": "resolving, downloading, ready or failed"
+     },
+     "bytes_done": {
+      "type": "integer"
+     },
+     "bytes_total": {
+      "type": "integer"
+     },
+     "error": {
+      "type": "string"
+     },
+     "vision": {
+      "type": "boolean"
+     },
+     "embedding": {
+      "type": "boolean"
+     },
+     "added": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "tier": {
+      "type": "string"
+     },
+     "tier_guess": {
+      "type": "string"
+     },
+     "pinned": {
+      "type": "boolean"
+     },
+     "format": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "name",
+     "label",
+     "repo",
+     "files",
+     "ctx",
+     "storage",
+     "status",
+     "bytes_done",
+     "bytes_total",
+     "vision",
+     "added",
+     "pinned"
+    ],
+    "x-go-type": "ModelRec"
+   },
+   "Library": {
+    "type": "object",
+    "properties": {
+     "models": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/LibraryModel",
+       "nullable": true
+      },
+      "nullable": true
+     },
+     "disk_free": {
+      "type": "integer",
+      "description": "Free bytes where the controller keeps models."
+     },
+     "releasing": {
+      "type": "object",
+      "additionalProperties": {
+       "type": "string"
+      }
+     }
+    },
+    "required": [
+     "models",
+     "disk_free"
+    ],
+    "description": "The model library. The answer holds more than is described here (catalog, fits, advice)."
+   },
+   "ServedModel": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "description": "The name to put in \"model\"."
+     },
+     "object": {
+      "type": "string"
+     },
+     "created": {
+      "type": "integer"
+     },
+     "owned_by": {
+      "type": "string"
+     },
+     "context_length": {
+      "type": "integer"
+     },
+     "loaded": {
+      "type": "boolean"
+     },
+     "capabilities": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     }
+    },
+    "required": [
+     "id",
+     "object",
+     "created",
+     "owned_by"
+    ]
+   },
+   "ServedModels": {
+    "type": "object",
+    "properties": {
+     "object": {
+      "type": "string"
+     },
+     "data": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/ServedModel"
+      },
+      "nullable": true
+     }
+    },
+    "required": [
+     "object",
+     "data"
+    ]
+   }
+  }
+ }
+}
