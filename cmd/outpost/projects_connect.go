@@ -51,7 +51,7 @@ func (c *Controller) handleConnectGit(w http.ResponseWriter, r *http.Request) {
 	// A scratch project holds the git settings and does the clone next to the real folder.
 	tmp := &Project{Name: p.Name, GitURL: strings.TrimSpace(req.GitURL), dir: filepath.Join(p.dir, ".connect")}
 	req.Name = ""
-	if err := c.applyProjectReq(tmp, projectReq{GitBranch: req.GitBranch, GitUser: req.GitUser, GitToken: req.GitToken, GitSSHKey: req.GitSSHKey}); err != nil {
+	if err := c.applyProjectReq(tmp, projectReq{GitBranch: req.GitBranch, GitBase: req.GitBase, GitUser: req.GitUser, GitToken: req.GitToken, GitSSHKey: req.GitSSHKey}); err != nil {
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
 		return
 	}

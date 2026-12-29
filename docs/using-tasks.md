@@ -742,7 +742,11 @@ controller clones it (needs the `git` command on the controller VM, `sudo apt in
 finished round is committed to the branch you choose (default `outpost`, created if missing),
 with your request as the commit message, and pushed if *push* is on. An HTTPS token or an SSH
 private key is stored encrypted with `secret.key`. A URL with a name, token or password in it (`https://name:token@…`) is refused: paste the token into the *HTTPS token* box instead. A project uses only the token or key pasted into it, whoever owns it: never the SSH keys, SSH agent, saved git logins or `~/.gitconfig` of the account the controller runs as. (Projects that relied on that account's own SSH key stopped working with this version: paste a deploy key or token into the project.) Git hooks in a project's repository are never run on the controller. Symbolic links in a repository are kept as small plain files holding the link's target (the way git stores them where links are not available), so nothing on the controller follows one; a build or test that needs a real link has to make it itself. With a `github.com` URL and a token with repo
-access, *open PR* also opens a pull request from that branch to the repository's default branch.
+access, *open PR* also opens a pull request from that branch to the project's **base branch**.
+The **base branch** is where work starts from and where pull requests go, for example `dev`; leave it empty for the repository's
+default branch. A branch to commit to that does not exist yet is made from it. You can change it later in the project's settings: the name is
+looked up in the repository first, the working branch moves to the new base if it has no work of its own yet (nothing uncommitted,
+no commits, not pushed), and otherwise it stays and only new pull requests go to the new base.
 Nothing is pulled after the first clone, so edits made on the remote afterwards are not seen.
 
 **Watching CI.** With *open PR* on, Outpost also watches the GitHub checks (check runs and commit statuses) on each
