@@ -76,7 +76,7 @@ func (c *Controller) draftInstructions(ctx context.Context, p *Project, uid stri
 	repo, name := p.repoDir(), p.Name
 	p.mu.Unlock()
 	resp, err := c.projectComplete(ctx, p, uid, projectCall{
-		Spend: "projdraft_" + p.ID, SpendLabel: name + " · instructions draft", Job: "Instructions draft", Label: "Drafting project instructions",
+		Spend: spendIDFor("projdraft_", p, uid), SpendLabel: name + " · instructions draft", Job: "Instructions draft", Label: "Drafting project instructions",
 		System: draftSystem, Budget: 16000, MaxOut: 1500, Temperature: 0.2,
 		User: func(budget int) string { return draftPrompt(repo, budget) },
 	})
