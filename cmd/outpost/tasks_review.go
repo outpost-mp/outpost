@@ -133,7 +133,7 @@ func (c *Controller) reviewSubtask(ctx context.Context, t *Task, spec PlanSubtas
 		}
 		return
 	}
-	var changed []string
+	var changed, refused []string
 	for _, b := range blocks {
 		p := strings.TrimPrefix(b.Path, "./")
 		orig, ok := original[p]
@@ -143,16 +143,24 @@ func (c *Controller) reviewSubtask(ctx context.Context, t *Task, spec PlanSubtas
 		// Guard against a truncated rewrite from a small model.
 		if strings.TrimSpace(b.Content) == "" || (len(orig) > 400 && len(b.Content) < len(orig)*2/5) {
 			t.logf("warn", "%s: ignored %s's rewrite of %s (much shorter than the original, probably cut off).", spec.ID, c.nodeLabel(reviewer), p)
+			refused = append(refused, p)
 			continue
 		}
 		if b.Content == orig {
 			continue
 		}
-		if err := t.writeFile(p, b.Content); err == nil {
-			changed = append(changed, p)
+		if err := t.writeFile(p, b.Content); err != nil {
+			t.logf("warn", "%s: could not write %s's rewrite of %s: %v", spec.ID, c.nodeLabel(reviewer), p, explainErr(err))
+			refused = append(refused, p)
+			continue
 		}
+		changed = append(changed, p)
 	}
 	if len(changed) == 0 {
+		if len(refused) > 0 { // it did not approve: it wanted changes that were not made
+			t.logf("warn", "%s: %s's changes were not used; keeping the original.", spec.ID, c.nodeLabel(reviewer))
+			return
+		}
 		t.logf("info", "%s: approved by %s.", spec.ID, c.nodeLabel(reviewer))
 		return
 	}

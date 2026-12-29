@@ -30,9 +30,10 @@ func (t *Task) switchedWhilePlanning(was string) bool {
 // OpenRouter it enforces the soft cap: the task pauses before a call that would exceed it and waits
 // for the user to raise the cap or switch to a local planner.
 func (c *Controller) plannerCall(ctx context.Context, t *Task, req llmRequest) (*llmResponse, error) {
+	waited := false
 	for {
 		t.mu.Lock()
-		planner, model, orModel, cost, cap, owner := t.Planner, t.ClaudeModel, t.ORModel, t.CostUSD, t.CapUSD, t.Owner
+		planner, model, orModel, cap, owner := t.Planner, t.ClaudeModel, t.ORModel, t.CapUSD, t.Owner
 		t.mu.Unlock()
 		if !isCloudPlanner(planner) {
 			node, err := c.plannerNode(t, planner)
@@ -73,22 +74,25 @@ func (c *Controller) plannerCall(ctx context.Context, t *Task, req llmRequest) (
 		if need <= 0 {
 			need = cloudDefaultNeed
 		}
-		room := cap - cost
-		if limit, spent := c.monthlyCap(); limit > 0 {
-			if _, est, ok := fitOutput(estFor, req.MaxTokens, need, limit-spent); !ok {
-				if err := c.pauseForCap(ctx, t, est, "monthly"); err != nil {
-					return nil, err
-				}
-				if t.switchedWhilePlanning(planner) {
-					return nil, errPlannerSwitched
-				}
-				continue
+		maxOut, release, wait, est, kind := c.capFit(t, cap, estFor, req.MaxTokens, need)
+		if wait != nil {
+			if !waited {
+				waited = true
+				t.logf("info", "%s: waiting for another paid call to end: the spending cap has no room for both.", req.Label)
 			}
-			room = min(room, limit-spent)
+			if err := waitForHold(ctx, wait); err != nil {
+				return nil, err
+			}
+			t.mu.Lock()
+			t.runStarted = time.Now() // as at the cap, the wait does not count towards the unattended limit
+			t.mu.Unlock()
+			if t.switchedWhilePlanning(planner) {
+				return nil, errPlannerSwitched
+			}
+			continue
 		}
-		maxOut, est, ok := fitOutput(estFor, req.MaxTokens, need, room)
-		if !ok {
-			if err := c.pauseForCap(ctx, t, est, ""); err != nil {
+		if release == nil {
+			if err := c.pauseForCap(ctx, t, est, kind); err != nil {
 				return nil, err
 			}
 			if t.switchedWhilePlanning(planner) {
@@ -96,6 +100,7 @@ func (c *Controller) plannerCall(ctx context.Context, t *Task, req llmRequest) (
 			}
 			continue
 		}
+		defer release() // the loop ends with this call: every path below returns
 		send := req
 		send.MaxTokens = maxOut
 		if maxOut < req.MaxTokens {

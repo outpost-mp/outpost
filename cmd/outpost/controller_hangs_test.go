@@ -63,7 +63,8 @@ func quietNode(t *testing.T, c *Controller, id string) <-chan string {
 	waitUntil(t, "the quiet node to connect", func() bool {
 		c.mu.Lock()
 		defer c.mu.Unlock()
-		return c.peekLiveLocked(id).conn != nil
+		nc := c.peekLiveLocked(id).conn
+		return nc != nil && nc.conn != nil // some rigs start with an empty one, which every send fails on
 	})
 	return got
 }
