@@ -209,6 +209,9 @@ func (s *settingsChange) notifyLocked() error {
 	setTrimmed(nr.NtfyURL, &ns.NtfyURL)
 	setTrimmed(nr.WebhookURL, &ns.WebhookURL)
 	setTrimmed(nr.PublicURL, &ns.PublicURL)
+	if urlOrigin(was.NtfyURL) != urlOrigin(ns.NtfyURL) {
+		ns.NtfyTokenEnc = "" // the saved token is for the other server (an import does the same)
+	}
 	setTo(s.keys.ntfy, &ns.NtfyTokenEnc)
 	if nr.Heartbeat != nil {
 		u, err := checkHeartbeatURL(*nr.Heartbeat)

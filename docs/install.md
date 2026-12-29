@@ -121,7 +121,8 @@ as that user. A machine that already joined becomes a service with `sudo outpost
 The installer runs as root but stays inside that user's home folder and the data folder: if
 `~/.outpost` or `~/.outpost/node` is a link that leads out of the home folder (to another disk, say),
 it stops, and you pass the real folder with `--data DIR`. A new data folder with a `%` or a `$` in its name is
-refused, for a node and for a controller, because systemd reads both as something else. A `models`, `work` or `agent` folder that is
+refused, for a node and for a controller, because systemd reads both as something else. The folder must be the node's own: one that already
+holds other files, such as the top of a shared disk, is refused on every system; name a new folder in it instead. A `models`, `work` or `agent` folder that is
 a link is left as it is.
 
 **Running the install again** is safe on every system. Without `--data` it keeps the folder the installed node uses, and
