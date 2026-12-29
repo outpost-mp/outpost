@@ -278,7 +278,7 @@ func (c *Controller) plannerPrompt(t *Task, budget int, want []string) string {
 	if first && len(files) > 0 && (seeded || round > 1) {
 		b.WriteString("This request starts from existing files (a project or an attached archive). Plan only the files to add or change.\n\n")
 		if tc := c.projectTestCommand(t); tc != "" {
-			fmt.Fprintf(&b, "The project's test command is: %s\n\n", tc)
+			fmt.Fprintf(&b, "The project's test command is: %s\nIt always runs after the work, whatever test_command says, so give it as test_command and plan for it to pass.\n\n", tc)
 		}
 		b.WriteString(plannerFiles(t.repoDir(), budget, want) + "\n")
 	} else if !first && len(files) > 0 {

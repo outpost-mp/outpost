@@ -93,6 +93,7 @@ type scope struct {
 
 // userAny are the routes a plain user may call without naming an item (what they return is already filtered).
 var userAny = map[string]bool{
+	"GET /api/openapi.json": true, // the description of the API: nothing in it belongs to anyone (api_openapi.go)
 	// Open to people who are not signed in, so also to a browser that still is, as somebody else: one person signing
 	// in, or opening their invite link, where another did before.
 	"POST /api/login": true, "GET /api/setup": true, "POST /api/setup": true, "GET /api/invite/{token}": true, "POST /api/invite/{token}": true,

@@ -283,6 +283,9 @@ func (c *Controller) planTask(ctx context.Context, t *Task) {
 			lastErr = err
 			continue
 		}
+		if !mockup {
+			c.useOwnTestCommand(t, p)
+		}
 		if testFirst && !mockup {
 			if err := enforceTestFirst(p); err != nil {
 				lastErr = err
@@ -306,6 +309,7 @@ func (c *Controller) planTask(ctx context.Context, t *Task) {
 		// No usable plan after the retries: offer to run the request as one agent
 		// task instead of ending it. The plan card waits for the person's yes.
 		plan = singleAgentPlan(t, lastErr)
+		c.useOwnTestCommand(t, plan)
 		t.logf("warn", "The planner did not produce a usable plan (%v); offering to run it as a single agent task.", lastErr)
 	}
 	if plan == nil {
