@@ -34,10 +34,11 @@ type Request struct {
 
 type Response struct {
 	Text          string
-	Cut           bool // the answer stopped at the length limit, so its end is missing
-	Limit         int  // the max_tokens a task's cloud call was sent with
-	ModelMax      int  // the model's own output limit, when it was below what was asked for and the call was cut to it
-	Looped        bool // it was stopped because it only repeated itself; Cut is set too
+	Cut           bool   // the answer stopped at the length limit, so its end is missing
+	StopReason    string // why the provider says the answer ended ("end_turn", "refusal", "content_filter" ...)
+	Limit         int    // the max_tokens a task's cloud call was sent with
+	ModelMax      int    // the model's own output limit, when it was below what was asked for and the call was cut to it
+	Looped        bool   // it was stopped because it only repeated itself; Cut is set too
 	InTokens      int
 	OutTokens     int
 	CacheRead     int
@@ -222,7 +223,7 @@ func callClaude(ctx context.Context, key, model string, req Request) (*Response,
 						calls = append(calls, ToolCall{ID: c.ID, Name: c.Name, Args: args})
 					}
 				}
-				r := &Response{Text: text.String(), Cut: out.StopReason == "max_tokens", Calls: calls, InTokens: out.Usage.In, OutTokens: out.Usage.Out,
+				r := &Response{Text: text.String(), Cut: out.StopReason == "max_tokens", StopReason: out.StopReason, Calls: calls, InTokens: out.Usage.In, OutTokens: out.Usage.Out,
 					CacheRead: out.Usage.CacheR, CacheWrite: out.Usage.CacheW, Model: model,
 					ModelMax: modelMax, WebSearches: out.Usage.Server.Searches, ElapsedSecond: time.Since(start).Seconds()}
 				r.CostUSD = UsageCost(model, r.InTokens, r.OutTokens, r.CacheWrite, r.CacheRead) + float64(r.WebSearches)*WebSearchUSD
@@ -444,7 +445,7 @@ func readClaudeStream(body io.Reader, live Sink) (*Response, error) {
 			}
 		case "message_delta":
 			r.OutTokens = ev.Usage.Out
-			r.Cut = ev.Delta.StopReason == "max_tokens"
+			r.Cut, r.StopReason = ev.Delta.StopReason == "max_tokens", ev.Delta.StopReason
 			if n := ev.Usage.Server.Searches; n > r.WebSearches {
 				r.WebSearches = n // web searches cost money too; the count arrives with the final usage
 			}

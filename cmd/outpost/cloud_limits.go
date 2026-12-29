@@ -8,8 +8,8 @@ const (
 	cloudPlanOut        = 32000
 	cloudPlanRetryOut   = 64000 // once, after a plan was cut at cloudPlanOut
 	cloudWriteOut       = 32000 // agent steps, fix rounds, files written by the planner, visual reviews
-	cloudProjectChatOut = 16000
-	cloudShortOut       = 8000 // short answers: advice, web search notes, rule suggestions, drafts
+	cloudProjectChatOut = 32000 // thinking alone used up 16000 on a hard question
+	cloudShortOut       = 8000  // short answers: advice, web search notes, rule suggestions, drafts
 
 	planNeed         = 8000 // less room than this under a cap is too little for a plan
 	writeNeed        = 8000

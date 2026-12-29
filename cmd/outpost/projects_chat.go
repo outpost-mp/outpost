@@ -564,6 +564,7 @@ func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *proj
 				log.Printf("project chat: could not save the spending ledger: %v", explainErr(serr))
 			}
 			cost += resp.CostUSD
+			resp.Limit = req.MaxTokens // what was really asked for, after the spending caps (paidEmptyReason)
 			return resp, nil
 		}
 	} else {
@@ -686,6 +687,14 @@ func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *proj
 	scope.known = ws.knownURL
 	msg := c.projectBlocks(p, pc.chatID, text, scope, ws.tainted() || pr.outside || chatOutside(pc.conv))
 	guardEmptyAnswer(&msg, 0)
+	if isCloudPlanner(planner) {
+		switch {
+		case msg.Error == emptyAnswerError:
+			msg.Error = paidEmptyReason(resp)
+		case resp.Cut && msg.Error == "":
+			msg.Note = joinNotes(msg.Note, "The answer was cut off at the length limit, so its end is missing.")
+		}
+	}
 	msg.Who, msg.Cost, msg.Reads, msg.Held = who, cost, pr.Notes, joinNotes(files.note(), pr.held)
 	if memInfer != nil && c.memorySuggestOn() {
 		pc.mu.Lock()
