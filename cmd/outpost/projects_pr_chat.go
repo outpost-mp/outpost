@@ -42,13 +42,13 @@ type projectPulls struct {
 	declined    map[int]bool // cards of this answer the person did not say yes to: not shown again
 }
 
-// newProjectPulls is nil unless the person asking owns the project and it is connected to a GitHub
-// repository with a token.
+// newProjectPulls is nil unless the person asking owns the project and it is connected to a
+// repository with a token on a server that Outpost can talk to.
 func (c *Controller) newProjectPulls(ctx context.Context, p *Project, uid, chatID string) *projectPulls {
 	if chatID == "" || c.currentUser(ownerID(uid)) == nil || !owns(uid, p.Owner) {
 		return nil
 	}
-	if _, ok := c.hostFor(p); !ok {
+	if _, ok := c.hostFor(ctx, p); !ok {
 		return nil
 	}
 	return &projectPulls{c: c, ctx: ctx, p: p, uid: uid, chatID: chatID, mayMerge: c.ownersTurn(ctx, chatID) && c.typedByPerson(chatID), declined: map[int]bool{}}
@@ -104,7 +104,7 @@ func pullNumber(args string) int {
 
 // run is one tool call; note puts a chip on the answer.
 func (pp *projectPulls) run(call toolCall, resCap int, note func(string)) string {
-	h, ok := pp.c.hostFor(pp.p)
+	h, ok := pp.c.hostFor(pp.ctx, pp.p)
 	if !ok {
 		return "error: the project has no repository with a token (Project settings, Git)"
 	}
@@ -266,7 +266,7 @@ func (pp *projectPulls) merge(h codeHost, n int, note func(string)) string {
 	if pp.c.currentUser(ownerID(pp.uid)) == nil || !owns(pp.uid, pp.p.Owner) || pp.c.getProject(pp.p.ID) != pp.p {
 		return "error: this project is no longer yours to act in, so nothing was merged"
 	}
-	if now, ok := pp.c.hostFor(pp.p); !ok || now != h {
+	if now, ok := pp.c.hostFor(pp.ctx, pp.p); !ok || now != h {
 		return "error: the project's git settings changed while the card waited, so nothing was merged"
 	}
 	now, nowRes, nowErr, err := read()

@@ -2,7 +2,7 @@ package main
 
 // The project's own pull requests: which are open, what their checks say, and merging one. Used by the
 // project chat tools in projects_pr_chat.go. codeHost is the part that knows a particular service
-// (projects_pr_github.go). Titles, check names and logs are text other people can write: callers treat
+// (projects_pr_github.go, projects_pr_forges.go). Titles, check names and logs are text other people can write: callers treat
 // them as outside text.
 
 import (
@@ -43,11 +43,11 @@ type codeHost interface {
 }
 
 // hostFor is the project's repository host, false when the project is not connected to one Outpost can
-// talk to (GitHub with a token, so far).
-func (c *Controller) hostFor(p *Project) (codeHost, bool) {
+// talk to with a token. A server that is not known by name is asked what it is, so no lock may be held.
+func (c *Controller) hostFor(ctx context.Context, p *Project) (codeHost, bool) {
 	repo, token, ok := c.ciCredentials(p)
 	if !ok {
-		return nil, false
+		return c.otherHost(ctx, p)
 	}
 	return githubHost{repo: repo, token: token}, true
 }
