@@ -12,3 +12,7 @@ a bar drawn anew while being scrolled to; a one-pixel checkbox a newer Firefox w
 a project's conversations, a page still loading).
 
 2026-12-29: the attack stage now waits for the chats it starts to be answered (a one-job node was still busy when the node stage posted its command), and chatpane.py loads the narrow pane address fresh instead of reloading after a hash change.
+
+2026-12-29, scheduled run: an empty branch label (from the per-task branches) kept its gap in the task bar and cut a long task
+name in the pane beside a chat (`web/style.css`); the robot no longer calls the cap box lost when the plan card left because
+the plan was approved.
