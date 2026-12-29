@@ -291,6 +291,8 @@ which files earlier rounds changed, and your request in your own words, and work
 specification and only edits a test that is clearly wrong or expects something you did not ask for. When it changes a test, the task's log says so.
 A round that changes no file is reminded once to make the change. When the plan makes a web app and it does not start, that gets
 fix rounds too, even if the tests pass (unless the node lacks a package it needs, or the port is taken).
+Where the fix is one request with no tools, a file too large to be in that request is left as it is, also
+if the answer contains a new version of it, and the task log says so.
 
 **Packages the tests need.** A task may use third-party packages (pytest, requests, a web framework). The planner lists them in `requirements.txt` or `package.json` and puts the install in the plan's setup command, which runs on a fresh copy of the project right before the tests, every round. For Python that is `uv venv && uv pip install -r requirements.txt` (a virtual environment inside the project), with the tests run as `.venv/bin/python -m pytest`. The setup command cannot use `sudo` or `apt` and can only write inside the job folder, so nothing is installed on the node itself, and the folder (with its pip cache, which belongs to the task) is deleted when the task ends. The network is open for a command that names an installer (`pip install`, `uv pip`, `npm install`, `go mod download`, `cargo fetch`) even in a strict sandbox, so put the installer in the setup command itself, not inside a script it calls. When a test run fails with a missing module, the fixer is told to add the package to `requirements.txt` (or `package.json`) so the next round installs it. **Tools Outpost installs for a task.** Nodes need no `python3-venv` or other setup: [uv](https://github.com/astral-sh/uv) (one program, no root) and Go are installed on one node that runs commands the first time a task command starts with them and no node has them, taking about a minute (the task log says so). Nothing is installed for tasks that do not use them. The program comes from a pinned release with its SHA-256 fixed in Outpost's source, is checked again on the node, and is swapped in only after it starts; it lives in the node's `toolchains` folder like Go and can be removed from the Nodes page. uv's package cache and any Python it downloads (when a node has no usable Python) go into the task's cache folder and are deleted with the task. To make Outpost provide another tool this way, add it to `installableTools`, give its command words an alias in `toolAliases`, a download resolver in `ensureToolArchive` (pinned or checked hashes), a `toolSpecs` entry for its version, and put it in `autoInstallTools` (`cmd/outpost/toolreg.go`). Node.js and Rust are not provided yet. pip and Cargo installs are untested on the real cluster, Windows and macOS.
 
@@ -394,8 +396,10 @@ the thread untouched, with a line saying what was put back. Only possible once t
 for requests that were followed by a request that changed files. Build outputs of the task are cleared. After a rewind (not *files only*), *Re-run plan* and the retries work on the plan the thread still shows.
 In a project the files belong to all its tasks, so putting files back (Undo, Rewind, editing an opening request,
 running a plan again from the start), picking another version of a best-of subtask and saving an edited file are refused while another task of the project is not finished. Putting back is also refused
-when another task changed one of the same files later: undo it in that task first, or send a new request instead. (Changes
+when another task changed one of the same files later: undo it in that task first, or send a new request instead. When you have saved one of those files from the preview panel (**Save to project**) since the task changed it, the first try is refused and names the file, because no kept copy holds your text: download it if you want it, and do the same again to go ahead. (Changes
 made before this version was installed carry no time, so that second check does not know their order.)
+Undoing the request a plan ran in also marks its subtasks as not done, since their files are gone: a later
+**Redo** of one, or **Retry**, writes the others again too.
 
 **Editing a message.** Hover one of your messages and click the pencil to edit it in place, like in
 Claude. Before the work starts (the planner is asking questions or the plan awaits approval) any of
@@ -741,8 +745,7 @@ are refused.
 controller clones it (needs the `git` command on the controller VM, `sudo apt install git`). Each
 finished round is committed to the branch you choose (default `outpost`, created if missing),
 with your request as the commit message, and pushed if *push* is on. An HTTPS token or an SSH
-private key is stored encrypted with `secret.key`. A URL with a name, token or password in it (`https://name:token@…`) is refused: paste the token into the *HTTPS token* box instead. A project uses only the token or key pasted into it, whoever owns it: never the SSH keys, SSH agent, saved git logins or `~/.gitconfig` of the account the controller runs as. (Projects that relied on that account's own SSH key stopped working with this version: paste a deploy key or token into the project.) Git hooks in a project's repository are never run on the controller. Symbolic links in a repository are kept as small plain files holding the link's target (the way git stores them where links are not available), so nothing on the controller follows one; a build or test that needs a real link has to make it itself. With a `github.com` URL and a token with repo
-access, *open PR* also opens a pull request from that branch to the project's **base branch**.
+private key is stored encrypted with `secret.key`. A URL with a name, token or password in it (`https://name:token@…`) is refused: paste the token into the *HTTPS token* box instead. A project uses only the token or key pasted into it, whoever owns it: never the SSH keys, SSH agent, saved git logins or `~/.gitconfig` of the account the controller runs as. (Projects that relied on that account's own SSH key stopped working with this version: paste a deploy key or token into the project.) Git hooks in a project's repository are never run on the controller. Symbolic links in a repository are kept as small plain files holding the link's target (the way git stores them where links are not available), so nothing on the controller follows one; a build or test that needs a real link has to make it itself. With a token, *open a pull request* also opens one from that branch to the project's **base branch** (which servers: [below](#git-servers)).
 The **base branch** is where work starts from and where pull requests go, for example `dev`; leave it empty for the repository's
 default branch. A branch to commit to that does not exist yet is made from it. You can change it later in the project's settings: the name is
 looked up in the repository first, the working branch moves to the new base if it has no work of its own yet (nothing uncommitted,
@@ -750,7 +753,7 @@ no commits, not pushed), and otherwise it stays and only new pull requests go to
 Without the next option nothing is pulled after the first clone, so edits made on the remote afterwards are not seen, all tasks
 share one branch, and one task works at a time.
 
-**A branch for each task.** With *give each task its own branch* on (ticking *open a GitHub pull request* in a new project ticks it too; it needs
+**A branch for each task.** With *give each task its own branch* on (typing an HTTPS token for a new repository ticks it, together with pushing and pull requests, unless you touched one of the three; it needs
 pushing), every new task in the project gets its own copy of the repository's files:
 
 - It starts from the newest commit of the base branch, fetched just before planning. If the server cannot be reached it starts from what was fetched last, and the thread says so.
@@ -761,10 +764,29 @@ pushing), every new task in the project gets its own copy of the repository's fi
 - Undoing an earlier request puts its files back as they were before it, also where the base branch changed them since.
 - Deleting a task removes its copy and its local branch. A pushed branch and its pull request stay on the server.
 
+If others push to the branch while a task works (GitHub's *Update branch* button does), their commits are merged in before the task's work is pushed; they are never overwritten. If both changed
+the same lines nothing is pushed, and the thread says so. A push that failed is made up for by the next request, also when that one changes no files. This holds without a branch for each task too.
+
 Turning it on for a project that already has tasks loses nothing: older tasks keep the shared branch, and work in the project's files that is not
 committed or not pushed stays where it is (saving says so), but new tasks do not have it. Tasks of people the project is shared with get a branch too, which is not pushed.
 
-Pull requests say what was done, what was asked for and how the tests went. On GitHub the commits have the token's account as author and Outpost as committer; elsewhere both are Outpost.
+Pull requests say what was done, what was asked for and how the tests went. Commits have the token's account as author and Outpost as committer, so they count as yours on the server; where the
+server does not tell the account's address for commits, or the account hides it, both are Outpost.
+
+<a id="git-servers"></a>**Which git servers.** Any server works that `git` reaches over HTTPS or SSH. What Outpost can do beyond pushing depends on the server, which it finds out by itself:
+
+| Server | Clone, push, a branch for each task | Opens pull requests, notices a merged one | Follows checks, drafts reviews | The token needs |
+| --- | --- | --- | --- | --- |
+| github.com | yes | yes | yes | *Contents* and *Pull requests*, read and write (classic: `repo`) |
+| GitHub Enterprise Server | yes | yes | no | the same |
+| GitLab, gitlab.com or your own | yes | yes, as merge requests | no | the `api` and `write_repository` scopes, Developer role or higher |
+| Gitea and Forgejo, Codeberg or your own | yes | yes | no | `write:repository`; also `read:user` for commits in your name |
+| Any other git server | yes | no: merge the pushed branches yourself | no | whatever its pushes need |
+
+- Pull requests need an HTTPS token, also when the repository is cloned with an SSH key. The server's web address is then taken to be `https://` on the same host.
+- Turning pull requests on for a server that is none of these, or that does not answer, is refused with the reason.
+- On a server without pull requests a branch for each task means that the next task has the work only after you merged its branch. The one shared branch may suit you better there: leave *give each task its own branch* off.
+- A server with a certificate from your own authority works if the controller's operating system trusts that authority. `http://` addresses are refused, because the token would travel readable.
 
 **Watching CI.** With *open PR* on, Outpost also watches the GitHub checks (check runs and commit statuses) on each
 commit it pushes, using the same token, every 30 seconds for up to 60 minutes; the token also needs read access to

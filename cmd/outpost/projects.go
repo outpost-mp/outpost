@@ -82,6 +82,9 @@ type Project struct {
 	MemberChats map[string]string `json:"member_chats,omitempty"`
 	// Events are short notices about changes to the project (projects_events.go).
 	Events []ProjectEvent `json:"events,omitempty"`
+	// HandSaved is when a person last saved a file from the preview panel over the project's copy, by path. No kept
+	// copy of a task holds that content, so putting files back asks first (tasks_putback.go).
+	HandSaved map[string]time.Time `json:"hand_saved,omitempty"`
 
 	// Git. GitURL empty = a plain folder project.
 	GitURL      string `json:"git_url,omitempty"`
@@ -91,7 +94,7 @@ type Project struct {
 	GitTokenEnc string `json:"git_token_enc,omitempty"`
 	GitKeyEnc   string `json:"git_ssh_key_enc,omitempty"`
 	GitPush     bool   `json:"git_push,omitempty"` // push after each round
-	GitPR       bool   `json:"git_pr,omitempty"`   // open a GitHub pull request after pushing
+	GitPR       bool   `json:"git_pr,omitempty"`   // open a pull request after pushing (projects_hosts.go)
 	// GitTasks: every new task works in files of its own, on a branch of its own from the newest GitBase (projects_trees.go).
 	GitTasks bool `json:"git_tasks,omitempty"`
 	// GitParked is the branch the project's own files were on before they began to follow GitBase.
@@ -284,6 +287,11 @@ func (c *Controller) execTask(ctx context.Context, t *Task) {
 		if err := c.unpark(ctx, p); err != nil {
 			c.failTask(t, err)
 			return
+		}
+		if p.GitURL != "" {
+			p.gitMu.Lock()
+			c.dropMerge(ctx, p, t)
+			p.gitMu.Unlock()
 		}
 	}
 	c.runWithTaskModels(ctx, t)
@@ -551,9 +559,17 @@ func (c *Controller) handleCreateProject(w http.ResponseWriter, r *http.Request)
 			fail(500, err)
 			return
 		}
-	} else if err := c.cloneProject(r.Context(), p); err != nil {
-		fail(400, err)
-		return
+	} else {
+		if p.GitPR {
+			if err := checkPulls(r.Context(), p.GitURL, p.GitTokenEnc != ""); err != nil {
+				fail(400, err)
+				return
+			}
+		}
+		if err := c.cloneProject(r.Context(), p); err != nil {
+			fail(400, err)
+			return
+		}
 	}
 	if err := p.save(); err != nil {
 		fail(500, err)
@@ -631,7 +647,7 @@ func (c *Controller) handleUpdateProject(w http.ResponseWriter, r *http.Request)
 	// save wrote it to project.json).
 	p.mu.Lock()
 	branch, push, pr, gitURL, tasks := p.GitBranch, p.GitPush, p.GitPR, p.GitURL, p.GitTasks
-	tasksWas := tasks
+	tasksWas, prWas, hasToken := tasks, pr, p.GitTokenEnc != ""
 	p.mu.Unlock()
 	if req.GitBranch != nil {
 		if b := strings.TrimSpace(*req.GitBranch); b != "" || gitURL == "" {
@@ -656,6 +672,15 @@ func (c *Controller) handleUpdateProject(w http.ResponseWriter, r *http.Request)
 	if ((push || pr) && gitURL == "") || (branch != "" && gitURL != "" && !validBranch(branch)) {
 		writeJSON(w, 400, map[string]string{"error": "check the git branch name; pushing needs a git URL"})
 		return
+	}
+	if req.GitToken != nil && *req.GitToken != "" {
+		hasToken = *req.GitToken != "-"
+	}
+	if pr && !prWas {
+		if err := checkPulls(r.Context(), gitURL, hasToken); err != nil {
+			writeJSON(w, 400, map[string]string{"error": err.Error()})
+			return
+		}
 	}
 	if err := c.applyProjectReq(p, req); err != nil {
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
@@ -802,6 +827,7 @@ func (c *Controller) deleteProjectNow(p *Project, tasks []*Task, archive bool) {
 	projectChats.Delete(pc.path)
 	c.removeProjectChats(p.ID)
 	removeForGood(p.dir)
+	c.forgetJobs(p.ID)                                                    // before the spending: a cost that arrives late then brings no name back
 	c.spendDeleted("projchat_"+p.ID, "projdraft_"+p.ID, "prreview_"+p.ID) // each has the project's name in its title
 }
 

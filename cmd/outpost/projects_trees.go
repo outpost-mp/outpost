@@ -221,14 +221,13 @@ func clearTreeLocks(p *Project, t *Task) {
 // with what came into the base branch since. Nothing here fails the task: what cannot be merged stays out, and the
 // thread says so.
 func (c *Controller) updateTree(ctx context.Context, p *Project, t *Task) {
+	pr := c.taskPull(ctx, p, t) // before the lock: a slow server must not hold up the project's other tasks
 	p.gitMu.Lock()
 	defer p.gitMu.Unlock()
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
 	clearTreeLocks(p, t)
-	if _, err := os.Stat(filepath.Join(treeRecord(p, t), "MERGE_HEAD")); err == nil { // a merge below was cut off by a restart
-		_, _ = c.taskGit(ctx, p, t, "merge", "--abort") // leaves other edits alone, or fails, and then the look below stops here
-	}
+	c.dropMerge(ctx, p, t)
 	if st, err := c.taskGit(ctx, p, t, "status", "--porcelain"); err != nil || st != "" {
 		t.logf("info", "Git: the last request left changes that are not committed, so the branch is not brought up to date with %s first.", t.GitBase)
 		return
@@ -239,7 +238,7 @@ func (c *Controller) updateTree(ctx context.Context, p *Project, t *Task) {
 		return
 	}
 	c.parkFiles(ctx, p, t)
-	if c.startOver(ctx, p, t) || ctx.Err() != nil {
+	if c.startOver(ctx, p, t, pr) || ctx.Err() != nil {
 		return
 	}
 	if c.fetchBranch(ctx, p, t.GitBranch) == nil { // it fails when the branch was never pushed or is deleted by now
@@ -248,75 +247,148 @@ func (c *Controller) updateTree(ctx context.Context, p *Project, t *Task) {
 	c.mergeIn(ctx, p, t, t.GitBase, "from "+t.GitBase)
 }
 
-// mergeIn merges origin/<branch> into the task's branch, or leaves everything as it was.
+// dropMerge takes back a merge that a restart cut off, before new work is done on top of it. Edits outside the merge
+// stay, or it fails and exportRound commits nothing. The caller holds the task's slot and gitMu.
+func (c *Controller) dropMerge(ctx context.Context, p *Project, t *Task) {
+	if c.halfMerged(p, t) {
+		_, _ = c.taskGit(ctx, p, t, "merge", "--abort")
+	}
+}
+
+func (c *Controller) halfMerged(p *Project, t *Task) bool {
+	dir := filepath.Join(p.repoDir(), ".git")
+	if t.GitBranch != "" {
+		dir = treeRecord(p, t)
+	}
+	_, err := os.Stat(filepath.Join(dir, "MERGE_HEAD"))
+	return err == nil
+}
+
+// mergeIn merges origin/<branch> into the task's branch, or leaves everything as it was, and says so in the thread.
 func (c *Controller) mergeIn(ctx context.Context, p *Project, t *Task, branch, what string) {
+	n, err := c.mergeRemote(ctx, p, t, branch, t.GitBranch)
+	if err != nil {
+		t.gitNote("warn", "%s %s could not be merged without a conflict, so this request goes on without them. The pull request may need a hand-made merge.", countOf(n, "commit"), what)
+	} else if n > 0 {
+		t.gitNote("info", "Merged %s %s.", countOf(n, "new commit"), what)
+	}
+}
+
+// mergeRemote merges origin/<branch>, as it was fetched last, into the branch the task works on, and says how many
+// commits that brought. After an error nothing has changed, and n is how many there are. The caller holds the task's
+// slot and gitMu, and everything of the task's is committed.
+func (c *Controller) mergeRemote(ctx context.Context, p *Project, t *Task, branch, into string) (n int, err error) {
 	ref := "refs/remotes/origin/" + branch
 	out, err := c.taskGit(ctx, p, t, "rev-list", "--count", "HEAD.."+ref)
-	n, _ := strconv.Atoi(strings.TrimSpace(out))
+	n, _ = strconv.Atoi(strings.TrimSpace(out))
 	if err != nil || n == 0 {
-		return
+		return 0, nil
 	}
 	// A Stop does not end git in the middle of these: they take a moment and would leave a half-merged copy.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
 	defer cancel()
-	args := append(append([]string{}, gitWho...), "merge", "--quiet", "--no-edit", "-m", "Merge "+branch+" into "+t.GitBranch, ref)
-	if _, err := c.taskGit(ctx, p, t, args...); err != nil {
-		if _, aerr := c.taskGit(ctx, p, t, "merge", "--abort"); aerr != nil {
-			_, _ = c.taskGit(ctx, p, t, "reset", "--quiet", "--hard") // nothing was uncommitted when it began
+	args := append(append([]string{}, gitWho...), "merge", "--quiet", "--no-edit", "-m", "Merge "+branch+" into "+into, ref)
+	if _, err = c.taskGit(ctx, p, t, args...); err != nil {
+		if _, aerr := c.taskGit(ctx, p, t, "merge", "--abort"); aerr != nil && t.GitBranch != "" {
+			_, _ = c.taskGit(ctx, p, t, "reset", "--quiet", "--hard") // the project's own files may have edits by hand, a task's copy has none
 		}
-		t.gitNote("warn", "%s %s could not be merged without a conflict, so this request goes on without them. The pull request may need a hand-made merge.", countOf(n, "commit"), what)
-		return
 	}
-	t.gitNote("info", "Merged %s %s.", countOf(n, "new commit"), what)
+	return n, err
+}
+
+// pushRound pushes the task's commits to the branch. When the server refuses because others pushed to that branch
+// (GitHub's "Update branch" button does), their commits are merged in first; they are never overwritten.
+func (c *Controller) pushRound(ctx context.Context, p *Project, t *Task, branch string) error {
+	for try := 1; ; try++ {
+		_, err := c.taskGit(ctx, p, t, "push", "--quiet", "origin", "HEAD:refs/heads/"+branch)
+		if err == nil || try == 3 {
+			return err
+		}
+		n, merr := func() (int, error) {
+			p.gitMu.Lock()
+			defer p.gitMu.Unlock()
+			if c.fetchBranch(ctx, p, branch) != nil {
+				return 0, nil
+			}
+			n, merr := c.mergeRemote(ctx, p, t, branch, branch)
+			if t.GitBranch != "" {
+				flattenRepoLinks(t.repoDir())
+			} else {
+				flattenRepoLinks(p.repoDir())
+			}
+			return n, merr
+		}()
+		if merr != nil {
+			return fmt.Errorf("others pushed %s to %s that conflict with this work. Theirs are untouched and the work is kept here: merge the two by hand, or ask for a follow-up that leaves those lines alone", countOf(n, "commit"), branch)
+		}
+		if n == 0 {
+			return err // refused for another reason
+		}
+		t.gitNote("info", "Merged %s pushed to this branch by others. The tests did not run on the result.", countOf(n, "new commit"))
+	}
+}
+
+// waitingCommits says whether an earlier round's commit never reached the server, because its push failed.
+func (c *Controller) waitingCommits(ctx context.Context, p *Project, t *Task, branch, base string) bool {
+	run := func(args ...string) string {
+		out, _ := c.taskGit(ctx, p, t, args...)
+		return strings.TrimSpace(out)
+	}
+	if n, _ := strconv.Atoi(run("rev-list", "--count", "HEAD", "--not", "--remotes=origin")); n == 0 {
+		return false
+	}
+	t.mu.Lock()
+	open := t.PR != ""
+	t.mu.Unlock()
+	if run("rev-parse", "-q", "--verify", "refs/remotes/origin/"+branch) != "" && (t.GitBranch == "" || open) {
+		return true
+	}
+	// A branch that only follows the base (startOver) has nothing to show yet.
+	return run("rev-parse", "HEAD^{tree}") != run("rev-parse", "refs/remotes/origin/"+base+"^{tree}")
+}
+
+// taskPull looks up what became of the task's pull request; nothing when it has none or the server does not say.
+func (c *Controller) taskPull(ctx context.Context, p *Project, t *Task) (st pullFacts) {
+	t.mu.Lock()
+	pr := t.PR
+	t.mu.Unlock()
+	if pr == "" {
+		return st
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	if h, err := c.repoHost(ctx, p); err == nil {
+		if got, err := h.pullFacts(ctx, pr); err == nil {
+			st = got
+		}
+	}
+	return st
 }
 
 // startOver is for a follow-up on a task whose pull request was merged. The branch goes on from the newest base
 // branch: a commit with exactly the base branch's files, on top of both. A squashed merge leaves the branch's own
 // commits unknown to the base, where an ordinary merge can end in conflicts with the task's own work, and the next
 // pull request would show that work again. Being on top of both, it can be pushed without force.
-func (c *Controller) startOver(ctx context.Context, p *Project, t *Task) bool {
-	t.mu.Lock()
-	pr := t.PR
-	t.mu.Unlock()
-	repo, token, ok := c.ciCredentials(p)
-	number := pr[strings.LastIndexByte(pr, '/')+1:]
-	if _, err := strconv.Atoi(number); err != nil || !ok {
-		return false
-	}
-	var st struct {
-		Merged bool   `json:"merged"`
-		Commit string `json:"merge_commit_sha"`
-		Head   struct {
-			SHA string `json:"sha"`
-		} `json:"head"`
-		Base struct {
-			Ref string `json:"ref"`
-		} `json:"base"`
-	}
-	gctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	if err := ciGet(gctx, token, githubAPI()+"/repos/"+repo+"/pulls/"+number, &st); err != nil || !st.Merged || st.Base.Ref != t.GitBase || !gitSHA.MatchString(st.Commit) {
+func (c *Controller) startOver(ctx context.Context, p *Project, t *Task, st pullFacts) bool {
+	if !st.Merged || st.Base != t.GitBase || !gitSHA.MatchString(st.MergedAs) || !gitSHA.MatchString(st.Head) {
 		return false
 	}
 	base := "refs/remotes/origin/" + t.GitBase
 	// The base that was fetched must have the merge: it may have come a moment after the fetch, and going on from a base
 	// without the task's work would take that work out again.
-	if _, err := c.git(ctx, p, p.repoDir(), "merge-base", "--is-ancestor", st.Commit, base); err != nil {
+	if _, err := c.git(ctx, p, p.repoDir(), "merge-base", "--is-ancestor", st.MergedAs, base); err != nil {
 		return false
 	}
 	head, err := c.taskGit(ctx, p, t, "rev-parse", "HEAD")
 	if err != nil {
 		return false
 	}
-	if !gitSHA.MatchString(st.Head.SHA) {
-		return false
-	}
-	if head != st.Head.SHA { // commits that were not in it: only when others added theirs on top before it was merged is nothing of ours left out
-		if _, err := c.git(ctx, p, p.repoDir(), "merge-base", "--is-ancestor", head, st.Head.SHA); err != nil {
+	if head != st.Head { // commits that were not in it: only when others added theirs on top before it was merged is nothing of ours left out
+		if _, err := c.git(ctx, p, p.repoDir(), "merge-base", "--is-ancestor", head, st.Head); err != nil {
 			return false
 		}
 	}
-	args := append(append([]string{}, gitWho...), "commit-tree", base+"^{tree}", "-p", head, "-p", base, "-m", "Go on from "+t.GitBase+" after "+pr+" was merged")
+	args := append(append([]string{}, gitWho...), "commit-tree", base+"^{tree}", "-p", head, "-p", base, "-m", "Go on from "+t.GitBase+" after "+st.Link+" was merged")
 	sha, err := c.taskGit(ctx, p, t, args...)
 	if err != nil {
 		return false

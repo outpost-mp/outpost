@@ -50,7 +50,7 @@ func (t *Task) rewindable(n int) bool {
 // it ran in, 0 when it was only proposed. The files must be back already.
 func (t *Task) planAsOf(n int) (plan *Plan, subs []*SubtaskState, round int) {
 	subs = []*SubtaskState{}
-	ran := false
+	ran, finished := false, false
 	t.mu.Lock()
 	for _, m := range t.Messages {
 		if m.Kind == "plan" && m.Plan != nil && !m.Superseded && m.Round <= n {
@@ -58,7 +58,7 @@ func (t *Task) planAsOf(n int) (plan *Plan, subs []*SubtaskState, round int) {
 			plan, round, ran = &cp, m.Round, false
 		}
 		if plan != nil && m.Kind == "result" && !m.Superseded && m.Round == round {
-			ran = true
+			ran, finished = true, true
 		}
 	}
 	t.mu.Unlock()
@@ -66,10 +66,16 @@ func (t *Task) planAsOf(n int) (plan *Plan, subs []*SubtaskState, round int) {
 		return nil, subs, 0
 	}
 	ran = ran || slices.Contains(t.roundNumbers(), max(round, 1)) // it wrote files
+	wrote := readManifest(t.roundDir(max(round, 1))).Files
 	for _, s := range plan.Subtasks {
 		st := &SubtaskState{ID: s.ID, Status: "done"}
+		// A round with a result finished every subtask. In one that stopped or failed, a file that is there may be
+		// from before, so only what the round wrote counts, and a step with no file to show for it runs again.
+		if !finished && len(s.Files) == 0 {
+			st.Status = "pending"
+		}
 		for _, f := range s.Files {
-			if p, err := safeJoin(t.repoDir(), f); err != nil || !fileExists(p) {
+			if p, err := safeJoin(t.repoDir(), f); err != nil || !fileExists(p) || !finished && wrote[shortRel(f)] == "" {
 				st.Status = "pending" // it was not written, so a retry still has to
 			}
 		}
