@@ -484,11 +484,18 @@ func (r *codeRunner) report(run *CodeRun, out *ExecOutput, res *JobResult, node 
 					why = " (over 1 MB, and the controller could not fetch it from the node within a minute: is the node's port 8444 open to it?)"
 				}
 				skipped = append(skipped, name+why)
+				if r.held(name, f) == nil && r.drop(name) {
+					problems = append(problems, notCarried(name))
+				}
 				continue
 			}
 			data, err := base64.StdEncoding.DecodeString(f.InlineB64)
 			if err != nil || len(data) > maxRunFile || len(run.Files) >= maxRunFiles {
 				skipped = append(skipped, name)
+				f.Bytes, f.SHA256 = int64(len(data)), sha256Hex(data)
+				if r.held(name, f) == nil && r.drop(name) {
+					problems = append(problems, notCarried(name))
+				}
 				continue
 			}
 			r.mu.Lock()
@@ -497,7 +504,9 @@ func (r *codeRunner) report(run *CodeRun, out *ExecOutput, res *JobResult, node 
 			if old {
 				continue
 			}
-			r.keep(name, data)
+			if !r.keep(name, data) {
+				problems = append(problems, notCarried(name))
+			}
 			broken := officeFileProblem(name, data)
 			if broken != "" {
 				problems = append(problems, fmt.Sprintf("out/%s would not open properly in Word, Excel or PowerPoint: %s. Fix the program and write the file again.", name, broken))
@@ -550,8 +559,10 @@ func (r *codeRunner) runInputs(file, code string) []FileEntry {
 	inputs = append(inputs, r.skillIn...)
 	inputs = append(inputs, r.earlierFiles()...)
 	names := make([]string, 0, len(r.carry))
-	for name := range r.carry {
-		names = append(names, name)
+	for name, data := range r.carry {
+		if data != nil {
+			names = append(names, name)
+		}
 	}
 	sort.Strings(names)
 	for _, name := range names {
@@ -567,22 +578,54 @@ func (r *codeRunner) setSkills(in []FileEntry) {
 	r.mu.Unlock()
 }
 
-// keep remembers a file a run wrote to out/ for the answer's next runs (replacing an older one of the same name).
-func (r *codeRunner) keep(name string, data []byte) {
+// keep remembers a file a run wrote to out/ for the answer's next runs (replacing an older one of the same name). It
+// reports false for one there is no room for: the next run then gets no version of it, rather than the one before, which
+// carry notes as a nil entry.
+func (r *codeRunner) keep(name string, data []byte) bool {
 	name = runFileName(name)
 	if strings.HasPrefix(name, ".") {
-		return
+		return true
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	old := len(r.carry[name])
+	if r.carryBytes-old+len(data) > maxRunCarry {
+		r.dropLocked(name)
+		return false
+	}
 	if r.carry == nil {
 		r.carry = map[string][]byte{}
 	}
-	old := len(r.carry[name])
-	if r.carryBytes-old+len(data) > maxRunCarry {
-		return
+	if data == nil {
+		data = []byte{}
 	}
 	r.carry[name], r.carryBytes = data, r.carryBytes-old+len(data)
+	return true
+}
+
+// drop forgets the version of a file that a run has replaced with one that is not carried on. It reports whether there
+// was one.
+func (r *codeRunner) drop(name string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.dropLocked(name)
+}
+
+func (r *codeRunner) dropLocked(name string) bool {
+	r.loadMade()
+	if _, had := r.carry[name]; !had && r.made[name] == nil {
+		return false
+	}
+	if r.carry == nil {
+		r.carry = map[string][]byte{}
+	}
+	r.carryBytes -= len(r.carry[name])
+	r.carry[name] = nil
+	return true
+}
+
+func notCarried(name string) string {
+	return fmt.Sprintf("out/%s is too large to carry on: it will not be in out/ for the next run.", name)
 }
 
 // runFileName makes the name of a file a program wrote safe to store and to send in a header. The name

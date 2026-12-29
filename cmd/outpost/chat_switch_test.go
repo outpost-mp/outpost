@@ -351,7 +351,7 @@ func TestChatSwitchAllowPrompt(t *testing.T) {
 		t.Fatalf("prompt: %+v", p)
 	}
 	c.chatSw.mu.Lock()
-	reply := c.chatSw.prompts["c1"]
+	reply := c.chatSw.prompts["c1"].ans
 	c.chatSw.mu.Unlock()
 	reply <- "allow_node"
 	got := <-done
@@ -443,12 +443,12 @@ func TestChatPromptAllowIsAdminOnly(t *testing.T) {
 	c := switchCtl(bigCPU(), "")
 	c.chats = map[string]*Chat{"c1": {ID: "c1", Owner: "u1"}}
 	ans := make(chan string, 1)
-	c.chatSw.prompts = map[string]chan string{"c1": ans}
+	c.chatSw.prompts = map[string]openCard{"c1": {"card1", ans}}
 	for _, tc := range []struct {
 		role string
 		want int
 	}{{roleUser, 403}, {roleAdmin, 200}} {
-		r := httptest.NewRequest("POST", "/api/chats/c1/prompt", strings.NewReader(`{"action":"allow_all"}`))
+		r := httptest.NewRequest("POST", "/api/chats/c1/prompt", strings.NewReader(`{"action":"allow_all","id":"card1"}`))
 		r.SetPathValue("id", "c1")
 		c.withUser(r, &User{ID: "u1", Role: tc.role})
 		w := httptest.NewRecorder()
@@ -468,7 +468,7 @@ func waitChatQuestion(t *testing.T, c *Controller, id string) {
 	t.Helper()
 	for i := 0; i < 3000; i++ {
 		c.chatSw.mu.Lock()
-		ok := c.chatSw.prompts[id] != nil
+		_, ok := c.chatSw.prompts[id]
 		c.chatSw.mu.Unlock()
 		if ok {
 			return

@@ -149,7 +149,7 @@ removed for one message and 3 per node per day. A pinned model, a model used or 
 the model a node loads after a restart or goes back to when a task or request that borrowed it is done, models of unknown type (custom uploads) and models the controller does not know are never removed. If that is
 not enough room, chat removes nothing, answers with what is loaded and says what to do (raise the node's
 storage limit or remove models on the Models page). Pinning a node or a model never switches. The prompt has
-**Download now**, **Use loaded model instead** and **Cancel**. When a node last had a model loaded is
+**Download now**, **Use loaded model instead** and **Cancel**. Before anything is removed, Outpost checks that the new model can still be had (for one the node downloads itself, that Hugging Face still serves its files); if not, nothing is removed. A download that breaks off later can still leave the node without the removed models. A removal also stops if, by the time it is its turn, somebody has loaded or unloaded a model on that node, or the model has been loaded or pinned. A tap on a card that has since been replaced by another does nothing. An API client that answers a card sends the card's `id` with `go`, `allow_node` and `allow_all`. When a node last had a model loaded is
 remembered across a restart of the controller; how many models were removed today is not.
 
 **Screenshots in chats.** Paste a screenshot into the message box (Ctrl+V), drop image files on it, or

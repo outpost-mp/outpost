@@ -216,8 +216,8 @@ func TestTextChangedElsewhereIsNotOverwritten(t *testing.T) {
 func TestSecondAnswerToAPromptIsRefused(t *testing.T) {
 	c := testController(t)
 	c.chats = map[string]*Chat{"chat_1": {ID: "chat_1"}}
-	c.chatSw.prompts = map[string]chan string{"chat_1": make(chan string, 1)}
-	if code, _ := tabsPost(c.handleChatPrompt, "chat_1", `{"action":"go"}`); code != 200 {
+	c.chatSw.prompts = map[string]openCard{"chat_1": {"card1", make(chan string, 1)}}
+	if code, _ := tabsPost(c.handleChatPrompt, "chat_1", `{"action":"go","id":"card1"}`); code != 200 {
 		t.Fatal(code)
 	}
 	if code, _ := tabsPost(c.handleChatPrompt, "chat_1", `{"action":"cancel"}`); code != 409 {

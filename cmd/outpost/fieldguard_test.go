@@ -74,14 +74,14 @@ var controllerFieldGuard = map[string]string{
 	"apiTokens": gMu, "loginFails": gMu, "loginBusy": gMu, "jobs": gMu, "jobOrder": gMu, "forgotten": gMu,
 	"releases": gMu, "ghState": gMu, "ghRuns": gMu, "ghRunning": gMu, "ghAllQueued": gMu, "ghWantAll": gMu,
 	"settings": gMu, "settingsSaved": gMu, "settingsRev": gMu, "models": gMu, "runtimes": gMu,
-	"pipelines": gMu, "poolTry": gMu, "tasks": gMu, "lastBackup": gMu, "backupAnew": gMu, "rollout": gMu, "everything": gMu,
+	"pipelines": gMu, "poolTry": gMu, "tasks": gMu, "lastBackup": gMu, "rollout": gMu, "everything": gMu,
 	"restartHold": gMu, "modelServes": gMu, "releasing": gMu, "projects": gMu, "apiLoads": gMu,
 	"apiFails": gMu, "templates": gMu, "nodesDue": gMu,
 	"claudeModelsTry": gMu,
 
 	// Other locks of the Controller.
 	"auditHeld": gAudit, "auditDropped": gAudit,
-	"shares": gShare,
+	"shares": gShare, "sharesViewSaved": gShare, "sharesUnsaved": gShare,
 	"chats":  gChat,
 	"kvRecs": gKV, "kvStale": gKV,
 	"groups": gGroup,
