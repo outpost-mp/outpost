@@ -135,7 +135,28 @@ func TestForgeChecks(t *testing.T) {
 			"GET " + glAPI + "/jobs/9/trace": {"200 expected red"}},
 			ciResult{Failed: []ciFailure{{Name: "test", Text: "expected red"}}, Ended: []string{"docs"}}},
 		{"GitLab waiting", kindGitLab, map[string][]string{glURL: {`200 [{"id":9,"name":"test","status":"waiting_for_resource"}]`}}, ciResult{Pending: true}},
-		{"GitLab only by hand", kindGitLab, map[string][]string{glURL: {`200 [{"id":9,"name":"deploy","status":"manual"}]`}}, ciResult{None: true}},
+		{"GitLab only by hand", kindGitLab, map[string][]string{glURL: {`200 [{"id":9,"name":"deploy","status":"manual"}]`}, "GET " + glAPI + "/repository/commits/abc/merge_requests": {`200 []`}}, ciResult{None: true}},
+		{"GitLab merged result fails beside a manual job and an allowed failure", kindGitLab, map[string][]string{
+			glURL: {`200 [{"id":1,"name":"lint","status":"success"},{"id":2,"name":"deploy","status":"manual"},{"id":3,"name":"flaky","status":"failed","allow_failure":true}]`},
+			"GET " + glAPI + "/repository/commits/abc/merge_requests": {`200 [{"iid":4,"state":"opened","sha":"abc"}]`},
+			"GET " + glAPI + "/merge_requests/4":                      {`200 {"head_pipeline":{"id":31,"sha":"def"}}`},
+			"GET " + glAPI + "/pipelines/31/jobs":                     {`200 [{"id":9,"name":"test","status":"failed"}]`},
+			"GET " + glAPI + "/jobs/9/trace":                          {"200 expected red"}},
+			ciResult{Failed: []ciFailure{{Name: "test", Text: "expected red"}}}},
+		{"Gitea two workflows with a job of the same name", kindGitea, map[string][]string{
+			gtURL:                                   {`200 {"statuses":[{"id":1,"context":"nightly / test (push)","status":"failure","description":"n","target_url":"/o/r/actions/runs/2/jobs/0"},{"id":2,"context":"ci / test (push)","status":"failure","description":"c","target_url":"/o/r/actions/runs/1/jobs/0"}]}`},
+			"GET " + gtAPI + "/actions/runs":        {`200 {"workflow_runs":[{"id":5},{"id":6}]}`},
+			"GET " + gtAPI + "/actions/runs/5/jobs": {`200 {"jobs":[{"id":8,"name":"test","conclusion":"failure","html_url":"https://git.example.local/o/r/actions/runs/1/jobs/0"}]}`},
+			"GET " + gtAPI + "/actions/runs/6/jobs": {`200 {"jobs":[{"id":9,"name":"test","conclusion":"failure","html_url":"https://git.example.local/o/r/actions/runs/2/jobs/0"}]}`},
+			"GET " + gtAPI + "/actions/jobs/8/logs": {"200 log of ci"},
+			"GET " + gtAPI + "/actions/jobs/9/logs": {"200 log of nightly"}},
+			ciResult{Failed: []ciFailure{{Name: "nightly / test (push)", Text: "log of nightly"}, {Name: "ci / test (push)", Text: "log of ci"}}}},
+		{"Gitea two jobs of the same name and no pages to tell them apart", kindGitea, map[string][]string{
+			gtURL:                                   {`200 {"statuses":[{"id":1,"context":"nightly / test (push)","status":"failure","description":"n"},{"id":2,"context":"ci / test (push)","status":"failure","description":"c"}]}`},
+			"GET " + gtAPI + "/actions/runs":        {`200 {"workflow_runs":[{"id":5}]}`},
+			"GET " + gtAPI + "/actions/runs/5/jobs": {`200 {"jobs":[{"id":8,"name":"test","conclusion":"failure"}]}`},
+			"GET " + gtAPI + "/actions/jobs/8/logs": {"200 log of ci"}},
+			ciResult{Failed: []ciFailure{{Name: "nightly / test (push)", Text: "n"}, {Name: "ci / test (push)", Text: "c"}}}},
 		{"GitLab passed", kindGitLab, map[string][]string{glURL: {`200 [{"id":9,"name":"test","status":"success"}]`}, "GET " + glAPI + "/repository/commits/abc/merge_requests": {`200 []`}}, ciResult{}},
 	} {
 		h, _ := cannedHost(t, x.kind, x.say)
