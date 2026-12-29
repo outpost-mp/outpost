@@ -40,6 +40,13 @@ func treeTask(t *testing.T, c *Controller, p *Project, id, prompt string) *Task 
 	return tk
 }
 
+// nextRound is a follow-up: the watch on the last round's checks may still look at the task.
+func (t *Task) nextRound(n int) {
+	t.mu.Lock()
+	t.Round = n
+	t.mu.Unlock()
+}
+
 // commitTo puts a file on a branch of the remote, as a person working elsewhere would.
 func commitTo(t *testing.T, seed, branch, file, text string) {
 	t.Helper()
@@ -111,7 +118,7 @@ func TestEachTaskStartsFreshOnItsOwnBranch(t *testing.T) {
 	// A follow-up stays on the branch, with what came into dev and onto the branch since.
 	commitTo(t, seed, "dev", "later.txt", "later")
 	commitTo(t, seed, a.GitBranch, "review.txt", "a person's fix")
-	a.Round = 2
+	a.nextRound(2)
 	prepare(t, c, a)
 	for _, f := range []string{"a.txt", "later.txt", "review.txt"} {
 		if readAt(t, filepath.Join(a.repoDir(), f)) == "missing" {
@@ -154,7 +161,7 @@ func TestTaskTreeKeepsWorkOnConflict(t *testing.T) {
 	writeAt(t, filepath.Join(a.repoDir(), "README.md"), "mine\n")
 	c.exportRound(a, p)
 	commitTo(t, seed, "dev", "README.md", "theirs\n")
-	a.Round = 2
+	a.nextRound(2)
 	prepare(t, c, a)
 	if got := readAt(t, filepath.Join(a.repoDir(), "README.md")); got != "mine\n" {
 		t.Fatalf("after a conflict the file is %q", got)
@@ -171,7 +178,7 @@ func TestTaskTreeKeepsWorkOnConflict(t *testing.T) {
 	}
 	// Work a failed request left uncommitted is never merged over.
 	writeAt(t, filepath.Join(a.repoDir(), "wip.txt"), "wip")
-	a.Round = 3
+	a.nextRound(3)
 	prepare(t, c, a)
 	if readAt(t, filepath.Join(a.repoDir(), "wip.txt")) != "wip" {
 		t.Fatal("uncommitted work is gone")
@@ -341,14 +348,14 @@ func TestTaskPullRequests(t *testing.T) {
 	headSHA, merged = gitT(t, bare, "rev-parse", a.GitBranch), true
 	// GitHub knows of the merge before the base that was fetched has it: the ordinary merge, never a step back.
 	mergeSHA = strings.Repeat("ab", 20)
-	a.Round = 2
+	a.nextRound(2)
 	prepare(t, c, a)
 	if readAt(t, filepath.Join(a.repoDir(), "README.md")) != "red\n" || a.PR == "" {
 		t.Fatal("the merged work was taken out of the branch")
 	}
 	commitTo(t, seed, "dev", "README.md", "red\nand blue\n")
 	mergeSHA = gitT(t, bare, "rev-parse", "dev")
-	a.Round = 3
+	a.nextRound(3)
 	prepare(t, c, a)
 	if readAt(t, filepath.Join(a.repoDir(), "README.md")) != "red\nand blue\n" || a.PR != "" {
 		t.Fatalf("after the merge: %q, pull request %q\n%s", readAt(t, filepath.Join(a.repoDir(), "README.md")), a.PR, taskEvents(a))
