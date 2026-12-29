@@ -389,7 +389,7 @@ the thread untouched, with a line saying what was put back. Only possible once t
 for requests that were followed by a request that changed files. Build outputs of the task are cleared. After a rewind (not *files only*), *Re-run plan* and the retries work on the plan the thread still shows.
 In a project the files belong to all its tasks, so putting files back (Undo, Rewind, editing an opening request,
 running a plan again from the start), picking another version of a best-of subtask and saving an edited file are refused while another task of the project is not finished. Putting back is also refused
-when another task changed one of the same files later: undo it in that task first, or send a new request instead. (Changes
+when another task changed one of the same files later: undo it in that task first, or send a new request instead. When you have saved one of those files from the preview panel (**Save to project**) since the task changed it, the first try is refused and names the file, because no kept copy holds your text: download it if you want it, and do the same again to go ahead. (Changes
 made before this version was installed carry no time, so that second check does not know their order.)
 
 **Editing a message.** Hover one of your messages and click the pencil to edit it in place, like in

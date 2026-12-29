@@ -6,6 +6,7 @@ package main
 
 import (
 	"errors"
+	"log"
 	"net/http"
 	"sort"
 	"time"
@@ -78,6 +79,10 @@ func (c *Controller) holdForPutBack(t *Task, n int) (release func(), err error) 
 		release()
 		return nil, laterWorkErr(t, by, path, "put back")
 	}
+	if err := c.handSavedErr(t, undo, "put back"); err != nil {
+		release()
+		return nil, err
+	}
 	return release, nil
 }
 
@@ -105,7 +110,52 @@ func (c *Controller) holdForPick(t *Task, n int, files []string) (release func()
 		release()
 		return nil, laterWorkErr(t, by, path, "changed")
 	}
+	if err := c.handSavedErr(t, own, "changed"); err != nil {
+		release()
+		return nil, err
+	}
 	return release, nil
+}
+
+// handSavedErr refuses once when the rounds in undo (ascending, all of one task) would write over a file that a person
+// saved from the preview panel after them: no kept copy holds that text, so it would be gone. It is said once, and
+// the same action again goes on, so that nobody is stuck with a file they do not want to keep.
+func (c *Controller) handSavedErr(t *Task, undo []keptRound, done string) error {
+	p := c.getProject(t.ProjectID)
+	if p == nil {
+		return nil
+	}
+	p.mu.Lock()
+	var lost []string
+	seen := map[string]bool{}
+	for _, k := range undo {
+		for path := range k.m.Files {
+			if seen[path] {
+				continue
+			}
+			seen[path] = true // the first round that changed it holds what an undo ends with
+			saved, at := p.HandSaved[path], k.m.Times[path]
+			if !saved.IsZero() && !at.IsZero() && saved.After(at) && k.before(path) != t.fileNow(path) {
+				lost = append(lost, path)
+			}
+		}
+	}
+	for _, path := range lost {
+		delete(p.HandSaved, path)
+	}
+	p.mu.Unlock()
+	if len(lost) == 0 {
+		return nil
+	}
+	sort.Strings(lost)
+	if err := p.save(); err != nil {
+		log.Printf("project %s: could not save: %v", p.ID, explainErr(err))
+	}
+	more := ""
+	if len(lost) > 1 {
+		more = " (and " + countOf(len(lost)-1, "other file") + ")"
+	}
+	return filesHeld{"nothing was " + done + " yet, because you saved " + lost[0] + more + " from the preview panel after this task changed it, and that would be lost. Download it first if you want to keep it. Doing the same again goes ahead"}
 }
 
 // laterWorkErr says that nothing was done, because the round by of another task changed path after t did.

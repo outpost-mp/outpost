@@ -43,6 +43,9 @@ type spendTask struct {
 	USD     float64 `json:"usd"`
 	Deleted bool    `json:"deleted,omitempty"`
 	Owner   string  `json:"owner,omitempty"` // account id of whoever the cost belongs to (the admin's id for an admin); empty on older entries
+	// What of USD each provider took: a task can use both. Both are zero on older entries (spendSplit).
+	ClaudeUSD float64 `json:"claude_usd,omitempty"`
+	ORUSD     float64 `json:"openrouter_usd,omitempty"`
 }
 
 type spendMonth struct {
@@ -111,6 +114,25 @@ func (l *spendLedger) addLocked(at time.Time, provider, taskID, title, planner s
 	ts.In += in
 	ts.Out += out
 	ts.USD += usd
+	if provider == "openrouter" {
+		ts.ORUSD += usd
+	} else {
+		ts.ClaudeUSD += usd
+	}
+}
+
+// spendSplit is the entry's cost by provider. What an older version recorded has no split, and counts for the planner
+// named last.
+func (ts *spendTask) spendSplit() (claude, openrouter float64) {
+	claude, openrouter = ts.ClaudeUSD, ts.ORUSD
+	if rest := ts.USD - claude - openrouter; rest > 1e-9 {
+		if strings.HasPrefix(ts.Planner, "Claude") {
+			claude += rest
+		} else {
+			openrouter += rest
+		}
+	}
+	return claude, openrouter
 }
 
 func (l *spendLedger) pruneLocked(now time.Time) {
@@ -235,10 +257,25 @@ func (c *Controller) recordSpendFor(provider, id, title, label string, resp *llm
 	if resp == nil {
 		return nil
 	}
+	// A call that ends after its task was deleted (OpenRouter's cost can take a while) keeps its cost, not its title.
+	c.mu.Lock()
+	_, gone := c.forgotten[id]
+	if pid, ok := strings.CutPrefix(id, "projchat_"); ok && !gone {
+		_, gone = c.forgotten[pid]
+	}
+	c.mu.Unlock()
+	if gone {
+		title = ""
+	}
 	l := c.spendLedger()
 	now := time.Now()
 	l.mu.Lock()
 	l.addLocked(now, provider, id, title, label, 1, resp.InTokens+resp.CacheRead+resp.CacheWrite, resp.OutTokens, resp.CostUSD, owner...)
+	if gone {
+		if ts := l.Months[monthKey(now)].Tasks[id]; ts != nil {
+			ts.Deleted, ts.Title = true, ""
+		}
+	}
 	l.pruneLocked(now)
 	err := l.saveLocked()
 	l.mu.Unlock()
@@ -434,11 +471,9 @@ func (c *Controller) spendViewFor(month string, now time.Time, forUser ...string
 				v.Tasks++
 				v.Calls += ts.Calls
 				v.Total += ts.USD
-				if strings.HasPrefix(ts.Planner, "Claude") {
-					v.Claude += ts.USD
-				} else {
-					v.OpenRouter += ts.USD
-				}
+				claude, openrouter := ts.spendSplit()
+				v.Claude += claude
+				v.OpenRouter += openrouter
 				v.Top = append(v.Top, spendTaskView{ID: id, spendTask: *ts})
 			}
 		}

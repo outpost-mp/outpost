@@ -73,7 +73,7 @@ The second set of fixes from reading all controller code on 2026-12-25 ([the fir
 ## Found and left
 
 - After an ordinary (not a task's) failed load the size comes from the library, which can differ from a size chosen by hand for the running model, in either direction.
-- Kept copies from before this version have no times, so a later change by another task is not seen for them; the refusal while a task works does cover them. A file saved from the preview panel (`handleProjectSaveFile`) keeps no copy, so an undo can still overwrite it.
+- Kept copies from before this version have no times, so a later change by another task is not seen for them; the refusal while a task works does cover them. A file saved from the preview panel (`handleProjectSaveFile`) keeps no copy, so an undo can still overwrite it. **Fixed since** (Undo says so once before it writes over such a file): [leftovers-dec-29](leftovers-dec-29.md).
 - The Changes view still compares with the files as they are now: `docs/using-tasks.md` says so.
 - A CI fix that a controller restart cuts off while it waits for the project now shows as interrupted, and Resume runs the tests again, not the fix. Before, it was dropped without a word.
 - The check for another file under the same name is not made for embedding, speech, reranker and decision models: they stay loaded in small servers and their files are looked at on every call, so a refused removal would turn a working helper into an error. vLLM folder models are not compared either.
