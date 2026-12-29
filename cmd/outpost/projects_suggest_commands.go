@@ -35,7 +35,7 @@ func suggestCommands(repo string) (setup, test string) {
 			setup = "npm ci"
 		}
 		// With dependencies usualTestCommand says nothing, because the tests need the install first: that is the setup.
-		if test == "" && bytes.Contains(readStart(filepath.Join(repo, "package.json")), []byte(`"test"`)) {
+		if npmTestScript, _ := npmTests(filepath.Join(repo, "package.json")); test == "" && npmTestScript {
 			if test = "npm test"; setup == "" {
 				setup = "npm install"
 			}
@@ -43,10 +43,14 @@ func suggestCommands(repo string) (setup, test string) {
 	}
 	if test == "" && pytest {
 		test = "python3 -m pytest -q"
-		setup = "pip install pytest"
+		pip := "pip install pytest"
 		if has["requirements.txt"] {
-			setup = "pip install -r requirements.txt pytest"
+			pip = "pip install -r requirements.txt pytest"
 		}
+		if setup != "" {
+			pip = setup + " && " + pip // the packages of the other language are needed too
+		}
+		setup = pip
 	}
 	if test == "" && has["Makefile"] && makeTestTarget.Match(readStart(filepath.Join(repo, "Makefile"))) {
 		test = "make test"

@@ -110,8 +110,7 @@ func scriptTools(repo, cmd string) []string {
 // scriptToolsIn is scriptTools without the files in seen; race tells that the command asks for race tests.
 func scriptToolsIn(repo, cmd string, race bool, seen map[string]bool) []string {
 	var out []string
-	for _, seg := range cmdSplitRe.Split(cmd, -1) {
-		words := strings.Fields(seg)
+	for _, words := range commandWords(cmd) {
 		for len(words) > 0 && envAssign.MatchString(words[0]) {
 			words = words[1:]
 		}

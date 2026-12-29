@@ -320,6 +320,7 @@ func (c *Controller) planTask(ctx context.Context, t *Task) {
 		c.failTask(t, fmt.Errorf("the planner did not produce a usable plan: %v. Try again, describe the task in smaller steps, or pick a bigger planner", lastErr))
 		return
 	}
+	shared := t.sharedNames(plan)
 	t.mu.Lock()
 	if ctx.Err() != nil { // the user steered meanwhile; a newer planning run owns the task
 		t.mu.Unlock()
@@ -330,8 +331,8 @@ func (c *Controller) planTask(ctx context.Context, t *Task) {
 		c.replan(t, "Planning again with your note.")
 		return
 	}
-	plan.Rewrite = t.askedRewritesLocked(plan.Rewrite) // so the plan card says what will happen
-	t.Plan = plan
+	plan.Rewrite = t.askedRewritesLocked(plan.Rewrite, shared) // so the plan card says what will happen
+	t.Plan, t.shared, t.sharedOf = plan, shared, plan
 	renamed := "" // for the Usage page: saved once t.mu is free, and before this run counts as ended or the next one starts
 	if t.Title == "" && plan.Title != "" {
 		t.Title = plan.Title

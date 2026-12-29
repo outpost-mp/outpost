@@ -85,23 +85,56 @@ const probeLimit = 10 * time.Second
 const probeAgain = time.Minute
 
 // noAnswer says whether a probe helper failed for a reason that says the machine was too busy, and nothing about
-// what it can do: ended at its time limit, not started for lack of memory, processes or open files, or killed (the kernel's
-// answer to a machine that is out of memory).
+// what it can do: ended at its time limit, not started for lack of memory, processes, open files or namespaces (ENOSPC is
+// the limit on those, which other programs may have used up), or killed (the kernel's answer to a machine that is out of
+// memory). A helper that ran into one of these itself says so with the exit code probeBusy.
 func noAnswer(ctx context.Context, err error) bool {
 	if err == nil {
 		return false
 	}
-	if ctx.Err() != nil || errors.Is(err, syscall.ENOMEM) || errors.Is(err, syscall.EAGAIN) ||
-		errors.Is(err, syscall.EMFILE) || errors.Is(err, syscall.ENFILE) {
+	if errors.Is(err, syscall.ENOSPC) && namespacesOff() {
+		return false
+	}
+	if ctx.Err() != nil || shortOf(err) {
 		return true
 	}
 	var ee *exec.ExitError
 	if errors.As(err, &ee) {
+		if ee.ExitCode() == probeBusy {
+			return true
+		}
 		if ws, ok := ee.Sys().(syscall.WaitStatus); ok && ws.Signaled() && ws.Signal() == syscall.SIGKILL {
 			return true
 		}
 	}
 	return false
+}
+
+// namespacesOff says whether the machine's owner allows no user namespaces, which a program gets the same error for as
+// when all of them are in use. A variable for the tests.
+var namespacesOff = func() bool {
+	b, err := os.ReadFile("/proc/sys/user/max_user_namespaces")
+	return err == nil && strings.TrimSpace(string(b)) == "0"
+}
+
+// shortOf says whether err is about something that the machine has too little of right now.
+func shortOf(err error) bool {
+	return slices.ContainsFunc([]syscall.Errno{syscall.ENOMEM, syscall.EAGAIN, syscall.EMFILE, syscall.ENFILE, syscall.ENOSPC},
+		func(e syscall.Errno) bool { return errors.Is(err, e) })
+}
+
+// probeBusy is the exit code of a probe helper that failed for want of memory and the like.
+const probeBusy = 75
+
+// endProbe ends a probe helper with what it found.
+func endProbe(err error) {
+	switch {
+	case err == nil:
+		os.Exit(0)
+	case shortOf(err):
+		os.Exit(probeBusy)
+	}
+	os.Exit(1)
 }
 
 // runProbe starts one probe helper. unanswered: see noAnswer. A variable for the tests.
@@ -123,6 +156,9 @@ var runProbe = func(arg string, ns uintptr) (ok, unanswered bool) {
 // kept: a node that started on a machine too busy to answer in ten seconds (out of memory, a model loading)
 // used to run every command without the layers it had not seen, and model programs without the network
 // lock, until it was restarted. That probe counts as "no" for a minute, then it alone is asked again.
+// Commands run meanwhile, as they do on a machine that has no such layer: refusing them would fail the work of a busy
+// node, Landlock holds the files, strict mode refuses when it can close the network in no way, and the fixer's note says
+// nothing of what is missing.
 func sandboxProbe() sandboxCaps {
 	capsMu.Lock()
 	defer capsMu.Unlock()
@@ -248,6 +284,7 @@ func Wrap(cmd *exec.Cmd, p *Policy) error {
 	} else {
 		linkTmp(p, "/tmp")
 	}
+	p.NoSockets = hidesSockets(c.ABI, p)
 	if os.Getuid() == 0 && !slices.ContainsFunc(p.Env, func(kv string) bool { return strings.HasPrefix(kv, "TAR_OPTIONS=") }) {
 		// As root, tar gives each file its owner back, which the sandbox refuses: every "tar xzf" ended with an error.
 		p.Env = append(slices.Clip(p.Env), "TAR_OPTIONS=--no-same-owner --no-same-permissions")
@@ -261,6 +298,12 @@ func Wrap(cmd *exec.Cmd, p *Policy) error {
 	cmd.Path, cmd.Args = selfExe, []string{"outpost", "sandbox-child", watchFlag} // the watcher makes the namespaces
 	cmd.Env = []string{}
 	return nil
+}
+
+// hidesSockets says whether the command can reach no unix socket made outside the sandbox. Those with a path take the
+// private file tree or Landlock 9, abstract ones a network namespace or Landlock 6.
+func hidesSockets(abi int, p *Policy) bool {
+	return (p.Root || abi >= 9) && (p.NetNS || abi >= 6)
 }
 
 // selfExe is this very program, also right after an update replaced its file: the watcher and the child must be of the
@@ -284,10 +327,7 @@ func RunChild(args []string) {
 	if len(args) > 0 && args[0] == "--probe" {
 		// Some distros (Ubuntu 24.04) let the namespace be created but strip its capabilities.
 		// Bringing loopback up proves they are there.
-		if err := loopbackUp(); err != nil {
-			os.Exit(1)
-		}
-		os.Exit(0)
+		endProbe(loopbackUp())
 	}
 	if len(args) > 0 && args[0] == "--probe-root" {
 		runtime.LockOSThread()
@@ -295,19 +335,19 @@ func RunChild(args []string) {
 		if len(args) > 1 {
 			outer = args[1]
 		}
-		if err := probeRoot(outer); err != nil {
+		err := probeRoot(outer)
+		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
 		}
-		os.Exit(0)
+		endProbe(err)
 	}
 	if len(args) > 0 && args[0] == netLockProbe {
 		runtime.LockOSThread()
-		if err := applyNetLock(nil); err != nil {
+		err := applyNetLock(nil)
+		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
 		}
-		os.Exit(0)
+		endProbe(err)
 	}
 	if len(args) == 1 && strings.HasPrefix(args[0], "--sealed-") {
 		runSealed(args[0])

@@ -17,6 +17,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"net/http"
 	"os"
@@ -152,22 +153,78 @@ func (p *Plan) rewrites(rel string) bool {
 // (the project chat's, a chat's start_task, over MCP) asks for none.
 func (t *Task) askedPlan() *Plan {
 	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.Plan == nil || len(t.Plan.Rewrite) == 0 {
-		return t.Plan
+	plan := t.Plan
+	t.mu.Unlock()
+	if plan == nil || len(plan.Rewrite) == 0 {
+		return plan
 	}
-	p := *t.Plan
-	p.Rewrite = t.askedRewritesLocked(t.Plan.Rewrite)
+	t.mu.Lock()
+	shared, known := t.shared, t.sharedOf == plan
+	t.mu.Unlock()
+	if !known {
+		shared = t.sharedNames(plan)
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.Plan == plan {
+		t.shared, t.sharedOf = shared, plan
+	}
+	p := *plan
+	p.Rewrite = t.askedRewritesLocked(plan.Rewrite, shared)
 	return &p
 }
 
-func (t *Task) askedRewritesLocked(files []string) (out []string) {
+// sharedNames are those files under the plan's "rewrite" that are in a folder while the project has another file of the
+// same name: "rewrite README.md" does not say docs/README.md then. It is asked once for a plan (Task.shared). t.mu must not be held, as it walks the project.
+func (t *Task) sharedNames(plan *Plan) map[string]bool {
+	if !slices.ContainsFunc(plan.Rewrite, func(f string) bool { return strings.Contains(shortRel(f), "/") }) {
+		return nil
+	}
+	all := append(slices.Clone(plan.Rewrite), plan.Delete...) // a file that this plan deleted or moved was there when it was asked
+	for _, s := range plan.Subtasks {
+		all = append(all, s.Files...)
+	}
+	for _, r := range plan.Rename {
+		all = append(all, r.From)
+	}
+	dir := t.repoDir()
+	_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || p == dir {
+			return nil
+		}
+		if d.IsDir() {
+			if n := d.Name(); n[0] == '.' || slices.Contains([]string{"node_modules", "vendor", "venv", "site-packages", "third_party"}, n) {
+				return filepath.SkipDir // others' files: nobody means the README of a package
+			}
+		} else if rel, err := filepath.Rel(dir, p); err == nil {
+			all = append(all, filepath.ToSlash(rel))
+		}
+		return nil
+	})
+	named := map[string]map[string]bool{} // name -> the files that have it
+	for _, f := range all {
+		f = strings.ToLower(shortRel(f))
+		if named[path.Base(f)] == nil {
+			named[path.Base(f)] = map[string]bool{}
+		}
+		named[path.Base(f)][f] = true
+	}
+	shared := map[string]bool{}
+	for _, f := range plan.Rewrite {
+		rel := strings.ToLower(shortRel(f))
+		shared[f] = strings.Contains(rel, "/") && len(named[path.Base(rel)]) > 1
+	}
+	return shared
+}
+
+// askedRewritesLocked: shared is what sharedNames says of the plan these files are from. t.mu is held.
+func (t *Task) askedRewritesLocked(files []string, shared map[string]bool) (out []string) {
 	if t.MCPSteered || t.SelfStarted > 0 && t.SelfStarted == t.Round {
 		return nil
 	}
 	request := t.ownWordsLocked()
 	for _, f := range files {
-		if asksRewrite(request, f) {
+		if asksRewrite(request, f, shared[f]) {
 			out = append(out, f)
 		}
 	}
@@ -234,8 +291,9 @@ func rewriteWords(s string) map[string]bool {
 // asksRewrite says whether a request asks, in so many words, to write a whole file anew or to make it much shorter: "rewrite
 // notes.md", "write the README from scratch", not "rewrite the intro of notes.md" or "shorten the notes.md intro". The verb
 // has to be an order, with the file as all that it is about, and nothing later may take it back. It errs to no: then the file
-// is changed in place, and a result that lost most of it waits for the person.
-func asksRewrite(request, file string) bool {
+// is changed in place, and a result that lost most of it waits for the person. shared: another file has the same name, so
+// only the whole path names this one.
+func asksRewrite(request, file string, shared bool) bool {
 	request = quotedWords.ReplaceAllString(request, " _ ") // one word that fits nowhere
 	if nothingElse.MatchString(request) {
 		return false
@@ -248,6 +306,9 @@ func asksRewrite(request, file string) bool {
 		if stem = strings.TrimSuffix(base, ext); len(stem) < 4 {
 			stem = ""
 		}
+	}
+	if shared {
+		base, stem = file, ""
 	}
 	asked, here := false, false // here: the order stands in this paragraph
 	for _, sentence := range sentences(paragraphs(strings.ToLower(request))) {
@@ -570,12 +631,28 @@ func (c *Controller) holdLosses(ctx context.Context, t *Task) (held bool, err er
 	}
 	t.mu.Lock()
 	t.Losses, t.Held = losses, len(losses) > 0
-	if !t.Held {
-		t.Wanted = nil // all of it is committed now, so from here on the last commit is what a result is measured against
-	}
 	t.saveLocked()
 	t.mu.Unlock()
 	return len(losses) > 0, nil
+}
+
+// wantedNow is what a commit that starts now will hold of the versions a person wanted.
+func (t *Task) wantedNow() map[string]string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return maps.Clone(t.Wanted)
+}
+
+// wantedDone forgets those versions once they are committed: from then on the last commit is what a result is measured
+// against. A file that a person changed again meanwhile stays.
+func (t *Task) wantedDone(done map[string]string) {
+	if len(done) == 0 {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	maps.DeleteFunc(t.Wanted, func(rel, sum string) bool { return done[rel] == sum })
+	t.saveLocked()
 }
 
 // acceptedLocked notes that a person wants the file as it is. t.mu is held.

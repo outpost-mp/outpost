@@ -473,12 +473,16 @@ func (c *Controller) exportRound(t *Task, p *Project) {
 			note("warn", "Not committed: %s. Look at the changes, then commit it anyway, undo the request, or ask for a change.", what)
 			return "", false
 		}
+		wanted := t.wantedNow()
 		unlinkEditedLinks(run, t.repoDir())
 		if _, err := run("add", "-A"); err != nil {
 			note("warn", "Git export: %v", err)
 			return "", false
 		}
-		if st, _ := run("status", "--porcelain"); strings.TrimSpace(st) == "" {
+		if st, err := run("status", "--porcelain"); strings.TrimSpace(st) == "" {
+			if err == nil {
+				t.wantedDone(wanted)
+			}
 			if push && owns(taskOwner, p.Owner) && c.waitingCommits(ctx, p, t, branch, base) {
 				note("info", "Git export: nothing changed this round, but an earlier commit was not pushed yet.")
 				sha, _ = run("rev-parse", "--short", "HEAD")
@@ -491,6 +495,7 @@ func (c *Controller) exportRound(t *Task, p *Project) {
 			note("warn", "Git export: %v", err)
 			return "", false
 		}
+		t.wantedDone(wanted)
 		sha, _ = run("rev-parse", "--short", "HEAD")
 		return sha, true
 	}

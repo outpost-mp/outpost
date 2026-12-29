@@ -142,6 +142,7 @@ func TestNoAnswerTellsBusyFromNo(t *testing.T) {
 	gone, cancel := context.WithCancel(bg)
 	cancel()
 	killed := exec.Command("sh", "-c", "kill -9 $$").Run()
+	short := exec.Command("sh", "-c", "exit 75").Run()
 	refused := exec.Command("sh", "-c", "exit 1").Run()
 	for _, tc := range []struct {
 		name string
@@ -155,12 +156,40 @@ func TestNoAnswerTellsBusyFromNo(t *testing.T) {
 		{"no process to start it", bg, &os.PathError{Op: "fork/exec", Path: "/x", Err: syscall.EAGAIN}, true},
 		{"no open files left to start it", bg, &os.PathError{Op: "open", Path: os.DevNull, Err: syscall.EMFILE}, true},
 		{"no open files left on the machine", bg, os.NewSyscallError("pipe2", syscall.ENFILE), true},
+		{"no namespace left", bg, &os.PathError{Op: "fork/exec", Path: "/x", Err: syscall.ENOSPC}, true},
+		{"the helper ran short itself", bg, short, true},
 		{"killed while it ran", bg, killed, true},
 		{"the kernel said no", bg, refused, false},
 		{"not allowed", bg, &os.PathError{Op: "fork/exec", Path: "/x", Err: syscall.EPERM}, false},
 	} {
 		if got := noAnswer(tc.ctx, tc.err); got != tc.want {
 			t.Errorf("%s: noAnswer = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestNamespacesTurnedOffIsAnAnswer(t *testing.T) {
+	was := namespacesOff
+	defer func() { namespacesOff = was }()
+	for _, off := range []bool{true, false} {
+		namespacesOff = func() bool { return off }
+		if noAnswer(context.Background(), &os.PathError{Op: "fork/exec", Path: "/x", Err: syscall.ENOSPC}) == off {
+			t.Errorf("turned off %v: asked again %v", off, off)
+		}
+	}
+}
+
+func TestHidesSockets(t *testing.T) {
+	for _, tc := range []struct {
+		abi  int
+		p    Policy
+		want bool
+	}{
+		{3, Policy{Root: true}, false}, {3, Policy{Root: true, NetNS: true}, true}, {6, Policy{Root: true}, true},
+		{6, Policy{}, false}, {6, Policy{NetNS: true}, false}, {9, Policy{}, true}, {0, Policy{}, false},
+	} {
+		if got := hidesSockets(tc.abi, &tc.p); got != tc.want {
+			t.Errorf("Landlock %d, private tree %v, own network %v: %v", tc.abi, tc.p.Root, tc.p.NetNS, got)
 		}
 	}
 }
