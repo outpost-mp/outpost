@@ -56,6 +56,7 @@ type NodeRec struct {
 	ReadTPS     map[string]float64 `json:"read_tps,omitempty"`
 	BenchFail   *BenchFail         `json:"bench_fail,omitempty"`   // why the last benchmark did not finish
 	Benching    bool               `json:"benching,omitempty"`     // a benchmark is running
+	Copies      copyRecord         `json:"copies,omitzero"`        // how its best-of-N copies fared (copy_record.go)
 	Labels      []string           `json:"labels,omitempty"`       // owner's tags ("gpu", "office"); tasks can ask for one (labels.go)
 	Hours       *WorkHours         `json:"hours,omitempty"`        // when the node takes work; nil = always (hours.go)
 	LastAddr    string             `json:"last_addr,omitempty"`    // address it last connected from, for Wake-on-LAN (wol.go)

@@ -171,6 +171,11 @@ func TestRunBestOfJudgePicks(t *testing.T) {
 	if !strings.Contains(r.logs(), "best of 3") {
 		t.Errorf("log should say who won:\n%s", r.logs())
 	}
+	for id, want := range map[string]string{"n1": "0", "n2": "1", "n3": "0"} {
+		if got := c.nodes[id].Copies.Results; got != want {
+			t.Errorf("%s: copy record %q, want %q", id, got, want)
+		}
+	}
 	for _, id := range []string{"n1", "n2", "n3"} {
 		if c.isReserved(id) {
 			t.Errorf("%s still reserved", id)

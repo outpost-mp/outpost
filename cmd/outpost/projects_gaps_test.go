@@ -677,7 +677,7 @@ func TestPullRequestAfterAPush(t *testing.T) {
 	}
 	for _, bad := range []struct {
 		url, base, tok, want string
-	}{{"https://git.example.com/o/r", "main", enc, "only github.com remotes"}, {"https://github.com/o/r", "main", "", "needs an HTTPS token"}, {"https://github.com/o/r", "work", enc, "default branch"}} {
+	}{{"https://git.example.com/o/r", "main", enc, "only github.com remotes"}, {"https://github.com/o/r", "main", "", "needs an HTTPS token"}, {"https://github.com/o/r", "work", enc, "base branch"}} {
 		p.GitURL, p.GitBase, p.GitTokenEnc = bad.url, bad.base, bad.tok
 		if _, err := open(); err == nil || !strings.Contains(err.Error(), bad.want) {
 			t.Errorf("%+v: %v", bad, err)
