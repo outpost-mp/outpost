@@ -45,11 +45,8 @@ type codeHost interface {
 // hostFor is the project's repository host, false when the project is not connected to one Outpost can
 // talk to with a token. A server that is not known by name is asked what it is, so no lock may be held.
 func (c *Controller) hostFor(ctx context.Context, p *Project) (codeHost, bool) {
-	repo, token, ok := c.ciCredentials(p)
-	if !ok {
-		return c.otherHost(ctx, p)
-	}
-	return githubHost{repo: repo, token: token}, true
+	h, err := c.host(ctx, p)
+	return h, err == nil
 }
 
 var errPullUnreadable = errors.New("the repository's host would not show the pull requests (the project's token needs access to this repository's pull requests)")

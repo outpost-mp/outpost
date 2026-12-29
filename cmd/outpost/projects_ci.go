@@ -337,8 +337,8 @@ func (c *Controller) watchCI(t *Task, p *Project, sha string, round int) {
 
 // watchCIFrom is watchCI for a watch that began at start (before a restart).
 func (c *Controller) watchCIFrom(t *Task, p *Project, sha string, round int, start time.Time) {
-	h, ok := c.hostFor(context.Background(), p)
-	if !ok {
+	h, err := c.host(context.Background(), p)
+	if errors.Is(err, errNoHost) {
 		return
 	}
 	ciWatching.Store(t.ID, sha)
@@ -369,9 +369,18 @@ func (c *Controller) watchCIFrom(t *Task, p *Project, sha string, round int, sta
 			return // the task moved on
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-		res, err := h.Checks(ctx, sha)
+		var res ciResult
+		if h == nil { // the server did not answer when it was asked what it is, for example just after a restart
+			h, err = c.host(ctx, p)
+		}
+		if h != nil {
+			res, err = h.Checks(ctx, sha)
+		}
 		cancel()
 		switch {
+		case errors.Is(err, errNoHost):
+			note("warn", "CI: %v. Not watching the checks.", err)
+			return
 		case errors.Is(err, errCIUnreadable):
 			note("warn", "CI: %v. Not watching the checks.", err)
 			return

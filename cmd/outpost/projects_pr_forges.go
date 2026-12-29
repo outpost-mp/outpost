@@ -28,28 +28,35 @@ var unknownHosts sync.Map
 
 const unknownHostFor = 10 * time.Minute
 
-// otherHost is the host of a project that is not on github.com. False without a token, for a plain git server, and for
-// GitHub Enterprise, whose checks are not read yet.
-func (c *Controller) otherHost(ctx context.Context, p *Project) (codeHost, bool) {
+// errNoHost is a project whose pull requests and checks Outpost cannot follow. Any other error of host may pass.
+var errNoHost = errors.New("this project has no repository with a token on a server that Outpost can follow")
+
+// host is the server of a project's repository for the checks and the project chat. A server that is not known by name
+// is asked what it is, so no lock may be held. A plain git server has none, nor has GitHub Enterprise, whose checks are
+// not read yet.
+func (c *Controller) host(ctx context.Context, p *Project) (codeHost, error) {
+	if repo, token, ok := c.ciCredentials(p); ok {
+		return githubHost{repo: repo, token: token}, nil
+	}
 	p.mu.Lock()
 	remote, has := p.GitURL, p.GitTokenEnc != ""
 	p.mu.Unlock()
 	if at, ok := unknownHosts.Load(remote); !has || ok && time.Since(at.(time.Time)) < unknownHostFor {
-		return nil, false
+		return nil, errNoHost
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	h, err := c.repoHost(ctx, p)
-	if err != nil {
-		if !errors.Is(err, context.Canceled) {
-			unknownHosts.Store(remote, time.Now())
-		}
-		return nil, false
+	switch {
+	case errors.As(err, new(noPullsError)):
+		unknownHosts.Store(remote, time.Now())
+		return nil, errNoHost
+	case err != nil:
+		return nil, err
+	case h.token == "" || h.src.Kind == kindGitHub:
+		return nil, errNoHost
 	}
-	if h.token == "" || h.src.Kind == kindGitHub {
-		return nil, false
-	}
-	return forgeHost{h}, true
+	return forgeHost{h}, nil
 }
 
 // unreadable is a refused look at the checks or the pull requests, with what the token needs.
@@ -150,27 +157,17 @@ type forgeStatus struct {
 
 func (h forgeHost) Checks(ctx context.Context, sha string) (ciResult, error) {
 	var res ciResult
-	var list []forgeStatus
-	total := 0
-	if h.gitlab() {
-		if err := h.read(ctx, h.src.repoAPI()+"/repository/commits/"+url.PathEscape(sha)+"/statuses?per_page=100", errCIUnreadable, &list); err != nil {
-			return res, err
-		}
-		if total = len(list); total == 100 {
-			total++ // there may be more
-		}
-	} else {
-		var st struct {
-			Total    int           `json:"total_count"`
-			Statuses []forgeStatus `json:"statuses"`
-		}
-		if err := h.read(ctx, h.src.repoAPI()+"/commits/"+url.PathEscape(sha)+"/status?limit=50", errCIUnreadable, &st); err != nil {
-			return res, err
-		}
-		total, list = st.Total, st.Statuses
+	list, err := h.statuses(ctx, sha, &res)
+	if err != nil {
+		return res, err
 	}
-	if total > len(list) {
-		res.Unread = fmt.Sprintf("checks past the first %d", len(list))
+	settled := !slices.ContainsFunc(list, func(s forgeStatus) bool { return s.Status != "success" && s.Status != "skipped" })
+	if h.gitlab() && settled { // before saying that nothing failed: a pipeline of the merged result is not among the commit's own
+		more, err := h.mergedJobs(ctx, sha)
+		if err != nil {
+			return res, err
+		}
+		list = append(list, more...)
 	}
 	ran := 0
 	for _, s := range list {
@@ -201,6 +198,81 @@ func (h forgeHost) Checks(ctx context.Context, sha string) (ciResult, error) {
 		h.giteaLogs(ctx, sha, res.Failed)
 	}
 	return res, nil
+}
+
+// statuses reads everything reported on a commit. Neither server says reliably how much there is: Gitea's total counts
+// the page. So it asks for pages until one brings nothing new.
+func (h forgeHost) statuses(ctx context.Context, sha string, res *ciResult) (list []forgeStatus, err error) {
+	seen := map[string]bool{}
+	for page := 1; page <= 20; page++ {
+		var got []forgeStatus
+		if h.gitlab() {
+			err = h.read(ctx, fmt.Sprintf("%s/repository/commits/%s/statuses?per_page=100&page=%d", h.src.repoAPI(), url.PathEscape(sha), page), errCIUnreadable, &got)
+		} else {
+			var st struct {
+				Statuses []forgeStatus `json:"statuses"`
+			}
+			err = h.read(ctx, fmt.Sprintf("%s/commits/%s/status?limit=50&page=%d", h.src.repoAPI(), url.PathEscape(sha), page), errCIUnreadable, &st)
+			got = st.Statuses
+		}
+		if err != nil {
+			return nil, err
+		}
+		before := len(list)
+		for _, s := range got {
+			if k := fmt.Sprint(s.ID, " ", s.Context); !seen[k] {
+				seen[k] = true
+				list = append(list, s)
+			}
+		}
+		if len(list) == before {
+			return list, nil
+		}
+	}
+	res.Unread = fmt.Sprintf("checks past the first %d", len(list))
+	return list, nil
+}
+
+// mergedJobs is the jobs of a merge request's own pipeline, which GitLab can run on the merged result and so on another
+// commit than the branch's.
+func (h forgeHost) mergedJobs(ctx context.Context, sha string) ([]forgeStatus, error) {
+	var in []struct {
+		IID   int    `json:"iid"`
+		State string `json:"state"`
+		SHA   string `json:"sha"`
+	}
+	if err := h.read(ctx, h.src.repoAPI()+"/repository/commits/"+url.PathEscape(sha)+"/merge_requests", errCIUnreadable, &in); err != nil {
+		return nil, err
+	}
+	var all []forgeStatus
+	for _, mr := range in {
+		if mr.State != "opened" || mr.SHA != sha {
+			continue
+		}
+		var one struct {
+			Pipeline *struct {
+				ID  int64  `json:"id"`
+				SHA string `json:"sha"`
+			} `json:"head_pipeline"`
+		}
+		if err := h.read(ctx, h.pullsAPI()+"/"+strconv.Itoa(mr.IID), errCIUnreadable, &one); err != nil {
+			return nil, err
+		}
+		if one.Pipeline == nil || one.Pipeline.SHA == sha {
+			continue
+		}
+		for page := 1; page <= 20; page++ {
+			var jobs []forgeStatus
+			if err := h.read(ctx, fmt.Sprintf("%s/pipelines/%d/jobs?per_page=100&page=%d", h.src.repoAPI(), one.Pipeline.ID, page), errCIUnreadable, &jobs); err != nil {
+				return nil, err
+			}
+			all = append(all, jobs...)
+			if len(jobs) < 100 {
+				break
+			}
+		}
+	}
+	return all, nil
 }
 
 // giteaLogs adds the logs of failed Actions jobs, where the server has a way to get them (Gitea from 1.25 on; Forgejo

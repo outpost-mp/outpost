@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // fakeForge is a git server's API as far as pull requests go: Gitea's or GitLab's, or neither.
@@ -80,6 +81,8 @@ func (f *fakeForge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		pulls = api + "/projects/o%2Fsub%2Fr/merge_requests"
 	}
 	switch {
+	case strings.Contains(path, "/commits/"):
+		io.WriteString(w, map[string]string{kindGitLab: `[{"id":1,"name":"test","status":"running"}]`, kindGitea: `{"statuses":[{"context":"test","status":"pending"}]}`}[f.kind])
 	case path == api+"/user" && f.userSecret:
 		w.WriteHeader(403)
 	case path == api+"/user" && f.kind == kindGitLab:
@@ -150,8 +153,19 @@ func TestTaskPullRequestsOnOtherServers(t *testing.T) {
 			p.GitPR, p.GitURL = true, f.remote() // git itself goes by the clone's own remote, the local one
 			a := treeTask(t, c, p, "task_aaaaaa", "Paint it red")
 			prepare(t, c, a)
+			a.setStatus("done") // the checks are watched only then
+			defer ciWatching.Delete(a.ID)
 			writeAt(t, filepath.Join(a.repoDir(), "README.md"), "red\n")
 			c.exportRound(a, p)
+			// The watch on the checks has begun and asks nothing about the server again after this test.
+			for end := time.Now().Add(testPatience); ; time.Sleep(5 * time.Millisecond) {
+				if sha, _ := ciWatching.Load(a.ID); sha == gitT(t, bare, "rev-parse", a.GitBranch) {
+					break
+				}
+				if time.Now().After(end) {
+					t.Fatal("nobody watches the checks")
+				}
+			}
 			if len(f.posts) != 1 || a.PR != f.page(1) || p.LastPR != a.PR {
 				t.Fatalf("asked %v, task has %q, not %q; %v\n%s", f.posts, a.PR, f.page(1), f.bad, taskEvents(a))
 			}
@@ -173,6 +187,15 @@ func TestTaskPullRequestsOnOtherServers(t *testing.T) {
 			}
 			writeAt(t, filepath.Join(a.repoDir(), "green.txt"), "green")
 			c.exportRound(a, p)
+			// The watch on the checks has begun and asks nothing about the server again after this test.
+			for end := time.Now().Add(testPatience); ; time.Sleep(5 * time.Millisecond) {
+				if sha, _ := ciWatching.Load(a.ID); sha == gitT(t, bare, "rev-parse", a.GitBranch) {
+					break
+				}
+				if time.Now().After(end) {
+					t.Fatal("nobody watches the checks")
+				}
+			}
 			if a.PR != f.page(2) {
 				t.Errorf("the second pull request is %q", a.PR)
 			}

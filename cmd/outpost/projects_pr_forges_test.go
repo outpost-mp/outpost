@@ -115,7 +115,14 @@ func TestForgeChecks(t *testing.T) {
 	}{
 		{"Gitea none", kindGitea, map[string][]string{gtURL: {`200 {"total_count":0,"statuses":null}`}}, ciResult{None: true}},
 		{"Gitea passed", kindGitea, map[string][]string{gtURL: {`200 {"total_count":2,"statuses":[{"context":"a","status":"success"},{"context":"b","status":"skipped"}]}`}}, ciResult{}},
-		{"Gitea running, more than one page", kindGitea, map[string][]string{gtURL: {`200 {"total_count":60,"statuses":[{"context":"a","status":"pending"}]}`}}, ciResult{Pending: true, Unread: "checks past the first 1"}},
+		{"Gitea running, more than one page", kindGitea, map[string][]string{gtURL: {`200 {"total_count":60,"statuses":[{"context":"a","status":"pending"}]}`}}, ciResult{Pending: true}},
+		{"Gitea fails on the second page", kindGitea, map[string][]string{gtURL: {`200 {"total_count":1,"statuses":[{"context":"a","status":"success"}]}`, `200 {"total_count":1,"statuses":[{"context":"b","status":"failure","description":"no"}]}`, `200 {}`}}, ciResult{Failed: []ciFailure{{Name: "b", Text: "no"}}}},
+		{"GitLab, a pipeline of the merged result", kindGitLab, map[string][]string{glURL: {`200 []`},
+			"GET " + glAPI + "/repository/commits/abc/merge_requests": {`200 [{"iid":6,"state":"merged","sha":"abc"},{"iid":7,"state":"opened","sha":"abc"}]`},
+			"GET " + glAPI + "/merge_requests/7":                      {`200 {"iid":7,"head_pipeline":{"id":31,"sha":"merged","status":"failed"}}`},
+			"GET " + glAPI + "/pipelines/31/jobs":                     {`200 [{"id":9,"name":"test","status":"failed"}]`},
+			"GET " + glAPI + "/jobs/9/trace":                          {"200 expected red"}},
+			ciResult{Failed: []ciFailure{{Name: "test", Text: "expected red"}}}},
 		{"Forgejo failed, no logs", kindGitea, map[string][]string{gtURL: {`200 {"total_count":1,"statuses":[{"context":"ci / test (push)","status":"failure","description":"Failing after 3s"}]}`}},
 			ciResult{Failed: []ciFailure{{Name: "ci / test (push)", Text: "Failing after 3s"}}}},
 		{"Gitea failed", kindGitea, map[string][]string{gtURL: {`200 {"total_count":1,"statuses":[{"context":"ci / test (push)","status":"failure","description":"Failing after 3s"}]}`},
@@ -129,6 +136,7 @@ func TestForgeChecks(t *testing.T) {
 			ciResult{Failed: []ciFailure{{Name: "test", Text: "expected red"}}, Ended: []string{"docs"}}},
 		{"GitLab waiting", kindGitLab, map[string][]string{glURL: {`200 [{"id":9,"name":"test","status":"waiting_for_resource"}]`}}, ciResult{Pending: true}},
 		{"GitLab only by hand", kindGitLab, map[string][]string{glURL: {`200 [{"id":9,"name":"deploy","status":"manual"}]`}}, ciResult{None: true}},
+		{"GitLab passed", kindGitLab, map[string][]string{glURL: {`200 [{"id":9,"name":"test","status":"success"}]`}, "GET " + glAPI + "/repository/commits/abc/merge_requests": {`200 []`}}, ciResult{}},
 	} {
 		h, _ := cannedHost(t, x.kind, x.say)
 		if got, err := h.Checks(ctx, "abc"); err != nil || !reflect.DeepEqual(got, x.want) {
@@ -192,6 +200,24 @@ func TestHostForOtherServers(t *testing.T) {
 	}
 	if again, _ := c.hostFor(ctx, p); again != h {
 		t.Error("the same repository and token compare as different")
+	}
+	// A server that is down for a moment is asked again at once.
+	up := false
+	down := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !up {
+			w.WriteHeader(502)
+			return
+		}
+		io.WriteString(w, `{"version":"1.24.0"}`)
+	}))
+	defer down.Close()
+	p.GitURL = down.URL + "/o/r.git"
+	if _, err := c.host(ctx, p); err == nil || errors.Is(err, errNoHost) {
+		t.Errorf("a server that is down: %v", err)
+	}
+	up = true
+	if _, err := c.host(ctx, p); err != nil {
+		t.Errorf("up again: %v", err)
 	}
 	plain := newFakeForge(t, "none", "")
 	p.GitURL = plain.URL + "/o/r.git"
