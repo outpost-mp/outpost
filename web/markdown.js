@@ -258,6 +258,95 @@ function mdGrow(el, text) {
   return true;
 }
 
+// mdTyped shows text a person typed, or a plan's wording, as written but easier to read: fenced code, `code`, **bold**
+// and "- " or "1." lists. Unlike md it drops nothing else: # _ * < > and line breaks stay as typed, and anything in
+// doubt (a diff, an open fence, numbers out of order) is shown as it was written. Copy and Edit use the text itself.
+// Wrap the result in an element with "white-space: pre-wrap".
+const MD_TYPED_ITEM = /^( {0,12})([-*]|(?:0|[1-9]\d{0,8})\.) +(\S.*)$/;
+function mdTypedLine(l) {
+  if (l.length > 20000 || /^( {4}|\t)/.test(l)) return esc(l); // indented: most likely pasted code
+  const keep = [];
+  const s = l.replace(/\u0000/g, '').replace(/(^|[^\\`\p{L}\p{M}\p{N}])`([^\s`](?:[^`]*[^\s`])?)`(?![`\p{L}\p{M}\p{N}])/gu,
+    (_, before, code) => `${before}\u0000${keep.push(`<code class="um-c">${esc(code)}</code>`) - 1}\u0000`);
+  return esc(s).replace(/(^|\s)\*\*([^\s*](?:[^*]*[^\s*])?)\*\*(?=$|[\s.,:;!?)])/g, '$1<strong>$2</strong>')
+    .replace(/\u0000(\d+)\u0000/g, (_, k) => keep[Number(k)]);
+}
+// The list that starts at lines[i]: where it ends, and its HTML, or html null when those lines are better left as typed.
+function mdTypedList(lines, i) {
+  const items = [];
+  let j = i;
+  for (; j < lines.length; j++) {
+    const m = MD_TYPED_ITEM.exec(lines[j]);
+    if (m) items.push({ indent: m[1].length, num: /\d/.test(m[2]) ? parseInt(m[2], 10) : null, lines: [m[3]] });
+    else if (items.length && lines[j].trim() && mdIndent(lines[j]) > items[items.length - 1].indent) {
+      const it = items[items.length - 1];
+      it.lines.push(lines[j]);
+      if (/^ *`{3}/.test(lines[j])) it.fence = true;
+    }
+    else break;
+  }
+  const asTyped = { html: null, end: j };
+  if (items[0].indent > 3 || items.some((it) => it.fence)) return asTyped;
+  if (/^(\+|@@)/.test(lines[i - 1] || '') || /^\+/.test(lines[j] || '')) return asTyped; // a diff
+  if (lines.slice(Math.max(0, i - 8), i).some((l) => l.startsWith('@@'))) return asTyped;
+  let ok = true, k = 0;
+  const build = (depth) => {
+    const { indent, num } = items[k];
+    let lis = '', n = num;
+    while (ok && k < items.length && items[k].indent >= indent) {
+      const it = items[k];
+      // Under an item, what is indented past its text keeps that indentation; code there is as typed.
+      const text = it.lines.map((l, x) => (x ? l.slice(Math.min(mdIndent(l), it.indent + (num === null ? 2 : 3))) : l));
+      if ((it.num === null) !== (num === null) || (num !== null && it.num !== n++) || it.indent > indent + 1) { ok = false; break; }
+      k++;
+      let sub = '';
+      while (ok && k < items.length && items[k].indent > indent + 1) { if (depth >= MD_DEPTH) ok = false; else sub += build(depth + 1); }
+      lis += `<li>${text.map(mdTypedLine).join('\n')}${sub}</li>`;
+    }
+    const tag = num === null ? 'ul' : 'ol';
+    return `<${tag} class="um-list" dir="auto"${num !== null && num !== 1 ? ` start="${num}"` : ''}>${lis}</${tag}>`;
+  };
+  const html = build(0);
+  return ok && k === items.length ? { html, end: j } : asTyped;
+}
+function mdTyped(text) {
+  const src = String(text ?? '').replace(/\r\n?/g, '\n');
+  if (src.length > MD_MAX) return esc(src);
+  const lines = src.split('\n'), out = [];
+  let plain = [], blocks = 0;
+  const flush = () => {
+    if (plain.length) out.push({ text: plain.join('\n') + (blocks && plain[plain.length - 1] === '' ? '\n' : '') });
+    plain = [];
+  };
+  const block = (html) => { blocks++; flush(); out.push({ html }); };
+  for (let i = 0; i < lines.length;) {
+    const f = /^( {0,3})(`{3,})([^`]*)$/.exec(lines[i]);
+    if (f) {
+      let j = i + 1;
+      while (j < lines.length && !(/^ {0,3}`{3,}[ \t]*$/.test(lines[j]) && lines[j].trim().length >= f[2].length)) j++;
+      if (j < lines.length && /^[\w+#.-]*[ \t]*$/.test(f[3])) {
+        const body = lines.slice(i + 1, j).map((l) => l.slice(Math.min(f[1].length, mdIndent(l)))).join('\n');
+        block(`<div class="md um-code"><div class="md-code"><div class="md-code-bar"><span>${esc(f[3].trim() || 'code')}</span><button type="button" class="md-copy" data-md-copy>Copy</button></div><pre><code>${esc(body)}</code></pre></div></div>`);
+        i = j + 1;
+        continue;
+      }
+      // Never closed, or a fence with more than a language on it: it, and what it holds, is as typed.
+      for (const end = Math.min(j + 1, lines.length); i < end; i++) plain.push(esc(lines[i]));
+      continue;
+    }
+    if (MD_TYPED_ITEM.test(lines[i])) {
+      const list = mdTypedList(lines, i);
+      if (list.html) { block(list.html); i = list.end; } else while (i < list.end) plain.push(esc(lines[i++]));
+      continue;
+    }
+    plain.push(mdTypedLine(lines[i++]));
+  }
+  flush();
+  if (!blocks) return out.map((o) => o.text).join('\n');
+  // The newline before a block is the block's own line break.
+  return out.map((o) => o.html ?? `<div class="um-t">${o.text}</div>`).join('');
+}
+
 // Copy button on a code block.
 if (typeof document !== 'undefined') {
   document.addEventListener('click', async (e) => {

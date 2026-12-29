@@ -194,6 +194,7 @@ type Chat struct {
 	// left the conversation, so chatOutside asks this as well.
 	opinionOutside bool
 	queued         []ChatMsg // messages from the project chat that wait for the answer being written (queueToThread); memory only
+	answerNode     string    // the model choice of the answer being written, also one for this message only; memory only
 	deleted        bool      // set when the chat is removed: saveLocked then does nothing
 	sender         string    // who last posted to this chat's routes (recall.go); memory only
 	mu             sync.Mutex
@@ -486,8 +487,8 @@ func (req *chatReq) check() error {
 }
 
 // checked validates the message and its images (type, size, count) and, when
-// there are images, that a node that can read them is ready.
-func (req *chatReq) checked(c *Controller) ([]llmImage, error) {
+// there are images, that whoever answers can read them (pictureCheck).
+func (req *chatReq) checked(c *Controller, uid string) ([]llmImage, error) {
 	if err := req.check(); err != nil {
 		return nil, err
 	}
@@ -501,11 +502,8 @@ func (req *chatReq) checked(c *Controller) ([]llmImage, error) {
 	if err != nil {
 		return nil, err
 	}
-	// Auto may still get a vision model: from a node that allows switching, or, after one question, from a node
-	// that could be allowed to (chatSwitch asks).
-	pref := firstNonEmpty(req.Node, "auto")
-	if !c.anyVisionNode(pref) && !c.visionNodeComing(pref) && !(pref == "auto" && (c.anySwitchNode() || c.canOfferSwitch(needVision))) {
-		return nil, errNoVisionChat
+	if err := c.pictureCheck(firstNonEmpty(req.Node, "auto"), req.ProjectID, uid); err != nil {
+		return nil, err
 	}
 	return imgs, nil
 }
@@ -521,7 +519,12 @@ func (c *Controller) handleNewChat(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]string{"error": "a command starts with /"})
 		return
 	}
-	imgs, err := req.checked(c)
+	req.ProjectID = normProjectID(req.ProjectID)
+	if req.ProjectID != "" && !c.canUseProject(c.me(r), req.ProjectID) {
+		writeJSON(w, 404, map[string]string{"error": gone("project")})
+		return
+	}
+	imgs, err := req.checked(c, c.me(r).ID)
 	var docs []chatDoc
 	if err == nil {
 		docs, err = readChatDocs(req.Docs)
@@ -535,11 +538,6 @@ func (c *Controller) handleNewChat(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, 507, map[string]string{"error": err.Error()})
 			return
 		}
-	}
-	req.ProjectID = normProjectID(req.ProjectID)
-	if req.ProjectID != "" && !c.canUseProject(c.me(r), req.ProjectID) {
-		writeJSON(w, 404, map[string]string{"error": gone("project")})
-		return
 	}
 	if projectOnlyNode(req.Node) && req.ProjectID == "" {
 		writeJSON(w, 400, map[string]string{"error": msgProjectOnlyNode})
@@ -614,12 +612,14 @@ func (c *Controller) handleChatSend(w http.ResponseWriter, r *http.Request) {
 		req.Node = ch.Node
 	}
 	plainPlanner := projectOnlyNode(req.Node) && ch.ProjectID == ""
+	req.ProjectID = ch.ProjectID // whose planner reads a picture (pictureCheck)
+	uid := ch.Owner
 	ch.mu.Unlock()
 	if plainPlanner {
 		writeJSON(w, 400, map[string]string{"error": msgProjectOnlyNode})
 		return
 	}
-	imgs, err := req.checked(c)
+	imgs, err := req.checked(c, uid)
 	var docs []chatDoc
 	if err == nil {
 		docs, err = readChatDocs(req.Docs)
@@ -798,6 +798,7 @@ func (c *Controller) beginAnswerLocked(ch *Chat, alts []ChatAlt, ver int) {
 	if projectOnlyNode(pref) && proj == nil {
 		pref = "auto" // the project's planner is for project conversations only
 	}
+	ch.answerNode = pref // a thread this answer starts is answered by the same choice (startProjectThreads)
 	hist[0].Content = c.chatSystemFor(ch, proj)
 	stashIDs := append([]string(nil), ch.Stashes...)
 	askMem := ch.MemTries < maxMemoryTries && c.memorySuggestOn()

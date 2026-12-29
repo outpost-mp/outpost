@@ -594,12 +594,14 @@ func readOpenRouterStream(body io.Reader, live Sink) ([]byte, orStream) {
 
 // openRouterUser is the user turn: plain text, or text plus image_url parts
 // (data URIs) when images are attached.
-func openRouterUser(req Request) any {
-	if len(req.Images) == 0 {
-		return req.User
+func openRouterUser(req Request) any { return openAIContent(req.User, req.Images) }
+
+func openAIContent(text string, images []Image) any {
+	if len(images) == 0 {
+		return text
 	}
-	parts := []map[string]any{{"type": "text", "text": req.User}}
-	for _, img := range req.Images {
+	parts := []map[string]any{{"type": "text", "text": text}}
+	for _, img := range images {
 		parts = append(parts, map[string]any{"type": "image_url", "image_url": map[string]string{"url": img.DataURI()}})
 	}
 	return parts

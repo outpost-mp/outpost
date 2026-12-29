@@ -24,6 +24,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"outpost/internal/netguard"
@@ -89,6 +90,15 @@ func (c *Controller) sweepGitKeys() { _ = os.RemoveAll(c.gitKeyDir()) }
 
 // gitTalksToRemote reports whether a git command line connects to the remote, and so needs the login.
 func gitTalksToRemote(args []string) bool {
+	switch gitWord(args) {
+	case "clone", "fetch", "pull", "push", "ls-remote", "remote", "submodule":
+		return true
+	}
+	return false
+}
+
+// gitWord is the command word of a git command line, after git's own options.
+func gitWord(args []string) string {
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		if a == "-c" || a == "-C" {
@@ -98,13 +108,9 @@ func gitTalksToRemote(args []string) bool {
 		if strings.HasPrefix(a, "-") {
 			continue
 		}
-		switch a { // the command word
-		case "clone", "fetch", "pull", "push", "ls-remote", "remote", "submodule":
-			return true
-		}
-		return false
+		return a
 	}
-	return false
+	return ""
 }
 
 // git runs one git command for a project in dir and returns its combined output.
@@ -160,13 +166,13 @@ func (c *Controller) git(ctx context.Context, p *Project, dir string, args ...st
 	if err != nil {
 		if ctx.Err() != nil {
 			killProcGroup(cmd) // a helper that did not end when asked
-			return s, fmt.Errorf("git %s timed out", args[0])
+			return s, fmt.Errorf("git %s timed out", gitWord(args))
 		}
 		msg := firstLine(lastGitLines(s, 3), 400)
 		if keyFile == "" && token == "" && (strings.Contains(s, "Permission denied (publickey") || strings.Contains(s, "could not read Username")) {
 			msg += " (this project has no token or SSH key of its own; paste a token or deploy key under the project's settings, Git)"
 		}
-		return s, fmt.Errorf("git %s failed: %s", args[0], msg)
+		return s, fmt.Errorf("git %s failed: %s", gitWord(args), msg)
 	}
 	return s, nil
 }
@@ -396,7 +402,7 @@ func roundRequest(t *Task) string {
 // in the project's repo either way.
 func (c *Controller) exportRound(t *Task, p *Project) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
-	defer cancel()
+	defer func() { cancel() }()
 	t.mu.Lock()
 	round, id := t.Round, t.ID
 	t.mu.Unlock()
@@ -414,27 +420,48 @@ func (c *Controller) exportRound(t *Task, p *Project) {
 		t.logf(level, f, a...)
 		t.addMsg(TaskMessage{Role: "event", Kind: "event", Text: fmt.Sprintf(f, a...)})
 	}
-	repo := p.repoDir()
-	c.unlinkEditedLinks(ctx, p, repo)
-	if _, err := c.git(ctx, p, repo, "add", "-A"); err != nil {
-		note("warn", "Git export: %v", err)
-		return
-	}
-	if st, _ := c.git(ctx, p, repo, "status", "--porcelain"); strings.TrimSpace(st) == "" {
-		note("info", "Git export: nothing changed this round, so no commit.")
-		return
-	}
-	if _, err := c.git(ctx, p, repo, "-c", "user.name=Outpost", "-c", "user.email=outpost@localhost", "commit", "--quiet", "-m", msg); err != nil {
-		note("warn", "Git export: %v", err)
-		return
-	}
-	sha, _ := c.git(ctx, p, repo, "rev-parse", "--short", "HEAD")
+	run := func(args ...string) (string, error) { return c.taskGit(ctx, p, t, args...) }
 	p.mu.Lock()
-	branch, push, pr := p.GitBranch, p.GitPush, p.GitPR
+	branch, base, push, pr := p.GitBranch, p.GitBase, p.GitPush, p.GitPR
 	p.mu.Unlock()
+	if t.GitBranch != "" {
+		branch, base = t.GitBranch, t.GitBase
+	}
 	t.mu.Lock()
 	taskOwner := t.Owner
 	t.mu.Unlock()
+	var author []string
+	if push && owns(taskOwner, p.Owner) {
+		if who := c.tokenOwner(ctx, p); who != "" {
+			author = []string{"--author=" + who}
+		}
+	}
+	commit := func() (sha string, ok bool) {
+		p.gitMu.Lock()
+		defer p.gitMu.Unlock()
+		cancel()
+		ctx, cancel = context.WithTimeout(context.Background(), 10*time.Minute) // the wait for other tasks' fetches does not count
+		clearTreeLocks(p, t)
+		unlinkEditedLinks(run, t.repoDir())
+		if _, err := run("add", "-A"); err != nil {
+			note("warn", "Git export: %v", err)
+			return "", false
+		}
+		if st, _ := run("status", "--porcelain"); strings.TrimSpace(st) == "" {
+			note("info", "Git export: nothing changed this round, so no commit.")
+			return "", false
+		}
+		if _, err := run(append(append(append([]string{}, gitWho...), "commit", "--quiet", "-m", msg), author...)...); err != nil {
+			note("warn", "Git export: %v", err)
+			return "", false
+		}
+		sha, _ = run("rev-parse", "--short", "HEAD")
+		return sha, true
+	}
+	sha, ok := commit()
+	if !ok {
+		return
+	}
 	if (push || pr) && !owns(taskOwner, p.Owner) { // the stored git token is the owner's identity: nobody else's task uses it
 		note("info", "Committed %s. Not pushed: only the project owner's tasks push to git.", sha)
 		return
@@ -443,7 +470,7 @@ func (c *Controller) exportRound(t *Task, p *Project) {
 		note("info", "Committed %s to branch %s (push is off for this project).", sha, branch)
 		return
 	}
-	if _, err := c.git(ctx, p, repo, "push", "--quiet", "origin", "HEAD:refs/heads/"+branch); err != nil {
+	if _, err := run("push", "--quiet", "origin", "HEAD:refs/heads/"+branch); err != nil {
 		note("warn", "Committed %s but the push failed: %v", sha, err)
 		return
 	}
@@ -452,13 +479,28 @@ func (c *Controller) exportRound(t *Task, p *Project) {
 	p.mu.Unlock()
 	_ = p.save()
 	note("info", "Committed %s and pushed it to branch %s.", sha, branch)
-	if full, err := c.git(ctx, p, repo, "rev-parse", "HEAD"); err == nil && pr {
+	if full, err := run("rev-parse", "HEAD"); err == nil && pr {
 		defer func(sha string) { go c.watchCI(t, p, sha, round) }(strings.TrimSpace(full))
 	}
 	if pr {
-		if u, err := c.openPullRequest(ctx, p, req, id); err != nil {
+		t.mu.Lock()
+		open, title := t.PR, t.Title
+		t.mu.Unlock()
+		if t.GitBranch == "" {
+			title = "" // the branch is every task's
+			p.mu.Lock()
+			open = p.LastPR
+			p.mu.Unlock()
+		}
+		if u, err := c.openPullRequest(ctx, p, pullRequest{Head: branch, Base: base, Title: firstNonEmpty(title, firstLine(req, 100)), Body: pullRequestBody(t, req)}); err != nil {
 			note("warn", "Pull request: %v", err)
-		} else if u != "" {
+		} else if u != "" && u != open {
+			if t.GitBranch != "" {
+				t.mu.Lock()
+				t.PR = u
+				t.saveLocked()
+				t.mu.Unlock()
+			}
 			p.mu.Lock()
 			p.LastPR = u
 			p.mu.Unlock()
@@ -489,12 +531,74 @@ func githubRepoOf(raw string) (string, bool) {
 	return path, true
 }
 
-// openPullRequest opens a GitHub pull request from the project's branch to its base. It does
-// nothing (and returns no error) when a request for that branch is already open.
-func (c *Controller) openPullRequest(ctx context.Context, p *Project, request, taskID string) (string, error) {
+type pullRequest struct{ Head, Base, Title, Body string }
+
+// pullRequestBody says what a reader of the pull request wants to know first: what was done, what was asked, and how
+// the tests went.
+func pullRequestBody(t *Task, request string) string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	var b strings.Builder
+	if t.Plan != nil {
+		if s := strings.TrimSpace(firstNonEmpty(t.Plan.Note, t.Plan.Summary)); s != "" {
+			b.WriteString(clip(s, 3000) + "\n\n")
+		}
+	}
+	b.WriteString("**Asked for**\n\n> " + strings.ReplaceAll(clip(strings.TrimSpace(request), 6000), "\n", "\n> ") + "\n\n**Tests:** ")
+	cmd := ""
+	if t.Plan != nil && strings.TrimSpace(t.Plan.TestCommand) != "" && !strings.ContainsAny(t.Plan.TestCommand, "`\n") {
+		cmd = " (`" + clip(strings.TrimSpace(t.Plan.TestCommand), 300) + "`)"
+	}
+	switch t.TestStatus {
+	case "passed":
+		b.WriteString("passed" + cmd)
+	case "failing":
+		b.WriteString("still failing" + cmd)
+	default:
+		b.WriteString("not run")
+	}
+	b.WriteString("\n\n---\nOpened by [Outpost](https://github.com/outpost-mp/outpost) for task " + t.ID + ".")
+	return b.String()
+}
+
+// tokenOwners remembers whose each project's token is, by the encrypted token.
+var tokenOwners sync.Map
+
+// tokenOwner is the GitHub account a project's token belongs to, as a commit's author, so that the commits count as
+// that person's on GitHub; Outpost stays the committer. "" when it is not a GitHub project or GitHub does not say.
+func (c *Controller) tokenOwner(ctx context.Context, p *Project) string {
+	_, token, ok := c.ciCredentials(p)
+	if !ok {
+		return ""
+	}
+	p.mu.Lock()
+	enc := p.GitTokenEnc
+	p.mu.Unlock()
+	if v, ok := tokenOwners.Load(enc); ok {
+		return v.(string)
+	}
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	var u struct {
+		Login string `json:"login"`
+		ID    int64  `json:"id"`
+	}
+	if err := ciGet(ctx, token, githubAPI()+"/user", &u); err != nil || u.ID == 0 || !githubLogin.MatchString(u.Login) {
+		return ""
+	}
+	who := fmt.Sprintf("%s <%d+%s@users.noreply.github.com>", u.Login, u.ID, u.Login)
+	tokenOwners.Store(enc, who)
+	return who
+}
+
+var githubLogin = regexp.MustCompile(`^[A-Za-z0-9-]+(\[bot\])?$`)
+
+// openPullRequest opens a GitHub pull request. For a branch that has one open it returns that one's address, or ""
+// when GitHub does not say.
+func (c *Controller) openPullRequest(ctx context.Context, p *Project, pr pullRequest) (string, error) {
 	p.mu.Lock()
 	repo, ok := githubRepoOf(p.GitURL)
-	head, base, tokEnc := p.GitBranch, p.GitBase, p.GitTokenEnc
+	head, base, tokEnc := pr.Head, pr.Base, p.GitTokenEnc
 	p.mu.Unlock()
 	if !ok {
 		return "", errors.New("only github.com remotes are supported for pull requests")
@@ -509,8 +613,7 @@ func (c *Controller) openPullRequest(ctx context.Context, p *Project, request, t
 	}
 	api := githubAPI()
 	body, _ := json.Marshal(map[string]string{
-		"title": strings.ToValidUTF8(firstLine(request, 100), ""), "head": head, "base": base,
-		"body": "Opened by Outpost for task " + taskID + ".\n\n" + request,
+		"title": strings.ToValidUTF8(firstLine(pr.Title, 200), ""), "head": head, "base": base, "body": pr.Body,
 	})
 	hr, _ := http.NewRequestWithContext(ctx, "POST", api+"/repos/"+repo+"/pulls", strings.NewReader(string(body)))
 	hr.Header.Set("Authorization", "Bearer "+token)
@@ -530,7 +633,16 @@ func (c *Controller) openPullRequest(ctx context.Context, p *Project, request, t
 		_ = json.Unmarshal(b, &out)
 		return out.HTMLURL, nil
 	case resp.StatusCode == 422 && strings.Contains(string(b), "already exists"):
-		return "", nil // the push updated the existing pull request
+		// The push updated the existing pull request.
+		var open []struct {
+			HTMLURL string `json:"html_url"`
+		}
+		owner, _, _ := strings.Cut(repo, "/")
+		_ = ciGet(ctx, token, api+"/repos/"+repo+"/pulls?state=open&head="+url.QueryEscape(owner+":"+head), &open)
+		if len(open) == 1 {
+			return open[0].HTMLURL, nil
+		}
+		return "", nil
 	}
 	return "", fmt.Errorf("GitHub answered %s: %s", httpSays(resp.StatusCode), firstLine(strings.ReplaceAll(string(b), token, "***"), 200))
 }
@@ -594,8 +706,8 @@ func flattenRepoLinks(repo string) int {
 // file at a link's path as that link, so a file a task rewrote there would be committed as a link whose
 // target is the whole new text. Every tracked link whose file no longer matches is dropped from the
 // index (the file stays), and the "add -A" that follows stages it as an ordinary file.
-func (c *Controller) unlinkEditedLinks(ctx context.Context, p *Project, repo string) {
-	out, err := c.git(ctx, p, repo, "ls-files", "-s", "-z")
+func unlinkEditedLinks(run func(...string) (string, error), repo string) {
+	out, err := run("ls-files", "-s", "-z")
 	if err != nil {
 		return
 	}
@@ -611,7 +723,7 @@ func (c *Controller) unlinkEditedLinks(ctx context.Context, p *Project, repo str
 		n := min(len(links), 200)
 		batch := links[:n]
 		links = links[n:]
-		changed, err := c.git(ctx, p, repo, append([]string{"diff", "--name-only", "-z", "--"}, batch...)...)
+		changed, err := run(append([]string{"diff", "--name-only", "-z", "--"}, batch...)...)
 		if err != nil {
 			continue
 		}
@@ -624,7 +736,7 @@ func (c *Controller) unlinkEditedLinks(ctx context.Context, p *Project, repo str
 			}
 		}
 		if len(edited) > 0 {
-			_, _ = c.git(ctx, p, repo, append([]string{"rm", "--cached", "--quiet", "--"}, edited...)...)
+			_, _ = run(append([]string{"rm", "--cached", "--quiet", "--"}, edited...)...)
 		}
 	}
 }
@@ -654,6 +766,11 @@ func dropGitLocks(repo string) int {
 	}
 	for _, name := range []string{"index.lock", "HEAD.lock", "config.lock", "packed-refs.lock", "packed-refs.new", "shallow.lock"} {
 		drop(filepath.Join(git, name))
+	}
+	trees, _ := os.ReadDir(filepath.Join(git, "worktrees")) // the tasks' copies (projects_trees.go)
+	for _, tr := range trees {
+		drop(filepath.Join(git, "worktrees", tr.Name(), "index.lock"))
+		drop(filepath.Join(git, "worktrees", tr.Name(), "HEAD.lock"))
 	}
 	_ = filepath.WalkDir(filepath.Join(git, "refs"), func(path string, d os.DirEntry, err error) error {
 		if err == nil && !d.IsDir() && strings.HasSuffix(d.Name(), ".lock") {

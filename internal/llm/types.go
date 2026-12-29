@@ -27,6 +27,7 @@ type Msg struct {
 	Text   string
 	Calls  []ToolCall // assistant: the tools it asked for
 	CallID string     // tool: which call this answers
+	Images []Image    // user: pictures that go with the text
 }
 
 // Image is an image on its way to a model.
@@ -68,7 +69,11 @@ func claudeMessages(msgs []Msg) []map[string]any {
 			}
 			out = append(out, map[string]any{"role": "user", "content": []map[string]any{blk}})
 		default:
-			out = append(out, map[string]any{"role": "user", "content": []map[string]any{{"type": "text", "text": m.Text}}})
+			var blocks []map[string]any
+			for _, img := range m.Images {
+				blocks = append(blocks, claudeImage(img))
+			}
+			out = append(out, map[string]any{"role": "user", "content": append(blocks, map[string]any{"type": "text", "text": m.Text})})
 		}
 	}
 	if n := len(out); n > 0 {
@@ -91,7 +96,7 @@ func claudeTools(tools []Tool) []map[string]any {
 func (r Request) Size() int {
 	n := len(r.System) + len(r.User) + ImageTokenChars*len(r.Images)
 	for _, m := range r.Msgs {
-		n += len(m.Text)
+		n += len(m.Text) + ImageTokenChars*len(m.Images)
 		for _, c := range m.Calls {
 			n += len(c.Args) + len(c.Name)
 		}
@@ -181,7 +186,7 @@ func openAIMessages(msgs []Msg) []map[string]any {
 		case "tool":
 			out = append(out, map[string]any{"role": "tool", "content": m.Text, "tool_call_id": m.CallID})
 		default:
-			out = append(out, map[string]any{"role": "user", "content": m.Text})
+			out = append(out, map[string]any{"role": "user", "content": openAIContent(m.Text, m.Images)})
 		}
 	}
 	return out

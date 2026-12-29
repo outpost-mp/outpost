@@ -35,7 +35,7 @@ function visionProblem(planner) {
     const ok = state.nodes.some((n) => n.heartbeat && n.heartbeat.loaded_model && (models.models.find((m) => m.name === n.heartbeat.loaded_model) || {}).vision);
     return ok ? '' : 'No node has a Vision model loaded, so nothing can read this image. Load Qwen3.6 or Gemma 4 from the Models page, or pick a node that has one.';
   }
-  if (planner === 'chat:cloud') return 'Claude and OpenRouter read images in a task, not in Ask. Switch to Task, or pick a local Vision model.';
+  if (planner === 'chat:cloud') return ''; // Claude reads them; for an OpenRouter model the controller checks
   if (!planner || !planner.startsWith('node:')) return '';
   const n = state && state.nodes.find((x) => 'node:' + x.id === planner), hb = n && n.heartbeat;
   const name = hb && hb.loaded_model;
@@ -189,7 +189,7 @@ function imageAttach(pre, getPlanner, warnEl, withDocs) {
     mark: () => items.concat(docs).filter((d) => !d.busy), drop: (m) => { items = items.filter((x) => !m.includes(x)); docs = docs.filter((x) => !m.includes(x)); refresh(); }, swap: (l) => { const was = items.filter((x) => !x.busy); gen++; items = l || []; refresh(); return was; } };
 }
 const tmImg = imageAttach('tm', () => taskDetail && taskDetail.planner, $('tm-img-warn'));
-const chatImg = imageAttach('chat', () => { const v = $('chat-node').value || 'auto'; return v === 'auto' ? 'chat:auto' : v.startsWith('cloud:') ? 'chat:cloud' : 'node:' + v; }, $('chat-img-warn'), true);
+const chatImg = imageAttach('chat', () => { const v = $('chat-node').value || 'auto'; if (v === 'planner') { const p = pickDefault().planner; return p.startsWith('node:') ? p : p === 'auto' ? 'chat:auto' : 'chat:cloud'; } return v === 'auto' ? 'chat:auto' : v.startsWith('cloud:') ? 'chat:cloud' : 'node:' + v; }, $('chat-img-warn'), true);
 const tmDraft = Drafts.bind($('tm-text'), $('tm-draft'));
 
 const copySay = (text) => copyText(text).then(() => toast('Copied'), (e) => toast('Not copied: ' + e.message));
