@@ -126,14 +126,20 @@ type nodeScore struct {
 	Clean  float64
 	CleanN int
 	Tiny   bool // under tinyParams, and no tier set by hand
+	NoGPU  bool // its model runs on the processor because the node's graphics card cannot be found or used
 }
 
 // tinyParams (billions) is below what writes or reviews project files usefully. On the lab a 0.5b and a 2b model left out
 // options the plan named, failed most answers and approved faulty files, and one subtask of theirs spoils a whole task.
 const tinyParams = 3
 
-// withoutTiny leaves tiny models out when a medium or large one is ready, busy or not.
+// withoutTiny leaves tiny models out when a medium or large one is ready, busy or not. Before that it leaves out a node
+// that lost its graphics card when another node is ready whose model is not tiny: on the lab one such node took up to 29
+// minutes for an answer.
 func withoutTiny(ns []nodeScore) []nodeScore {
+	if slices.ContainsFunc(ns, func(n nodeScore) bool { return !n.NoGPU && !n.Tiny }) {
+		ns = slices.DeleteFunc(slices.Clone(ns), func(n nodeScore) bool { return n.NoGPU })
+	}
 	if !slices.ContainsFunc(ns, func(n nodeScore) bool { return n.Tier >= tierMedium }) {
 		return ns
 	}
@@ -378,6 +384,9 @@ func (c *Controller) scoreLocked(id string) nodeScore {
 		s.Tiny = p > 0 && p < tinyParams
 	}
 	_, s.Speed = c.speedLocked(id)
+	if hb.RunsWithoutGPU {
+		s.NoGPU, s.Speed = true, 0 // the measured speed was the card's
+	}
 	if n := c.nodes[id]; n != nil {
 		s.Read = n.ReadTPS[hb.LoadedModel]
 	}

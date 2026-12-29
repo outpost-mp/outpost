@@ -624,7 +624,11 @@ func (l *llamaMgr) loadWith(ml ModelLoad, want int, waiting bool) bool {
 		fail("model %s failed its integrity check: %v. Load it again to copy a good one", ml.Name, err)
 		return true
 	}
-	blind := ml.GPUFailed || len(detectHardware().GPUs) == 0
+	now := detectHardware()
+	blind := ml.GPUFailed || len(now.GPUs) == 0
+	if now.GPUTrouble != "" && len(now.checkGPUs()) == 0 && !ml.pooled() {
+		ml.GPULayers = "0" // there is a card and it cannot be used: nothing goes to a software renderer in its place
+	}
 	l.at("load:checked")
 	var ok bool // is this still the newest request?
 	if ml.pooled() {

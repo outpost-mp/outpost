@@ -30,6 +30,39 @@ type gpuMemory struct {
 	found    bool      // the last look found one
 	looking  bool      // a look has been booked (look)
 	saidNone bool      // a hello was made without a card since the last look that found one
+	trouble  string    // why the last hello said a card cannot be used (hw_trouble.go)
+	smiTold  string    // what nvidia-smi said was wrong when that was last looked at
+}
+
+// saidTrouble notes why a hello said a card cannot be used, and looks again until it can.
+func (g *gpuMemory) saidTrouble(n *Node, why string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if why != "" && why != g.trouble {
+		log.Printf("graphics card not usable: %s", why)
+	}
+	g.trouble, g.smiTold = why, smiSays()
+	if why != "" && !g.looking {
+		g.looking = true
+		go g.look(n)
+	}
+}
+
+// troubleChanged says, once, that nvidia-smi says something else than at the last hello.
+func (g *gpuMemory) troubleChanged() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	s := smiSays()
+	changed := s != g.smiTold
+	g.smiTold = s
+	return changed
+}
+
+// lost says whether this node has a card that it cannot find or use now.
+func (g *gpuMemory) lost() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return !g.found && (len(g.known) > 0 || g.trouble != "")
 }
 
 func gpuMemoryPath(dataDir string) string { return filepath.Join(dataDir, "graphics-cards.json") }
@@ -88,15 +121,17 @@ func (g *gpuMemory) saw(n *Node, gpus []GPUInfo) {
 	}
 }
 
-// look looks for a graphics card until there is one, and tells the controller when a hello went out without it.
+// look looks for a graphics card until there is one that can be used, and tells the controller when a hello went out
+// without it.
 func (g *gpuMemory) look(n *Node) {
 	for i := 0; ; i++ {
-		gpus := detectHardware().GPUs
-		if len(gpus) > 0 {
+		hw := detectHardware()
+		gpus := hw.GPUs
+		if len(gpus) > 0 && hw.GPUTrouble == "" {
 			g.saw(n, gpus)
 			g.mu.Lock()
-			tell := g.saidNone
-			g.saidNone, g.looking = false, tell
+			tell := g.saidNone || g.trouble != ""
+			g.saidNone, g.trouble, g.looking = false, "", tell
 			g.mu.Unlock()
 			if !tell {
 				return
@@ -106,15 +141,21 @@ func (g *gpuMemory) look(n *Node) {
 			i = 0           // that hello looked by itself: see that it found the card as well
 		} else {
 			g.mu.Lock()
-			known := g.known
-			if g.found = false; len(known) == 0 && i >= len(gpuLookWaits) {
+			known, trouble := g.known, g.trouble
+			if len(gpus) == 0 {
+				g.found = false
+			}
+			if len(known) == 0 && hw.GPUTrouble == "" && trouble == "" && i >= len(gpuLookWaits) {
 				g.looking = false
 				g.mu.Unlock()
 				return // this machine has none
 			}
 			g.mu.Unlock()
-			if i == 0 && len(known) > 0 {
-				why := gpuReadTrouble()
+			switch {
+			case hw.GPUTrouble != "" && trouble != "" && hw.GPUTrouble != trouble:
+				n.resendHello() // another reason than the one told
+			case i == 0 && len(known) > 0 && len(gpus) == 0:
+				why := firstNonEmpty(hw.GPUTrouble, gpuReadTrouble())
 				if why != "" {
 					why = " (" + why + ")"
 				}

@@ -25,6 +25,10 @@ type Hardware struct {
 	// node can show them, but only used (checkGPUs) when there is no discrete one.
 	Integrated []GPUInfo
 	Backends   []string
+	// GPUTrouble says why a card that is in the machine cannot be used, "" when none is like that. Such cards are in
+	// Unusable and in none of the lists above (hw_trouble.go).
+	GPUTrouble string
+	Unusable   []GPUInfo
 	// gpuDirs are the sysfs folders of GPUs, in the same order (Linux). The live readings of a heartbeat are matched
 	// to GPUs by their place in the list, so the sampler reads these folders and no list of its own (follow).
 	gpuDirs []string
@@ -47,10 +51,13 @@ func detectHardware() Hardware {
 		hw.CPU.Cores = min(hw.CPU.Cores, hw.CPU.Threads) // /proc/cpuinfo lists the cores this program may not use too
 		mi := readMeminfo()
 		hw.RAMBytes = mi["MemTotal"]
-		discrete := linuxGPUDevices()
-		hw.gpuDirs = discrete
+		discrete, broken, why := usableGPUs(linuxGPUDevices())
+		hw.gpuDirs, hw.GPUTrouble = discrete, why
+		if len(broken) > 0 {
+			hw.Unusable = linuxGPUs(broken)
+		}
 		hw.GPUs = linuxGPUs(discrete)
-		hw.Integrated = linuxIntegratedGPUs(discrete)
+		hw.Integrated = linuxIntegratedGPUs(append(slices.Clone(discrete), broken...))
 	case "darwin":
 		hw.CPU.Model = strings.TrimSpace(cmdOut("sysctl", "-n", "machdep.cpu.brand_string"))
 		if v, err := strconv.ParseUint(strings.TrimSpace(cmdOut("sysctl", "-n", "hw.memsize")), 10, 64); err == nil {
@@ -592,6 +599,9 @@ func runHWInfo() {
 	hw := detectHardware()
 	fmt.Printf("CPU: %s (%d cores, %d threads, %d socket(s))\n", hw.CPU.Model, hw.CPU.Cores, hw.CPU.Threads, hw.CPU.Sockets)
 	fmt.Printf("RAM: %.1f GB\n", float64(hw.RAMBytes)/(1<<30))
+	if hw.GPUTrouble != "" {
+		fmt.Printf("GPU not usable: %s: %s\n", gpuNames(hw.Unusable), hw.GPUTrouble)
+	}
 	if len(hw.GPUs) == 0 {
 		fmt.Println("GPUs: none found (integrated graphics under 1 GB are ignored)")
 	}

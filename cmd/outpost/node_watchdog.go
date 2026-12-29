@@ -252,7 +252,8 @@ func (l *llamaMgr) afterComputeError(e *ErrInfo, st *kvState, slot int) *ErrInfo
 		l.mu.Unlock()
 	}
 	_, again := l.chatSlot(ctx, spec, func(bool, string) {}, nil, nil, st, slot)
-	if again == nil || again.Code == "inference_failed" && !computeFailed(again) {
+	// A test question that is turned away or takes too long says nothing about the card. A server that ends at it does.
+	if !computeFailed(again) && (again == nil || !endsSoon(srv)) {
 		return e
 	}
 	if computeFailed(again) {
@@ -260,6 +261,20 @@ func (l *llamaMgr) afterComputeError(e *ErrInfo, st *kvState, slot int) *ErrInfo
 		l.killHungSrv(srv)
 	}
 	return errf("inference_unavailable", true, "the model server lost its graphics card in the middle of the answer, so it is being started again")
+}
+
+// endsSoon says whether the server has ended, or does within a moment: the answer to a request fails before the
+// process is seen to be gone.
+func endsSoon(srv *child) bool {
+	if srv == nil {
+		return false
+	}
+	select {
+	case <-srv.exited:
+		return true
+	case <-time.After(2 * time.Second):
+		return false
+	}
 }
 
 const (

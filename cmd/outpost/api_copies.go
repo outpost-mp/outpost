@@ -263,7 +263,7 @@ func (c *Controller) benchCostLocked(n *NodeRec) *modelCost {
 }
 
 // slowCopiesLocked picks out the nodes that are measured at half the speed or less of another one with the same
-// model: they are asked after it. Alike nodes keep their order, whatever the small changes in their measured speeds,
+// model, and those that run it without their lost graphics card beside one that does not: they are asked after it. Alike nodes keep their order, whatever the small changes in their measured speeds,
 // and with it the prompts they have cached. c.mu must be held.
 func (c *Controller) slowCopiesLocked(ids []string) map[string]bool {
 	top := map[string]float64{}
@@ -272,8 +272,16 @@ func (c *Controller) slowCopiesLocked(ids []string) map[string]bool {
 		top[model] = max(top[model], speed)
 	}
 	slow := map[string]bool{}
+	sound := map[string]bool{} // models that a node with all its cards has
+	noGPU := func(id string) bool { hb := c.peekLiveLocked(id).hb; return hb != nil && hb.RunsWithoutGPU }
 	for _, id := range ids {
-		if model, speed := c.speedLocked(id); speed > 0 && 2*speed <= top[model] {
+		if model, _ := c.speedLocked(id); !noGPU(id) {
+			sound[model] = true
+		}
+	}
+	for _, id := range ids {
+		model, speed := c.speedLocked(id)
+		if speed > 0 && 2*speed <= top[model] || noGPU(id) && sound[model] {
 			slow[id] = true
 		}
 	}
