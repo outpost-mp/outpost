@@ -270,6 +270,27 @@ func randSerial() *big.Int {
 	return n.Add(n, big.NewInt(1))
 }
 
+// nameClash finds a one-word name and a listed name under it, such as nas and media.nas. One authority cannot vouch for
+// both: a limit always covers what is under a name, what is shut out wins over what is allowed, and to shut nothing out
+// would open the whole ending.
+func nameClash(dns []string) (one, longer string) {
+	for _, d := range dns {
+		if d == "" || strings.Contains(d, ".") || slices.Contains(homeSuffixes, d) {
+			continue
+		}
+		for _, l := range dns {
+			if strings.HasSuffix(l, "."+d) {
+				return d, l
+			}
+		}
+	}
+	return "", ""
+}
+
+func errNameClash(one, longer string) error {
+	return fmt.Errorf("%s and %s do not fit in one certificate: an authority that vouches for both could vouch for every name that ends in .%s. Take one of the two out of the list", one, longer, one)
+}
+
 // newAuthority makes an authority that may vouch for home names, private addresses and the names given.
 func newAuthority(host string, dns []string, ips []net.IP, now time.Time) (*authority, error) {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
@@ -282,7 +303,14 @@ func newAuthority(host string, dns []string, ips []net.IP, now time.Time) (*auth
 	// ending (accounts.example.dev), so for a one-word name everything under it is shut out again.
 	names := slices.Clone(homeSuffixes)
 	var under []string
-	for _, d := range append([]string{strings.ToLower(host)}, dns...) {
+	if one, longer := nameClash(dns); one != "" {
+		return nil, errNameClash(one, longer)
+	}
+	host1 := strings.ToLower(host)
+	if one, _ := nameClash(append([]string{host1}, dns...)); one != "" {
+		host1 = "" // nobody listed the machine's own name, and it would shut out one that is listed
+	}
+	for _, d := range append([]string{host1}, dns...) {
 		if !certName(d) {
 			continue // a machine name a certificate cannot hold
 		}
@@ -530,6 +558,9 @@ func (c *Controller) issueFromAuthority(names []string, fresh, renewal bool, now
 	}
 	made := a == nil || fresh
 	if made {
+		if one, longer := nameClash(dns); one != "" {
+			return 400, errNameClash(one, longer).Error()
+		}
 		if a, err = newAuthority(host, dns, ips, now); err != nil {
 			return 500, err.Error()
 		}

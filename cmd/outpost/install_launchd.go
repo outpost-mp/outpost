@@ -157,18 +157,25 @@ func installNodeDarwin(args []string) error {
 	data := fsf.String("data", "", "data directory (default: the installed node's, else "+defaultDataDir("node")+")")
 	name := fsf.String("name", "", "display name to register with (default: hostname)")
 	_ = fsf.Parse(args)
+	kept := "" // the installed node's own folder, which nobody typed now
 	if *data == "" {
 		plist, err := os.ReadFile(launchDaemonPath)
 		if err != nil && !os.IsNotExist(err) {
 			return err // joining as a new node would leave the installed one's models behind
 		}
-		kept, err := keptNodeData(plistNodeData(string(plist)), defaultDataDir("node"))
+		k, err := keptNodeData(plistNodeData(string(plist)), defaultDataDir("node"))
 		if err != nil {
 			return err
 		}
-		*data = kept
+		*data, kept = k, k
 	}
+	given := *data != "" && *data != kept
 	*data = installDataDir(*data, defaultDataDir("node"))
+	if given {
+		if err := nodeFolderOK(*data, defaultDataDir("node")); err != nil {
+			return err
+		}
+	}
 
 	tu := trayUser()
 	uid, gid := -1, -1

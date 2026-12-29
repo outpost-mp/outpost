@@ -124,7 +124,9 @@ func startCrashReports(dir string, now time.Time, restarts bool) {
 	}
 	open := filepath.Join(dir, crashOpenName)
 	flag := os.O_CREATE | os.O_WRONLY | os.O_TRUNC
+	crashed := false // the run before this one
 	if st, err := os.Stat(open); err == nil && st.Size() > 0 {
+		crashed = true
 		if err := os.Rename(open, filepath.Join(dir, "crash-"+st.ModTime().Format("20060102-150405")+".txt")); err != nil {
 			log.Printf("crash: the last run's report could not be named, so this run adds to it: %v", err)
 			flag = os.O_WRONLY | os.O_APPEND // never empty a report nobody has seen
@@ -145,7 +147,7 @@ func startCrashReports(dir string, now time.Time, restarts bool) {
 	}
 	brake := within(crashBrakeWindow) >= crashBrakeAfter
 	crashCareful.Store(brake || !restarts)
-	crashRepeat.Store(within(crashRepeatWindow) >= 2)
+	crashRepeat.Store(crashed && within(crashRepeatWindow) >= 2) // a restart or an update after it is no crash
 	if brake {
 		log.Printf("crash: the controller ended %d times in the last %s after an internal error. For this run a request that fails ends alone instead of restarting the controller.", within(crashBrakeWindow), crashBrakeWindow)
 	}

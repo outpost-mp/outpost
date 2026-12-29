@@ -46,11 +46,11 @@ func TestACrashReportThatCannotBeNamedIsKept(t *testing.T) {
 		t.Errorf("%v: the report holds %q", err, b)
 	}
 	os.RemoveAll(inWay)
-	// Two crashes: of the second one just an hour ago, or a moment less.
+	// Two crashes: the first one just an hour ago, or a moment less. The second one ended the run before this start.
 	for ago, want := range map[time.Duration]bool{crashRepeatWindow: false, crashRepeatWindow - time.Second: true} {
 		dir := t.TempDir()
 		for i, d := range []time.Duration{ago, time.Minute} {
-			f := filepath.Join(dir, "crash-2026010"+string(rune('1'+i))+"-000000.txt")
+			f := filepath.Join(dir, []string{"crash-20260101-000000.txt", crashOpenName}[i])
 			if err := os.WriteFile(f, []byte("panic: x"), 0o600); err != nil {
 				t.Fatal(err)
 			}
@@ -59,6 +59,11 @@ func TestACrashReportThatCannotBeNamedIsKept(t *testing.T) {
 		startCrashReports(dir, now, true)
 		if crashRepeat.Load() != want || crashCareful.Load() {
 			t.Errorf("one %s ago: tasks wait %v, want %v", ago, crashRepeat.Load(), want)
+		}
+		// That run ended well: a restart or an update within the hour is no third crash.
+		startCrashReports(dir, now, true)
+		if crashRepeat.Load() {
+			t.Error("tasks wait for Resume after a normal restart")
 		}
 	}
 	// A folder that takes no file: the controller starts all the same.
