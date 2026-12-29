@@ -133,15 +133,15 @@ func blankQuotes(b []byte, deep int) []byte {
 			}
 		case q == '\n' && len(docs) > 0: // their text is no command
 			for _, d := range docs {
-				m := regexp.MustCompile(`\n\t*` + d.word + `(\n|$)`).FindIndex(b[i:])
-				if m == nil {
+				body, end := hereDocEnd(b, i+1, d.word)
+				if end < 0 {
 					unclosed['<'] = true
 					break
 				}
-				if !d.runs && m[0] > 0 {
-					blank(b[i+1 : i+m[0]])
+				if !d.runs {
+					blank(b[i+1 : max(i+1, body-1)]) // its last line end stays
 				}
-				i += m[1] - 1 // the end of that line
+				i = end
 			}
 			docs = nil
 		case (q == '\'' || q == '"') && !unclosed[q]:
@@ -170,6 +170,22 @@ func blankQuotes(b []byte, deep int) []byte {
 		}
 	}
 	return b
+}
+
+// hereDocEnd finds the line that is word, behind any tabs, from the line that starts at b[at]: where it starts, and where
+// it ends (its line end, or the end of b). Both are -1 when there is none.
+func hereDocEnd(b []byte, at int, word string) (start, end int) {
+	for at < len(b) {
+		end = len(b)
+		if n := bytes.IndexByte(b[at:], '\n'); n >= 0 {
+			end = at + n
+		}
+		if string(bytes.TrimLeft(b[at:end], "\t")) == word {
+			return at, end
+		}
+		at = end + 1
+	}
+	return -1, -1
 }
 
 func blank(b []byte) {

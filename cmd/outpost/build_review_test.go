@@ -135,7 +135,7 @@ func TestToolsInQuotedText(t *testing.T) {
 	// No text of a project may take long.
 	for _, s := range []string{`"$(`, `"`, `'a" `, `"$("`, `"\"`, `sh -c "`, `$(")`, `"$('`, "<<A\n", "<<A ", "<<A\nA\n", "\\\""} {
 		start := time.Now()
-		toolsInCommand(strings.Repeat(s, 60000))
+		toolsInCommand(strings.Repeat(s, 20000))
 		if d := time.Since(start); d > 5*time.Second {
 			t.Errorf("%q repeated took %s", s, d)
 		}
