@@ -148,7 +148,7 @@ func saveHandNotes(p *Project) {
 // same task within handWarnedFor goes on, so that nobody is stuck with a file they do not want to keep.
 func (c *Controller) handSavedErr(t *Task, undo []keptRound, done string) error {
 	p := c.getProject(t.ProjectID)
-	if p == nil {
+	if p == nil || t.GitBranch != "" { // files of its own: a hand save goes to the project's, which no undo of it writes
 		return nil
 	}
 	t.mu.Lock()

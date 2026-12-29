@@ -36,6 +36,11 @@ func TestUndoSaysOnceBeforeItDropsAHandSavedFile(t *testing.T) {
 		}
 		return string(b)
 	}
+	tk.GitBranch = "outpost-own" // a task with files of its own never writes the project's
+	if err := c.handSavedErr(tk, keptRounds(tk), "put back"); err != nil {
+		t.Errorf("own files: %v", err)
+	}
+	tk.GitBranch = ""
 	if _, err := c.putBack(tk, 0); err == nil || !strings.Contains(err.Error(), "you saved a.txt") || read() != "by hand" {
 		t.Fatalf("first undo: %v, file %q", err, read())
 	}
