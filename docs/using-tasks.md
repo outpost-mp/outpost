@@ -407,7 +407,8 @@ for requests that were followed by a request that changed files. Build outputs o
 In a project the files belong to all its tasks, so putting files back (Undo, Rewind, editing an opening request,
 running a plan again from the start), picking another version of a best-of subtask and saving an edited file are refused while another task of the project is not finished. Putting back is also refused
 when another task changed one of the same files later: undo it in that task first, or send a new request instead. When you have saved one of those files from the preview panel (**Save to project**) since the task changed it, the first try is refused and names the file, because no kept copy holds your text: download it if you want it, and do the same again to go ahead. (Changes
-made before this version was installed carry no time, so that second check does not know their order.)
+made before this version was installed carry no time, so that second check does not know their order.) In a project with a repository it is
+refused too when commits of others on the branch changed one of those files since: send a new request instead.
 Undoing the request a plan ran in also marks its subtasks as not done, since their files are gone: a later
 **Redo** of one, or **Retry**, writes the others again too.
 
@@ -521,6 +522,8 @@ waits for you:
 - **Undo this request** puts them back.
 - **Commit it anyway** commits (and pushes, if the project does) this version. If a file changes after that, Outpost asks again.
 - Or send a follow-up, such as "put back what you removed".
+
+What you did yourself is not held: after an **Undo**, a rewind or an edit by hand, the next result is compared with the file as you left it.
 
 A plan that means to write a file anew says so on its card (*Writes `notes.md` anew*), as it does for files it deletes. Approving
 the plan is your yes, so such a request is not held. When the project chat started the task without showing you a plan, that note does not count,

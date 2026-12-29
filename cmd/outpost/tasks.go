@@ -203,10 +203,11 @@ type Task struct {
 	SelfStarted int `json:"self_started,omitempty"`
 	// Losses: files that lost most of what they had in the finished request, though nobody asked for it. Held: the result
 	// is not committed because of them and waits for a person. LossOK: path to the version a person said yes to
-	// (tasks_losses.go).
+	// (tasks_losses.go). Wanted: the same for a version that a person made (an edit by hand, an undo), until it is committed.
 	Losses []FileLoss        `json:"losses,omitempty"`
 	Held   bool              `json:"held,omitempty"`
 	LossOK map[string]string `json:"loss_ok,omitempty"`
+	Wanted map[string]string `json:"wanted,omitempty"`
 	// HoldReason: the plan waits for the owner for this reason even when it could start on its own (the
 	// answer that asked for the task read web pages or other outside text; tasks_plan.go autoApproveHold).
 	HoldReason string `json:"hold_reason,omitempty"`
