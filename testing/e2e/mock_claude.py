@@ -94,6 +94,8 @@ class H(BaseHTTPRequestHandler):
         first0 = first0 if isinstance(first0, str) else " ".join(b.get("text", "") for b in first0 if isinstance(b, dict))
         lastq = first0.rsplit("Owner: ", 1)[-1]  # the project conversation arrives as one transcript; its last turn
         thread_text = None
+        if "A worker on a software project asks" in sys0:  # was it answered before? (askcards.py)
+            thread_text = "LINE: 1\nRISK: NO"
         if "This is a thread of the project chat" in sys0:
             # A thread (projthreads.py): answer the brief in full.
             thread_text = "I read the README. It is missing an install section and a usage example."
@@ -102,6 +104,8 @@ class H(BaseHTTPRequestHandler):
                     "A. SQLite (recommended): one file, no server to run\nB. Postgres: a server, for many people at once")
                 if "sqlite" in lastq.lower() and "a. sqlite" not in lastq.lower()[-200:]:
                     thread_text = "SQLite it is. The notes go into notes.db."
+                if "postgres" in lastq.lower() and "b. postgres" not in lastq.lower()[-200:]:
+                    thread_text = "Postgres it is, then."
         elif "This is the project chat" in sys0 and "[From Outpost, not the owner] 2 threads answered" in lastq:
             # One line for each thread: Outpost puts them into a grouped list (askcards.py).
             thread_text = ("Both are back, and one needs a choice from you.\n\n- Pick a store: compared SQLite and Postgres for the notes.\n"

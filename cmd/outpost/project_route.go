@@ -153,7 +153,7 @@ func (ch *Chat) reviewOnly() bool {
 	defer ch.mu.Unlock()
 	first := true
 	for _, m := range ch.Messages {
-		if m.Role != "user" || m.Auto != "" {
+		if m.Role != "user" || m.Auto != "" || m.Known != nil {
 			continue
 		}
 		if m.From != threadFrom || buildWordRe.MatchString(m.asked()) || first && !reviewIntent(m.asked()) {

@@ -49,6 +49,8 @@ type TaskMessage struct {
 	// Mixed: not all of the text is the person's, though its links may be read.
 	Mixed bool   `json:"mixed,omitempty"`
 	Own   string `json:"own,omitempty"`
+	// Known: the project chat gave this answer for the owner, from what they had said (project_known.go).
+	Known *KnownAnswer `json:"known,omitempty"`
 }
 
 type Question struct {
@@ -509,6 +511,12 @@ func (c *Controller) handleTaskAnswers(w http.ResponseWriter, r *http.Request) {
 // refuses unless the waiting questions still have that fingerprint (notify_actions.go). The answers are
 // recorded and the status moves on under one hold of the lock, so two answers cannot both be taken.
 func (c *Controller) answerQuestions(t *Task, answers map[string][]string, note, onlyAsk string, mcp ...bool) (int, string) {
+	return c.answerQuestionsFor(t, answers, note, onlyAsk, nil, mcp...)
+}
+
+// answerQuestionsFor is answerQuestions; known are the answers the project chat gave for the owner, in the order of the
+// questions (project_known.go).
+func (c *Controller) answerQuestionsFor(t *Task, answers map[string][]string, note, onlyAsk string, known []*KnownAnswer, mcp ...bool) (int, string) {
 	t.mu.Lock()
 	if t.Status != "awaiting_answers" {
 		t.mu.Unlock()
@@ -543,8 +551,18 @@ func (c *Controller) answerQuestions(t *Task, answers map[string][]string, note,
 	if len(mcp) > 0 && mcp[0] {
 		t.MCPSteered = true
 	}
+	var first *KnownAnswer
+	for i, k := range known {
+		if first == nil {
+			first = k
+			lines = append(lines, "", "The project chat gave these answers for the owner, from what the owner had said:")
+		}
+		if i < len(qs) {
+			lines = append(lines, "- "+qs[i].Question+" “"+k.Quote+"” ("+k.Where+")")
+		}
+	}
 	// The questions are the planner's words: only links in what the person chose or wrote are read (roundURLs).
-	t.addMsgLocked(TaskMessage{Role: "user", Kind: "answers", Text: strings.Join(lines, "\n"), LimitURLs: true, AskURLs: extractURLs(strings.Join(own, "\n")), Own: strings.Join(own, "\n")})
+	t.addMsgLocked(TaskMessage{Role: "user", Kind: "answers", Text: strings.Join(lines, "\n"), LimitURLs: true, AskURLs: extractURLs(strings.Join(own, "\n")), Own: strings.Join(own, "\n"), Known: first})
 	t.Status = "planning" // replan sets it again; set here so a second answer is refused
 	t.mu.Unlock()
 	c.replan(t, "Planning with your answers.")

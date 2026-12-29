@@ -33,6 +33,9 @@ type ChatMsg struct {
 	// ByHand: sent from the web UI by a signed-in person. Done: merges and starts made on this message
 	// (projects_always.go).
 	ByHand bool `json:"by_hand,omitempty"`
+	// Typed is the same for the message that started the chat. It says what the person wrote (project_known.go), but
+	// lets no merge or start skip its card, as ByHand can.
+	Typed bool `json:"typed,omitempty"`
 	// Retried: the project chat's message whose answer failed was given one more try (retryThread).
 	Retried bool      `json:"retried,omitempty"`
 	Done    []string  `json:"done,omitempty"`
@@ -115,6 +118,9 @@ type ChatMsg struct {
 	// started (needs you, done, still working; project_status_post.go).
 	Status *StatusPost `json:"status,omitempty"`
 	Ask    *AskCard    `json:"ask,omitempty"` // for the page only: a question with choices that ends the answer (chatForPage)
+	// Known: the project chat gave this answer for the owner, from what they had said (project_known.go). On its message
+	// into the thread, and on the one that tells the owner.
+	Known *KnownAnswer `json:"known,omitempty"`
 	// From marks a user message the project chat sent into a thread on the owner's behalf ("project chat"; project_threads_coord.go).
 	From string `json:"from,omitempty"`
 	// Fwd are the owner's own messages in such a message, and Coord what the project chat added to them; Text has both,
@@ -583,7 +589,7 @@ func (c *Controller) handleNewChat(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	now := time.Now()
+	now, typed := time.Now(), c.byHand(r)
 	ch := &Chat{ID: newID("chat"), Owner: c.me(r).ID, ParentID: req.ParentID, Title: chatTitle(firstNonEmpty(req.Text, "Image")), AutoTitle: req.ProjectID == "" && req.ParentID == "", Node: firstNonEmpty(req.Node, "auto"), ProjectID: req.ProjectID, Stashes: c.validStashIDsFor(c.me(r).ID, req.Stashes), Connectors: c.validConnectorIDs(c.me(r), req.Connectors), Created: now, Updated: now, dir: c.chatsDir()}
 	if req.Once && req.Node != "" && req.ProjectID != "" {
 		ch.Node, ch.onceNode = chatPlanner, req.Node
@@ -617,7 +623,7 @@ func (c *Controller) handleNewChat(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Command {
 		c.appendCommand(r, ch, req.Text)
-	} else if err := c.startChatReplyPicked(ch, req.Text, imgs, docs, "", sk, "", false); err != nil {
+	} else if err := c.startChatReplyPicked(ch, req.Text, imgs, docs, "", sk, "", false, func(m *ChatMsg) { m.Typed = typed }); err != nil {
 		c.removeChat(ch.ID) // it has no message
 		writeJSON(w, 507, map[string]string{"error": err.Error()})
 		return

@@ -78,7 +78,7 @@ var waitLocks = map[string]bool{
 // callers are not charged with them.
 var waitNever = map[string]string{
 	"JobRec.notifyWaiter": "the waiter's channel has room for one result and is taken off the list before the send",
-	"Task.deliverAnswer":  "the question's channel has room for one answer and is taken off the list before the send",
+	"Task.deliverAnswerFor":  "the question's channel has room for one answer and is taken off the list before the send",
 }
 
 // waitAllow lists findings that were looked at and are safe, as "file.go: Func: holds L and ...".

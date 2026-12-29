@@ -687,7 +687,11 @@ func (a *agentRun) ask(ctx context.Context, question string, options []string) (
 	t.mu.Unlock()
 	t.logf("info", "%s asks: %s", a.label, firstLine(question, 200))
 	if a.c != nil {
-		go a.c.threadTaskNeeds(t)
+		go func() {
+			if !a.c.answerTaskKnown(t) {
+				a.c.threadTaskNeeds(t)
+			}
+		}()
 	}
 	defer func() {
 		if p := recover(); p != nil { // running after a fault (crash.go)
@@ -731,6 +735,14 @@ func (t *Task) subtaskIfAny(id string) *SubtaskState {
 
 // deliverAnswer hands the user's answer to the waiting agent.
 func (t *Task) deliverAnswer(msgID, answer string) error {
+	return t.deliverAnswerFor(msgID, answer, nil)
+}
+
+// deliverAnswerFor is deliverAnswer; known is set when the project chat answers for the owner (project_known.go).
+func (t *Task) deliverAnswerFor(msgID, answer string, known *KnownAnswer) error {
+	if known != nil {
+		answer = known.text()
+	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	ch := t.asks[msgID]
@@ -743,7 +755,7 @@ func (t *Task) deliverAnswer(msgID, answer string) error {
 		}
 	}
 	delete(t.asks, msgID)
-	t.addMsgLocked(TaskMessage{Role: "user", Kind: "agent_answer", Text: answer, For: msgID})
+	t.addMsgLocked(TaskMessage{Role: "user", Kind: "agent_answer", Text: answer, For: msgID, Known: known})
 	ch <- answer
 	return nil
 }
