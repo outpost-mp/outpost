@@ -329,6 +329,8 @@ type ModelRec struct {
 	// CheckCopies is set on a model a person adds: a copy that a node still has under this name may be of another file,
 	// from a model removed earlier, and is then replaced before a load (model_other_copy.go).
 	CheckCopies bool `json:"check_copies,omitempty"`
+	// Stale lists files the next download deletes first: they belong to the failed record this one replaced (staleFiles).
+	Stale []string `json:"stale,omitempty"`
 	// WasDirect is set while a model that nodes could already use is downloaded to the controller as well (Store on
 	// controller): when that fails for good, the model goes back to what it was (storeFailedLocked).
 	WasDirect bool `json:"was_direct,omitempty"`
@@ -338,7 +340,6 @@ type ModelRec struct {
 	netTries   int       // starts by netRetryLoop since a person last asked, or since it last got through
 	netNext    time.Time // not started again before this
 	cancel     context.CancelFunc
-	stale      []string          // files the next download deletes first: they belong to the failed record this one replaced (staleFiles)
 	gen        int               // bumped by every start, so a cancelled run cannot change the record of a newer one
 	running    chan struct{}     // closed when the latest run's goroutine has exited
 	uploading  bool              // a chunk is being written (model_upload.go)
@@ -600,13 +601,18 @@ func (c *Controller) handleAddModel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c.mu.Lock()
+	if twin := c.modelTwinLocked(m.Name); twin != "" {
+		c.mu.Unlock()
+		writeJSON(w, 409, map[string]string{"error": twinError(twin)})
+		return
+	}
 	if old, ok := c.models[m.Name]; ok && old.Status != "failed" {
 		c.mu.Unlock()
 		writeJSON(w, 409, map[string]string{"error": "that model is already in the library"})
 		return
 	}
 	if old := c.models[m.Name]; old != nil {
-		m.stale = staleFiles(old, m)
+		m.Stale = staleFiles(old, m)
 	}
 	m.CheckCopies = m.Format == ""
 	c.placeDownloadLocked(m) // a network folder marked for downloads (model_share.go)
@@ -616,6 +622,25 @@ func (c *Controller) handleAddModel(w http.ResponseWriter, r *http.Request) {
 	c.mu.Unlock()
 	c.modelSavedNow(m.Name)
 	writeJSON(w, 200, json.RawMessage(b))
+}
+
+// modelTwinLocked is the name of a model in the library that differs from name only in capitals, when name itself is
+// not in it: on a Windows or macOS controller the two would share one folder. Two that are there already both stay.
+// c.mu must be held.
+func (c *Controller) modelTwinLocked(name string) string {
+	if c.models[name] != nil {
+		return ""
+	}
+	for other := range c.models {
+		if strings.EqualFold(other, name) {
+			return other
+		}
+	}
+	return ""
+}
+
+func twinError(twin string) string {
+	return "a model called " + twin + " is already in the library, and names that differ only in capitals are not allowed: give this one another name"
 }
 
 // staleFiles lists the files of m that must not go on from what old, the failed record it replaces, left in the
@@ -632,7 +657,7 @@ func staleFiles(old, m *ModelRec) []string {
 	for i, f := range m.HFFiles {
 		name := path.Base(f)
 		j := slices.IndexFunc(old.HFFiles, func(o string) bool { return path.Base(o) == name })
-		if j < 0 || from(old, j) != from(m, i) || slices.Contains(old.stale, name) { // old.stale: it never got to delete them
+		if j < 0 || from(old, j) != from(m, i) || slices.Contains(old.Stale, name) { // old.Stale: it never got to delete them
 			out = append(out, name)
 		}
 	}
@@ -779,12 +804,20 @@ func (c *Controller) downloadModel(ctx context.Context, m *ModelRec, gen int) {
 		total += resp.ContentLength
 	}
 	c.mu.Lock()
-	stale := m.stale
-	m.stale = nil
+	stale := m.Stale
 	c.mu.Unlock()
 	for _, name := range stale {
 		_ = os.Remove(filepath.Join(dir, name))
 		dropPart(filepath.Join(dir, name+".part"))
+	}
+	if len(stale) > 0 {
+		c.mu.Lock()
+		m.Stale = nil
+		if c.modelCurrent(m, gen) {
+			c.saveModelLocked(m)
+		}
+		c.mu.Unlock()
+		c.modelSavedNow(m.Name) // before anything new is written under those names
 	}
 	// Bytes already on disk from an earlier run do not need room again.
 	var have int64
@@ -1006,8 +1039,12 @@ func downloadAttempt(ctx context.Context, client *http.Client, u, token, part st
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
+	version := "" // of the file the part comes from, as the server named it when the part was begun
 	if *have > 0 {
 		req.Header.Set("Range", fmt.Sprintf("bytes=%d-", *have))
+		if version = partVersion(part); version != "" {
+			req.Header.Set("If-Range", version) // a server with another file by now sends all of it
+		}
 	}
 	resp, err := client.Do(req)
 	if err != nil {
@@ -1019,6 +1056,13 @@ func downloadAttempt(ctx context.Context, client *http.Client, u, token, part st
 		fatal = code >= 400 && code < 500 && code != http.StatusRequestTimeout && code != http.StatusTooManyRequests
 		return false, fatal, fmt.Errorf("%s: %s", sourceName(ctx), resp.Status)
 	}
+	if resp.StatusCode == http.StatusPartialContent && *have > 0 && otherVersion(resp.Header, version) {
+		// A server that does not know If-Range sent the rest of the new file: joined to the old start it is neither.
+		dropPart(part)
+		h.Reset()
+		*have = 0
+		return false, false, fmt.Errorf("%s: the file changed while it was being downloaded, so the download starts again", sourceName(ctx))
+	}
 	flags := os.O_CREATE | os.O_WRONLY | os.O_APPEND
 	if resp.StatusCode == http.StatusOK || *have == 0 {
 		// The server sent the whole file (it ignored the Range): start over.
@@ -1027,7 +1071,8 @@ func downloadAttempt(ctx context.Context, client *http.Client, u, token, part st
 		flags = os.O_CREATE | os.O_WRONLY | os.O_TRUNC
 	}
 	if *have == 0 {
-		markPart(part, 0)
+		version = sourceVersion(resp.Header)
+		markPartOf(part, 0, version)
 	}
 	f, err := os.OpenFile(part, flags, 0o644)
 	if err != nil {
@@ -1037,7 +1082,7 @@ func downloadAttempt(ctx context.Context, client *http.Client, u, token, part st
 	saved := time.Now()
 	keep := func() { // what is on disk for sure is where a later run goes on
 		if flushFile(f) == nil {
-			markPart(part, *have)
+			markPartOf(part, *have, version)
 		}
 		saved = time.Now()
 	}
@@ -1081,6 +1126,26 @@ func downloadAttempt(ctx context.Context, client *http.Client, u, token, part st
 			return false, false, why(rerr)
 		}
 	}
+}
+
+// sourceVersion is what tells this answer's file from another one under the same address: its ETag (a weak one cannot
+// go in If-Range), else its date.
+func sourceVersion(h http.Header) string {
+	if tag := h.Get("ETag"); strings.HasPrefix(tag, `"`) {
+		return tag
+	}
+	return h.Get("Last-Modified")
+}
+
+// otherVersion reports that the answer names a version other than version (a sourceVersion). An answer that names none of
+// that kind says nothing.
+func otherVersion(h http.Header, version string) bool {
+	name := "Last-Modified"
+	if strings.HasPrefix(version, `"`) {
+		name = "ETag"
+	}
+	got := h.Get(name)
+	return version != "" && got != "" && got != version
 }
 
 // modelTrashMark is in the name of a removed model's folder while its files are being deleted. It is not a
