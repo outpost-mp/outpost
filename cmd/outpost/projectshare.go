@@ -69,6 +69,8 @@ var projectRouteNeeds = map[string]string{
 	"DELETE /api/projects/{id}/artifacts":             shareEdit,
 	"POST /api/projects/{id}/stash":                   "owner", // it makes the folder, which only the owner can read and fill
 	"POST /api/projects/{id}/draft-instructions":      shareEdit,
+	"GET /api/projects/{id}/ci-server":                "owner",
+	"POST /api/projects/{id}/ci-server":               "owner",
 	"POST /api/projects/{id}/pr-review":               "owner",
 	"POST /api/projects/{id}/pr-review/post":          "owner",
 	"POST /api/projects/{id}/suggestions/{sid}/{act}": shareEdit,

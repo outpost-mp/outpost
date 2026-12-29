@@ -125,6 +125,9 @@ var userAny = map[string]bool{
 // the controller update to, and that new nodes install.
 var adminOwned = map[string]bool{
 	"POST /api/tasks/{id}/publish": true,
+	// Handing a saved API to a project: the APIs and their tokens are the admin's (handleCIServer checks the owner too).
+	"GET /api/projects/{id}/ci-server":  true,
+	"POST /api/projects/{id}/ci-server": true,
 }
 
 // scopeRule says who may call a route pattern such as "GET /api/tasks/{id}/file".
