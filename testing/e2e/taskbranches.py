@@ -167,9 +167,9 @@ async def main():
         # With pull requests the wait goes on until the other one's is merged (the rig has no GitHub: the answer is given one).
         async def with_wait(route):
             r = await route.fetch(); j = await r.json()
-            j.update(status="queued", file_wait={"task": first, "title": "Word Counter", "files": ["wordcount/cli.py", "README.md"], "pr": "https://github.com/me/repo/pull/12"}); await route.fulfill(json=j)
+            j.update(status="queued", file_wait={"task": first, "title": "Word Counter", "files": ["wordcount/cli.py", "README.md"], "merge": True, "pr": "https://github.com/me/repo/pull/12"}); await route.fulfill(json=j)
         await pg.route(f"**/api/tasks/{third}", with_wait); await pg.reload()
-        await pg.wait_for_selector(".card-msg.warn a[href$='/pull/12']"); await shot("5-same-files-pr")
+        await pg.wait_for_selector(".card-msg.warn a[href$='/pull/12']"); assert "Merge or close its pull request" in await pg.inner_text(".card-msg.warn"); await shot("5-same-files-pr")
         await pg.unroute(f"**/api/tasks/{third}")
 
         await pg.evaluate("(p) => { Object.assign(projectById(p), {git_url: 'https://github.com/me/repo.git'}); openPjSettings(p); }", pid)
