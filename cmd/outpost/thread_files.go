@@ -22,8 +22,12 @@ type threadFiles struct {
 
 func (f threadFiles) any() bool { return len(f.docs)+len(f.images) > 0 }
 
-// pictureWordRe finds a brief that speaks of an earlier picture. Pictures keep no file name to be called by.
-var pictureWordRe = regexp.MustCompile(`(?i)\b(screen ?shots?|pictures?|images?|photos?)\b`)
+// pictureWordRe finds a brief that points at an earlier picture ("the screenshot", not "a docker image"). Pictures
+// keep no file name to be called by.
+var pictureWordRe = regexp.MustCompile(`(?i)\b(the|that|this|these|those|my|attached|earlier|above)\s+(screen ?shots?|pictures?|photos?|images?)\b`)
+
+// pictureReach is how many of the owner's messages back such a brief looks: an old picture is rarely the one meant.
+const pictureReach = 4
 
 // filesForThread picks what goes with brief from the messages of the project chat, newest rules first: everything on
 // the owner's last message, then earlier documents the brief names, and the newest earlier pictures when it speaks of
@@ -50,11 +54,12 @@ func filesForThread(msgs []ChatMsg, brief string) threadFiles {
 	}
 	lower := strings.ToLower(brief)
 	wantPictures := len(f.images) == 0 && pictureWordRe.MatchString(brief)
-	for i := last; i >= 0; i-- {
+	for i, back := last, 0; i >= 0; i-- {
 		m := msgs[i]
 		if m.Role != "user" {
 			continue
 		}
+		back++
 		for _, d := range m.Docs {
 			name := strings.ToLower(d.Name)
 			if !seen[name] && len(f.docs) < maxChatDocs && namesFile(lower, name) {
@@ -62,7 +67,7 @@ func filesForThread(msgs []ChatMsg, brief string) threadFiles {
 				seen[name] = true
 			}
 		}
-		if wantPictures && len(m.Images) > 0 {
+		if wantPictures && back <= pictureReach && len(m.Images) > 0 {
 			f.images, wantPictures = slices.Clone(m.Images), false
 		}
 	}
@@ -121,14 +126,34 @@ func (ch *Chat) takeFiles(src *Chat, msgID string, f threadFiles) (docs []DocInf
 	return docs, images, failed
 }
 
-// paidChoice reports whether the model choice node answers this person with a paid model.
-func (c *Controller) paidChoice(p *Project, node, uid string) bool {
+// paidProvider names the paid service that the model choice node sends this person's messages to, "" for the nodes.
+func (c *Controller) paidProvider(p *Project, node, uid string) string {
 	if isCloudNode(node) {
-		return true
+		return parseCloudPick(node).planner
 	}
-	if node != chatPlanner {
-		return false
+	if node != chatPlanner || p == nil {
+		return ""
 	}
-	_, cloud := c.resolveProjectPlanner(p, uid)
-	return cloud
+	if _, cloud := c.resolveProjectPlanner(p, uid); !cloud {
+		return ""
+	}
+	planner, _, _, _, _ := c.projectPlanner(p, uid)
+	return firstNonEmpty(planner, "paid")
+}
+
+// filesAllowed reports whether files of a message that provider from answered may go to a thread on provider to.
+// Files must not reach a paid service only because the thread uses it.
+func filesAllowed(from, to string) bool { return to == "" || to == from }
+
+// dropMsgFiles removes the copies made for a message that is not delivered.
+func (ch *Chat) dropMsgFiles(msg ChatMsg) {
+	for _, d := range msg.Docs {
+		os.Remove(filepath.Join(ch.docsDir(), d.File))
+		if d.Orig != "" {
+			os.Remove(filepath.Join(ch.docsDir(), d.Orig))
+		}
+	}
+	for _, name := range msg.Images {
+		os.Remove(filepath.Join(ch.imagesDir(), name))
+	}
 }

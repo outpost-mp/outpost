@@ -226,12 +226,12 @@ func (c *Controller) sendToThreads(p *Project, parentID, uid string, sends []toT
 			th.mu.Unlock()
 			switch {
 			case deleted:
-			case c.paidChoice(p, node, person) && !c.paidChoice(p, answeredBy, person):
-				// Files a model on the nodes was given must not reach a paid one only because the thread uses it.
-				notes = append(notes, fmt.Sprintf("The attached files were not passed to %q: it uses a paid model and this message did not. Attach them in the thread if it may have them.", title))
+			case !filesAllowed(c.paidProvider(p, answeredBy, person), c.paidProvider(p, node, person)):
+				notes = append(notes, fmt.Sprintf("The attached files were not passed to %q: it uses a paid model that did not answer this message. Attach them in the thread if it may have them.", title))
 			default:
 				var failed []string
 				msg.Docs, msg.Images, failed = th.takeFiles(par, msg.ID, files[i])
+				msg.filesFrom = c.paidProvider(p, answeredBy, person)
 				if len(failed) > 0 {
 					notes = append(notes, "Not passed to the thread: "+strings.Join(failed, ", "))
 				}
@@ -251,6 +251,7 @@ func (c *Controller) queueToThread(th *Chat, msg ChatMsg) {
 	th.mu.Lock()
 	if th.deleted { // with its project, or by hand: nothing to deliver to
 		th.mu.Unlock()
+		c.dropChatFiles(th.ID) // files copied for this message may have made the folders again
 		return
 	}
 	th.queued = append(th.queued, msg)
@@ -270,8 +271,20 @@ func (c *Controller) queueToThread(th *Chat, msg ChatMsg) {
 
 // deliverQueued gives a thread that is free its next waiting message. It reports whether none is left to wait for.
 func (c *Controller) deliverQueued(th *Chat) (done bool) {
+	// The thread's model may have been changed while files waited for it: asked without th.mu, which it takes.
 	th.mu.Lock()
+	node, uid, pid := th.Node, th.Owner, th.ProjectID
+	th.mu.Unlock()
+	to := c.paidProvider(c.getProject(pid), node, uid)
+	th.mu.Lock()
+	if th.Node != node {
+		th.mu.Unlock()
+		return false
+	}
 	if th.deleted {
+		if len(th.queued) > 0 {
+			defer c.dropChatFiles(th.ID)
+		}
 		th.queued = nil
 	}
 	if len(th.queued) == 0 {
@@ -283,6 +296,11 @@ func (c *Controller) deliverQueued(th *Chat) (done bool) {
 		th.queued = th.queued[1:]
 		done = len(th.queued) == 0
 		msg.At = time.Now()
+		if (len(msg.Docs) > 0 || len(msg.Images) > 0) && !filesAllowed(msg.filesFrom, to) {
+			th.dropMsgFiles(msg)
+			msg.Docs, msg.Images = nil, nil
+			msg.Text += "\n\n(The files attached to the owner's message were not passed on: this thread now uses a paid model that did not answer it.)"
+		}
 		th.Messages = append(th.Messages, msg)
 		c.beginAnswerLocked(th, nil, 0) // unlocks th.mu
 		return done
@@ -294,6 +312,10 @@ func (c *Controller) deliverQueued(th *Chat) (done bool) {
 	th.queued = th.queued[1:]
 	done = len(th.queued) == 0
 	parent, title := th.ParentID, th.Title
+	th.dropMsgFiles(msg)
+	if len(msg.Docs) > 0 || len(msg.Images) > 0 {
+		msg.Text += "\n\n(Its attached files were not delivered either.)"
+	}
 	th.mu.Unlock()
 	// The answer already said it was sent, so say in the project chat that it was not.
 	log.Printf("project chat %s: a message to thread %s was not delivered: the thread stayed busy", parent, th.ID)

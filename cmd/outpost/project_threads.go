@@ -192,19 +192,21 @@ func (c *Controller) startProjectThreads(p *Project, parentID string, blocks []t
 		now := time.Now()
 		ch := &Chat{ID: newID("chat"), Owner: owner, Title: b.title, Node: node, ProjectID: p.ID, ParentID: parentID,
 			RunCode: runCode, NetOpen: netOpen, Instructions: instr, Stashes: stashes, Created: now, Updated: now, dir: c.chatsDir()}
-		c.chatMu.Lock()
-		if err := c.chatRoomLocked(owner, true); err != nil {
-			c.chatMu.Unlock()
-			return ids, err
-		}
-		c.chats[ch.ID] = ch
-		c.chatMu.Unlock()
+		// The files are copied before anyone can see the thread, so it is never answered or deleted half way.
 		msg := ChatMsg{ID: newID("m"), Role: "user", Text: b.brief, From: threadFrom, OwnURLs: own[i], Outside: outside, At: now}
 		var failed []string
 		msg.Docs, msg.Images, failed = ch.takeFiles(par, msg.ID, files[i])
 		if len(failed) > 0 { // the thread is told, so it asks for them instead of guessing
 			msg.Text += "\n\n(Attached to the owner's message but not passed on: " + strings.Join(failed, ", ") + ".)"
 		}
+		c.chatMu.Lock()
+		if err := c.chatRoomLocked(owner, true); err != nil {
+			c.chatMu.Unlock()
+			c.dropChatFiles(ch.ID)
+			return ids, err
+		}
+		c.chats[ch.ID] = ch
+		c.chatMu.Unlock()
 		ch.mu.Lock()
 		ch.Messages = append(ch.Messages, msg)
 		c.beginAnswerLocked(ch, nil, 0) // unlocks ch.mu

@@ -79,10 +79,18 @@ func TestFilesForThread(t *testing.T) {
 		"Compare with a.csv please":      "new.txt a.csv ",
 		"Read data.csv.":                 "new.txt data.csv ",
 		"Fix what the screenshot shows.": "new.txt old.png",
+		"Check the docker image size.":   "new.txt ",
 	} {
 		if got := names(filesForThread(msgs, brief)); got != want {
 			t.Errorf("%q: %q, want %q", brief, got, want)
 		}
+	}
+	long := []ChatMsg{{Role: "user", Images: []string{"old.png"}}}
+	for range pictureReach {
+		long = append(long, ChatMsg{Role: "user"})
+	}
+	if got := filesForThread(long, "Fix the screenshot."); got.any() {
+		t.Errorf("a picture from long ago: %+v", got)
 	}
 	report := append(msgs, ChatMsg{Role: "user", Auto: "Task finished", Docs: []DocInfo{{Name: "r.txt"}}})
 	if got := filesForThread(report, "go on"); got.any() {
@@ -108,6 +116,13 @@ func TestFilesStayOffAPaidThread(t *testing.T) {
 	par.answerNode = "auto"
 	par.Messages = []ChatMsg{{ID: "m1", Role: "user", Text: "tell the paid thread", Docs: []DocInfo{{Name: "s.txt", File: "m1-1.txt"}}}}
 	th := mk("chat_paid", "chat_main", "cloud:claude:claude-opus-5-6")
+	os.MkdirAll(par.docsDir(), 0o700)
+	os.WriteFile(filepath.Join(par.docsDir(), "m1-1.txt"), []byte("x"), 0o600)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `{"content":[{"type":"text","text":"Done."}],"usage":{"input_tokens":1,"output_tokens":1}}`)
+	}))
+	t.Cleanup(srv.Close)
+	t.Setenv("OUTPOST_ANTHROPIC_URL", srv.URL)
 	th.Busy = "answering" // stays queued, so nothing is sent
 	_, note := c.sendToThreads(p, "chat_main", "uA", []toThreadBlock{{ref: "chat_paid", message: "here"}}, false)
 	th.mu.Lock()
@@ -116,4 +131,29 @@ func TestFilesStayOffAPaidThread(t *testing.T) {
 		t.Errorf("queued %+v, note %q", th.queued, note)
 	}
 	th.queued = nil
+	// Neither is another paid service than the one that answered, nor a model picked while the files waited.
+	if filesAllowed("claude", "openrouter") || !filesAllowed("claude", "claude") || !filesAllowed("claude", "") {
+		t.Error("filesAllowed")
+	}
+	waiting := mk("chat_wait", "chat_main", "auto")
+	waiting.Busy = "answering"
+	th.mu.Unlock()
+	c.sendToThreads(p, "chat_main", "uA", []toThreadBlock{{ref: "chat_wait", message: "here"}}, false)
+	th.mu.Lock()
+	waiting.mu.Lock()
+	if len(waiting.queued) != 1 || len(waiting.queued[0].Docs) != 1 {
+		t.Fatalf("queued %+v", waiting.queued)
+	}
+	waiting.Node, waiting.Busy = "cloud:claude:claude-opus-5-6", ""
+	copied := filepath.Join(waiting.docsDir(), waiting.queued[0].Docs[0].File)
+	waiting.mu.Unlock()
+	c.deliverQueued(waiting)
+	waiting.mu.Lock()
+	defer waiting.mu.Unlock()
+	if m := waiting.Messages[0]; len(m.Docs) != 0 || !strings.Contains(m.Text, "not passed on") {
+		t.Errorf("delivered %+v", m)
+	}
+	if _, err := os.Stat(copied); err == nil {
+		t.Error("the copy is still there")
+	}
 }

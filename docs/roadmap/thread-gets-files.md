@@ -9,5 +9,6 @@ manual: Covered by Go tests against a stub Claude API (thread_files_test.go).
 `sendToThreads` now copy the files of the owner's message into the thread (`cmd/outpost/thread_files.go`), so
 they follow the thread's usual rules: size limits, what a paid model is given, nodes see them only in the request.
 Earlier documents go when the brief names them; pictures keep no file name, so the newest earlier ones go when the
-brief speaks of a screenshot, picture, image or photo and the message has none. An existing thread on a paid model
-is not given files from a message a node answered.
+brief points at one ("the screenshot", "that photo") and the message has none, at most four of the owner's messages
+back. An existing thread on a paid service that did not answer the message is not given the files, also when its model
+is changed while they wait.
