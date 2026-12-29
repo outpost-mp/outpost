@@ -299,6 +299,12 @@ func (pp *projectPulls) merge(h codeHost, n int, note func(string)) string {
 	if now, ok := pp.c.hostFor(pp.p); !ok || now != h {
 		return "error: the project's git settings changed while the card waited, so nothing was merged"
 	}
+	ctx1, cancel1 := context.WithTimeout(pp.ctx, time.Minute)
+	nowOther, _ := pp.otherChecks(ctx1, pr.SHA)
+	cancel1()
+	if nowOther != other {
+		return fmt.Sprintf("error: the checks of pull request #%d on the other server changed while the card waited (now: %s), so it was not merged. Say so; the person can ask again.", n, firstNonEmpty(nowOther, "none"))
+	}
 	now, nowRes, nowErr, err := read()
 	nowState, _ := checkState(nowRes, nowErr)
 	switch {

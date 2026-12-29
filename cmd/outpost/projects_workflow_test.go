@@ -17,6 +17,7 @@ type giteaStub struct {
 	mu      sync.Mutex
 	started []map[string]any
 	runs    string
+	tasks   string // set: the server only has the older list of jobs
 }
 
 // workflowFixture is pullFixture with a saved Gitea API picked for the project.
@@ -31,10 +32,19 @@ func workflowFixture(t *testing.T) (*Controller, *Project, *Chat, *giteaStub) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		switch strings.TrimPrefix(r.URL.Path, "/api/v1/repos/ops/app") {
+		case "/contents/.gitea/workflows/lab.yml":
+			w.Header().Set("Content-Type", "application/json")
+			io.WriteString(w, `{"encoding":"base64","content":"b246IHdvcmtmbG93X2Rpc3BhdGNoCg=="}`)
 		case "/contents/.gitea/workflows":
 			io.WriteString(w, `[{"name":"lab.yml"},{"name":"notes.txt"}]`)
 		case "/actions/runs":
+			if s.tasks != "" {
+				w.WriteHeader(404)
+				return
+			}
 			io.WriteString(w, s.runs)
+		case "/actions/tasks":
+			io.WriteString(w, s.tasks)
 		case "/actions/workflows/lab.yml/dispatches":
 			var in map[string]any
 			_ = json.NewDecoder(r.Body).Decode(&in)
@@ -70,6 +80,20 @@ func TestProjectWorkflowsListAndStart(t *testing.T) {
 	if !strings.Contains(out, "Workflow files: lab.yml\n") || !strings.Contains(out, "lab.yml #4 on main at 11111111: failure") || strings.Contains(out, "gitea-secret") {
 		t.Fatalf("list:\n%s", out)
 	}
+	if out = workflowCall(pp, toolListWorkflows, `{"workflow":"lab.yml"}`); !strings.Contains(out, "on: workflow_dispatch") || !strings.Contains(out, "lab.yml #4") {
+		t.Fatalf("one workflow:\n%s", out)
+	}
+	// A server that only lists jobs, with no path: a passing job does not hide a failing one.
+	s.mu.Lock()
+	s.tasks = `{"workflow_runs":[{"workflow_id":"lab.yml","name":"b","head_sha":"1111111122222222","status":"success"},{"workflow_id":"lab.yml","name":"a","head_sha":"1111111122222222","status":"failure"}]}`
+	s.mu.Unlock()
+	if got, bad := pp.otherChecks(context.Background(), "1111111122222222"); !bad || !strings.Contains(got, "lab.yml a failure, lab.yml b success") {
+		t.Fatalf("jobs: %q %v", got, bad)
+	}
+	s.mu.Lock()
+	s.tasks = ""
+	s.runs = `{"workflow_runs":[{"path":"lab.yml","head_branch":"main","head_sha":"1111111122222222","status":"completed","conclusion":"failure","run_number":4}]}`
+	s.mu.Unlock()
 	// The other server's result stands next to the host's checks, and a failure there is not green.
 	if out = workflowCall(pp, toolListPulls, `{"number":1}`); !strings.Contains(out, "On lab-gitea: lab.yml failure") {
 		t.Fatalf("pull detail:\n%s", out)

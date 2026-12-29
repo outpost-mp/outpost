@@ -138,6 +138,8 @@ func (pp *projectPulls) runWorkflowTool(call toolCall, resCap int, note func(str
 	if err != nil {
 		return "error: " + err.Error()
 	}
+	// The runs come first: a long workflow file must not push them out of the answer.
+	file := ""
 	if a.Workflow != "" {
 		path, ok := files[a.Workflow]
 		if !ok {
@@ -148,7 +150,7 @@ func (pp *projectPulls) runWorkflowTool(call toolCall, resCap int, note func(str
 			return "error: " + err.Error()
 		}
 		note("Read workflow " + a.Workflow)
-		fmt.Fprintf(&b, "=== %s ===\n%s\n", path, text)
+		file = fmt.Sprintf("=== %s ===\n%s\n", path, text)
 	} else {
 		note("Checked the workflows on " + s.name)
 		var names []string
@@ -161,22 +163,23 @@ func (pp *projectPulls) runWorkflowTool(call toolCall, resCap int, note func(str
 	runs, err := s.Runs(ctx, branch, "")
 	if err != nil {
 		fmt.Fprintf(&b, "The runs could not be read: %v\n", err)
-		return clipText(b.String(), resCap)
-	}
-	b.WriteString("Latest runs:\n")
-	shown := 0
-	for _, r := range runs {
-		if a.Workflow != "" && r.Name != a.Workflow {
-			continue
+	} else {
+		b.WriteString("Latest runs:\n")
+		shown := 0
+		for _, r := range runs {
+			if a.Workflow != "" && r.Name != a.Workflow {
+				continue
+			}
+			fmt.Fprintf(&b, "- %s #%d on %s at %s: %s %s\n", clip(oneLine(strings.TrimSpace(r.Name+" "+r.Job)), 100), r.Number, clip(r.Branch, 100), shortSHA(r.SHA), r.State, r.URL)
+			if shown++; shown == 15 {
+				break
+			}
 		}
-		fmt.Fprintf(&b, "- %s #%d on %s at %s: %s %s\n", clip(oneLine(r.Name), 100), r.Number, clip(r.Branch, 100), shortSHA(r.SHA), r.State, r.URL)
-		if shown++; shown == 15 {
-			break
+		if shown == 0 {
+			b.WriteString("none\n")
 		}
 	}
-	if shown == 0 {
-		b.WriteString("none\n")
-	}
+	b.WriteString(file)
 	return clipText(b.String(), resCap)
 }
 
@@ -203,6 +206,8 @@ func (pp *projectPulls) startWorkflow(s workflowServer, a workflowArgs, branch s
 		Seconds: int(clusterAskTimeout / time.Second), Deadline: time.Now().Add(clusterAskTimeout).UnixMilli()}
 	if shown == "" {
 		card.Note = "No inputs: the workflow's defaults apply. " + card.Note
+	} else {
+		card.Note = "Inputs not shown take the workflow's defaults. " + card.Note
 	}
 	ans := pp.c.askChat(pp.ctx, pp.chatID, card, clusterAskTimeout)
 	pp.c.setChatPrompt(pp.chatID, nil)
@@ -249,12 +254,23 @@ func (pp *projectPulls) otherChecks(ctx context.Context, sha string) (string, bo
 	var parts []string
 	bad, seen := false, map[string]bool{}
 	for _, r := range runs { // newest first: a workflow run again counts by its latest run
-		if seen[r.Name] || len(parts) == 6 {
+		key := r.Name + "\x00" + r.Job + "\x00" + r.Event
+		if seen[key] {
 			continue
 		}
-		seen[r.Name] = true
-		parts = append(parts, clip(oneLine(r.Name), 60)+" "+r.State)
-		bad = bad || (r.State != "success" && r.State != "skipped")
+		seen[key] = true
+		failed := r.State != "success" && r.State != "skipped"
+		bad = bad || failed
+		// Every result counts; only the line is kept short, the ones that are not green first.
+		part := clip(oneLine(strings.TrimSpace(r.Name+" "+r.Job)), 60) + " " + r.State
+		if failed {
+			parts = append([]string{part}, parts...)
+		} else {
+			parts = append(parts, part)
+		}
+	}
+	if len(parts) > 6 {
+		parts = append(parts[:6], fmt.Sprintf("%d more", len(parts)-6))
 	}
 	if len(parts) == 0 {
 		return "", false

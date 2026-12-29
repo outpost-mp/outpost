@@ -47,13 +47,15 @@ func loadCIServer(p *Project) (ciServerConf, bool) {
 
 // ciServerAPI reports whether a saved API can serve as a project's other server.
 func ciServerAPI(a *HTTPAPI) bool {
-	return a != nil && a.usable() && (a.Kind == apiKindGitea || a.Kind == apiKindGitHub || a.Kind == apiKindOther)
+	// An API set to ask before reading is left out: the chat would read it without asking.
+	return a != nil && a.usable() && !a.AskReads && (a.Kind == apiKindGitea || a.Kind == apiKindGitHub || a.Kind == apiKindOther)
 }
 
 // workflowServer is one repository's workflows. do sends one request below the repository's address
 // (/repos/{owner}/{repo}); same tells two servers apart, so a change while a card waits is seen.
 type workflowServer struct {
 	name, repo, same string
+	token            string // to scrub from file contents (the saved APIs' replies are scrubbed by apiDo)
 	do               func(ctx context.Context, method, path string, body any) (status int, reply []byte, err error)
 }
 
@@ -73,14 +75,14 @@ func (c *Controller) workflowServers(p *Project, uid string) []workflowServer {
 	}
 	if repo, token, ok := c.ciCredentials(p); ok {
 		h := githubHost{repo: repo, token: token}
-		out = append(out, workflowServer{name: "GitHub", repo: repo, same: "github\x00" + repo + "\x00" + token,
+		out = append(out, workflowServer{name: "GitHub", repo: repo, token: token, same: "github\x00" + repo + "\x00" + token,
 			do: func(ctx context.Context, method, path string, body any) (int, []byte, error) {
 				var raw json.RawMessage
 				status, msg, err := h.api(ctx, method, path, body, rawInto(method, &raw))
 				if err != nil && msg != "" {
 					err = fmt.Errorf("%w: %s", err, msg)
 				}
-				return status, raw, err
+				return status, []byte(strings.ReplaceAll(string(raw), token, "***")), err
 			}})
 	}
 	return out
@@ -117,6 +119,7 @@ func (c *Controller) apiWorkflows(a *HTTPAPI, repo string) workflowServer {
 // workflowRun is one run of a workflow.
 type workflowRun struct {
 	Name, Branch, SHA, State, URL string
+	Job, Event                    string // Job is set where the server lists jobs rather than runs
 	Number                        int
 }
 
@@ -136,6 +139,8 @@ func (s workflowServer) Runs(ctx context.Context, branch, sha string) ([]workflo
 		WorkflowID any    `json:"workflow_id"`
 		Branch     string `json:"head_branch"`
 		SHA        string `json:"head_sha"`
+		CommitSHA  string `json:"commit_sha"`
+		Event      string `json:"event"`
 		Status     string `json:"status"`
 		Conclusion string `json:"conclusion"`
 		URL        string `json:"html_url"`
@@ -145,8 +150,10 @@ func (s workflowServer) Runs(ctx context.Context, branch, sha string) ([]workflo
 	var list struct {
 		Runs []run `json:"workflow_runs"`
 	}
+	jobs := false
 	status, b, err := s.do(ctx, http.MethodGet, "/actions/runs?"+q.Encode(), nil)
-	if status == 404 { // older Gitea and Forgejo list runs under this name only
+	if status == 404 {
+		jobs = true // older Gitea and Forgejo list runs under this name only
 		status, b, err = s.do(ctx, http.MethodGet, "/actions/tasks?limit=50", nil)
 	}
 	if err != nil {
@@ -157,12 +164,20 @@ func (s workflowServer) Runs(ctx context.Context, branch, sha string) ([]workflo
 	}
 	var out []workflowRun
 	for _, r := range list.Runs {
+		r.SHA = firstNonEmpty(r.SHA, r.CommitSHA)
 		if (branch != "" && r.Branch != branch) || (sha != "" && r.SHA != sha) { // not every server filters
 			continue
 		}
 		file, _, _ := strings.Cut(r.Path, "@")
 		id, _ := r.WorkflowID.(string)
-		out = append(out, workflowRun{Name: firstNonEmpty(filepath.Base(file), id, r.Name, r.Title), Branch: r.Branch, SHA: r.SHA,
+		if file != "" {
+			file = filepath.Base(file)
+		}
+		job := ""
+		if jobs {
+			job = r.Name
+		}
+		out = append(out, workflowRun{Name: firstNonEmpty(file, id, r.Name, r.Title), Job: job, Event: r.Event, Branch: r.Branch, SHA: r.SHA,
 			State: firstNonEmpty(r.Conclusion, r.Status), URL: firstNonEmpty(r.URL, r.OtherURL), Number: r.Number})
 	}
 	return out, nil
@@ -217,13 +232,24 @@ func (s workflowServer) File(ctx context.Context, path, branch string) (string, 
 		return "", err
 	}
 	var f struct {
-		Content string `json:"content"`
+		Content  string `json:"content"`
+		Encoding string `json:"encoding"`
 	}
 	if json.Unmarshal(b, &f) != nil {
 		return "", errors.New("the file could not be read")
 	}
-	text, err := base64.StdEncoding.DecodeString(strings.ReplaceAll(f.Content, "\n", ""))
-	return string(text), err
+	text := f.Content
+	if f.Encoding == "base64" { // a saved API's reply comes decoded already (apiDecodeContent)
+		raw, err := base64.StdEncoding.DecodeString(strings.ReplaceAll(text, "\n", ""))
+		if err != nil {
+			return "", errors.New("the file could not be read")
+		}
+		text = string(raw)
+	}
+	if s.token != "" {
+		text = strings.ReplaceAll(text, s.token, "***")
+	}
+	return text, nil
 }
 
 // Start asks the server to run a workflow on a branch.
@@ -286,7 +312,7 @@ func (c *Controller) handleCIServer(w http.ResponseWriter, r *http.Request) {
 				err = nil
 			}
 		case !ciServerAPI(c.apiByID(req.API)):
-			writeJSON(w, 400, map[string]string{"error": "pick a saved Gitea, Forgejo or GitHub API that chats may use (Settings → Connections → HTTP APIs)"})
+			writeJSON(w, 400, map[string]string{"error": "pick a saved Gitea, Forgejo or GitHub API that chats may use without asking before reads (Settings → Connections → HTTP APIs)"})
 			return
 		case !ciRepoRe.MatchString(req.Repo):
 			writeJSON(w, 400, map[string]string{"error": "name the repository there as owner/name"})
