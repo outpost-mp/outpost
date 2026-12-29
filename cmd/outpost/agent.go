@@ -538,13 +538,11 @@ func (a *agentRun) run(ctx context.Context, command string) string {
 		note := c.noExecNote(t, "commands cannot run")
 		return "error: " + strings.ToLower(note[:1]) + note[1:] + " Reason from the code instead."
 	}
-	if need := toolsInCommand(command); len(need) > 0 {
-		capable := c.execNodesWithAuto(ctx, t, execs, need)
-		if len(capable) == 0 {
-			return "error: no node that runs commands has " + c.missingToolsNote(execs, need) + ". Reason from the code instead."
-		}
-		execs = capable
+	capable, missing := c.nodesForCommand(ctx, t, execs, command)
+	if len(capable) == 0 {
+		return "error: no node that runs commands has " + missing + ". Reason from the code instead."
 	}
+	execs = capable
 	node := c.leastBusyFrom(execs, a.Calls)
 	inputs, srcs, _ := repoJobInputs(t.repoDir())
 	limit := agentRunLimit

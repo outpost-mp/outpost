@@ -14,13 +14,15 @@ case "$root" in
 	export GOROOT="$copy" PATH="$copy/bin:$PATH" GOTOOLCHAIN=local ;;
 esac
 
-# Skipped in a node's sandbox: the job folder's path is too long for a Unix socket, the sandbox refuses a chmod or a
-# look at another process, or the test depends on the machine (its GPUs, its distribution's packages).
-skip='TestSealed.*|TestOpenclawIsToldWhoItIs|TestScriptsStayExecutableOnTheNode|TestGPUReadingsFollowOnlySentHellos|TestLoadProgressCountsWork'
-skip="$skip|TestParseMissingLibsReportsAllAtOnce|TestScreenshotsUseAShortTempFolder|TestStandInKeepsTheRollback|TestModelServerOutOfMemory"
-# The vLLM tests need 20 GB free.
-skip="$skip|.*VLLM.*|TestRandomRequestsForTheCard|TestOtherServersThatDieSilently|TestTakeGPULeavesAnAnswerAlone"
+# These depend on the machine (its GPUs, what the sandbox shows of other processes) and failed on a real node.
+skip='TestGPUReadingsFollowOnlySentHellos|TestLoadProgressCountsWork|TestScreenshotsUseAShortTempFolder|TestStandInKeepsTheRollback'
+# An older node has no short temporary folder: a Unix socket's path is too long there.
+tmp="${TMPDIR:-/tmp}"
+if [ "${#tmp}" -gt 40 ]; then
+	skip="$skip|TestSealed.*|TestOpenclawIsToldWhoItIs"
+	export GOFLAGS="${GOFLAGS:-} -skip=^TestSandboxExtraSocket\$"
+fi
 echo "tests of cmd/outpost skipped on a node: $(printf %s "$skip" | tr '|' ' ')"
 # Four at a time: with eight, timing tests fail on a busy node, and every core draws power.
-export SPLIT_JOBS="${SPLIT_JOBS:-4}" SPLIT_SKIP="$skip" SKIP_JS=1 GOFLAGS="${GOFLAGS:-} -skip=^TestSandboxExtraSocket\$"
+export SPLIT_JOBS="${SPLIT_JOBS:-4}" SPLIT_SKIP="$skip" SKIP_JS=1
 sh testing/run_all.sh fast

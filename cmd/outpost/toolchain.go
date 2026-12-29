@@ -121,6 +121,22 @@ func toolsInCommand(cmd string) []string {
 	return out
 }
 
+// goNeedsCC finds a go command that calls a C compiler. It is wished for, not required: the command runs without one too
+// (macOS needs none for race tests).
+func goNeedsCC(cmd string) bool {
+	for _, seg := range cmdSplitRe.Split(cmd, -1) {
+		cgo, words := false, strings.Fields(seg)
+		for len(words) > 0 && envAssign.MatchString(words[0]) {
+			cgo = cgo || words[0] == "CGO_ENABLED=1"
+			words = words[1:]
+		}
+		if len(words) > 0 && words[0] == "go" && (cgo || slices.Contains(words, "-race")) {
+			return true
+		}
+	}
+	return false
+}
+
 // shellArgv wraps a command line for the shell a node reports. A node that
 // predates the inventory (Shell empty) keeps its old behaviour.
 func shellArgv(h *Hello, command string) []string {
@@ -199,7 +215,7 @@ func (n *Node) goBinDir() string { return filepath.Join(n.toolchainDir(), "go", 
 func (n *Node) managedToolDirs() []string {
 	r := n.toolchainDir()
 	return []string{n.goBinDir(), filepath.Join(r, "chromium", "bin"), filepath.Join(r, "chromium", "chrome-linux64"), filepath.Join(r, "chromium", "chrome-win64"),
-		filepath.Join(r, "openscad", "bin"), filepath.Join(r, "openscad"), filepath.Join(r, "uv", "bin"), filepath.Join(r, "node", "bin")}
+		filepath.Join(r, "openscad", "bin"), filepath.Join(r, "openscad"), filepath.Join(r, "uv", "bin"), filepath.Join(r, "node", "bin"), filepath.Join(r, "gcc", "bin")}
 }
 
 type toolCache struct {
@@ -358,7 +374,7 @@ func (n *Node) execEnv() []string {
 	env := envNoSecrets(os.Environ()) // a command without a sandbox still does not get the owner's tokens and keys
 	var dirs []string
 	for _, d := range n.managedToolDirs() {
-		if st, err := os.Stat(d); err == nil && st.IsDir() {
+		if st, err := os.Stat(d); err == nil && st.IsDir() && !n.yieldsToSystem(d) {
 			dirs = append(dirs, d)
 		}
 	}
@@ -408,6 +424,35 @@ func (n *Node) toolsLoop(ctx context.Context) {
 			}
 		}
 	}
+}
+
+// toolSwapWait is how long a new version waits for the commands that may be using the old one. The controller gives an
+// install it needs for a task five minutes (autoToolWait), with the download. A variable for the tests.
+var toolSwapWait = 90 * time.Second
+
+// swapTool puts the unpacked tool in the place of the old one. A command that is running may be using that: a Go build
+// starts its compiler again and again, and would meet the one of another version.
+func (n *Node) swapTool(fresh, final, old string) error {
+	os.RemoveAll(old)
+	_, err := os.Stat(final)
+	if err != nil {
+		return os.Rename(fresh, final)
+	}
+	for end := time.Now().Add(toolSwapWait); !n.toolUse.TryLock(); time.Sleep(200 * time.Millisecond) {
+		if time.Now().After(end) {
+			return fmt.Errorf("commands were running on this node all the time, and one of them may use the version that is installed: try again later")
+		}
+	}
+	defer n.toolUse.Unlock()
+	if err := os.Rename(final, old); err != nil {
+		return fmt.Errorf("replace the old version: %w", err)
+	}
+	if err := os.Rename(fresh, final); err != nil {
+		os.Rename(old, final)
+		return err
+	}
+	os.RemoveAll(old)
+	return nil
 }
 
 // installToolchain downloads a toolchain archive from the controller, unpacks it
@@ -466,23 +511,12 @@ func (n *Node) installToolchain(ti ToolInstall) {
 		return
 	}
 	final := filepath.Join(root, "go")
-	old := filepath.Join(root, ".go-old")
-	os.RemoveAll(old)
-	if _, err := os.Stat(final); err == nil {
-		if err := os.Rename(final, old); err != nil {
-			os.RemoveAll(stage)
-			fail("replace old go: %v", err)
-			return
-		}
-	}
-	if err := os.Rename(filepath.Join(stage, "go"), final); err != nil {
-		os.Rename(old, final)
-		os.RemoveAll(stage)
+	err = n.swapTool(filepath.Join(stage, "go"), final, filepath.Join(root, ".go-old"))
+	os.RemoveAll(stage)
+	if err != nil {
 		fail("%v", err)
 		return
 	}
-	os.RemoveAll(stage)
-	os.RemoveAll(old)
 	log.Printf("go %s installed at %s", ver, final)
 	n.toolInventory(true)
 	n.opStatus(op, ti.Tool, "done", ti.Bytes, ti.Bytes, "")

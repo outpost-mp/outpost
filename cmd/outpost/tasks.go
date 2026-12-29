@@ -213,10 +213,11 @@ type Task struct {
 	FileOpsFor   *time.Time `json:"file_ops_for,omitempty"`
 	FileOpsRound int        `json:"file_ops_round,omitempty"`
 	// Stalled: no sign of life for stallAfter (tasks_stalled.go); memory only.
-	Stalled   bool           `json:"-"`
-	appDown   bool           // the app did not start for its screenshots this round: tried again once the tests pass (testAndFix)
-	thinkCuts map[string]int // per node: calls whose thinking was thrown away at its limit (nodeCall)
-	stallNote time.Time      // time of the stall warning event, so it is not counted as life
+	Stalled   bool            `json:"-"`
+	appDown   bool            // the app did not start for its screenshots this round: tried again once the tests pass (testAndFix)
+	thinkCuts map[string]int  // per node: calls whose thinking was thrown away at its limit (nodeCall)
+	toolTried map[string]bool // versions of tools a node was asked to install for this task, and lines logged once (tool_needs.go); mu
+	stallNote time.Time       // time of the stall warning event, so it is not counted as life
 
 	// A task with a branch and files of its own (projects_trees.go). GitBranch and GitBase never change; GitRound is the
 	// last round its files were made or brought up to date for, 0 while there are none. PR is its open pull request.

@@ -41,6 +41,17 @@ func TestToolsInCommand(t *testing.T) {
 	}
 }
 
+func TestGoNeedsCC(t *testing.T) {
+	for cmd, want := range map[string]bool{
+		"go test -race ./...": true, "cd a && go test -v -race .": true, "CGO_ENABLED=1 go build ./...": true, "CGO_ENABLED=1 GOOS=linux go build": true,
+		"CGO_ENABLED=1 make; go test -run trace ./...": false, "go test ./... | grep -race": false, "go vet ./...": false, "go test -racey .": false, `echo "go test -race"`: false,
+	} {
+		if got := goNeedsCC(cmd); got != want {
+			t.Errorf("%q: %v", cmd, got)
+		}
+	}
+}
+
 func TestShellArgv(t *testing.T) {
 	if got := shellChainArgv(nil, "a", " ", "b"); !reflect.DeepEqual(got, []string{"sh", "-c", "a && b"}) {
 		t.Errorf("sh: %v", got)
