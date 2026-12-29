@@ -80,13 +80,43 @@ func cloudTask(t *testing.T, capUSD float64) (*Controller, *Task) {
 	return c, tk
 }
 
-// A plan that is cut at the limit is asked for once more with more room, and then no further.
-func TestCutCloudPlanRaisesLimitOnce(t *testing.T) {
+// A plan has all the room a model writes from the start, so one that is cut is not asked for, and paid for, again.
+func TestCutCloudPlanIsNotPaidForTwice(t *testing.T) {
 	sent := stopStub(t, "max_tokens")
 	c, tk := cloudTask(t, 10)
 	c.planTask(context.Background(), tk)
-	if len(*sent) != 2 || (*sent)[0] != cloudPlanOut || (*sent)[1] != cloudPlanRetryOut {
+	if len(*sent) != 1 || (*sent)[0] != cloudPlanOut {
 		t.Fatalf("max_tokens sent: %v", *sent)
+	}
+}
+
+// A refusal would be given again, and paid for again.
+func TestRefusedCloudPlanIsAskedOnce(t *testing.T) {
+	sent := stopStub(t, "refusal")
+	c, tk := cloudTask(t, 10)
+	c.planTask(context.Background(), tk)
+	if len(*sent) != 1 {
+		t.Fatalf("max_tokens sent: %v", *sent)
+	}
+}
+
+func TestCutAndEmptyReasons(t *testing.T) {
+	for _, tc := range []struct {
+		r    llmResponse
+		want string
+	}{
+		{llmResponse{Cut: true, StopReason: "max_tokens", Limit: 20000}, "20,000 tokens"},
+		{llmResponse{Cut: true, ModelMax: 64000}, "64,000 tokens"},
+		{llmResponse{Cut: true, Afford: 1234}, "credit paid for only 1,234"},
+		{llmResponse{Cut: true, StopReason: "model_context_window_exceeded", Limit: 9}, "context window"},
+		{llmResponse{Cut: true}, "length limit"},
+	} {
+		if got := cutReason(&tc.r); !strings.Contains(got, tc.want) {
+			t.Errorf("%+v: %q has no %q", tc.r, got, tc.want)
+		}
+	}
+	if got := paidEmptyReason(&llmResponse{Cut: true, StopReason: "model_context_window_exceeded"}); !strings.Contains(got, "context window") {
+		t.Errorf("a full context: %q", got)
 	}
 }
 

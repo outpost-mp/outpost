@@ -344,6 +344,12 @@ func (c *Controller) fixOnce(ctx context.Context, t *Task, plan *Plan, shownCmd,
 		}
 		return nil, err
 	}
+	switch {
+	case resp.Cut:
+		t.logf("warn", "Fix round %d: the answer was cut off, so only what it finished is used: %s.", round+1, cutReason(resp))
+	case t.cloudPlanner() && strings.TrimSpace(resp.Text) == "":
+		t.logf("warn", "Fix round %d: %s.", round+1, paidEmptyReason(resp))
+	}
 	changed = t.writeAnswer(resp, files, "a fix", t.askedPlan(), changed)
 	t.touch(changed...)
 	return changed, nil

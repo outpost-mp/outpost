@@ -31,6 +31,7 @@ func (c *Controller) projectComplete(ctx context.Context, p *Project, uid string
 	if isCloudPlanner(planner) {
 		maxOut = max(maxOut, cloudShortOut)
 		step = func(ctx context.Context, req llmRequest) (*llmResponse, error) {
+			asked := req.MaxTokens
 			if planner == "openrouter" {
 				_ = openRouterCatalog().Refresh(ctx, c.openRouterKey(), false)
 			}
@@ -68,6 +69,15 @@ func (c *Controller) projectComplete(ctx context.Context, p *Project, uid string
 				return nil, err
 			}
 			_ = c.recordSpendFor(planner, o.Spend, o.SpendLabel, c.spendPlannerLabel(planner, model, orModel), resp, ownerID(uid))
+			if req.MaxTokens < asked {
+				resp.Limit = req.MaxTokens // a spending cap cut it (paidEmptyReason)
+			}
+			switch {
+			case strings.TrimSpace(resp.Text) == "":
+				return nil, errors.New(paidEmptyReason(resp))
+			case resp.Cut: // a person reads and edits it before it is used
+				resp.Text += "\n\n(Cut off: " + cutReason(resp) + ". The end is missing.)"
+			}
 			return resp, nil
 		}
 	} else {

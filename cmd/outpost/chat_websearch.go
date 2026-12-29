@@ -83,6 +83,9 @@ func (c *Controller) chatSearchBrief(ctx context.Context, chatID string, hist []
 		_ = serr // the ledger is best effort here; the answer is still useful
 	}
 	text := strings.TrimSpace(resp.Text)
+	if text == "" && (resp.Cut || refused(resp)) {
+		return "", fmt.Sprintf("Web search gave nothing (%s): %s", fmtUSD(resp.CostUSD), paidEmptyReason(resp))
+	}
 	if text == "" || strings.EqualFold(text, "NONE") {
 		return "", ""
 	}
