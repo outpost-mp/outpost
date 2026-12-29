@@ -628,6 +628,7 @@ func (c *Controller) controllerRoutes() *http.ServeMux {
 	mux.HandleFunc("GET /api/audit", c.authAdmin(c.handleAudit))
 	mux.HandleFunc("GET /api/invite/{token}", c.handleInviteInfo)
 	mux.HandleFunc("POST /api/invite/{token}", c.handleInviteAccept)
+	mux.HandleFunc("GET /api/openapi.json", c.auth(c.handleOpenAPI))
 	mux.HandleFunc("GET /api/models", c.auth(c.handleListModels))
 	mux.HandleFunc("POST /api/models", c.auth(c.handleAddModel))
 	mux.HandleFunc("POST /api/models/url-check", c.auth(c.handleURLCheck))
