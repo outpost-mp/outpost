@@ -66,7 +66,8 @@ esac
 exe=$(go env GOEXE) # .exe on Windows, where a test could not start its own program again without it
 go test $race $check -c -o "$dir/pkg.test$exe" "$pkg"
 (cd "$(cat "$dir/pkgdir")" && "$dir/pkg.test$exe" -test.list . >"$dir/list")
-grep -E '^(Test|Fuzz|Example)' "$dir/list" | awk -v p="$part" -v n="$parts" 'NR % n == p - 1' >"$dir/mine"
+# SPLIT_SKIP: a pattern of test names to leave out, for a machine that cannot run them (testing/node_check.sh)
+grep -E '^(Test|Fuzz|Example)' "$dir/list" | { grep -vxE "${SPLIT_SKIP:-}" || true; } | awk -v p="$part" -v n="$parts" 'NR % n == p - 1' >"$dir/mine"
 total=$(grep -c . "$dir/mine") || { echo "no tests found in $pkg" >&2; exit 1; }
 groups=$((jobs * 8))
 [ "$groups" -le "$total" ] || groups=$total
