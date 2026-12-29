@@ -1042,6 +1042,9 @@ func capAdvice(kind string) string {
 	if kind == "monthly" {
 		return "the monthly spending cap: raise it in Settings, or pick a planner on a node for the task in the web UI"
 	}
+	if kind == "project" {
+		return "the project's monthly spending cap: its owner can raise it in the project's settings, or pick a planner on a node for the task in the web UI"
+	}
 	return "its spending cap: open it in the web UI to raise the cap and resume, or to pick a planner on a node"
 }
 

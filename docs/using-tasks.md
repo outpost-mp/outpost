@@ -843,6 +843,15 @@ task waits for your Resume click. Tasks planned with Claude or OpenRouter, and t
 spending cap, always wait for your Resume click so a restart never spends money. Turn automatic
 resuming off under Settings → Tasks → Running tasks.
 
+### A project's spending cap
+
+**Project settings → Monthly spending cap** limits what one project's Claude and OpenRouter calls cost in a calendar
+month, besides the cap in Settings: tasks (everybody's, in a shared project), the project chat, second opinions, drafts
+and reviews. Empty means no cap of its own. A task at the cap pauses like at the monthly one, and goes on when the cap
+is raised, the next month starts or you switch it to a planner on a node. Chat calls are cut short or refused. Only the
+owner sets it and sees it. Spending is counted per project from the version that added this, and stays counted after a
+task is deleted.
+
 ### A project's Claude model
 
 **Project settings → Claude model** sets the Claude model for one project: its tasks and its project chat use it

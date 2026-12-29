@@ -53,7 +53,9 @@ type Project struct {
 	// Defaults for tasks started in the project (a request may still override them).
 	Planner     string `json:"planner,omitempty"`
 	ClaudeModel string `json:"claude_model,omitempty"` // "" follows the model in Settings
-	Review      *bool  `json:"review,omitempty"`
+	// MonthlyCapUSD caps what the project's paid calls cost in a month, beside the cap in Settings; 0 = none of its own.
+	MonthlyCapUSD float64 `json:"monthly_cap_usd,omitempty"`
+	Review        *bool   `json:"review,omitempty"`
 	// SetupCommand runs in a task's copy before its commands and tests, such as fetching dependencies.
 	SetupCommand string `json:"setup_command,omitempty"`
 	TestCommand  string `json:"test_command,omitempty"`
@@ -329,6 +331,8 @@ type projectView struct {
 	Created       time.Time           `json:"created"`
 	Planner       string              `json:"planner"`
 	ClaudeModel   string              `json:"claude_model"`
+	MonthlyCapUSD float64             `json:"monthly_cap_usd"`
+	MonthSpentUSD float64             `json:"month_spent_usd"`
 	Review        *bool               `json:"review"`
 	SetupCommand  string              `json:"setup_command"`
 	TestCommand   string              `json:"test_command"`
@@ -395,17 +399,21 @@ func (c *Controller) projectViews(uid string) []projectView {
 			}
 		}
 		p.mu.Lock()
-		out = append(out, projectView{ID: p.ID, Name: p.Name, Created: p.Created, Planner: p.Planner, ClaudeModel: p.ClaudeModel, Review: p.Review,
+		out = append(out, projectView{ID: p.ID, Name: p.Name, Created: p.Created, Planner: p.Planner, ClaudeModel: p.ClaudeModel, MonthlyCapUSD: p.MonthlyCapUSD, Review: p.Review,
 			SetupCommand: p.SetupCommand, TestCommand: p.TestCommand, FormatCommand: p.FormatCommand, AgentCommands: p.AgentCommands, FixRounds: p.FixRounds, TestMinutes: p.TestMinutes, NodeLabel: p.NodeLabel, Instr: p.Instructions, Suggest: append([]ProjectSuggestion(nil), p.Suggestions...), GitURL: p.GitURL, GitBranch: p.GitBranch, GitBase: p.GitBase, GitUser: p.GitUser,
 			GitToken: p.GitTokenEnc != "", GitKey: p.GitKeyEnc != "", GitPush: p.GitPush, GitPR: p.GitPR, GitTasks: p.GitTasks,
 			LastPush: p.LastPush, LastPR: p.LastPR, Pinned: p.Pinned, Tasks: counts[p.ID], Role: role, SharedWith: len(p.Members)})
 		if role != "owner" { // the owner's git credentials and settings are not the member's to see
 			v := &out[len(out)-1]
 			v.GitToken, v.GitKey, v.GitUser, v.GitPush, v.GitPR, v.SharedWith = false, false, "", false, false, 0
+			v.MonthlyCapUSD = 0
 			v.SharedBy = sharedBy
 		}
 		p.mu.Unlock()
 		out[len(out)-1].Files = countRepoFiles(p.repoDir()) // repocount.go
+		if role == "owner" {
+			out[len(out)-1].MonthSpentUSD = c.spendLedger().projectTotal(p.ID, time.Now())
+		}
 	}
 	// By ID where names are equal: an order that changes by chance would send the whole list to every open page each second.
 	slices.SortFunc(out, func(a, b projectView) int {
@@ -434,29 +442,30 @@ func (c *Controller) projectRoutes(mux *http.ServeMux) {
 }
 
 type projectReq struct {
-	Name          string  `json:"name"`
-	Planner       *string `json:"planner"`
-	ClaudeModel   *string `json:"claude_model"` // "" follows Settings
-	Review        *bool   `json:"review"`
-	SetupCommand  *string `json:"setup_command"`
-	TestCommand   *string `json:"test_command"`
-	FormatCommand *string `json:"format_command"`
-	AgentCommands *string `json:"agent_commands"`
-	FixRounds     *int    `json:"fix_rounds"`
-	TestMinutes   *int    `json:"test_minutes"`
-	NodeLabel     *string `json:"node_label"`
-	Instr         *string `json:"instructions"`
-	WasInstr      *string `json:"was_instructions"` // the text the person started from (writeTextChanged)
-	GitURL        string  `json:"git_url"`
-	GitBranch     *string `json:"git_branch"`
-	GitBase       *string `json:"git_base"` // "" is the remote's default branch
-	GitUser       *string `json:"git_user"`
-	GitToken      *string `json:"git_token"`   // "" keeps the stored one; "-" removes it
-	GitSSHKey     *string `json:"git_ssh_key"` // same
-	GitPush       *bool   `json:"git_push"`
-	GitPR         *bool   `json:"git_pr"`
-	GitTasks      *bool   `json:"git_tasks"` // a branch for each task
-	Pinned        *bool   `json:"pinned"`
+	Name          string   `json:"name"`
+	Planner       *string  `json:"planner"`
+	ClaudeModel   *string  `json:"claude_model"` // "" follows Settings
+	MonthlyCapUSD *float64 `json:"monthly_cap_usd"`
+	Review        *bool    `json:"review"`
+	SetupCommand  *string  `json:"setup_command"`
+	TestCommand   *string  `json:"test_command"`
+	FormatCommand *string  `json:"format_command"`
+	AgentCommands *string  `json:"agent_commands"`
+	FixRounds     *int     `json:"fix_rounds"`
+	TestMinutes   *int     `json:"test_minutes"`
+	NodeLabel     *string  `json:"node_label"`
+	Instr         *string  `json:"instructions"`
+	WasInstr      *string  `json:"was_instructions"` // the text the person started from (writeTextChanged)
+	GitURL        string   `json:"git_url"`
+	GitBranch     *string  `json:"git_branch"`
+	GitBase       *string  `json:"git_base"` // "" is the remote's default branch
+	GitUser       *string  `json:"git_user"`
+	GitToken      *string  `json:"git_token"`   // "" keeps the stored one; "-" removes it
+	GitSSHKey     *string  `json:"git_ssh_key"` // same
+	GitPush       *bool    `json:"git_push"`
+	GitPR         *bool    `json:"git_pr"`
+	GitTasks      *bool    `json:"git_tasks"` // a branch for each task
+	Pinned        *bool    `json:"pinned"`
 }
 
 // apply copies the request onto p (the git URL is only set at creation). Secrets are encrypted.
@@ -471,6 +480,9 @@ func (c *Controller) applyProjectReq(p *Project, req projectReq) error {
 	}
 	if req.ClaudeModel != nil {
 		p.ClaudeModel = strings.TrimSpace(*req.ClaudeModel)
+	}
+	if req.MonthlyCapUSD != nil {
+		p.MonthlyCapUSD = max(0, *req.MonthlyCapUSD)
 	}
 	if req.Review != nil {
 		v := *req.Review
@@ -639,6 +651,7 @@ func (c *Controller) handleUpdateProject(w http.ResponseWriter, r *http.Request)
 	p.mu.Lock()
 	oldInstr, oldPlanner, oldName, oldAgent := p.Instructions, p.Planner, p.Name, p.AgentCommands
 	oldTest, oldFormat, oldModel, oldSetup := p.TestCommand, p.FormatCommand, p.ClaudeModel, p.SetupCommand
+	oldCap := p.MonthlyCapUSD
 	p.mu.Unlock()
 	if c.projectAccess(c.me(r).ID, p) != "owner" { // people it is shared with may change the settings, not the name, git, pin or the commands every task runs on the owner's nodes
 		if (strings.TrimSpace(req.Name) != "" && strings.TrimSpace(req.Name) != oldName) || req.GitURL != "" || req.GitBranch != nil || req.GitBase != nil || req.GitUser != nil ||
@@ -649,8 +662,9 @@ func (c *Controller) handleUpdateProject(w http.ResponseWriter, r *http.Request)
 			(req.FormatCommand != nil && strings.TrimSpace(*req.FormatCommand) != oldFormat) ||
 			// The planner and its model decide whose money the owner's next tasks and chats spend, and how much.
 			(req.Planner != nil && strings.TrimSpace(*req.Planner) != oldPlanner) ||
+			(req.MonthlyCapUSD != nil && *req.MonthlyCapUSD != oldCap) ||
 			(req.ClaudeModel != nil && strings.TrimSpace(*req.ClaudeModel) != oldModel) {
-			writeJSON(w, 403, map[string]string{"error": "only the project's owner can rename it, pin it, or change its git settings, planner, Claude model, setup command, test command, format check or Agent commands"})
+			writeJSON(w, 403, map[string]string{"error": "only the project's owner can rename it, pin it, or change its git settings, planner, Claude model, spending cap, setup command, test command, format check or Agent commands"})
 			return
 		}
 	}
@@ -712,6 +726,9 @@ func (c *Controller) handleUpdateProject(w http.ResponseWriter, r *http.Request)
 	if err := p.save(); err != nil {
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
 		return
+	}
+	if req.MonthlyCapUSD != nil && *req.MonthlyCapUSD != oldCap {
+		c.wakeCapPaused("project", p.ID)
 	}
 	refreshCopy(filepath.Join(p.dir, "project.json")) // instructions or a git token that were just removed must not stay readable in the previous copy
 	if instrChanged {
@@ -905,7 +922,7 @@ func (c *Controller) handleDuplicateProject(w http.ResponseWriter, r *http.Reque
 	}
 	p.mu.Lock()
 	cp := &Project{Schema: projectSchema, Owner: c.me(r).ID, ID: newID("proj"), Created: time.Now(), slot: make(chan struct{}, 1),
-		Name: copyName(p.Name), Planner: p.Planner, ClaudeModel: p.ClaudeModel, SetupCommand: p.SetupCommand, TestCommand: p.TestCommand, FormatCommand: p.FormatCommand, AgentCommands: p.AgentCommands, FixRounds: p.FixRounds,
+		Name: copyName(p.Name), Planner: p.Planner, ClaudeModel: p.ClaudeModel, MonthlyCapUSD: p.MonthlyCapUSD, SetupCommand: p.SetupCommand, TestCommand: p.TestCommand, FormatCommand: p.FormatCommand, AgentCommands: p.AgentCommands, FixRounds: p.FixRounds,
 		TestMinutes: p.TestMinutes, NodeLabel: p.NodeLabel, Instructions: p.Instructions,
 		GitURL: p.GitURL, GitBranch: p.GitBranch, GitBase: p.GitBase, GitParked: p.GitParked, GitUser: p.GitUser, GitTokenEnc: p.GitTokenEnc, GitKeyEnc: p.GitKeyEnc}
 	if p.Review != nil {
