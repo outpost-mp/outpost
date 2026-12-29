@@ -612,6 +612,13 @@ func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *proj
 	if pc.conv != nil {
 		pr.thread = func(ref string) string { return c.threadTranscript(p, uid, ref) }
 	}
+	pullHelp := ""
+	if pc.conv != nil {
+		if pr.pulls = c.newProjectPulls(ctx, p, uid, pc.chatID); pr.pulls != nil {
+			pr.pulls.mayMerge = pr.pulls.mayMerge && pc.opinion == nil // a second opinion only talks
+			pullHelp = pullsHelp
+		}
+	}
 	// prior: the conversation held outside text before this answer (not a mark on the answer itself)
 	// documents and pictures are text nobody typed here, as on the nodes (ChatMessage.carried)
 	ws := &webStats{carried: pc.opinion != nil || len(pc.att) > 0, prior: chatOutside(pc.conv)}
@@ -625,6 +632,7 @@ func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *proj
 			ws.ask = searchClip(m.Text, 1000)
 		}
 	}
+	pr.outsideBefore = func() bool { return ws.tainted() || ws.prior }
 	if webOn {
 		pr.web = func(call toolCall) string {
 			// What the read tools read counts for the web tools too: a file of a cloned project is outside
@@ -647,7 +655,7 @@ func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *proj
 	}
 	defer onNote(nil)
 	var text string
-	resp, err := projectToolLoop(ctx, step, system+projectToolsHelp+pr.artifactsHelp()+webHelp, user, maxOut, resCap, budget, pr, onNote)
+	resp, err := projectToolLoop(ctx, step, system+projectToolsHelp+pr.artifactsHelp()+webHelp+pullHelp, user, maxOut, resCap, budget, pr, onNote)
 	if errors.Is(err, errAgentUnsupported) && ctx.Err() == nil {
 		// No tools: put the files the owner's message names in front of the model.
 		u := user

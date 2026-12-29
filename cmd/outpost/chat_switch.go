@@ -1067,6 +1067,11 @@ func (c *Controller) handleChatPrompt(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, 409, map[string]string{"error": "that question is no longer waiting (it may have timed out)"})
 			return
 		}
+		// A merge uses the owner's own repository token: an admin reading the chat may only say no.
+		if action != "no" && cur.Kind == toolMergePull && !owns(c.me(r).ID, ch.Owner) {
+			writeJSON(w, 403, map[string]string{"error": "only the project's owner can confirm a merge"})
+			return
+		}
 	default:
 		writeJSON(w, 400, map[string]string{"error": "action must be go, loaded, cancel, allow_node, allow_all, yes, no or always"})
 		return
