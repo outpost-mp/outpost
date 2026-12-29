@@ -175,8 +175,10 @@ func (c *Controller) startProjectThreads(p *Project, parentID string, blocks []t
 	netOpen := par.NetOpen
 	stashes := append([]string(nil), par.Stashes...)
 	own := make([][]string, len(blocks))
+	files := make([]threadFiles, len(blocks))
 	for i, b := range blocks {
 		own[i] = par.ownURLsIn(b.brief)
+		files[i] = filesForThread(par.Messages, b.brief)
 	}
 	par.mu.Unlock()
 	if parent != "" {
@@ -197,8 +199,14 @@ func (c *Controller) startProjectThreads(p *Project, parentID string, blocks []t
 		}
 		c.chats[ch.ID] = ch
 		c.chatMu.Unlock()
+		msg := ChatMsg{ID: newID("m"), Role: "user", Text: b.brief, From: threadFrom, OwnURLs: own[i], Outside: outside, At: now}
+		var failed []string
+		msg.Docs, msg.Images, failed = ch.takeFiles(par, msg.ID, files[i])
+		if len(failed) > 0 { // the thread is told, so it asks for them instead of guessing
+			msg.Text += "\n\n(Attached to the owner's message but not passed on: " + strings.Join(failed, ", ") + ".)"
+		}
 		ch.mu.Lock()
-		ch.Messages = append(ch.Messages, ChatMsg{ID: newID("m"), Role: "user", Text: b.brief, From: threadFrom, OwnURLs: own[i], Outside: outside, At: now})
+		ch.Messages = append(ch.Messages, msg)
 		c.beginAnswerLocked(ch, nil, 0) // unlocks ch.mu
 		ids = append(ids, ch.ID)
 	}

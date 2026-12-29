@@ -197,12 +197,16 @@ func (c *Controller) findThread(p *Project, uid, ref string) (*Chat, error) {
 // the answer about those that could not be (shown to the owner, so the model's claim is checked).
 func (c *Controller) sendToThreads(p *Project, parentID, uid string, sends []toThreadBlock, outside bool) (ids []string, note string) {
 	own := make([][]string, len(sends))
-	if par := c.getChat(parentID); par != nil {
+	files := make([]threadFiles, len(sends))
+	par, answeredBy, person := c.getChat(parentID), "", ""
+	if par != nil {
 		par.mu.Lock()
 		parent := par.ParentID
 		for i, s := range sends {
 			own[i] = par.ownURLsIn(s.message)
+			files[i] = filesForThread(par.Messages, s.message)
 		}
+		answeredBy, person = firstNonEmpty(par.answerNode, par.Node), par.Owner
 		par.mu.Unlock()
 		if parent != "" {
 			return nil, "a thread cannot send messages to other threads"
@@ -215,7 +219,25 @@ func (c *Controller) sendToThreads(p *Project, parentID, uid string, sends []toT
 			notes = append(notes, "Not sent: "+err.Error())
 			continue
 		}
-		c.queueToThread(th, ChatMsg{ID: newID("m"), Role: "user", Text: s.message, From: threadFrom, OwnURLs: own[i], Outside: outside, At: time.Now()})
+		msg := ChatMsg{ID: newID("m"), Role: "user", Text: s.message, From: threadFrom, OwnURLs: own[i], Outside: outside, At: time.Now()}
+		if files[i].any() {
+			th.mu.Lock()
+			node, title, deleted := th.Node, th.Title, th.deleted
+			th.mu.Unlock()
+			switch {
+			case deleted:
+			case c.paidChoice(p, node, person) && !c.paidChoice(p, answeredBy, person):
+				// Files a model on the nodes was given must not reach a paid one only because the thread uses it.
+				notes = append(notes, fmt.Sprintf("The attached files were not passed to %q: it uses a paid model and this message did not. Attach them in the thread if it may have them.", title))
+			default:
+				var failed []string
+				msg.Docs, msg.Images, failed = th.takeFiles(par, msg.ID, files[i])
+				if len(failed) > 0 {
+					notes = append(notes, "Not passed to the thread: "+strings.Join(failed, ", "))
+				}
+			}
+		}
+		c.queueToThread(th, msg)
 		ids = append(ids, th.ID)
 	}
 	return ids, strings.Join(notes, "; ")

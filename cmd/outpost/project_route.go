@@ -22,6 +22,7 @@ Brief: Review the parser module and write up how it handles errors, with example
 - Files to build, change or fix: start a task, as described next. Example, "Add a --verbose flag to the CLI".
 - More for a thread that already exists ("also", "tell the X thread"): a [to thread] block, as described below.
 A review is never a task: tasks write files. Always say in a line what you started.
+Files attached to the owner's message go with the thread. To pass it a file attached earlier, name the file in the brief.
 
 `
 
