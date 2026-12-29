@@ -56,20 +56,26 @@ type discord struct {
 	base   string
 	token  string
 	forms  []string
-	chats  func() map[string]int64 // the chats of the people who are linked, and how far each was read
-	skew   atomic.Int64            // Discord's clock less ours, ns
-	limits sync.Map                // chat -> the largest file Discord takes there, int64
-	me     atomic.Value            // the bot's own id, string
-	signin time.Time               // the last one; only run's goroutine uses it
-	again  time.Duration           // before the next connection, doubled for every one that did not last
+	chats  func() map[string]dcPlace // the chats of the people who are linked, and how far each was read
+	skew   atomic.Int64              // Discord's clock less ours, ns
+	limits sync.Map                  // chat -> the largest file Discord takes there, int64
+	me     atomic.Value              // the bot's own id, string
+	signin time.Time                 // the last one; only run's goroutine uses it
+	again  time.Duration             // before the next connection, doubled for every one that did not last
 }
 
-func newDiscord(token string, chats func() map[string]int64) *discord {
+func newDiscord(token string, chats func() map[string]dcPlace) *discord {
 	base, again := "https://discord.com/api/v10", 2*time.Second
 	if u := os.Getenv("OUTPOST_DISCORD_URL"); u != "" { // tests: a stand-in server
 		base, again = strings.TrimRight(u, "/"), 10*time.Millisecond
 	}
 	return &discord{base: base, token: token, forms: secretForms(token), chats: chats, again: again}
+}
+
+// dcPlace is how far a linked chat was read, and what past that was handled already.
+type dcPlace struct {
+	read  int64
+	ahead []int64
 }
 
 // hasChat reports whether somebody linked writes in this chat.
@@ -318,6 +324,18 @@ type dcInbox struct {
 	begun  bool             // there was a connection before in this run
 }
 
+// noteLocked remembers that a message was handled. x.mu must be held.
+func (x *dcInbox) noteLocked(id int64) {
+	if x.seen[id] {
+		return
+	}
+	x.seen[id] = true
+	if x.order = append(x.order, id); len(x.order) > dcHandled {
+		delete(x.seen, x.order[0])
+		x.order = slices.Clone(x.order[1:])
+	}
+}
+
 // take gives a message on. read: it came from reading a chat, oldest first.
 func (x *dcInbox) take(ctx context.Context, in msgIn, read bool) {
 	x.mu.Lock()
@@ -333,12 +351,10 @@ func (x *dcInbox) take(ctx context.Context, in msgIn, read bool) {
 	}
 	if _, behind := x.unread[in.To]; read || !behind {
 		in.Own = in.Seq
+	} else {
+		in.Ahead = in.Seq
 	}
-	x.seen[in.Seq] = true
-	if x.order = append(x.order, in.Seq); len(x.order) > dcHandled {
-		delete(x.seen, x.order[0])
-		x.order = slices.Clone(x.order[1:])
-	}
+	x.noteLocked(in.Seq)
 	// The number that is saved only grows, though messages of two chats can come out of order.
 	x.last = max(x.last, in.Seq)
 	in.Seq = x.last
@@ -534,11 +550,15 @@ func (d *discord) behind(box *dcInbox) (chats []string) {
 	saved := d.chats()
 	box.mu.Lock()
 	defer box.mu.Unlock()
-	for ch, read := range saved {
+	for ch, place := range saved {
+		read := place.read
 		if !isDigits(ch) {
 			continue
 		}
 		chats = append(chats, ch)
+		for _, id := range place.ahead {
+			box.noteLocked(id)
+		}
 		if _, ok := box.unread[ch]; ok || box.last == 0 { // box.last 0: a new bot, nothing was ever handled
 			continue
 		}
@@ -687,8 +707,11 @@ func dcParts(m msgOut) []msgOut {
 }
 
 func (d *discord) send(ctx context.Context, to string, m msgOut) (id string, err error) {
-	for _, p := range dcParts(m) {
+	for i, p := range dcParts(m) {
 		if id, err = d.sendOne(ctx, to, p); err != nil {
+			if i > 0 {
+				err = msgPartly{err}
+			}
 			return "", err
 		}
 	}

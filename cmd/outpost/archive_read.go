@@ -248,7 +248,7 @@ func readArchive(rel string, data []byte, entry, search string, from, to, resCap
 	}
 	switch {
 	case !found && files == 0 && entry != "": // also when searching: "no matches" would say the folder is there
-		return fmt.Sprintf("error: the archive has no file or folder %s (call read_artifact with only the path to see its %d files)", cleanName(entry), total)
+		return fmt.Sprintf("error: the archive has no file or folder %s (call read_artifact with only the path to see its %d files)", cleanName(entry), total) + note
 	case found && oneErr != "":
 		return oneErr
 	case found && re == nil:

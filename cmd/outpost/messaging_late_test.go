@@ -134,3 +134,60 @@ func TestDiscordLiveMessageWaitsForTheUnreadOnes(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 }
+
+// What was handled ahead of unread messages is not run again after a restart.
+func TestDiscordDoesNotRunAgainWhatItHandledAhead(t *testing.T) {
+	c, s := dcRig(t, func(c *Controller, s *dcStub) {
+		handled := s.message("77", "before", 3*time.Hour)
+		missed := s.message("77", "/help", time.Second)
+		ahead := s.message("77", "/status", 0)
+		s.history = []map[string]any{handled, missed, ahead}
+		c.msgr.st.Links[0].Read = dcSeq(handled["id"].(string))
+		c.msgr.st.Links[0].Ahead = []int64{dcSeq(ahead["id"].(string))}
+		c.msgr.st.Bots["discord"].Next, c.msgr.st.Bots["discord"].NextAt = dcSeq(ahead["id"].(string))+1, time.Now()
+	})
+	s.wait(0, "to chat with your models")
+	s.until("the place to pass it", func() bool {
+		c.msgr.mu.Lock()
+		defer c.msgr.mu.Unlock()
+		l := c.msgr.st.Links[0]
+		return l.Read == dcSeq(s.history[2]["id"].(string)) && len(l.Ahead) == 0
+	})
+	if n := s.count(); n != 1 {
+		t.Fatalf("%d messages: %v", n, s.sent)
+	}
+}
+
+// An alert of which the first part arrived is not sent again from its start.
+func TestMessagingDoesNotRepeatTheStartOfAnAlert(t *testing.T) {
+	wasLate, wasSlow := msgLateRetry, msgSlowWait
+	msgLateRetry, msgSlowWait = 20*time.Millisecond, time.Millisecond
+	t.Cleanup(func() { msgLateRetry, msgSlowWait = wasLate, wasSlow })
+	c, s := dcRig(t, nil)
+	s.connected(1)
+	time.Sleep(200 * time.Millisecond)
+	posts := 0
+	s.mu.Lock()
+	s.refuse = func(method, path string, _ map[string]any) (int, map[string]any) {
+		if method == "POST" && path == "/channels/977/messages" {
+			if posts++; posts > 1 && posts < 14 { // the client and msgSend both try again
+				return 429, map[string]any{"message": "slow down"}
+			}
+		}
+		return 0, nil
+	}
+	s.mu.Unlock()
+	c.msgSendAlert(msgLate{link: *c.msgr.st.Links[0], event: "node_offline", title: "Node offline", text: strings.Repeat("first words. ", 400), at: time.Now()}, false)
+	s.wait(0, "cut off")
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := 0
+	for _, m := range s.sent {
+		if x, _ := m["content"].(string); strings.Contains(x, "Node offline") && !strings.Contains(x, "cut off") {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("the start arrived %d times", n)
+	}
+}

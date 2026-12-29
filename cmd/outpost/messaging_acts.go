@@ -122,7 +122,7 @@ func (c *Controller) msgSend(cl msgClient, l msgLink, o msgOut) (id string, err 
 		}
 		id, err = cl.send(context.Background(), l.To, m)
 		// The parts before this one are there already: wait and send this one, not the whole text again.
-		for try := 0; i > 0 && try < 5 && errors.Is(err, errMsgSlow); try++ {
+		for try := 0; i > 0 && try < 5 && errors.Is(err, errMsgSlow) && !errors.As(err, new(msgPartly)); try++ {
 			time.Sleep(msgSlowWait)
 			id, err = cl.send(context.Background(), l.To, m)
 		}
@@ -354,6 +354,10 @@ func (c *Controller) msgSendAlert(a msgLate, late bool) {
 	if err != nil && !netguard.NeverSent(err) && !errors.Is(err, errMsgSlow) {
 		log.Printf("%s: notification %q was not sent: %v", msgAppName(a.link.App), a.event, explainErr(err))
 		return
+	}
+	if errors.As(err, new(msgPartly)) && a.event != "cut" {
+		// Its first messages are there already: sending it all again would repeat them.
+		a.event, a.title, a.text = "cut", "A long message was cut off", "Not all of it arrived. Open it in Outpost, or send /tasks."
 	}
 	m.mu.Lock()
 	m.late = append(m.late, a)
@@ -1344,7 +1348,7 @@ func (c *Controller) msgAwait(l msgLink) {
 		m.mu.Unlock()
 		return
 	}
-	if x := m.linkOfLocked(l.App, l.Ext); x != nil && x.User == l.User && !msgAwaits(*x, l.Wait) { // cleared by the wait that just ended
+	if x := m.linkOfLocked(l.App, l.Ext); x != nil && x.User == l.User && x.Wait == "" && !msgAwaits(*x, l.Wait) { // cleared by the wait that just ended
 		x.Wait = l.Wait
 		_ = m.saveLocked()
 	}
@@ -1448,7 +1452,7 @@ func (s *msgSess) sendAnswer(chatID string, a ChatMsg) error {
 		_, err = s.c.msgSend(s.cl, s.link, msgOut{Text: text, MD: true, Rows: s.rowsOpen("chat/" + chatID)})
 	}
 	var partly msgPartly
-	if netguard.NeverSent(err) || errors.Is(err, errMsgSlow) && !errors.As(err, &partly) {
+	if !errors.As(err, &partly) && (netguard.NeverSent(err) || errors.Is(err, errMsgSlow)) {
 		return err
 	}
 	if err != nil {

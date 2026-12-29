@@ -87,6 +87,8 @@ type msgLink struct {
 	// Read is the newest message of this person that nothing older waits behind (Discord, whose chats are read one by
 	// one after a break).
 	Read int64 `json:"read,omitempty"`
+	// Ahead are the messages past Read that were handled already: they are not run again when the chat is read.
+	Ahead []int64 `json:"ahead,omitempty"`
 }
 
 func (l *msgLink) key() string { return l.App + "\n" + l.Ext }
@@ -124,6 +126,7 @@ type msgClient interface {
 type msgIn struct {
 	Seq          int64
 	Own          int64 // Discord: the message's own number, 0 while older ones of its chat may still be unread
+	Ahead        int64 // Discord: the message's own number, while older ones may still be unread
 	Seen         bool  // handled before: only its number is noted
 	Ext, To      string
 	Name, Handle string
@@ -182,13 +185,13 @@ type messenger struct {
 
 func (c *Controller) newMsgClient(app, token string) msgClient {
 	if app == "discord" {
-		return newDiscord(token, func() map[string]int64 {
+		return newDiscord(token, func() map[string]dcPlace {
 			c.msgr.mu.Lock()
 			defer c.msgr.mu.Unlock()
-			to := map[string]int64{}
+			to := map[string]dcPlace{}
 			for _, l := range c.msgr.st.Links {
 				if l.App == app {
-					to[l.To] = l.Read
+					to[l.To] = dcPlace{l.Read, slices.Clone(l.Ahead)}
 				}
 			}
 			return to
@@ -196,6 +199,9 @@ func (c *Controller) newMsgClient(app, token string) msgClient {
 	}
 	return newTelegram(token)
 }
+
+// msgAheadMax is how many messages handled ahead of unread ones are remembered.
+const msgAheadMax = 50
 
 const msgMaxReply = 16 << 20 // of an app's answer
 
@@ -475,6 +481,11 @@ func (c *Controller) msgHandle(app string, cl msgClient, in msgIn) {
 		return
 	}
 	l.Read = max(l.Read, in.Own)
+	if in.Ahead > 0 {
+		l.Ahead = append(slices.Clone(l.Ahead), in.Ahead)
+		l.Ahead = l.Ahead[max(len(l.Ahead)-msgAheadMax, 0):]
+	}
+	l.Ahead = slices.DeleteFunc(slices.Clone(l.Ahead), func(id int64) bool { return id <= l.Read })
 	if in.Seen {
 		save := m.saveLocked()
 		m.mu.Unlock()
