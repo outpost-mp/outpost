@@ -39,7 +39,7 @@ func (c *Controller) testAndFix(ctx context.Context, t *Task) {
 		if setup := strings.TrimSpace(plan.SetupCommand); setup != "" && cmd != "" {
 			cmd = setup + " && " + cmd
 		}
-		compileOnly = plan.Fallback && strings.TrimSpace(plan.TestCommand) == "" && strings.TrimSpace(c.projectTestCommand(t)) == "" &&
+		compileOnly = plan.Fallback && strings.TrimSpace(plan.TestCommand) == "" && c.ownTestCommand(t, plan) == "" &&
 			usualTestCommand(t.repoDir()) == compileCheck
 		return
 	}
@@ -353,14 +353,43 @@ func (c *Controller) fixOnce(ctx context.Context, t *Task, plan *Plan, shownCmd,
 	return changed, nil
 }
 
-// effectiveTestCommand is the command a test run executes: the plan's test command, with the
+// ownTestCommand is the project's own test command where it decides what this plan's test run executes, "" where the
+// plan does: the person changed the command in the plan, or the plan writes no code (mockups, questions about the project).
+func (c *Controller) ownTestCommand(t *Task, plan *Plan) string {
+	if plan.TestEdited || plan.Mockup || plan.onlyReads() {
+		return ""
+	}
+	return strings.TrimSpace(c.projectTestCommand(t))
+}
+
+// onlyReads reports whether the plan changes no file: every step looks at the project and reports.
+func (p *Plan) onlyReads() bool {
+	return len(p.Subtasks) > 0 && len(p.Delete)+len(p.Rename) == 0 &&
+		!slices.ContainsFunc(p.Subtasks, func(s PlanSubtask) bool { return s.Kind != "investigate" || s.Edits })
+}
+
+// useOwnTestCommand puts the project's own test command into a plan just made, so that everything that shows or
+// follows the plan names the command that will run.
+func (c *Controller) useOwnTestCommand(t *Task, plan *Plan) {
+	plan.TestEdited = false // only a person can say so
+	own := c.ownTestCommand(t, plan)
+	if own == "" {
+		return
+	}
+	if was := strings.TrimSpace(plan.TestCommand); was != "" && was != own {
+		t.logf("info", "Tests run with the project's own command, %s, not the planner's (%s).", own, firstLine(was, 200))
+	}
+	plan.TestCommand = own
+}
+
+// effectiveTestCommand is the command a test run executes: the project's own test command, else the plan's, with the
 // project's format or lint check in front when the project has one (a non-zero exit from the check
 // stops the chain, so its output is what the fix round sees). A project with no tests still gets
 // the check. fmtCmd is the check, "" when there is none.
 func (c *Controller) effectiveTestCommand(t *Task, plan *Plan) (cmd, fmtCmd string) {
-	cmd = strings.TrimSpace(plan.TestCommand)
-	if cmd == "" && plan.Fallback {
-		cmd = firstNonEmpty(strings.TrimSpace(c.projectTestCommand(t)), usualTestCommand(t.repoDir()))
+	cmd = firstNonEmpty(c.ownTestCommand(t, plan), strings.TrimSpace(plan.TestCommand))
+	if cmd == "" && plan.Fallback && !plan.TestEdited {
+		cmd = usualTestCommand(t.repoDir())
 	}
 	fmtCmd = strings.TrimSpace(c.projectFormatCommand(t))
 	if fmtCmd == "" {
