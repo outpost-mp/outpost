@@ -1462,6 +1462,7 @@
         <label for="np-branch">Branch to commit to <span class="hint">(made from the base branch if missing; default outpost)</span></label><input id="np-branch" placeholder="outpost" autocomplete="off" spellcheck="false">
         <label for="np-token">HTTPS token <span class="hint">(optional; stored encrypted)</span></label><input id="np-token" type="password" autocomplete="off">
         <label for="np-key">or SSH private key <span class="hint">(optional; stored encrypted)</span></label><textarea id="np-key" rows="3" autocomplete="off"></textarea>
+        <label for="np-setup">Setup command <span class="hint">(optional; fetches what the tests need)</span></label><input id="np-setup" placeholder="go mod download">
         <label for="np-test">Test command <span class="hint">(optional)</span></label><input id="np-test" placeholder="go test ./...">
         <label class="toggle"><input type="checkbox" id="np-push"> push each finished round to the branch</label>
         <label class="toggle"><input type="checkbox" id="np-pr"> also open a GitHub pull request (needs an HTTPS token)</label>

@@ -284,6 +284,7 @@ func (c *Controller) planTask(ctx context.Context, t *Task) {
 			continue
 		}
 		if !mockup {
+			c.useOwnSetupCommand(t, p)
 			c.useOwnTestCommand(t, p)
 		}
 		if testFirst && !mockup {
@@ -309,6 +310,7 @@ func (c *Controller) planTask(ctx context.Context, t *Task) {
 		// No usable plan after the retries: offer to run the request as one agent
 		// task instead of ending it. The plan card waits for the person's yes.
 		plan = singleAgentPlan(t, lastErr)
+		c.useOwnSetupCommand(t, plan)
 		c.useOwnTestCommand(t, plan)
 		t.logf("warn", "The planner did not produce a usable plan (%v); offering to run it as a single agent task.", lastErr)
 	}

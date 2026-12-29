@@ -533,12 +533,13 @@ func (a *agentRun) run(ctx context.Context, command string) string {
 		}
 		return commandDeclined
 	}
+	setup := c.agentSetupCommand(t)
 	execs := c.execNodesFor(t)
 	if len(execs) == 0 {
 		note := c.noExecNote(t, "commands cannot run")
 		return "error: " + strings.ToLower(note[:1]) + note[1:] + " Reason from the code instead."
 	}
-	if need := toolsInCommand(command); len(need) > 0 {
+	if need := toolsInCommand(strings.TrimPrefix(setup+" && "+command, " && ")); len(need) > 0 {
 		capable := c.execNodesWithAuto(ctx, t, execs, need)
 		if len(capable) == 0 {
 			return "error: no node that runs commands has " + c.missingToolsNote(execs, need) + ". Reason from the code instead."
@@ -555,7 +556,7 @@ func (a *agentRun) run(ctx context.Context, command string) string {
 		limit = 10 * time.Second
 	}
 	t.logf("info", "%s: run on %s: %s", a.label, c.nodeLabel(node), commandLine(command, 160))
-	out, res, err := c.runExecJobFiles(ctx, node, c.execArgv(node, command), inputs, srcs, nil, t.Title+" · agent run", limit)
+	out, res, err := c.runExecJobFiles(ctx, node, c.execArgv(node, setup, command), inputs, srcs, nil, t.Title+" · agent run", limit)
 	status := ""
 	if res != nil {
 		status = res.Status
@@ -574,6 +575,9 @@ func (a *agentRun) run(ctx context.Context, command string) string {
 		text = "…" + strings.ToValidUTF8(text[len(text)-a.resCap:], "")
 	}
 	text = withSandboxNote(text, out)
+	if setup != "" { // so a failure of the setup is not taken for one of the command
+		text = "(the project's setup command ran first: " + firstLine(setup, 200) + ")\n" + text
+	}
 	return fmt.Sprintf("exit code %d\n%s", out.ExitCode, text) + noSuchFolderNote(command, text)
 }
 
