@@ -87,6 +87,10 @@ func (c *Controller) suggestFromFailure(t *Task) {
 		return
 	}
 	text := cleanSuggestion(resp.Text)
+	if resp.Cut {
+		t.logf("info", "No project rule suggested: %s.", cutReason(resp))
+		return
+	}
 	if text == "" {
 		return
 	}

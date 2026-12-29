@@ -60,7 +60,7 @@ var encRe = regexp.MustCompile(`_enc":\s*"([A-Za-z0-9+/=]{20,})"`)
 func storedSecrets(dir string) [][]byte {
 	var out [][]byte
 	files, _ := filepath.Glob(filepath.Join(dir, "projects", "*", "project.json"))
-	for _, f := range []string{"settings.json", "settings.json.bak", "ssh_servers.json", "http_apis.json", "connectors.json"} {
+	for _, f := range []string{"settings.json", "settings.json.bak", "ssh_servers.json", "http_apis.json", "connectors.json", "messaging.json"} {
 		files = append(files, filepath.Join(dir, f))
 	}
 	for _, f := range files {

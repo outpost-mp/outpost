@@ -867,6 +867,11 @@ func (a *agentRun) loop(ctx context.Context) error {
 		// The tries are per step. Counted over the whole run, the third cut-off call of a long piece of work ended
 		// it, however many good steps lay between, and what the agent had worked out so far was thrown away.
 		a.parseFails = 0
+		if resp.Cut {
+			a.t.logf("warn", "%s: the answer was cut off: %s.", a.label, cutReason(resp))
+		} else if refused(resp) {
+			a.t.logf("warn", "%s: the model refused to answer (%s).", a.label, resp.StopReason)
+		}
 		if len(resp.Calls) == 0 {
 			if a.mustWrite && !nudged && len(a.Written) == 0 && len(parseFileBlocks(resp.Text)) == 0 {
 				// Local models often end with a description of the fix instead of making it, and the task then ended with failing tests.

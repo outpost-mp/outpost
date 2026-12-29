@@ -700,6 +700,9 @@ func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *proj
 	msg := c.projectBlocks(p, pc.chatID, text, scope, ws.tainted() || pr.outside || chatOutside(pc.conv))
 	guardEmptyAnswer(&msg, 0)
 	if isCloudPlanner(planner) {
+		if msg.Error != "" || strings.TrimSpace(msg.Text) == "" {
+			log.Printf("project chat: nothing to show from %s: stop reason %q, %d tokens written", who, resp.StopReason, resp.OutTokens)
+		}
 		switch {
 		case msg.Error == emptyAnswerError:
 			msg.Error = paidEmptyReason(resp)

@@ -430,3 +430,38 @@ func TestUpdateEverythingSaysWhatWasLeft(t *testing.T) {
 		t.Errorf("tried earlier: %+v, %d restarts", e, *restarts)
 	}
 }
+
+// In a small cluster the others are done almost at once, and the busy node's second chance came before its job could end.
+func TestBusyNodeIsWaitedFor(t *testing.T) {
+	for _, ends := range []bool{true, false} {
+		c := waveRig(t, "", "", "")
+		rolloutBusyWait = 2 * time.Second // restored by rolloutRig
+		if !ends {
+			rolloutBusyWait = 300 * time.Millisecond
+		}
+		if _, err := c.startRollout(nodeIDs(c)); err != nil {
+			t.Fatal(err)
+		}
+		c.mu.Lock()
+		others := slices.DeleteFunc(nodeIDs(c), func(id string) bool { return id == c.rollout.Canary })
+		busy, idle := others[0], others[1]
+		c.jobs["j"] = &JobRec{ID: "j", NodeID: busy, Status: "running"}
+		c.mu.Unlock()
+		got, r := waves(t, c, func(id string) bool {
+			if id == idle && ends {
+				time.AfterFunc(200*time.Millisecond, func() {
+					c.mu.Lock()
+					delete(c.jobs, "j")
+					c.mu.Unlock()
+				})
+			}
+			return true
+		})
+		if last := got[len(got)-1]; ends && (!slices.Equal(last, []string{busy}) || len(r.Left) > 0) {
+			t.Errorf("the job ended while the update waited, and the node was still left out: %v %+v", got, r)
+		}
+		if !ends && (len(r.Left) != 1 || !strings.Contains(r.Left[0], busy+" (the node has running jobs")) {
+			t.Errorf("a job that does not end must not hold the update for ever: %+v", r)
+		}
+	}
+}

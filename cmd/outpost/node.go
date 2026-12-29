@@ -714,7 +714,10 @@ func (n *Node) sessionInner(welcomed *bool) error {
 	// see the connection and written under the send lock, which is released with the connection
 	// in place.
 	n.helloMu.Lock() // what changes while it is built is told right after it (resendHello), not to no connection
-	err = n.sendHelloFirst(conn, link, n.hello())
+	first := n.hello()
+	if err = n.sendHelloFirst(conn, link, first); err == nil {
+		n.gpus.sent(first)
+	}
 	n.helloMu.Unlock()
 	if err != nil {
 		return err
@@ -1101,7 +1104,11 @@ func (n *Node) hello() Hello {
 		Tools:       n.toolInventory(false), Shell: nodeShell(),
 		Sandbox: n.sandboxMode(), SandboxLayers: sandboxLayers(n.sandboxMode()),
 		NetLock: netLockState(), MCPRun: n.mcpState(),
-		gpuDirs: hw.gpuDirs, MissingGPUs: n.gpus.said(n, hw.GPUs),
+		gpuDirs: hw.gpuDirs, MissingGPUs: n.gpus.said(n, hw.GPUs, hw.GPUTrouble), GPUTrouble: hw.GPUTrouble,
+		smiSaid: smiSays(),
+	}
+	if len(h.GPUs) == 0 && len(h.MissingGPUs) == 0 {
+		h.MissingGPUs = hw.Unusable // a node that never saw the card work still says which one it is
 	}
 	if runtime.GOOS == "darwin" && runtime.GOARCH == "amd64" {
 		n.mu.Lock()
@@ -1188,6 +1195,10 @@ func (n *Node) buildHeartbeat() Heartbeat {
 	hb.LoadedModel, hb.InferenceBusy, hb.LlamaError = chat.model, chat.busy, chat.lastErr
 	hb.LoadedPooled = chat.pooled
 	hb.LoadedWithoutGPU = chat.model != "" && chat.blind && n.gpus.have()
+	hb.RunsWithoutGPU = chat.model != "" && chat.blind && !chat.pooled && n.gpus.lost()
+	if n.gpus.troubleChanged() {
+		go n.resendHello() // a driver that was updated or a card that stopped answering, noticed by the readings above
+	}
 	hb.IdleUnloaded = chat.state == llamaCold // still this node's model, available, but cold
 	hb.InferenceRdy = chat.state == llamaReady || hb.IdleUnloaded
 	// An attached server is the node's model when llama-server has none (node_engine.go). GPU yield

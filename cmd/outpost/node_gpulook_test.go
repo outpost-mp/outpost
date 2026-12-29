@@ -25,9 +25,7 @@ func lateGPU(t *testing.T) (show, hide func()) {
 	}
 	show, hide = move(class+".gone", class), move(class, class+".gone")
 	hide()
-	was := gpuLookWaits
-	gpuLookWaits = []time.Duration{5 * time.Millisecond, 10 * time.Millisecond, 20 * time.Millisecond}
-	t.Cleanup(func() { gpuLookWaits = was })
+	swap(t, gpuLookWaits, []time.Duration{5 * time.Millisecond, 10 * time.Millisecond, 20 * time.Millisecond})
 	return show, hide
 }
 

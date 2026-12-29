@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -21,6 +22,64 @@ func installDataDir(given, def string) string {
 		given = def
 	}
 	return absDataDir(given)
+}
+
+// nodeOwnDirs and nodeOwnFiles are what a node keeps in its data folder (TestNodeOwnNamesAreComplete). A file can have
+// copies beside it: node.json.bak, node.log.1.
+var (
+	nodeOwnDirs = []string{"agent", "cache", "engines", "kvcache", "llama", "mcp", "models", "package-store", "sandbox-cache",
+		"sd", "servers", "toolchains", "work"}
+	nodeOwnFiles = []string{"battery-ok", "control.json", "controller-line", "engine-net-lock", "engine.json", "engine.key",
+		"graphics-cards.json", "joined-as", "keep-gpu-free", "node.json", "node.lock", "node.log", "paused", "peer.crt", "peer.key",
+		"tray.lock", "tray.log"}
+)
+
+// nodeOwnName reports whether an entry of a node's data folder is Outpost's.
+func nodeOwnName(name string) bool {
+	return slices.Contains(nodeOwnDirs, name) || slices.ContainsFunc(nodeOwnFiles, func(f string) bool {
+		return name == f || strings.HasPrefix(name, f+".")
+	})
+}
+
+// systemsOwnNames are what a system puts into a folder or at the top of a disk by itself.
+var systemsOwnNames = []string{"lost+found", "System Volume Information", "$RECYCLE.BIN", "desktop.ini", "Thumbs.db", ".DS_Store",
+	".Spotlight-V100", ".fseventsd", ".Trashes", ".TemporaryItems", ".DocumentRevisions-V100"}
+
+// nodeFolderOK refuses a --data folder that holds other things than a node's. The installer gives the folder to the
+// service's account, or on Windows locks it for all but administrators, and on a shared disk that took other people's
+// files away from them. usual are the folders the installer uses by itself.
+func nodeFolderOK(dir string, usual ...string) error {
+	if slices.Contains(usual, dir) {
+		return nil
+	}
+	es, err := os.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	other := ""
+	for _, e := range es {
+		name := e.Name()
+		switch {
+		case strings.HasPrefix(name, "node.json") && nodeOwnName(name), name == "node.lock":
+			return nil // a node's folder, also one that was moved here or whose node was removed
+		case slices.Contains(systemsOwnNames, name) || strings.HasPrefix(name, ".Trash-"):
+			continue // an empty disk, or a folder that somebody made in Finder or Explorer
+		case name == "work" || name == "models" || name == "agent":
+			if in, err := os.ReadDir(filepath.Join(dir, name)); err == nil && len(in) == 0 {
+				continue // an install that ended before the node had joined
+			}
+		}
+		if other == "" {
+			other = name
+		}
+	}
+	if other == "" {
+		return nil
+	}
+	return fmt.Errorf("%s is not empty and is not a node's folder (it holds %s): the node's folder is taken over whole, so give it one of its own, e.g. --data %s", dir, other, systemdQuote(filepath.Join(dir, "outpost-node")))
 }
 
 // ---- an earlier install ----
@@ -142,6 +201,30 @@ func lockRoot(data string) string {
 		return parent
 	}
 	return data
+}
+
+// lockRootOK is nodeFolderOK for the folder above the data folder, where that is the one Windows locks (D:\outpost for
+// D:\outpost\node).
+func lockRootOK(data string) error {
+	root := lockRoot(data)
+	if root == data {
+		return nil
+	}
+	es, err := os.ReadDir(root)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, e := range es {
+		name := strings.ToLower(e.Name())
+		if name == strings.ToLower(filepath.Base(data)) || name == "node" || name == "controller" || strings.HasPrefix(name, "outpost.exe") || slices.Contains(systemsOwnNames, e.Name()) {
+			continue
+		}
+		return fmt.Errorf("%s holds other things than Outpost's (%s), and the install would lock all of it for other accounts: choose a folder that is not directly in one called outpost", root, e.Name())
+	}
+	return nil
 }
 
 // windowsExe is where the installer puts outpost.exe: inside the locked folder, because the service runs it as SYSTEM.

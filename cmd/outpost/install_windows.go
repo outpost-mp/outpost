@@ -34,14 +34,24 @@ func installNodeWindows(args []string) error {
 	}
 	asService := !*noService
 	oldExe, oldData := installedNode()
+	kept := "" // the installed node's own folder, which nobody typed now
 	if *data == "" {
-		kept, err := keptNodeData(oldData, defaultDataDir("node"))
+		k, err := keptNodeData(oldData, defaultDataDir("node"))
 		if err != nil {
 			return err
 		}
-		*data = kept
+		*data, kept = k, k
 	}
+	given := *data != "" && *data != kept
 	*data = installDataDir(*data, defaultDataDir("node"))
+	if given && !strings.EqualFold(*data, oldData) {
+		if err := nodeFolderOK(*data, defaultDataDir("node")); err != nil {
+			return err
+		}
+		if err := lockRootOK(*data); err != nil && !strings.EqualFold(*data, defaultDataDir("node")) {
+			return err
+		}
+	}
 
 	for _, d := range []string{*data, filepath.Join(*data, "work"), filepath.Join(*data, "models"), filepath.Join(*data, "agent")} {
 		if err := os.MkdirAll(d, 0o700); err != nil {

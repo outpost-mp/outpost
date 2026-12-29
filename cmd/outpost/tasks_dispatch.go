@@ -1142,9 +1142,13 @@ func (c *Controller) plannerWritesSubtask(ctx context.Context, t *Task, spec Pla
 				lost = cmp.Or(lost, fmt.Errorf("the planner's changes for %s could not be used: %s", f, firstLine(wrong[f], 200)))
 				feedback += "\n\nWhat you wrote for " + f + " was not used: " + wrong[f] + "."
 			case resp.Cut:
-				lost = cmp.Or(lost, fmt.Errorf("the planner's answer reached its length limit before %s was complete", f))
+				lost = cmp.Or(lost, fmt.Errorf("the planner's answer was cut off before %s was complete: %s", f, cutReason(resp)))
 			default:
-				lost = cmp.Or(lost, fmt.Errorf("the planner did not write %s", f))
+				why := ""
+				if t.cloudPlanner() && strings.TrimSpace(resp.Text) == "" {
+					why = ": " + paidEmptyReason(resp)
+				}
+				lost = cmp.Or(lost, fmt.Errorf("the planner did not write %s%s", f, why))
 			}
 		}
 		if lost == nil {

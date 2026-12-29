@@ -34,10 +34,15 @@ func buildForMissingGPU(h *Hello, rt *RuntimeInfo) string {
 // noteGPUsLocked puts a graphics card that went missing, or came back, into the node's history. c.mu must be held.
 func (c *Controller) noteGPUsLocked(id string, was, is *Hello) {
 	missed := was != nil && len(was.MissingGPUs) > 0
+	troubled := was != nil && was.GPUTrouble != ""
 	switch {
+	case is.GPUTrouble != "":
+		if !troubled || was.GPUTrouble != is.GPUTrouble {
+			c.recordNodeEvent(id, "note", "Graphics card not usable. "+is.GPUTrouble, "")
+		}
 	case !missed && len(is.MissingGPUs) > 0:
 		c.recordNodeEvent(id, "note", "Graphics card not found: "+gpuNames(is.MissingGPUs)+". The node keeps looking", "")
-	case missed && len(is.GPUs) > 0:
+	case (missed || troubled) && len(is.GPUs) > 0 && len(is.MissingGPUs) == 0:
 		c.recordNodeEvent(id, "note", "Graphics card found again: "+gpuNames(is.GPUs), "")
 		c.forgetNoRunLocked(id)
 	}

@@ -12,6 +12,7 @@ import (
 	"net/http/httptrace"
 	"net/url"
 	"os"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -249,8 +250,21 @@ func callOpenRouter(ctx context.Context, key, model string, req Request) (*Respo
 	if len(req.Tools) > 0 {
 		body["tools"] = ToolDefs(req.Tools)
 	}
-	if m := OpenRouterModels.Get(model); m != nil && m.maxOut > 0 && req.MaxTokens > m.maxOut {
-		body["max_tokens"] = m.maxOut
+	modelMax, afford := 0, 0
+	if m := OpenRouterModels.Get(model); m != nil {
+		limit := req.MaxTokens
+		if m.maxOut > 0 {
+			limit = min(limit, m.maxOut)
+		}
+		if m.Ctx > 0 { // the context has to hold the request too: about three characters a token, and some to spare
+			limit = min(limit, max(m.Ctx-req.Size()/3-2000, min(4000, m.Ctx/4)))
+		}
+		if limit < req.MaxTokens {
+			modelMax = limit
+		}
+		if modelMax > 0 {
+			body["max_tokens"] = modelMax
+		}
 	}
 	if req.WebSearch {
 		// OpenRouter's web plugin works with any model; the search cost is part of the reported usage cost.
@@ -294,6 +308,7 @@ func callOpenRouter(ctx context.Context, key, model string, req Request) (*Respo
 				sent.Store(true)
 			}
 		}}))
+		tried := time.Now()
 		resp, err := client.Do(hr)
 		if err != nil {
 			// Given up on while waiting for the answer to begin: the request was out, so its input may be billed.
@@ -303,6 +318,9 @@ func callOpenRouter(ctx context.Context, key, model string, req Request) (*Respo
 			}
 			if ctx.Err() != nil {
 				return spent(ctx.Err())
+			}
+			if time.Since(tried) >= client.Timeout {
+				return spent(errTooLong(client.Timeout))
 			}
 			lastErr = err
 		} else {
@@ -368,6 +386,7 @@ func callOpenRouter(ctx context.Context, key, model string, req Request) (*Respo
 				r.OutTokens += lost.OutTokens
 				r.CacheRead += lost.CacheRead
 				r.CostUSD += lost.CostUSD
+				r.ModelMax, r.Afford = modelMax, afford
 				return r, nil
 			}
 			// An error part way through an answer with nothing written is not billed, unless OpenRouter has it on record.
@@ -380,6 +399,9 @@ func callOpenRouter(ctx context.Context, key, model string, req Request) (*Respo
 				if ctx.Err() != nil {
 					return spent(ctx.Err())
 				}
+				if time.Since(tried) >= client.Timeout {
+					return spent(errTooLong(client.Timeout))
+				}
 			}
 			ce := &openRouterError{Status: resp.StatusCode}
 			if out.Error != nil {
@@ -390,6 +412,19 @@ func callOpenRouter(ctx context.Context, key, model string, req Request) (*Respo
 			}
 			if ce.Message == "" {
 				ce.Message = strings.TrimSpace(string(raw))
+			}
+			// OpenRouter refuses a max_tokens that the account's credit does not cover, and says what it would.
+			if m := canAfford.FindStringSubmatch(ce.Message); ce.Status == 402 && m != nil && afford == 0 {
+				need := req.MinTokens
+				if need <= 0 {
+					need = 4000
+				}
+				if n, err := strconv.Atoi(m[1]); err == nil && n >= min(need, req.MaxTokens) && n < req.MaxTokens {
+					modelMax, afford = 0, n
+					body["max_tokens"] = n
+					b, _ = json.Marshal(body)
+					continue
+				}
 			}
 			ce.Message = shortMsg(ce.Message)
 			// 400 bad request, 401 bad key, 402 out of credits, 403 moderation, 404 no such model.
@@ -404,6 +439,8 @@ func callOpenRouter(ctx context.Context, key, model string, req Request) (*Respo
 	}
 	return spent(lastErr)
 }
+
+var canAfford = regexp.MustCompile(`can only afford (\d+)`)
 
 // orStream is what is known about an answer besides its text.
 type orStream struct {

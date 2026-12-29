@@ -85,11 +85,11 @@ func TestClaudeCallInFull(t *testing.T) {
 	if c.path != "/v1/messages" || c.head.Get("x-api-key") != "KEY" || c.head.Get("anthropic-version") == "" || c.head.Get("content-type") != "application/json" {
 		t.Errorf("%s %v", c.path, c.head)
 	}
-	want := `{"max_tokens":50,"messages":[{"content":[{"source":{"data":"QUJD","media_type":"image/png","type":"base64"},"type":"image"},{"text":"ask","type":"text"}],"role":"user"}],"model":"claude-opus-5-5","system":[{"cache_control":{"type":"ephemeral"},"text":"sys","type":"text"}]}`
+	want := `{"max_tokens":50,"messages":[{"content":[{"source":{"data":"QUJD","media_type":"image/png","type":"base64"},"type":"image"},{"text":"ask","type":"text"}],"role":"user"}],"model":"claude-opus-5-5","stream":true,"system":[{"cache_control":{"type":"ephemeral"},"text":"sys","type":"text"}]}`
 	if js(c.body) != want {
 		t.Errorf("sent %s", js(c.body))
 	}
-	if _, err := CallClaude(context.Background(), "KEY", model, Request{User: "ask", WebSearch: true}); err != nil || c.body["messages"].([]any)[0].(map[string]any)["content"] != "ask" || c.body["tools"] == nil || c.body["temperature"] != nil || c.body["stream"] != nil {
+	if _, err := CallClaude(context.Background(), "KEY", model, Request{User: "ask", WebSearch: true}); err != nil || c.body["messages"].([]any)[0].(map[string]any)["content"] != "ask" || c.body["tools"] == nil || c.body["temperature"] != nil || c.body["stream"] != true {
 		t.Errorf("%v %s", err, js(c.body))
 	}
 	if _, err := CallClaude(context.Background(), "", model, Request{}); err == nil || !strings.Contains(err.Error(), "no Claude API key") {
@@ -409,5 +409,21 @@ func TestClaudeSmallerModelAndBrokenToolCall(t *testing.T) {
 		`{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"` + strings.Repeat("a", 400) + `"}}`}, "\n\ndata: ") + "\n\n"
 	if r, err := readClaudeStream(strings.NewReader(body), nil); err == nil || r.OutTokens != 100 {
 		t.Errorf("%+v %v", r, err)
+	}
+}
+
+// OpenRouter refuses a max_tokens the account's credit does not cover, and says what it does; the call is sent again
+// with that, unless it is too little to be of use.
+func TestOpenRouterCallCutToTheCredit(t *testing.T) {
+	broke := `{"error":{"code":402,"message":"This request requires more credits, or fewer max_tokens. You requested up to 128000 tokens, but can only afford 9000."}}`
+	ok := `{"choices":[{"message":{"content":"Hi"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"cost":0.001}}`
+	c := newCloud(t, reply{code: 402, body: broke}, reply{code: 200, body: ok})
+	r, err := CallOpenRouter(context.Background(), "KEY", "vendor/m", Request{User: "ask", MaxTokens: 128000, MinTokens: 8000})
+	if err != nil || r.Afford != 9000 || c.body["max_tokens"] != float64(9000) {
+		t.Fatalf("%+v %v %s", r, err, js(c.body))
+	}
+	c = newCloud(t, reply{code: 402, body: broke})
+	if _, err := CallOpenRouter(context.Background(), "KEY", "vendor/m", Request{User: "ask", MaxTokens: 128000, MinTokens: 20000}); err == nil || c.tries.Load() != 1 {
+		t.Fatalf("%v after %d tries", err, c.tries.Load())
 	}
 }

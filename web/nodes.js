@@ -90,6 +90,7 @@ function nodeFacts(n) {
     else if (bat && bat.bypass && !hb.paused) issues.push({ lvl: 'info', short: bat.on_battery ? `Battery${batteryPct(bat)}` : 'Hot', text: bypassText(bat) });
     else if (hb && hb.paused) issues.push({ lvl: 'warn', short: 'Paused', text: pauseText(n), ...(canPause(n) ? { act: 'node-resume', fix: 'Resume' } : {}) });
     if (h.os === 'linux' && ((h.gpus || []).some((x) => x.vendor !== 'apple') || (h.integrated_gpus || []).length) && !h.vulkan_available) issues.push({ lvl: 'warn', short: 'No Vulkan', text: 'GPU found, but no Vulkan driver, so models run on CPU.' });
+    if (gpuLost(h)) issues.push({ lvl: 'warn', short: 'GPU not used', text: gpuLost(h) });
     if ((h.missing_drivers || []).length) issues.push({ lvl: 'warn', short: 'GPU driver', text: `${h.missing_drivers.map((g) => g.name || 'A GPU').join(', ')} found, but no Vulkan driver for it, so it is not used.` });
     const st = (hb && hb.storage) || {}, left = h.models_free_bytes || (st.disk_total ? st.disk_free : null); // 0 is a full disk as well as an unknown one
     if (left != null && left < 10 * 1024 ** 3) issues.push({ lvl: 'warn', short: 'Low disk', text: `${bytes(left)} free for models. The next model copy may need a cleanup.`, act: 'clean', fix: 'Clean up…' });
@@ -547,6 +548,13 @@ async function detachEngine(id) {
   toast('Detached'); refresh();
 }
 
+// gpuLost says what is wrong with a graphics card that the node cannot find or use now, or ''.
+function gpuLost(h) {
+  const names = (h.missing_gpus || []).map((g) => g.name || 'A graphics card').join(', ');
+  if (h.gpu_trouble) return `${names ? names + ': ' : ''}${h.gpu_trouble}`;
+  return names ? `${names}: not found on this node, which keeps looking. A model loaded meanwhile runs on the processor. If you took it out on purpose, you can ignore this.` : '';
+}
+
 // simple: the details panel's short version (nodesettings.js): live numbers and the model box
 // without the settings lines, which live in the All settings window.
 function nodeCard(n, simple) {
@@ -611,6 +619,7 @@ function nodeCard(n, simple) {
       ${n.pool_names && n.pool_names.length ? `<div class="sub wrap u15">Pooled with <b>${n.pool_names.map(esc).join(', ')}</b></div>` : ''}
       ${engineSet}
       ${(h.missing_drivers || []).length ? `<div class="note warn u15">${h.missing_drivers.map((g) => esc(g.name || 'A GPU')).join(', ')}: found, but no Vulkan driver for ${h.missing_drivers.length > 1 ? 'them' : 'it'}, so ${h.missing_drivers.length > 1 ? 'they are' : 'it is'} not used. On the node: <code>${h.missing_drivers.some((g) => g.vendor === 'nvidia') ? 'install the NVIDIA driver from your distribution' : 'sudo apt install mesa-vulkan-drivers'}</code>${h.missing_drivers.some((g) => g.vendor === 'nvidia') && h.missing_drivers.some((g) => g.vendor !== 'nvidia') ? ' and <code>sudo apt install mesa-vulkan-drivers</code>' : ''}, then load the model again. Other distributions: the package that provides Vulkan drivers (for example <code>mesa-vulkan-drivers</code> or <code>vulkan-radeon</code>).</div>` : ''}
+      ${gpuLost(h) ? `<div class="note warn u15">${esc(gpuLost(h))}</div>` : ''}
       ${needsVulkan ? `<div class="note warn u15">GPU found, but no Vulkan driver, so models run on CPU. On the node: <code>sudo apt install libvulkan1 mesa-vulkan-drivers</code>, then load the model again.</div>` : ''}
     </div>`;
   const paneTop = `${typedExeNote(n.exe_update, "this node's")}

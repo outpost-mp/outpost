@@ -332,6 +332,14 @@ The node's History says "Graphics card not found" and "Graphics card found again
 Windows listed instead. If the card stays missing for more than a few minutes, check its driver and restart the machine.
 A model loaded with 0 GPU layers stays on the processor, as asked.
 
+**A node says its graphics card is not used, or "The NVIDIA driver was updated".** Most often a package manager
+updated the NVIDIA driver while the old driver was still running. Nothing can use the card until the computer is
+restarted (restarting Outpost is not enough). Outpost does not count such a card, does not let a software renderer such
+as llvmpipe stand in for it, and gives the node work only when no other node is ready. The node keeps looking, and once
+the card works its model is loaded on it again. The same goes for a driver that is not running, a card that stopped
+answering, and a driver that does not work with Vulkan; the message says which. `outpost hwinfo` on the machine shows
+what Outpost finds.
+
 **The model loads but is very slow.** It does not fit in GPU memory, or the node has no GPU. Use **Pick best** on
 the node, which only suggests models expected to reach your target speed (8 tokens a second by default), or see
 [Models](models.md) for context size and the other ways to make a model fit.

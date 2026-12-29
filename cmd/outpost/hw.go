@@ -25,6 +25,10 @@ type Hardware struct {
 	// node can show them, but only used (checkGPUs) when there is no discrete one.
 	Integrated []GPUInfo
 	Backends   []string
+	// GPUTrouble says why a card that is in the machine cannot be used, "" when none is like that. Such cards are in
+	// Unusable and in none of the lists above (hw_trouble.go).
+	GPUTrouble string
+	Unusable   []GPUInfo
 	// gpuDirs are the sysfs folders of GPUs, in the same order (Linux). The live readings of a heartbeat are matched
 	// to GPUs by their place in the list, so the sampler reads these folders and no list of its own (follow).
 	gpuDirs []string
@@ -47,10 +51,13 @@ func detectHardware() Hardware {
 		hw.CPU.Cores = min(hw.CPU.Cores, hw.CPU.Threads) // /proc/cpuinfo lists the cores this program may not use too
 		mi := readMeminfo()
 		hw.RAMBytes = mi["MemTotal"]
-		discrete := linuxGPUDevices()
-		hw.gpuDirs = discrete
+		discrete, broken, why := linuxGPUScan()
+		hw.gpuDirs, hw.GPUTrouble = discrete, why
+		if len(broken) > 0 {
+			hw.Unusable = linuxGPUs(broken)
+		}
 		hw.GPUs = linuxGPUs(discrete)
-		hw.Integrated = linuxIntegratedGPUs(discrete)
+		hw.Integrated = linuxIntegratedGPUs(append(slices.Clone(discrete), broken...))
 	case "darwin":
 		hw.CPU.Model = strings.TrimSpace(cmdOut("sysctl", "-n", "machdep.cpu.brand_string"))
 		if v, err := strconv.ParseUint(strings.TrimSpace(cmdOut("sysctl", "-n", "hw.memsize")), 10, 64); err == nil {
@@ -295,6 +302,12 @@ func readUint(p string) uint64 {
 // at boot can be after the node has started. So whoever keeps the list must take it again with each detection
 // (statSampler.follow).
 func linuxGPUDevices() []string {
+	usable, _, _ := linuxGPUScan()
+	return usable
+}
+
+// linuxGPUScan is linuxGPUDevices with the cards that cannot be used, which are not among the usable ones, and why.
+func linuxGPUScan() (usable, broken []string, why string) {
 	var all []sysGPU
 	smi := nvidiaSMI()
 	nv := 0
@@ -316,7 +329,15 @@ func linuxGPUDevices() []string {
 		}
 		all = append(all, sysGPU{dev, vendor, vram})
 	}
-	return pickDiscrete(all)
+	broken, why = brokenGPUs(all)
+	for i := range all {
+		if len(broken) > 0 && all[i].vendor == 0x10de {
+			// Still the big cards, although nvidia-smi may give no memory now: the graphics in the CPU do not take their place.
+			all[i].vram = max(all[i].vram, 4<<30)
+		}
+	}
+	usable = slices.DeleteFunc(pickDiscrete(all), func(d string) bool { return slices.Contains(broken, d) })
+	return usable, broken, why
 }
 
 // drmCards is where Linux lists graphics devices (a variable for tests).
@@ -592,6 +613,9 @@ func runHWInfo() {
 	hw := detectHardware()
 	fmt.Printf("CPU: %s (%d cores, %d threads, %d socket(s))\n", hw.CPU.Model, hw.CPU.Cores, hw.CPU.Threads, hw.CPU.Sockets)
 	fmt.Printf("RAM: %.1f GB\n", float64(hw.RAMBytes)/(1<<30))
+	if hw.GPUTrouble != "" {
+		fmt.Printf("GPU not usable: %s: %s\n", gpuNames(hw.Unusable), hw.GPUTrouble)
+	}
 	if len(hw.GPUs) == 0 {
 		fmt.Println("GPUs: none found (integrated graphics under 1 GB are ignored)")
 	}
