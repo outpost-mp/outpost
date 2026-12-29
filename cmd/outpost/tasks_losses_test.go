@@ -17,6 +17,10 @@ func codeLines(from, to int) string {
 	return b.String()
 }
 
+func cf(path, before, after string) changedFile {
+	return changedFile{path: path, before: before, after: after}
+}
+
 // What counts as a loss, and what is ordinary work.
 func TestLossesIn(t *testing.T) {
 	old := codeLines(0, 200)
@@ -24,25 +28,27 @@ func TestLossesIn(t *testing.T) {
 		files []changedFile
 		want  int
 	}{
-		"the fault":            {[]changedFile{{"d.md", bigDoc(), strings.Repeat("Something made up.\n", 70)}}, 1},
-		"cut off":              {[]changedFile{{"a.go", old, codeLines(0, 60)}}, 1},
-		"emptied":              {[]changedFile{{"a.go", old, ""}}, 1},
-		"few long lines":       {[]changedFile{{"a.md", strings.Repeat("one two three four five ", 300), "short"}}, 1},
-		"a picture":            {[]changedFile{{"a.png", "\x89PNG\x00" + strings.Repeat("\x00\x01", 3000), "a picture of a cat"}}, 1},
-		"one line changed":     {[]changedFile{{"a.go", old, strings.Replace(old, "compute7(", "other(", 1)}}, 0},
-		"a third removed":      {[]changedFile{{"a.go", old, codeLines(0, 140)}}, 0},
-		"moved to a new file":  {[]changedFile{{"a.go", old, codeLines(0, 50)}, {"b.go", "", codeLines(50, 200)}}, 0},
-		"indented anew":        {[]changedFile{{"a.go", old, strings.ReplaceAll(old, "\t", "        ")}}, 0},
-		"renamed all over":     {[]changedFile{{"a.go", old, strings.ReplaceAll(old, "input", "value")}}, 0},
-		"a small file is new":  {[]changedFile{{"a.go", codeLines(0, 20), "package a\n"}}, 0},
-		"a new file":           {[]changedFile{{"a.go", "", old}}, 0},
-		"a new picture for it": {[]changedFile{{"a.png", "\x89PNG\x00" + strings.Repeat("\x00\x01", 3000), "\x89PNG\x00"}}, 0},
+		"the fault":            {[]changedFile{cf("d.md", bigDoc(), strings.Repeat("Something made up.\n", 70))}, 1},
+		"cut off":              {[]changedFile{cf("a.go", old, codeLines(0, 60))}, 1},
+		"emptied":              {[]changedFile{cf("a.go", old, "")}, 1},
+		"few long lines":       {[]changedFile{cf("a.md", strings.Repeat("one two three four five ", 300), "short")}, 1},
+		"a picture":            {[]changedFile{cf("a.png", "\x89PNG\x00"+strings.Repeat("\x00\x01", 3000), "a picture of a cat")}, 1},
+		"one line changed":     {[]changedFile{cf("a.go", old, strings.Replace(old, "compute7(", "other(", 1))}, 0},
+		"a third removed":      {[]changedFile{cf("a.go", old, codeLines(0, 140))}, 0},
+		"moved to a new file":  {[]changedFile{cf("a.go", old, codeLines(0, 50)), cf("b.go", "", codeLines(50, 200))}, 0},
+		"indented anew":        {[]changedFile{cf("a.go", old, strings.ReplaceAll(old, "\t", "        "))}, 0},
+		"renamed all over":     {[]changedFile{cf("a.go", old, strings.ReplaceAll(old, "input", "value"))}, 0},
+		"a small file is new":  {[]changedFile{cf("a.go", codeLines(0, 20), "package a\n")}, 0},
+		"a new file":           {[]changedFile{cf("a.go", "", old)}, 0},
+		"too long to compare":  {[]changedFile{{path: "a.csv", was: 30 << 20, after: "a,b\n"}}, 1},
+		"long, and still is":   {[]changedFile{{path: "a.csv", was: 9 << 20, after: strings.Repeat("a,b\n", 5<<18)}}, 0},
+		"a new picture for it": {[]changedFile{cf("a.png", "\x89PNG\x00"+strings.Repeat("\x00\x01", 3000), "\x89PNG\x00")}, 0},
 	} {
 		if got := lossesIn(c.files); len(got) != c.want {
 			t.Errorf("%s: %+v", name, got)
 		}
 	}
-	if got := lossText(lossesIn([]changedFile{{"d.md", bigDoc(), "# x\n"}})); got != "d.md lost 821 of its 821 lines" {
+	if got := lossText(lossesIn([]changedFile{cf("d.md", bigDoc(), "# x\n")})); got != "d.md lost 821 of its 821 lines" {
 		t.Error(got)
 	}
 }
@@ -104,6 +110,20 @@ func TestALossWaitsForAPerson(t *testing.T) {
 	if !held() || pushed() != "" {
 		t.Fatal("the next request committed it")
 	}
+	// Undoing that second request leaves the first one's loss waiting.
+	und := httptest.NewRequest("POST", "/api/tasks/"+tk.ID+"/undo?round=2", nil)
+	und.SetPathValue("id", tk.ID)
+	w := httptest.NewRecorder()
+	if c.handleUndoRound(w, und); w.Code != 200 || !held() {
+		t.Fatalf("undo %d %s, held %v", w.Code, w.Body, held())
+	}
+	// A program connected over MCP cannot say yes.
+	r := httptest.NewRequest("POST", "/api/tasks/"+tk.ID+"/commit", nil)
+	r.SetPathValue("id", tk.ID)
+	w = httptest.NewRecorder()
+	if c.handleCommitHeld(w, r.WithContext(context.WithValue(r.Context(), mcpCallKey{}, true))); w.Code != 403 {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
 	// A yes to a version that is not there any more is no yes.
 	if w := commitHeld(c, tk.ID, `{"seen":["0000"]}`); w.Code != 409 || pushed() != "" {
 		t.Fatalf("%d %s", w.Code, w.Body)
@@ -136,12 +156,15 @@ func TestALossThatWasAskedFor(t *testing.T) {
 		plan Plan
 		self int
 		want int
+		ask  string // of a scheduled task
 	}{
-		"not asked": {Plan{}, 0, 1}, "asked": {Plan{Rewrite: []string{"guide.md"}}, 0, 0}, "nobody saw the plan": {Plan{Rewrite: []string{"guide.md"}}, 1, 1},
+		"not asked": {Plan{}, 0, 1, ""}, "asked": {Plan{Rewrite: []string{"guide.md"}}, 0, 0, ""}, "nobody saw the plan": {Plan{Rewrite: []string{"guide.md"}}, 1, 1, ""},
+		"scheduled, not named": {Plan{Rewrite: []string{"guide.md"}}, 0, 1, "Tidy up the docs"}, "scheduled, named": {Plan{Rewrite: []string{"guide.md"}}, 0, 0, "Write Guide.md anew with today's numbers"},
 	} {
 		c := testController(t)
 		tk := agentTask(t, map[string]string{"guide.md": bigDoc(), "old.md": bigDoc()})
 		tk.Plan, tk.SelfStarted = &tc.plan, tc.self
+		tk.Prompt, tk.Unattended = tc.ask, tc.ask != ""
 		if err := tk.writeFile("guide.md", "# Guide\n"); err != nil {
 			t.Fatal(err)
 		}

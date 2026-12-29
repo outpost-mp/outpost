@@ -24,4 +24,13 @@ func TestEditBlocks(t *testing.T) {
 			t.Errorf("%s: %+v", name, got)
 		}
 	}
+	whole := "<<<EDIT a.md>>>\n<<<OLD>>>\na\n<<<NEW>>>\nb\n<<<END>>>\n"
+	for text, broken := range map[string]bool{whole: false, whole + "<<<EDIT a.md>>>\n<<<OLD>>>\nc": true, "<<<EDIT a.md>>>\n<<<OLD>>>\nc\n<<<NEW>>>\nd\n" + whole: true, whole + "<<<OLD>>>\nc": true} {
+		if got := (&Response{Text: text}).BrokenEdits()["a.md"]; got != broken {
+			t.Errorf("%q: %v", text, got)
+		}
+	}
+	if !(&Response{Text: whole, Cut: true}).BrokenEdits()["a.md"] {
+		t.Error("an answer that broke off after a block counts as all there")
+	}
 }

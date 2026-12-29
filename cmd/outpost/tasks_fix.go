@@ -346,7 +346,7 @@ func (c *Controller) fixOnce(ctx context.Context, t *Task, plan *Plan, shownCmd,
 		}
 		return nil, err
 	}
-	changed = t.writeAnswer(resp, files, "a fix", plan, changed)
+	changed = t.writeAnswer(resp, files, "a fix", t.askedPlan(), changed)
 	t.touch(changed...)
 	return changed, nil
 }

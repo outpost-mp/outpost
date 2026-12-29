@@ -281,10 +281,20 @@ func (s shownFiles) take(resp *llmResponse, asked []string, plan *Plan, short ma
 		}
 		edits[f] = append(edits[f], e)
 	}
+	broken := resp.BrokenEdits()
+	for f := range broken {
+		if _, whole := got[f]; !whole && edits[f] == nil && slices.Contains(asked, f) {
+			edits[f] = []editBlock{}
+		}
+	}
 	for f, es := range edits {
 		old, exists := s[f]
 		if !exists {
 			wrong[f] = f + " does not exist yet: output it as a complete file"
+			continue
+		}
+		if broken[f] {
+			wrong[f] = "an edit block in your answer was not complete, or the answer broke off. Write all edit blocks for " + f + " again, and keep them short"
 			continue
 		}
 		text, err := applyEdits(f, old.text, es)
@@ -401,6 +411,10 @@ func (t *Task) writeAnswer(resp *llmResponse, prompt, what string, plan *Plan, c
 		old, ok := now(p)
 		if !ok {
 			t.logf("warn", "Ignored %s for %s: there is no such file to edit.", what, p)
+			continue
+		}
+		if resp.BrokenEdits()[p] {
+			t.logf("warn", "Ignored %s for %s: an edit was not complete, or the answer broke off.", what, p)
 			continue
 		}
 		text, err := applyEdits(p, old, edits[p])

@@ -595,7 +595,7 @@ func (c *Controller) reviewShots(ctx context.Context, t *Task, plan *Plan, shots
 	if i := strings.Index(resp.Text, "ISSUES:"); i >= 0 {
 		note = firstLine(strings.TrimSpace(resp.Text[i+len("ISSUES:"):]), 200)
 	}
-	changed := t.writeAnswer(resp, files, "a visual fix", plan, nil)
+	changed := t.writeAnswer(resp, files, "a visual fix", t.askedPlan(), nil)
 	if len(changed) == 0 {
 		return nil, "the screenshots look right.", nil
 	}

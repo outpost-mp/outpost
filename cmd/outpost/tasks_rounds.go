@@ -335,11 +335,12 @@ func (c *Controller) handleUndoRound(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	t.mu.Lock()
-	t.Touched, t.Losses, t.Held = nil, nil, false
+	t.Touched = nil
 	t.redoUndoneLocked(n)
 	t.addMsgLocked(TaskMessage{Role: "event", Kind: "event", Text: "Undid request " + strconv.Itoa(n) + ": " + countOf(restored, "file") + " put back to the state before it."})
 	t.ResultBytes = 0
 	t.mu.Unlock()
+	c.noteLosses(t) // an earlier request's loss still waits
 	t.logf("info", "Undid request %d (%d files).", n, restored)
 	writeJSON(w, 200, map[string]any{"ok": true, "files": restored})
 }

@@ -521,8 +521,8 @@ waits for you:
 
 A plan that means to write a file anew says so on its card (*Writes `notes.md` anew*), as it does for files it deletes. Approving
 the plan is your yes, so such a request is not held. When the project chat started the task without showing you a plan, that note does not count,
-and the result waits. Small files (under 40 lines and 4,000 characters) are not checked. A [chain](#saved-and-scheduled-tasks) stops at a result that lost
-a file, unless its next step is set to run always. A script can answer with `POST /api/tasks/{id}/commit`.
+and the result waits; for a scheduled task it counts only for files that its request names. Small files (under 40 lines and 4,000 characters) are not checked. A [chain](#saved-and-scheduled-tasks) stops at a result that lost
+a file, unless its next step is set to run always. A script can answer with `POST /api/tasks/{id}/commit`, if its token was made with "May approve held plans"; a program connected over MCP or a messaging app cannot.
 
 ## Saved and scheduled tasks
 

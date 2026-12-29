@@ -20,7 +20,7 @@ If the files are correct, answer with exactly:
 
 If something is wrong, output the corrected files, each one complete, and nothing else.
 ` + fileFormatHelp + `
-Only output files that belong to this subtask. Do not rewrite code that is already correct.
+Only output files that belong to this subtask. Do not rewrite code that is already correct. When the request shows a file as too long to write out again, change that file with edit blocks as described there, not as a complete file.
 
 For a file that existed before, you are also shown what your teammate changed: lines that start with - were removed, lines that start with + were added. Check the removed lines too. A line that was removed although the instructions do not ask for it is a mistake: put it back.`
 

@@ -517,7 +517,7 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 const workerSystem = `You are a careful coding worker on a team. Write complete, working code for the files you are assigned, following the plan's interfaces exactly so your files fit with your teammates' files.
 
 ` + fileFormatHelp + `
-Output only your assigned files, with no explanations before or after.`
+Output only your assigned files, with no explanations before or after. When the request shows a file as too long to write out again, change that file with edit blocks as described there, not as a complete file.`
 
 // subtaskResult is what a worker produced for a subtask, before it is written.
 type subtaskResult struct {
@@ -627,7 +627,7 @@ func (c *Controller) generateSubtask(ctx context.Context, t *Task, spec PlanSubt
 			continue
 		}
 		got := maps.Clone(kept)
-		wrong := shown.take(resp, spec.Files, plan, short, got)
+		wrong := shown.take(resp, spec.Files, t.askedPlan(), short, got)
 		var missing []string
 		for _, f := range spec.Files {
 			if text, ok := got[f]; strings.TrimSpace(text) == "" && !(ok && mayBeEmpty(f)) {
@@ -1083,7 +1083,8 @@ func (c *Controller) plannerBudget(t *Task) int {
 
 const plannerWriteSystem = `You are the lead engineer. A worker could not complete a subtask, so you write its files yourself, following the plan's interfaces exactly.
 
-` + fileFormatHelp
+` + fileFormatHelp + `
+When the request shows a file as too long to write out again, change that file with edit blocks as described there, not as a complete file.`
 
 func (c *Controller) plannerWritesSubtask(ctx context.Context, t *Task, spec PlanSubtask) error {
 	if spec.Kind == "investigate" {
@@ -1092,16 +1093,13 @@ func (c *Controller) plannerWritesSubtask(ctx context.Context, t *Task, spec Pla
 	user, shown := c.subtaskPrompt(t, spec, c.plannerBudget(t)/2, true)
 	user += "\n\nCurrent project files:\n" + repoSnapshot(t.repoDir(), c.plannerBudget(t)/2)
 	shown.seenIn(user)
-	t.mu.Lock()
-	plan := t.Plan
-	t.mu.Unlock()
 	got, short, feedback := map[string]string{}, map[string]bool{}, ""
 	for try := 1; ; try++ {
 		resp, err := c.plannerCall(ctx, t, llmRequest{System: plannerWriteSystem, User: user + feedback + shown.skeleton(spec.Files), MaxTokens: t.plannerOut(16000, cloudWriteOut), MinTokens: writeNeed, Temperature: 0.2, Label: "Writing " + spec.ID})
 		if err != nil {
 			return err
 		}
-		wrong := shown.take(resp, spec.Files, plan, short, got)
+		wrong := shown.take(resp, spec.Files, t.askedPlan(), short, got)
 		var lost error
 		feedback = ""
 		for _, f := range spec.Files {

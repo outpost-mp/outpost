@@ -16,8 +16,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -47,7 +49,10 @@ func contentSum(s string) string {
 }
 
 // changedFile is one file of a change. before is "" for a new one.
-type changedFile struct{ path, before, after string }
+type changedFile struct {
+	path, before, after string
+	was                 int64 // its length before, when it was too long to compare (before is "" then)
+}
 
 // tally counts the items of a list.
 func tally(items []string) map[string]int {
@@ -103,6 +108,10 @@ func lossesIn(files []changedFile) (out []FileLoss) {
 		return n
 	}
 	for i, f := range files {
+		if f.was > 2*int64(len(f.after)) {
+			out = append(out, FileLoss{Path: f.path, Before: int(f.was), After: len(f.after), Sum: contentSum(f.after)})
+			continue
+		}
 		if isSmall(f.before) {
 			continue
 		}
@@ -134,6 +143,26 @@ func lossesIn(files []changedFile) (out []FileLoss) {
 // rewrites says whether the plan names the file as one the request asks to write anew.
 func (p *Plan) rewrites(rel string) bool {
 	return p != nil && slices.ContainsFunc(p.Rewrite, func(f string) bool { return shortRel(f) == shortRel(rel) })
+}
+
+// askedPlan is the plan with only those files under "rewrite" that a person can have meant. A plan that started without
+// anyone seeing it does not decide that by itself: one from the project chat has none, and a scheduled task's only the
+// files that its request names.
+func (t *Task) askedPlan() *Plan {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	chat, alone := t.SelfStarted > 0 && t.SelfStarted == t.Round, t.approvesItselfLocked()
+	if t.Plan == nil || len(t.Plan.Rewrite) == 0 || !chat && !alone {
+		return t.Plan
+	}
+	p := *t.Plan
+	p.Rewrite = nil
+	for _, f := range t.Plan.Rewrite {
+		if !chat && strings.Contains(strings.ToLower(t.Prompt), strings.ToLower(path.Base(f))) {
+			p.Rewrite = append(p.Rewrite, f)
+		}
+	}
+	return &p
 }
 
 // cleanRewrites keeps of the plan's rewrite list the files that its subtasks write.
@@ -184,11 +213,11 @@ func (t *Task) contentNow(rel string) (string, bool) {
 // which is not a loss; one that the plan moved is compared at its new place.
 func (t *Task) changedSince(plan *Plan, rel, before string) (changedFile, bool) {
 	if after, ok := t.contentNow(rel); ok {
-		return changedFile{rel, before, after}, true
+		return changedFile{path: rel, before: before, after: after}, true
 	}
 	if to := plan.renamedTo(rel); to != "" {
 		if after, ok := t.contentNow(to); ok {
-			return changedFile{to, before, after}, true
+			return changedFile{path: to, before: before, after: after}, true
 		}
 	}
 	return changedFile{}, false
@@ -243,6 +272,10 @@ func (c *Controller) uncommitted(ctx context.Context, p *Project, t *Task, plan 
 		}
 		var n int64
 		if fmt.Sscan(size, &n); n > maxLossRead {
+			if f, ok := t.changedSince(plan, rel, ""); ok {
+				f.was = n
+				out = append(out, f)
+			}
 			continue
 		}
 		before, err := run("cat-file", "blob", "HEAD:"+rel)
@@ -271,12 +304,9 @@ func (c *Controller) uncommitted(ctx context.Context, p *Project, t *Task, plan 
 // findLosses looks at what the task is about to hand over: against the last commit in a project that is linked to git
 // (which has what an earlier request held back too), else against the files as the request found them.
 func (c *Controller) findLosses(ctx context.Context, t *Task) ([]FileLoss, error) {
+	plan := t.askedPlan()
 	t.mu.Lock()
-	plan, okd := t.Plan, t.LossOK
-	if t.SelfStarted > 0 && t.SelfStarted == t.Round && plan != nil { // nobody saw what the planner says was asked for
-		cp := *plan
-		cp.Rewrite, plan = nil, &cp
-	}
+	okd := maps.Clone(t.LossOK)
 	t.mu.Unlock()
 	var files []changedFile
 	if p := c.getProject(t.ProjectID); p != nil && p.GitURL != "" {
@@ -313,8 +343,9 @@ func (c *Controller) noteLosses(t *Task) {
 	if err != nil {
 		t.logf("warn", "Could not look at what the change removes: %v", err) // the commit looks again, and does not go on without
 	}
+	p := c.getProject(t.ProjectID)
 	t.mu.Lock()
-	t.Losses, t.Held = losses, false
+	t.Losses, t.Held = losses, len(losses) > 0 && p != nil && p.GitURL != ""
 	t.mu.Unlock()
 	if len(losses) > 0 {
 		t.logf("warn", "Most of a file is gone: %s.", lossText(losses))
@@ -351,6 +382,10 @@ func (c *Controller) handleCommitHeld(w http.ResponseWriter, r *http.Request) {
 	t := c.getTask(r.PathValue("id"))
 	if t == nil {
 		writeJSON(w, 404, map[string]string{"error": gone("task")})
+		return
+	}
+	if c.heldPlanBlocked(r) { // the yes is a person's, as for a held plan
+		writeJSON(w, 403, map[string]string{"error": "most of a file is gone, so a person looks first: open the task in Outpost and commit it there"})
 		return
 	}
 	var req struct {
