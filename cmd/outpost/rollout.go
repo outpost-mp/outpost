@@ -223,6 +223,7 @@ func (c *Controller) startRollout(ids []string) (string, error) {
 	if len(failures) > 0 {
 		text += ". Not started: " + strings.Join(failures, "; ")
 	}
+	run.left = append(run.left, failures...) // the text below is soon overwritten: the end of the run names them
 	rest := len(run.queue(infos))
 	for _, k := range run.waiting {
 		rest += len(groups[k])

@@ -332,7 +332,8 @@ func (c *Controller) runBuild(ctx context.Context, t *Task) bool {
 		return ctx.Err() == nil
 	}
 	chain := build
-	if setup := strings.TrimSpace(plan.SetupCommand); setup != "" {
+	setup := c.setupCommand(t, plan)
+	if setup != "" {
 		chain = setup + " && " + build
 	}
 	execs := c.execNodesFor(t)
@@ -359,7 +360,7 @@ func (c *Controller) runBuild(ctx context.Context, t *Task) bool {
 			patterns = append(patterns, p)
 		}
 	}
-	out, res, err := c.runExecJobFiles(ctx, node, c.execArgv(node, plan.SetupCommand, plan.BuildCommand), inputs, srcs, patterns, t.Title+" · build", buildTimeout)
+	out, res, err := c.runExecJobFiles(ctx, node, c.setupArgv(node, c.ownSetupCommand(t, plan) != "", setup, strings.TrimSpace(plan.BuildCommand)), inputs, srcs, patterns, t.Title+" · build", buildTimeout)
 	if ctx.Err() != nil || errors.Is(err, errCancelled) {
 		return false
 	}

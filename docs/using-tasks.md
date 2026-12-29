@@ -158,7 +158,7 @@ Each task is a conversation:
    the provider may bill more, such as for thinking). For OpenRouter it is the figure OpenRouter
    has on record for the call, read a few seconds later, and otherwise an estimate from the model's
    price for what was sent and what had arrived. Some providers behind OpenRouter keep writing (and
-   billing) after a stop, which the estimate does not include. Notes sent while it waits at the spending cap reach it the
+   billing) after a stop, which the estimate does not include. Calls of a task that is still writing hold their estimate under the caps, so calls made side by side cannot pass a cap together; when a cap leaves room for only one of them, the others wait for it rather than pausing the task. Notes sent while it waits at the spending cap reach it the
    same way once the cap is raised.
 5. **The result card** lists the files, the test outcome, and has **Download .zip** and **Show changes** buttons. If the
    plan has a **build command** (for example `sh build.sh`) and **artifact patterns** (for example
@@ -273,6 +273,14 @@ first failing test (pytest, unittest, go test, jest, cargo test) at the top, wit
 **Fix rounds and the test time limit.** By default the planner gets up to 3 fix rounds and one test run
 may take 10 minutes. Change both per task under **Change options** (1 to 8 rounds; 5 to 60 minutes), or
 as a project default in the project's settings (**Settings…** in the project's menu).
+
+**The project's own setup command.** A project can also have a **Setup command**, such as `go mod download` or
+`uv venv && uv pip install -r requirements.txt`. It runs in a task's copy of the project before the tests, the build
+and every command an agent runs (each gets a fresh copy, so it runs each time and counts in that run's time limit).
+It takes the place of the setup command the planner wrote; editing the setup command in a plan overrides it for that
+task. Only the owner can set it. It runs under the same [sandbox](security.md) as the tests: in strict mode the
+network opens only when the command line names an installer (`pip install`, `npm ci`, `go mod download`, `curl`),
+and then for the whole run, so put the installer in the command itself, not inside a script it calls.
 
 **The project's own test command.** When a project has a **Test command** (project settings), every task in it runs
 that command, whatever the planner had in mind, also when the plan has no tests. The plan card shows it. To run something

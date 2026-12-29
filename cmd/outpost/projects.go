@@ -54,7 +54,9 @@ type Project struct {
 	Planner     string `json:"planner,omitempty"`
 	ClaudeModel string `json:"claude_model,omitempty"` // "" follows the model in Settings
 	Review      *bool  `json:"review,omitempty"`
-	TestCommand string `json:"test_command,omitempty"`
+	// SetupCommand runs in a task's copy before its commands and tests, such as fetching dependencies.
+	SetupCommand string `json:"setup_command,omitempty"`
+	TestCommand  string `json:"test_command,omitempty"`
 	// FormatCommand is a format or lint check (for example `test -z "$(gofmt -l .)"`) run before the
 	// tests; a non-zero exit counts as a failing test run, so the fix rounds see its output.
 	FormatCommand string `json:"format_command,omitempty"`
@@ -241,6 +243,16 @@ func (c *Controller) projectTestCommand(t *Task) string {
 	return p.TestCommand
 }
 
+func (c *Controller) projectSetupCommand(t *Task) string {
+	p := c.getProject(t.ProjectID)
+	if p == nil {
+		return ""
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.SetupCommand
+}
+
 // execTask runs a task's execution phase. Tasks that work in the project's files take the project's slot
 // first, so one runs at a time; a task with files of its own waits for no other. A finished round is then committed (and pushed) before the slot is freed.
 func (c *Controller) execTask(ctx context.Context, t *Task) {
@@ -318,6 +330,7 @@ type projectView struct {
 	Planner       string              `json:"planner"`
 	ClaudeModel   string              `json:"claude_model"`
 	Review        *bool               `json:"review"`
+	SetupCommand  string              `json:"setup_command"`
 	TestCommand   string              `json:"test_command"`
 	FormatCommand string              `json:"format_command"`
 	AgentCommands string              `json:"agent_commands"`
@@ -383,7 +396,7 @@ func (c *Controller) projectViews(uid string) []projectView {
 		}
 		p.mu.Lock()
 		out = append(out, projectView{ID: p.ID, Name: p.Name, Created: p.Created, Planner: p.Planner, ClaudeModel: p.ClaudeModel, Review: p.Review,
-			TestCommand: p.TestCommand, FormatCommand: p.FormatCommand, AgentCommands: p.AgentCommands, FixRounds: p.FixRounds, TestMinutes: p.TestMinutes, NodeLabel: p.NodeLabel, Instr: p.Instructions, Suggest: append([]ProjectSuggestion(nil), p.Suggestions...), GitURL: p.GitURL, GitBranch: p.GitBranch, GitBase: p.GitBase, GitUser: p.GitUser,
+			SetupCommand: p.SetupCommand, TestCommand: p.TestCommand, FormatCommand: p.FormatCommand, AgentCommands: p.AgentCommands, FixRounds: p.FixRounds, TestMinutes: p.TestMinutes, NodeLabel: p.NodeLabel, Instr: p.Instructions, Suggest: append([]ProjectSuggestion(nil), p.Suggestions...), GitURL: p.GitURL, GitBranch: p.GitBranch, GitBase: p.GitBase, GitUser: p.GitUser,
 			GitToken: p.GitTokenEnc != "", GitKey: p.GitKeyEnc != "", GitPush: p.GitPush, GitPR: p.GitPR, GitTasks: p.GitTasks,
 			LastPush: p.LastPush, LastPR: p.LastPR, Pinned: p.Pinned, Tasks: counts[p.ID], Role: role, SharedWith: len(p.Members)})
 		if role != "owner" { // the owner's git credentials and settings are not the member's to see
@@ -423,6 +436,7 @@ type projectReq struct {
 	Planner       *string `json:"planner"`
 	ClaudeModel   *string `json:"claude_model"` // "" follows Settings
 	Review        *bool   `json:"review"`
+	SetupCommand  *string `json:"setup_command"`
 	TestCommand   *string `json:"test_command"`
 	FormatCommand *string `json:"format_command"`
 	AgentCommands *string `json:"agent_commands"`
@@ -459,6 +473,9 @@ func (c *Controller) applyProjectReq(p *Project, req projectReq) error {
 	if req.Review != nil {
 		v := *req.Review
 		p.Review = &v
+	}
+	if req.SetupCommand != nil {
+		p.SetupCommand = strings.TrimSpace(*req.SetupCommand)
 	}
 	if req.TestCommand != nil {
 		p.TestCommand = strings.TrimSpace(*req.TestCommand)
@@ -619,18 +636,19 @@ func (c *Controller) handleUpdateProject(w http.ResponseWriter, r *http.Request)
 	defer c.textMu.Unlock()
 	p.mu.Lock()
 	oldInstr, oldPlanner, oldName, oldAgent := p.Instructions, p.Planner, p.Name, p.AgentCommands
-	oldTest, oldFormat, oldModel := p.TestCommand, p.FormatCommand, p.ClaudeModel
+	oldTest, oldFormat, oldModel, oldSetup := p.TestCommand, p.FormatCommand, p.ClaudeModel, p.SetupCommand
 	p.mu.Unlock()
 	if c.projectAccess(c.me(r).ID, p) != "owner" { // people it is shared with may change the settings, not the name, git, pin or the commands every task runs on the owner's nodes
 		if (strings.TrimSpace(req.Name) != "" && strings.TrimSpace(req.Name) != oldName) || req.GitURL != "" || req.GitBranch != nil || req.GitBase != nil || req.GitUser != nil ||
 			req.GitToken != nil || req.GitSSHKey != nil || req.GitPush != nil || req.GitPR != nil || req.GitTasks != nil || req.Pinned != nil ||
 			(req.AgentCommands != nil && normAgentCommands(*req.AgentCommands) != oldAgent) ||
+			(req.SetupCommand != nil && strings.TrimSpace(*req.SetupCommand) != oldSetup) ||
 			(req.TestCommand != nil && strings.TrimSpace(*req.TestCommand) != oldTest) ||
 			(req.FormatCommand != nil && strings.TrimSpace(*req.FormatCommand) != oldFormat) ||
 			// The planner and its model decide whose money the owner's next tasks and chats spend, and how much.
 			(req.Planner != nil && strings.TrimSpace(*req.Planner) != oldPlanner) ||
 			(req.ClaudeModel != nil && strings.TrimSpace(*req.ClaudeModel) != oldModel) {
-			writeJSON(w, 403, map[string]string{"error": "only the project's owner can rename it, pin it, or change its git settings, planner, Claude model, test command, format check or Agent commands"})
+			writeJSON(w, 403, map[string]string{"error": "only the project's owner can rename it, pin it, or change its git settings, planner, Claude model, setup command, test command, format check or Agent commands"})
 			return
 		}
 	}
@@ -885,7 +903,7 @@ func (c *Controller) handleDuplicateProject(w http.ResponseWriter, r *http.Reque
 	}
 	p.mu.Lock()
 	cp := &Project{Schema: projectSchema, Owner: c.me(r).ID, ID: newID("proj"), Created: time.Now(), slot: make(chan struct{}, 1),
-		Name: copyName(p.Name), Planner: p.Planner, ClaudeModel: p.ClaudeModel, TestCommand: p.TestCommand, FormatCommand: p.FormatCommand, AgentCommands: p.AgentCommands, FixRounds: p.FixRounds,
+		Name: copyName(p.Name), Planner: p.Planner, ClaudeModel: p.ClaudeModel, SetupCommand: p.SetupCommand, TestCommand: p.TestCommand, FormatCommand: p.FormatCommand, AgentCommands: p.AgentCommands, FixRounds: p.FixRounds,
 		TestMinutes: p.TestMinutes, NodeLabel: p.NodeLabel, Instructions: p.Instructions,
 		GitURL: p.GitURL, GitBranch: p.GitBranch, GitBase: p.GitBase, GitParked: p.GitParked, GitUser: p.GitUser, GitTokenEnc: p.GitTokenEnc, GitKeyEnc: p.GitKeyEnc}
 	if p.Review != nil {

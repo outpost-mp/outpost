@@ -39,7 +39,7 @@ func (c *Controller) testAndFix(ctx context.Context, t *Task) {
 	choose := func() (testCmd, fmtCmd, cmd string, compileOnly bool) {
 		testCmd, fmtCmd = c.effectiveTestCommand(t, plan)
 		cmd = testCmd
-		if setup := strings.TrimSpace(plan.SetupCommand); setup != "" && cmd != "" {
+		if setup := c.setupCommand(t, plan); setup != "" && cmd != "" {
 			cmd = setup + " && " + cmd
 		}
 		compileOnly = plan.Fallback && strings.TrimSpace(plan.TestCommand) == "" && c.ownTestCommand(t, plan) == "" &&
@@ -117,7 +117,7 @@ func (c *Controller) testAndFix(ctx context.Context, t *Task) {
 		if len(skipped) > 0 {
 			t.logf("warn", "Not sent to the test node (over the 2 GiB limit): %s", strings.Join(skipped, ", "))
 		}
-		out, res, err := c.runExecJobFiles(ctx, node, c.execArgv(node, plan.SetupCommand, testCmd), inputs, srcs, nil, t.Title+" · tests", t.testLimit())
+		out, res, err := c.runExecJobFiles(ctx, node, c.setupArgv(node, c.ownSetupCommand(t, plan) != "", c.setupCommand(t, plan), testCmd), inputs, srcs, nil, t.Title+" · tests", t.testLimit())
 		status := ""
 		if res != nil {
 			status = res.Status
@@ -374,10 +374,56 @@ func (c *Controller) ownTestCommand(t *Task, plan *Plan) string {
 	return strings.TrimSpace(c.projectTestCommand(t))
 }
 
+// ownSetupCommand is the project's own setup command where it decides what runs, "" where the plan does: the person
+// changed it in the plan, or the plan is for mockups.
+func (c *Controller) ownSetupCommand(t *Task, plan *Plan) string {
+	if plan != nil && (plan.SetupEdited || plan.Mockup) {
+		return ""
+	}
+	return strings.TrimSpace(c.projectSetupCommand(t))
+}
+
+// setupCommand is what runs before the tests and the build: the project's own setup command, else the plan's.
+func (c *Controller) setupCommand(t *Task, plan *Plan) string {
+	return firstNonEmpty(c.ownSetupCommand(t, plan), strings.TrimSpace(plan.SetupCommand))
+}
+
+// agentSetupCommand goes in front of each command an agent runs, since every one gets a fresh copy of the project. It
+// is "" in a project without a setup command of its own: there the agent chains the steps it needs itself. A plan's
+// edited setup command takes the project's place here too.
+func (c *Controller) agentSetupCommand(t *Task) string {
+	if strings.TrimSpace(c.projectSetupCommand(t)) == "" {
+		return ""
+	}
+	t.mu.Lock()
+	plan := t.Plan
+	t.mu.Unlock()
+	if plan == nil {
+		return strings.TrimSpace(c.projectSetupCommand(t))
+	}
+	if plan.Mockup {
+		return ""
+	}
+	return c.setupCommand(t, plan)
+}
+
 // onlyReads reports whether the plan changes no file: every step looks at the project and reports.
 func (p *Plan) onlyReads() bool {
 	return len(p.Subtasks) > 0 && len(p.Delete)+len(p.Rename) == 0 &&
 		!slices.ContainsFunc(p.Subtasks, func(s PlanSubtask) bool { return s.Kind != "investigate" || s.Edits })
+}
+
+// useOwnSetupCommand is useOwnTestCommand for the setup command.
+func (c *Controller) useOwnSetupCommand(t *Task, plan *Plan) {
+	plan.SetupEdited = false
+	own := c.ownSetupCommand(t, plan)
+	if own == "" {
+		return
+	}
+	if was := strings.TrimSpace(plan.SetupCommand); was != "" && was != own {
+		t.logf("info", "Setup runs with the project's own command, %s, not the planner's (%s).", own, firstLine(was, 200))
+	}
+	plan.SetupCommand = own
 }
 
 // useOwnTestCommand puts the project's own test command into a plan just made, so that everything that shows or
