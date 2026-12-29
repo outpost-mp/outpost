@@ -117,17 +117,31 @@ func (c *Controller) holdForPick(t *Task, n int, files []string) (release func()
 	return release, nil
 }
 
+// handWarnedFor is how long a warning about a hand-saved file counts as read.
+const handWarnedFor = 10 * time.Minute
+
+type handWarning struct{ saved, at time.Time }
+
+func saveHandNotes(p *Project) {
+	if err := p.save(); err != nil {
+		log.Printf("project %s: could not save: %v", p.ID, explainErr(err))
+	}
+}
+
 // handSavedErr refuses once when the rounds in undo (ascending, all of one task) would write over a file that a person
-// saved from the preview panel after them: no kept copy holds that text, so it would be gone. It is said once, and
-// the same action again goes on, so that nobody is stuck with a file they do not want to keep.
+// saved from the preview panel after them: no kept copy holds that text, so it would be gone. The same action on the
+// same task within handWarnedFor goes on, so that nobody is stuck with a file they do not want to keep.
 func (c *Controller) handSavedErr(t *Task, undo []keptRound, done string) error {
 	p := c.getProject(t.ProjectID)
 	if p == nil {
 		return nil
 	}
+	t.mu.Lock()
+	warned := t.handWarned
+	t.mu.Unlock()
 	p.mu.Lock()
 	var lost []string
-	seen := map[string]bool{}
+	seen, now, warn, agreed := map[string]bool{}, time.Now(), map[string]handWarning{}, []string{}
 	for _, k := range undo {
 		for path := range k.m.Files {
 			if seen[path] {
@@ -135,22 +149,38 @@ func (c *Controller) handSavedErr(t *Task, undo []keptRound, done string) error 
 			}
 			seen[path] = true // the first round that changed it holds what an undo ends with
 			saved, at := p.HandSaved[path], k.m.Times[path]
-			if !saved.IsZero() && !at.IsZero() && saved.After(at) && k.before(path) != t.fileNow(path) {
-				lost = append(lost, path)
+			// Not when that same round wrote the file again after the save: the text is gone already.
+			if saved.IsZero() || at.IsZero() || !saved.After(at) || k.m.Last[path].After(saved) || k.before(path) == t.fileNow(path) {
+				continue
 			}
+			if w, ok := warned[path]; ok && w.saved.Equal(saved) && now.Sub(w.at) < handWarnedFor {
+				agreed = append(agreed, path)
+				continue
+			}
+			lost = append(lost, path)
+			warn[path] = handWarning{saved, now}
 		}
 	}
-	for _, path := range lost {
-		delete(p.HandSaved, path)
+	if len(lost) == 0 {
+		for _, path := range agreed {
+			delete(p.HandSaved, path) // it goes now
+		}
+	} else {
+		for _, path := range agreed {
+			warn[path] = warned[path]
+		}
 	}
 	p.mu.Unlock()
 	if len(lost) == 0 {
+		if len(agreed) > 0 {
+			saveHandNotes(p)
+		}
 		return nil
 	}
+	t.mu.Lock()
+	t.handWarned = warn // never changed in place, so it may be read without the lock
+	t.mu.Unlock()
 	sort.Strings(lost)
-	if err := p.save(); err != nil {
-		log.Printf("project %s: could not save: %v", p.ID, explainErr(err))
-	}
 	more := ""
 	if len(lost) > 1 {
 		more = " (and " + countOf(len(lost)-1, "other file") + ")"

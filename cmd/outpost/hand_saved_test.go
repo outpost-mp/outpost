@@ -65,8 +65,11 @@ func TestDroppingASaveTwiceBeforeItsWriterStartsDoesNotHang(t *testing.T) {
 func TestLateCostOfADeletedTaskKeepsNoTitle(t *testing.T) {
 	c := &Controller{dataDir: t.TempDir(), tasks: map[string]*Task{}}
 	c.forgetJobs("task_gone") // the task is deleted while the first call's cost is being looked up
-	if err := c.recordSpendFor("openrouter", "task_gone", "My private words", "OpenRouter", &llmResponse{CostUSD: 1}); err != nil {
-		t.Fatal(err)
+	c.forgetJobs("proj_gone")
+	for _, id := range []string{"task_gone", "projchat_proj_gone", "projdraft_proj_gone", "prreview_proj_gone"} {
+		if err := c.recordSpendFor("openrouter", id, "My private words", "OpenRouter", &llmResponse{CostUSD: 1}); err != nil {
+			t.Fatal(err)
+		}
 	}
 	b, err := os.ReadFile(c.spendLedger().path)
 	if err != nil || strings.Contains(string(b), "private words") || !strings.Contains(string(b), "task_gone") {

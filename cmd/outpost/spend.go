@@ -258,18 +258,20 @@ func (c *Controller) recordSpendFor(provider, id, title, label string, resp *llm
 		return nil
 	}
 	// A call that ends after its task was deleted (OpenRouter's cost can take a while) keeps its cost, not its title.
-	c.mu.Lock()
-	_, gone := c.forgotten[id]
-	if pid, ok := strings.CutPrefix(id, "projchat_"); ok && !gone {
-		_, gone = c.forgotten[pid]
+	l := c.spendLedger()
+	now := time.Now()
+	l.mu.Lock()
+	// Looked at under l.mu, so that a deletion either is seen here or finds this entry (l.mu is never taken under c.mu).
+	item := id
+	for _, prefix := range []string{"projchat_", "projdraft_", "prreview_"} {
+		item = strings.TrimPrefix(item, prefix)
 	}
+	c.mu.Lock()
+	_, gone := c.forgotten[item]
 	c.mu.Unlock()
 	if gone {
 		title = ""
 	}
-	l := c.spendLedger()
-	now := time.Now()
-	l.mu.Lock()
 	l.addLocked(now, provider, id, title, label, 1, resp.InTokens+resp.CacheRead+resp.CacheWrite, resp.OutTokens, resp.CostUSD, owner...)
 	if gone {
 		if ts := l.Months[monthKey(now)].Tasks[id]; ts != nil {
