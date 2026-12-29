@@ -13,6 +13,7 @@ import (
 	"io"
 	"io/fs"
 	"log"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -20,6 +21,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1693,8 +1695,8 @@ func (n *Node) runAccepted(ctx context.Context, cancel context.CancelFunc, jd Jo
 		}
 		spec.Argv = append([]string{selfExe, spec.Self}, spec.Argv...)
 	}
-	if _, err := exec.LookPath(spec.Argv[0]); err != nil {
-		fail(errf("exec_not_found", false, "%s is not installed on this node: install it there, or pick a node that has it", spec.Argv[0]))
+	if e := findCommand(dir, spec.Argv[0]); e != nil {
+		fail(e)
 		return
 	}
 
@@ -1810,6 +1812,26 @@ func (n *Node) runAccepted(ctx context.Context, cancel context.CancelFunc, jd Jo
 	finish()
 }
 
+// findCommand says why a job's command cannot be run, or nil. A name with a folder in it, such as ./build.sh, is a file
+// of the job, looked for where the command will run; a plain name is a program of this node.
+func findCommand(dir, name string) *ErrInfo {
+	if filepath.IsAbs(name) || filepath.Base(name) == name {
+		if _, err := exec.LookPath(name); err != nil {
+			return errf("exec_not_found", false, "%s is not installed on this node: install it there, or pick a node that has it", name)
+		}
+		return nil
+	}
+	p := filepath.Join(dir, name)
+	_, err := exec.LookPath(p)
+	if err == nil {
+		return nil
+	}
+	if _, err := os.Stat(p); err == nil {
+		return errf("exec_not_found", false, "%s is not marked as a program: make it executable, or start it with the program that reads it, such as sh %s", name, name)
+	}
+	return errf("exec_not_found", false, "%s is not in the job's folder", name)
+}
+
 // tailBuf keeps the last tailMax bytes written.
 type tailBuf struct {
 	mu    sync.Mutex
@@ -1857,6 +1879,7 @@ type streamer struct {
 	seq    int
 	cur    string
 	buf    []byte
+	half   map[string][]byte // stream -> the begun character it had written when another stream took over
 	tok    int
 	done   chan struct{}
 	closed sync.Once
@@ -1894,10 +1917,18 @@ func (w streamWriter) Write(p []byte) (int, error) {
 		return len(p), nil
 	}
 	s.mu.Lock()
-	if s.cur != w.stream && len(s.buf) > 0 {
-		s.flushLocked()
+	if s.cur != w.stream {
+		s.flushPartLocked()
+		if len(s.buf) > 0 {
+			if s.half == nil {
+				s.half = map[string][]byte{}
+			}
+			s.half[s.cur] = slices.Clone(s.buf)
+		}
+		s.buf = append(s.buf[:0], s.half[w.stream]...)
+		delete(s.half, w.stream)
+		s.cur = w.stream
 	}
-	s.cur = w.stream
 	s.buf = append(s.buf, p...)
 	if len(s.buf) >= 16<<10 {
 		s.flushPartLocked()
@@ -1944,6 +1975,10 @@ func (s *streamer) close() {
 		close(s.done)
 		s.mu.Lock()
 		s.flushLocked()
+		for _, stream := range slices.Sorted(maps.Keys(s.half)) { // never finished: shown as far as it came
+			s.cur, s.buf = stream, s.half[stream]
+			s.flushLocked()
+		}
 		s.mu.Unlock()
 	})
 }
