@@ -274,6 +274,11 @@ first failing test (pytest, unittest, go test, jest, cargo test) at the top, wit
 may take 10 minutes. Change both per task under **Change options** (1 to 8 rounds; 5 to 60 minutes), or
 as a project default in the project's settings (**Settings…** in the project's menu).
 
+**The project's own test command.** When a project has a **Test command** (project settings), every task in it runs
+that command, whatever the planner had in mind, also when the plan has no tests. The plan card shows it. To run something
+else once, edit the plan and change its test command. Mockups, and tasks that only look at the project and change nothing,
+do not run it. The plan's setup command still runs first.
+
 **Format or lint check.** A project can have one optional **Format or lint check** (project settings, next to the
 test command), for example `ruff check .` or `test -z "$(gofmt -l .)"`. It runs on the test node before the tests, in the same
 job: when it exits non-zero, the tests do not run, the run counts as failing, and the fix rounds get its output (and a note that

@@ -50,6 +50,7 @@ type Plan struct {
 	PreviewCommand string `json:"preview_command,omitempty"` // starts the app (Linux and macOS nodes)
 	PreviewURL     string `json:"preview_url,omitempty"`     // where it listens, on the node
 	Mockup         bool   `json:"mockup,omitempty"`          // variants to pick from, no real code yet
+	TestEdited     bool   `json:"test_edited,omitempty"`     // a person changed the test command of this plan: it wins over the project's own
 	Fallback       bool   `json:"fallback,omitempty"`        // the planner failed; this is the one-step agent plan the controller made (tasks_plan.go)
 }
 
