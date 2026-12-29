@@ -734,6 +734,10 @@ func (c *Controller) adoptFromShare(fm *foundModel) string {
 		c.mu.Unlock()
 		return "a model with that name is already in the library"
 	}
+	if twin := c.modelTwinLocked(m.Name); twin != "" {
+		c.mu.Unlock()
+		return twinError(twin)
+	}
 	m.Hashing = true
 	c.models[m.Name] = m
 	c.saveModelLocked(m)

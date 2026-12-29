@@ -938,6 +938,7 @@ func (ct *clusterTools) loadModel(ctx context.Context, model, node string) (stri
 		ct.c.endLoan(id) // asked for by name: no longer only a task's model (task_loans.go)
 		return pk.label + " is already loaded on " + nodeName + ".", true
 	}
+	hand := ct.c.handSeq(id) // a person's Load or Unload from here on, also while the card waits, stops the removals
 	plan, why := ct.c.planNamedLoad(id, pk)
 	if plan == nil {
 		return "Cannot load " + pk.label + " on " + nodeName + ": " + why + ".", false
@@ -975,7 +976,7 @@ func (ct *clusterTools) loadModel(ctx context.Context, model, node string) (stri
 	// Adding to the library and removing files take a while: they run on their own, and a failure shows in the node's details.
 	u, body := ct.user, ct.loadBody(id, pk.name)
 	go func() {
-		bctx, cancel := context.WithTimeout(context.Background(), ct.c.chatLoadLimit(pk.name))
+		bctx, cancel := context.WithTimeout(context.WithValue(context.Background(), sinceHandKey{}, planNote{hand: hand}), ct.c.chatLoadLimit(pk.name))
 		defer cancel()
 		fail := func(err error) {
 			log.Printf("load %s on %s from chat failed: %v", pk.name, id, explainErr(err))
@@ -997,6 +998,12 @@ func (ct *clusterTools) loadModel(ctx context.Context, model, node string) (stri
 			again, why := ct.c.planNamedLoad(id, pk)
 			if again == nil || !sameRemovals(again.Removals, plan.Removals) {
 				fail(errors.New("the node changed while waiting for your OK, so nothing was removed; try again" + map[bool]string{true: ": " + why, false: ""}[why != ""]))
+				return
+			}
+		}
+		if len(plan.Removals) > 0 {
+			if err := ct.c.sourceStillHas(bctx, plan); err != nil {
+				fail(fmt.Errorf("nothing was removed: %w", err))
 				return
 			}
 		}

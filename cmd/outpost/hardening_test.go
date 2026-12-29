@@ -255,7 +255,7 @@ func TestScheduledBackupPrunes(t *testing.T) {
 	}
 	c.settings = Settings{BackupEnabled: true, BackupDir: out, BackupPassEnc: enc}
 	for i := 1; i <= 9; i++ { // nine old copies
-		p := filepath.Join(out, "outpost-backup-2020010"+string(rune('0'+i))+"-000000.opb")
+		p := filepath.Join(out, "outpost-backup-2020010"+string(rune('0'+i))+"-000000"+ownerMark(t, c))
 		_ = os.WriteFile(p, []byte("x"), 0o600)
 		old := time.Now().Add(-time.Duration(30-i) * 24 * time.Hour)
 		_ = os.Chtimes(p, old, old)

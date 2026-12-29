@@ -70,8 +70,18 @@ func (c *Controller) saveSharesLocked() {
 	if c.dataDir == "" {
 		return
 	}
+	c.sharesUnsaved = false
 	b, _ := json.MarshalIndent(c.shares, "", "  ")
 	c.files.write(c.taskSharesPath(), b, 0o600, keepNoOld)
+}
+
+// flushShares saves the views counted since the last save.
+func (c *Controller) flushShares() {
+	c.shareMu.Lock()
+	defer c.shareMu.Unlock()
+	if c.sharesUnsaved {
+		c.saveSharesLocked()
+	}
 }
 
 func shareHash(token string) string {
@@ -257,10 +267,11 @@ func (c *Controller) shareLookup(token string, countView bool) *Task {
 		for _, s := range c.shares {
 			if s.ID == found.ID {
 				s.Views++
-				save := s.LastUsed == nil || isDue(*s.LastUsed, now, time.Minute)
 				s.LastUsed = &now
-				if save {
-					c.saveSharesLocked() // views are counted every time but saved at most once a minute
+				// Views are counted every time but saved at most once a minute, and by flushShares.
+				if c.sharesUnsaved = true; isDue(c.sharesViewSaved, now, time.Minute) {
+					c.sharesViewSaved = now
+					c.saveSharesLocked()
 				}
 			}
 		}

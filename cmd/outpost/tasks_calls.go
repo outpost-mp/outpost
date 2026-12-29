@@ -177,6 +177,7 @@ func fmtInt(n int) string {
 // for the task's own cap and "monthly" for the monthly cap of all cloud calls
 // (spend.go), which also lifts on its own when the next month starts.
 func (c *Controller) pauseForCap(ctx context.Context, t *Task, est float64, kind string) error {
+	defer countCapWait(ctx, time.Now())
 	t.mu.Lock()
 	from := t.Status
 	if from == "paused_cap" { // already paused (woken but still over a cap): keep where it came from

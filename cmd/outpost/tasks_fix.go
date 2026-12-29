@@ -64,6 +64,16 @@ func (c *Controller) testAndFix(ctx context.Context, t *Task) {
 	}
 	var history []string
 	nodeRetries, plannerRetries := 0, 0
+	// notRun is the status when the tests cannot be run now: tests that already failed stay failing.
+	failed := false
+	notRun := func() {
+		t.mu.Lock()
+		t.TestStatus = "skipped"
+		if failed {
+			t.TestStatus = "failing"
+		}
+		t.mu.Unlock()
+	}
 	t.actClear()
 	for round := 0; ; round++ {
 		if ctx.Err() != nil {
@@ -74,9 +84,7 @@ func (c *Controller) testAndFix(ctx context.Context, t *Task) {
 		}
 		execs := c.execNodesFor(t)
 		if len(execs) == 0 {
-			t.mu.Lock()
-			t.TestStatus = "skipped"
-			t.mu.Unlock()
+			notRun()
 			t.logf("warn", "%s To have tests run, turn on Allow commands for a node on the Nodes page.", c.noExecNote(t, "the tests were not run"))
 			c.finishTask(t)
 			return
@@ -87,9 +95,7 @@ func (c *Controller) testAndFix(ctx context.Context, t *Task) {
 				return // stopped during the install: the task is cancelled, not done
 			}
 			if len(capable) == 0 {
-				t.mu.Lock()
-				t.TestStatus = "skipped"
-				t.mu.Unlock()
+				notRun()
 				t.logf("warn", "No node that runs commands has %s, so the tests were not run. Install it on a node (Go can be installed from the Nodes page: the node's All settings, Commands).", c.missingToolsNote(execs, need))
 				c.finishTask(t)
 				return
@@ -131,6 +137,9 @@ func (c *Controller) testAndFix(ctx context.Context, t *Task) {
 			}
 			continue
 		}
+		if err == nil || status == "timed_out" {
+			nodeRetries = 0 // the limit is for one run of the tests, not for the whole task
+		}
 		var output string
 		passed, timedOut := false, ""
 		switch {
@@ -142,9 +151,7 @@ func (c *Controller) testAndFix(ctx context.Context, t *Task) {
 		case err != nil:
 			t.actEnd("bad", "Could not run the tests: "+firstLine(err.Error(), 120))
 			t.logf("warn", "Could not run the tests: %v", err)
-			t.mu.Lock()
-			t.TestStatus = "skipped"
-			t.mu.Unlock()
+			notRun()
 			c.finishTask(t)
 			return
 		default:
@@ -203,6 +210,7 @@ func (c *Controller) testAndFix(ctx context.Context, t *Task) {
 			c.finishTask(t)
 			return
 		}
+		failed = true
 		if round >= t.fixLimit() {
 			t.mu.Lock()
 			t.TestStatus = "failing"
@@ -323,9 +331,9 @@ func (c *Controller) fixOnce(ctx context.Context, t *Task, plan *Plan, shownCmd,
 		}
 	}
 	asked := fixRequest(t, budget)
+	files := repoSnapshotFirst(t.repoDir(), budget-len(asked)-len(shown)-earlier.Len()-4000, output)
 	user := t.instructionsBlock() + fmt.Sprintf("Project: %s\n%s\n%s\nTest command: %s\n\nTest output:\n%s%s\n\nProject files:\n%s",
-		plan.Title, plan.Summary, asked, shownCmd, shown, earlier.String(),
-		repoSnapshotFirst(t.repoDir(), budget-len(asked)-len(shown)-earlier.Len()-4000, output)) + t.steeringText()
+		plan.Title, plan.Summary, asked, shownCmd, shown, earlier.String(), files) + t.steeringText()
 	resp, err := c.plannerCall(ctx, t, llmRequest{System: fixSystem, User: user, MaxTokens: t.plannerOut(16000, cloudWriteOut), MinTokens: writeNeed, Temperature: 0.2, Label: fmt.Sprintf("Fix round %d", round+1)})
 	if err != nil {
 		if len(changed) > 0 && ctx.Err() == nil && !errors.Is(err, errCancelled) {
@@ -341,6 +349,11 @@ func (c *Controller) fixOnce(ctx context.Context, t *Task, plan *Plan, shownCmd,
 			t.logf("warn", "Ignored a fix for %s: it is hidden from models by %s, or that file itself.", p, ignoreFileName)
 			continue
 		}
+		// A file that was left out for size was never read: writing it whole would replace it with a guess.
+		if !slices.Contains(changed, p) && !shownWhole(t.repoDir(), files, p) {
+			t.logf("warn", "Ignored a fix for %s: the model was not shown the file, so it would have replaced it unread.", p)
+			continue
+		}
 		if err := t.writeFile(p, b.Content); err != nil {
 			t.logf("warn", "Ignored a fix for %s: %v", p, err)
 			continue
@@ -351,6 +364,20 @@ func (c *Controller) fixOnce(ctx context.Context, t *Task, plan *Plan, shownCmd,
 	}
 	t.touch(changed...)
 	return changed, nil
+}
+
+// shownWhole reports whether writing rel replaces nothing unread: it is a new file, or snapshot holds all of it.
+func shownWhole(repo, snapshot, rel string) bool {
+	rel = shortRel(rel)
+	full, err := safeJoin(repo, rel)
+	if err != nil {
+		return true // writeFile refuses it and says why
+	}
+	cur, err := os.ReadFile(full)
+	if os.IsNotExist(err) {
+		return true
+	}
+	return err == nil && strings.Contains(snapshot, fmt.Sprintf("<<<FILE %s>>>\n%s<<<END>>>\n", rel, cur))
 }
 
 // ownTestCommand is the project's own test command where it decides what this plan's test run executes, "" where the

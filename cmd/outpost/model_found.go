@@ -132,8 +132,12 @@ func (c *Controller) handleAdoptModel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c.mu.Lock()
-	taken := c.models[req.Name] != nil
+	taken, twin := c.models[req.Name] != nil, c.modelTwinLocked(req.Name)
 	c.mu.Unlock()
+	if twin != "" {
+		writeJSON(w, 409, map[string]string{"error": twinError(twin)})
+		return
+	}
 	if taken {
 		writeJSON(w, 409, map[string]string{"error": "a model with that name is already in the library"})
 		return

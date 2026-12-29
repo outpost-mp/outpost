@@ -226,28 +226,30 @@ type Controller struct {
 	setupAllow    []netip.Prefix // nil = private/LAN addresses only
 	setupMu       sync.Mutex     // makes "no password yet" + "set it" one step
 
-	nodes       map[string]*NodeRec
-	lives       map[string]*nodeLive     // per node: what is known about it while the controller runs (nodelive.go)
-	energy      *energyLedger            // see energy.go (guarded by mu)
-	captures    captureStore             // call captures (callcapture.go): memory only, admins only, off unless turned on
-	joinCodes   map[string]joinCode      // by their secret (joincodes.go)
-	sessions    map[sessKey]savedSession // by the hash of the cookie token (sessions.go)
-	apiTokens   []apiToken
-	shareMu     sync.Mutex   // shares (taskshare.go); never held while taking c.mu or a task lock
-	shares      []*TaskShare // task_shares.json
-	loginFails  map[string][]time.Time
-	loginBusy   map[string]int // sign-ins whose password is being checked, by the same keys (loginTurn)
-	loginWake   wakeup
-	jobs        map[string]*JobRec   // with jobOrder changed only by addJobLocked and dropJobLocked
-	jobOrder    []string             // their ids, oldest first
-	forgotten   map[string]time.Time // ids of deleted items, for jobs that start after the delete (forget.go)
-	releases    map[string]*Release
-	ghState     ghUpdateState
-	ghRuns      int           // counts the update checks (ghUpdateState.run)
-	ghRunning   bool          // the update loop was started (a real controller, not a unit test): only then may Add node trigger a check
-	ghAllQueued bool          // an Add node check is already waiting for a running check: more clicks do not queue another
-	ghWantAll   bool          // set once Add node is used: the update check then keeps every platform's binary, not only the ones in use
-	ownBuildC   ownBuildCache // the running program, served by Add node (controller_addnode.go)
+	nodes           map[string]*NodeRec
+	lives           map[string]*nodeLive     // per node: what is known about it while the controller runs (nodelive.go)
+	energy          *energyLedger            // see energy.go (guarded by mu)
+	captures        captureStore             // call captures (callcapture.go): memory only, admins only, off unless turned on
+	joinCodes       map[string]joinCode      // by their secret (joincodes.go)
+	sessions        map[sessKey]savedSession // by the hash of the cookie token (sessions.go)
+	apiTokens       []apiToken
+	shareMu         sync.Mutex   // shares (taskshare.go); never held while taking c.mu or a task lock
+	shares          []*TaskShare // task_shares.json
+	sharesViewSaved time.Time    // when views were last saved (shareMu)
+	sharesUnsaved   bool         // views counted since then (shareMu)
+	loginFails      map[string][]time.Time
+	loginBusy       map[string]int // sign-ins whose password is being checked, by the same keys (loginTurn)
+	loginWake       wakeup
+	jobs            map[string]*JobRec   // with jobOrder changed only by addJobLocked and dropJobLocked
+	jobOrder        []string             // their ids, oldest first
+	forgotten       map[string]time.Time // ids of deleted items, for jobs that start after the delete (forget.go)
+	releases        map[string]*Release
+	ghState         ghUpdateState
+	ghRuns          int           // counts the update checks (ghUpdateState.run)
+	ghRunning       bool          // the update loop was started (a real controller, not a unit test): only then may Add node trigger a check
+	ghAllQueued     bool          // an Add node check is already waiting for a running check: more clicks do not queue another
+	ghWantAll       bool          // set once Add node is used: the update check then keeps every platform's binary, not only the ones in use
+	ownBuildC       ownBuildCache // the running program, served by Add node (controller_addnode.go)
 
 	settings      Settings
 	sentOnce      onceStore                                // messages the web UI may send twice (once.go)
@@ -274,7 +276,6 @@ type Controller struct {
 	asks          askWaiters           // node.ask requests waiting for their answer (node_ask.go)
 	check         clusterCheck         // the last Check cluster run (clustercheck.go)
 	lastBackup    *backupCheck         // the newest scheduled backup, read back after writing
-	backupAnew    bool                 // the passphrase was changed: the next scheduled backup is made whatever the age of the newest
 	storage       storageState         // disk use and clean-up (storage.go)
 	stash         stashStore           // the Stash: resources chats and tasks can search (stash.go)
 	holdNo        int                  // counts the versions left by a node (unholdRollback)
