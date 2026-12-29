@@ -179,8 +179,9 @@ func fmtInt(n int) string {
 }
 
 // pauseForCap waits until the cap is raised or the planner switched. kind is ""
-// for the task's own cap and "monthly" for the monthly cap of all cloud calls
-// (spend.go), which also lifts on its own when the next month starts.
+// for the task's own cap, "monthly" for the monthly cap of all cloud calls
+// (spend.go) and "project" for the project's (project_cap.go); the monthly ones
+// also lift on their own when the next month starts.
 func (c *Controller) pauseForCap(ctx context.Context, t *Task, est float64, kind string) error {
 	defer countCapWait(ctx, time.Now())
 	t.mu.Lock()
@@ -198,6 +199,9 @@ func (c *Controller) pauseForCap(ctx context.Context, t *Task, est float64, kind
 		}
 		if kind == "monthly" {
 			return errors.New("the monthly spending cap is reached: raise it on the Usage page, or use a planner on your nodes")
+		}
+		if kind == "project" {
+			return errors.New("the project's monthly spending cap is reached: raise it in the project's settings, or use a planner on your nodes")
 		}
 		return errors.New("this task's spending cap is reached: raise it on the task, or use a planner on your nodes")
 	}
@@ -218,6 +222,13 @@ func (c *Controller) pauseForCap(ctx context.Context, t *Task, est float64, kind
 		c.notifyTask(t, "cap", fmt.Sprintf("Paused at the monthly cap: %s of %s spent this month. Raise it on the Usage page or switch to a local planner.", fmtUSD(spent), fmtUSD(limit)))
 		t.logf("warn", "Paused: the next cloud model call (about %s) would pass the %s monthly cap (spent %s this month). Raise it on the Usage page, switch to a local planner, or wait for next month.", fmtUSD(est), fmtUSD(limit), fmtUSD(spent))
 		tm := time.NewTicker(time.Minute) // by the clock on the wall: one long timer stands still while the machine sleeps
+		defer tm.Stop()
+		nextMonth = tm.C
+	} else if kind == "project" {
+		limit, spent := c.projectCap(c.spendProject(t.ID))
+		c.notifyTask(t, "cap", fmt.Sprintf("Paused at the project's monthly cap: %s of %s spent this month. Raise it in the project's settings or switch to a local planner.", fmtUSD(spent), fmtUSD(limit)))
+		t.logf("warn", "Paused: the next cloud model call (about %s) would pass the project's %s monthly cap (spent %s this month). Raise it in the project's settings, switch to a local planner, or wait for next month.", fmtUSD(est), fmtUSD(limit), fmtUSD(spent))
+		tm := time.NewTicker(time.Minute)
 		defer tm.Stop()
 		nextMonth = tm.C
 	} else {
@@ -258,15 +269,19 @@ func (c *Controller) pauseForCap(ctx context.Context, t *Task, est float64, kind
 	return nil
 }
 
-// capKindLocked is the cap a paused task shows: the monthly one while any of its calls waits there, because raising
-// the monthly cap only wakes tasks that show it (wakeMonthlyPaused). t.mu must be held.
+// capKindLocked is the cap a paused task shows: the monthly one while any of its calls waits there, then the
+// project's, because raising one of those only wakes tasks that show it (wakeCapPaused). t.mu must be held.
 func (t *Task) capKindLocked() string {
+	shown := ""
 	for _, k := range t.capWaiting {
 		if k == "monthly" {
 			return k
 		}
+		if k == "project" {
+			shown = k
+		}
 	}
-	return ""
+	return shown
 }
 
 // passResume hands a Resume on to the task's other calls that wait at a cap. Two can wait at once (a subtask being

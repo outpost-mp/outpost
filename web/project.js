@@ -927,7 +927,7 @@ function pjSetFields(id) {
   const f = (k) => $('pj-set-body').querySelector(`[data-pf=${k}]`);
   const o = { instructions: $('pj-edit-instr').value, review: f('review').checked, fix_rounds: +f('fix_rounds').value, test_minutes: +f('test_minutes').value, node_label: f('node_label').value };
   if (f('git_push')) { o.git_push = f('git_push').checked; o.git_pr = f('git_pr').checked; o.git_tasks = f('git_tasks').checked; o.git_base = f('git_base').value.trim(); }
-  if (pjIsOwner(projectById(id) || {})) Object.assign(o, { name: $('pj-edit-name').value.trim(), planner: f('planner').value, claude_model: f('claude_model').value, setup_command: f('setup_command').value, test_command: f('test_command').value, format_command: f('format_command').value, agent_commands: f('agent_commands').value });
+  if (pjIsOwner(projectById(id) || {})) Object.assign(o, { name: $('pj-edit-name').value.trim(), planner: f('planner').value, claude_model: f('claude_model').value, monthly_cap_usd: +f('monthly_cap_usd').value || 0, setup_command: f('setup_command').value, test_command: f('test_command').value, format_command: f('format_command').value, agent_commands: f('agent_commands').value });
   return o;
 }
 const pjSetDirty = (id) => !!pjSetWas && pjSetWas.id === id && Object.entries(pjSetFields(id)).some(([k, v]) => v !== pjSetWas[k]);
@@ -950,6 +950,7 @@ function openPjSettings(id = pageArg, focus) {
     <select id="pj-set-planner" data-pf="planner" data-id="${esc(p.id)}" ${pjIsOwner(p) ? '' : 'disabled title="Only the owner can change the planner"'}><option value="">Default planner (set in Settings → Tasks)</option>${plannerOptions(p.planner || '__none__')}</select></div>
     <div><label for="pj-set-model">Claude model <span class="hint">(when Claude plans or answers)</span></label>
     <select id="pj-set-model" data-pf="claude_model" data-id="${esc(p.id)}" ${pjIsOwner(p) ? '' : 'disabled title="Only the owner can change the Claude model"'}>${pjModelOptions(p.claude_model || '')}</select></div></div>
+    ${pjIsOwner(p) ? `<label for="pj-set-cap">Monthly spending cap <span class="hint">(US dollars of Claude and OpenRouter for this project, besides the cap in Settings; empty = none of its own)</span></label><input id="pj-set-cap" type="number" min="0" step="1" data-pf="monthly_cap_usd" data-id="${esc(p.id)}" value="${p.monthly_cap_usd || ''}" placeholder="no cap of its own"><p class="hint">${usd(p.month_spent_usd || 0)} spent this month.</p>` : ''}
     <label>Setup command <span class="hint">(optional; runs in a task's copy before its commands and tests, in place of the plan's. The network opens when it names an installer)</span></label><input data-pf="setup_command" data-id="${esc(p.id)}" value="${esc(p.setup_command || '')}" ${ownerOnly} placeholder="none, for example go mod download">
     <label>Test command</label><input data-pf="test_command" data-id="${esc(p.id)}" value="${esc(p.test_command)}" ${ownerOnly} placeholder="none, for example go test ./...">
     <label>Format or lint check <span class="hint">(optional; runs before the tests, and a failure goes to the fix rounds. It passes when it exits 0, so for gofmt use <code>test -z "$(gofmt -l .)"</code>)</span></label><input data-pf="format_command" data-id="${esc(p.id)}" value="${esc(p.format_command || '')}" ${ownerOnly} placeholder="none, for example ruff check .">

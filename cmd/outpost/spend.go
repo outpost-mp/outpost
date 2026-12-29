@@ -49,8 +49,9 @@ type spendTask struct {
 }
 
 type spendMonth struct {
-	Days  map[string]*spendDay  `json:"days"`  // "01".."31"
-	Tasks map[string]*spendTask `json:"tasks"` // by task id
+	Days     map[string]*spendDay  `json:"days"`               // "01".."31"
+	Tasks    map[string]*spendTask `json:"tasks"`              // by task id
+	Projects map[string]float64    `json:"projects,omitempty"` // what each project cost (project_cap.go)
 }
 
 type spendLedger struct {
@@ -258,6 +259,7 @@ func (c *Controller) recordSpendFor(provider, id, title, label string, resp *llm
 		return nil
 	}
 	// A call that ends after its task was deleted (OpenRouter's cost can take a while) keeps its cost, not its title.
+	project := c.spendProject(id) // before l.mu, which is never held while another lock is taken
 	l := c.spendLedger()
 	now := time.Now()
 	l.mu.Lock()
@@ -277,6 +279,13 @@ func (c *Controller) recordSpendFor(provider, id, title, label string, resp *llm
 		if ts := l.Months[monthKey(now)].Tasks[id]; ts != nil {
 			ts.Deleted, ts.Title = true, ""
 		}
+	}
+	if project != "" {
+		m := l.Months[monthKey(now)]
+		if m.Projects == nil {
+			m.Projects = map[string]float64{}
+		}
+		m.Projects[project] += resp.CostUSD
 	}
 	l.pruneLocked(now)
 	err := l.saveLocked()
@@ -335,7 +344,10 @@ func (c *Controller) monthlyCap() (limit, spent float64) {
 
 // wakeMonthlyPaused nudges tasks paused by the monthly cap so they check it again
 // (after the cap is raised or turned off).
-func (c *Controller) wakeMonthlyPaused() {
+func (c *Controller) wakeMonthlyPaused() { c.wakeCapPaused("monthly", "") }
+
+// wakeCapPaused does that for the tasks paused at a cap of this kind, in this project when one is given.
+func (c *Controller) wakeCapPaused(kind, project string) {
 	c.holds.wake()
 	c.mu.Lock()
 	tasks := make([]*Task, 0, len(c.tasks))
@@ -345,7 +357,7 @@ func (c *Controller) wakeMonthlyPaused() {
 	c.mu.Unlock()
 	for _, t := range tasks {
 		t.mu.Lock()
-		ch, hit := t.resume, t.Status == "paused_cap" && t.CapKind == "monthly"
+		ch, hit := t.resume, t.Status == "paused_cap" && t.CapKind == kind && (project == "" || t.ProjectID == project)
 		if hit {
 			t.capWokenTo = t.capSeq // every call that waits now is woken by this (passResume)
 		}

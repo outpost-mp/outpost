@@ -48,7 +48,7 @@ func (c *Controller) chatSearchBrief(ctx context.Context, chatID string, hist []
 		provider = "openrouter"
 		_ = openRouterCatalog().Refresh(ctx, c.openRouterKey(), false)
 	}
-	if limit, spent := c.monthlyCap(); limit > 0 {
+	if limit, spent, _ := c.capFor("chat_" + chatID); limit > 0 {
 		maxOut, _, ok := fitOutput(func(n int) float64 {
 			if viaOR {
 				return openRouterEstimate(orModel, req.Size(), n) + webSearchUses*0.004 // OpenRouter charges about $4 per 1,000 results

@@ -72,7 +72,7 @@ func (c *Controller) suggestFromFailure(t *Task) {
 			t.logf("info", "No project rule suggested: the call would pass the cost cap.")
 			return
 		}
-		if limit, spent := c.monthlyCap(); limit > 0 {
+		if limit, spent, _ := c.capFor(t.ID); limit > 0 {
 			if _, _, ok := fitOutput(estFor, lr.MaxTokens, lr.MinTokens, limit-spent); !ok {
 				t.logf("info", "No project rule suggested: the call would pass the monthly cap.")
 				return

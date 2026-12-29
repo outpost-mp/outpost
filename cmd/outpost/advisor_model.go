@@ -181,10 +181,10 @@ func (c *Controller) advisePaid(ctx context.Context, choice string, a adviceAsk)
 		}
 		return estimateCost(model, req.Size(), n)
 	}
-	if limit, spent := c.monthlyCap(); limit > 0 {
+	if limit, spent, name := c.capFor(a.id); limit > 0 {
 		maxOut, _, ok := fitOutput(estFor, req.MaxTokens, cloudDefaultNeed, limit-spent)
 		if !ok {
-			return nil, errors.New("asking the advisor would pass the monthly spending cap")
+			return nil, errors.New("asking the advisor would pass the " + name)
 		}
 		req.MaxTokens = maxOut
 	}
