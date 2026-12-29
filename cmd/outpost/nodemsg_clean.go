@@ -100,6 +100,7 @@ func (h *Hello) clean() {
 	clampFloats(h)
 	h.UptimeS, h.MachineUptimeS = clampI(h.UptimeS, 0, maxReportedUptimeS), clampI(h.MachineUptimeS, 0, maxReportedUptimeS)
 	h.MissingGPUs = h.MissingGPUs[:min(len(h.MissingGPUs), maxReportedGPUs)]
+	h.GPUTrouble = cutText(h.GPUTrouble)
 	h.LinkStory, h.RunID, h.SawLine = cutText(h.LinkStory), cleanText(h.RunID, 64), cleanText(h.SawLine, 64)
 	h.LoadedModel = cleanModelName(h.LoadedModel)
 	// A model whose file names do not stay in its folder is not a model this node holds (modelFileInside).

@@ -126,14 +126,20 @@ type nodeScore struct {
 	Clean  float64
 	CleanN int
 	Tiny   bool // under tinyParams, and no tier set by hand
+	NoGPU  bool // its model runs on the processor because the node's graphics card cannot be found or used
 }
 
 // tinyParams (billions) is below what writes or reviews project files usefully. On the lab a 0.5b and a 2b model left out
 // options the plan named, failed most answers and approved faulty files, and one subtask of theirs spoils a whole task.
 const tinyParams = 3
 
-// withoutTiny leaves tiny models out when a medium or large one is ready, busy or not.
+// withoutTiny leaves tiny models out when a medium or large one is ready, busy or not. Before that it leaves out a node
+// that lost its graphics card when another node is ready whose model is not tiny: on the lab one such node took up to 29
+// minutes for an answer.
 func withoutTiny(ns []nodeScore) []nodeScore {
+	if slices.ContainsFunc(ns, func(n nodeScore) bool { return !n.NoGPU && !n.Tiny }) {
+		ns = slices.DeleteFunc(slices.Clone(ns), func(n nodeScore) bool { return n.NoGPU })
+	}
 	if !slices.ContainsFunc(ns, func(n nodeScore) bool { return n.Tier >= tierMedium }) {
 		return ns
 	}
@@ -381,7 +387,18 @@ func (c *Controller) scoreLocked(id string) nodeScore {
 	if n := c.nodes[id]; n != nil {
 		s.Read = n.ReadTPS[hb.LoadedModel]
 	}
+	if c.lostGPULocked(id) {
+		s.NoGPU, s.Speed, s.Read = true, 0, 0 // the measured speeds were the card's
+	}
 	return s
+}
+
+// lostGPULocked says whether the node's model runs on the processor because a card in it cannot be used. A card that is
+// merely gone does not count: it may have been taken out on purpose. c.mu must be held.
+func (c *Controller) lostGPULocked(id string) bool {
+	n, hb := c.nodes[id], c.peekLiveLocked(id).hb
+	return n != nil && n.Hello != nil && n.Hello.GPUTrouble != "" && hb != nil && hb.RunsWithoutGPU &&
+		(n.LoadPrefs == nil || n.LoadPrefs.GPULayers != "0") // the processor was asked for: nothing is lost
 }
 
 // speedLocked is the node's loaded model and its measured tokens per second with it, 0 when unknown.

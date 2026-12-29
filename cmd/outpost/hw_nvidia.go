@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log"
 	"os/exec"
 	"strconv"
@@ -75,6 +76,9 @@ func querySMI(tool *hwTool) map[string]nvidiaStat {
 		out, _ = tool.ask("--query-gpu=pci.bus_id,memory.total,memory.used,utilization.gpu,temperature.gpu", "--format=csv,noheader,nounits")
 		rows = parseNvidiaSMI(out)
 	}
+	if !hung && !tool.hangs() {
+		smiProblem.Store(smiProblemIn(out, len(rows) > 0))
+	}
 	if len(rows) == 0 {
 		return nil
 	}
@@ -98,10 +102,12 @@ type hwTool struct {
 	hung    bool
 	next    time.Time // when it is tried again
 	running int       // runs that have not ended
+	// saysWhy: what it printed when it failed is returned too (smiProblemIn). Half a report of another tool says nothing.
+	saysWhy bool
 }
 
 var (
-	smiTool    = &hwTool{name: "nvidia-smi", limit: cmdOutLimit, quiet: 5 * time.Minute}
+	smiTool    = &hwTool{name: "nvidia-smi", limit: cmdOutLimit, quiet: 5 * time.Minute, saysWhy: true}
 	vulkanTool = &hwTool{name: "vulkaninfo", limit: cmdOutLimit, quiet: 5 * time.Minute}
 )
 
@@ -157,7 +163,14 @@ func (h *hwTool) run(args []string) (out string, hung bool) {
 	}
 	h.hung = false
 	if err != nil {
-		return "", false
+		if !h.saysWhy {
+			return "", false
+		}
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			b = append(b, exit.Stderr...)
+		}
+		return string(b), false
 	}
 	return string(b), false
 }
@@ -180,13 +193,22 @@ var smiTotals sync.Map
 
 // (nvidiaDriverVersion is in cuda.go.)
 
-// parseVulkanHeap returns the size of the largest device-local memory heap in
-// `vulkaninfo` output, or 0 if none is found. Used as the VRAM total of an
-// NVIDIA card when nvidia-smi is not installed.
+// parseVulkanHeap returns the size of the largest device-local memory heap of an NVIDIA card in `vulkaninfo`
+// output, or 0 if none is found. Used as the VRAM total of an NVIDIA card when nvidia-smi does not give it.
+//
+// Only an NVIDIA device counts. Without a working driver vulkaninfo still lists Mesa's software renderer (llvmpipe),
+// whose "video memory" is the machine's RAM: a node with an 8 GB card was shown with 65 GB of it.
 func parseVulkanHeap(out string) uint64 {
 	var best, size uint64
+	other := false // the device being read is not an NVIDIA card
 	for _, line := range strings.Split(out, "\n") {
 		l := strings.TrimSpace(line)
+		if v, ok := vulkanVendor(l); ok {
+			other = v != 0x10de
+		}
+		if strings.HasPrefix(l, "deviceType") && strings.HasSuffix(l, "_CPU") {
+			other = true
+		}
 		if strings.HasPrefix(l, "size") && strings.Contains(l, "=") {
 			rest := strings.TrimSpace(l[strings.Index(l, "=")+1:])
 			if i := strings.IndexAny(rest, " ("); i > 0 {
@@ -194,11 +216,21 @@ func parseVulkanHeap(out string) uint64 {
 			}
 			size, _ = strconv.ParseUint(rest, 10, 64)
 		}
-		if strings.Contains(l, "MEMORY_HEAP_DEVICE_LOCAL_BIT") && size > best {
+		if strings.Contains(l, "MEMORY_HEAP_DEVICE_LOCAL_BIT") && size > best && !other {
 			best = size
 		}
 	}
 	return best
+}
+
+// vulkanVendor reads a "vendorID = 0x10de" line of vulkaninfo.
+func vulkanVendor(line string) (uint64, bool) {
+	k, v, ok := strings.Cut(line, "=")
+	if !ok || strings.TrimSpace(k) != "vendorID" {
+		return 0, false
+	}
+	n, err := strconv.ParseUint(strings.TrimSpace(v), 0, 64)
+	return n, err == nil
 }
 
 // nvidiaVRAMTotal is the VRAM of the NVIDIA card in sysfs dir dev: nvidia-smi

@@ -47,9 +47,19 @@ func (c *Controller) reviewSubtask(ctx context.Context, t *Task, spec PlanSubtas
 				ws = s
 			}
 		}
-		all := len(scores)
+		weak := 0
+		for _, s := range scores {
+			if s.ID != writer && s.Tiny {
+				weak++
+			}
+		}
 		scores = withoutTiny(scores)
-		others, weak := 0, all-len(scores)
+		for _, s := range scores {
+			if s.ID != writer && s.Tiny {
+				weak-- // still among them, and counted below
+			}
+		}
+		others := 0
 		for _, s := range scores {
 			switch {
 			case s.ID == writer:
