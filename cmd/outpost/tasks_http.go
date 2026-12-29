@@ -1269,15 +1269,16 @@ func (t *Task) carryRequestLocked() {
 	if from == 0 || from == t.Round {
 		return
 	}
-	var texts, images []string
+	var texts, own, images []string
 	var urls [][]string
 	limit := false
 	for _, m := range t.Messages {
 		if m.Round == from && m.Role == "user" && !m.Superseded && (m.Kind == "text" || m.Kind == "answers") {
 			texts, images = append(texts, m.Text), append(images, m.Images...)
 			if m.LimitURLs { // a request a model wrote keeps its limit on which links are read
-				limit, urls = true, append(urls, m.AskURLs)
+				limit, urls, own = true, append(urls, m.AskURLs), append(own, m.Own)
 			} else {
+				own = append(own, m.Text)
 				urls = append(urls, extractURLs(m.Text))
 			}
 		}
@@ -1285,7 +1286,7 @@ func (t *Task) carryRequestLocked() {
 	t.Round++
 	carried := TaskMessage{Role: "user", Kind: "text", Text: strings.Join(texts, "\n\n"), Images: images}
 	if limit {
-		carried.LimitURLs, carried.AskURLs = true, newestURLs(urls)
+		carried.LimitURLs, carried.AskURLs, carried.Own = true, newestURLs(urls), strings.TrimSpace(strings.Join(own, "\n\n"))
 	}
 	t.addMsgLocked(carried)
 }

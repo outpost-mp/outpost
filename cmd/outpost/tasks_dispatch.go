@@ -602,6 +602,13 @@ func (c *Controller) generateSubtask(ctx context.Context, t *Task, spec PlanSubt
 		// Judged before the rest of the project is added: that part shortens files to its own fixed limit, whatever the
 		// model's context, and a bigger context would not change it.
 		cut := promptWasCut(user)
+		if primary && attempt == 1 {
+			for f, sf := range shown {
+				if sf.part && t.askedPlan().rewrites(f) {
+					return nil, fmt.Errorf("%s is to be written anew, but %s has no room for all of it: give its model a larger context, or let Claude do it", f, c.nodeLabel(node))
+				}
+			}
+		}
 		user += restOfProject(t.repoDir(), plan, spec, budget-len(feedback)-len(user))
 		user += deletedText(t, budget-len(feedback)-len(user)) + feedback + shown.skeleton(ask)
 		if attempt == 1 && cut {

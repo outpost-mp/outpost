@@ -289,7 +289,7 @@ func TestABigFileCanBeWrittenAnew(t *testing.T) {
 		}
 		err := r.c.runSubtask(shortCtx(t), r.task, r.spec, "n1")
 		if ctxSize == 16384 {
-			if err == nil || r.doc() != bigDoc() {
+			if err == nil || !strings.Contains(err.Error(), "larger context") || r.doc() != bigDoc() {
 				t.Errorf("a model that saw a part wrote it anew: %v", err)
 			}
 			continue
@@ -310,7 +310,26 @@ func TestAsksRewrite(t *testing.T) {
 		"Please rewrite the whole of `docs/guide.md` for beginners.":        true,
 		"write guide.md from scratch":                                       true,
 		"Add a test. Then shorten the guide to one page.":                   true,
-		"rewrite this file":                                                 true,
+		"Can you rewrite the whole guide.md file?":                          true,
+		"I want you to condense docs/guide.md, it is too long":              true,
+		"In guide.md there is too much. Rewrite guide.md.":                  true,
+		"- fix main.go\n- rewrite guide.md":                                 true,
+		"In guide.md everything is old, rewrite the whole file":             true,
+		"Make guide.md much shorter":                                        true,
+		"Rewrite notes.md and guide.md":                                     true,
+		"Shorten the guide.md intro to two sentences":                       false,
+		"Shorten the guide.md file header":                                  false,
+		"Replace guide.md line 12 with a link":                              false,
+		"Translate the guide.md title into German":                          false,
+		"Rewrite the guide section about installing":                        false,
+		"Replace the file path in line 3 of guide.md":                       false,
+		"Fix the bug where the tool fails to rewrite guide.md":              false,
+		"In guide.md replace 'rewrite guide.md' with 'edit guide.md'":       false,
+		"Fix the typo in line 3 rather than rewriting guide.md":             false,
+		"I don't want you to ever rewrite guide.md":                         false,
+		"Don't rewrite the whole file, just shorten the guide.md intro":     false,
+		"Rewrite guide.md? No, only fix the typo":                           false,
+		"rewrite this file":                                                 false,
 		bigDocAsk:                                                           false,
 		"Change one sentence in guide.md, change nothing else.":             false,
 		"Rewrite the sentence about zip in guide.md":                        false,
@@ -358,5 +377,46 @@ func TestClaudeIsNotPaidForAWholeBigFile(t *testing.T) {
 	}
 	if got := textAt(filepath.Join(tk.repoDir(), "docs/using-tasks.md")); got != bigDocDone() || len(limits) != 2 || limits[0] != editOut || limits[1] != editOut {
 		t.Errorf("%d bytes, limits %v", len(got), limits)
+	}
+}
+
+// Only the person's own words ask for a rewrite: not a planner's question, nor a request that a model wrote. A plan that
+// runs again is judged by the newest request, not by the task's first one.
+func TestWhoseWordsAskForARewrite(t *testing.T) {
+	rewrite := TaskMessage{Role: "user", Kind: "text", Text: "Rewrite guide.md from scratch", Round: 1}
+	typo := TaskMessage{Role: "user", Kind: "text", Text: "Fix a typo in guide.md", Round: 1}
+	model, second := rewrite, rewrite
+	model.LimitURLs, second.Round = true, 2
+	typo2 := typo
+	typo2.Round = 2
+	for name, tc := range map[string]struct {
+		msgs []TaskMessage
+		mcp  bool
+		want int
+	}{
+		"own request":        {[]TaskMessage{rewrite}, false, 1},
+		"a model's request":  {[]TaskMessage{model}, false, 0},
+		"over MCP":           {[]TaskMessage{rewrite}, true, 0},
+		"run again":          {[]TaskMessage{typo, second}, false, 1},
+		"the first is over":  {[]TaskMessage{rewrite, typo2}, false, 0},
+		"a planner's asking": {[]TaskMessage{typo, {Role: "user", Kind: "answers", Text: "Rewrite guide.md from scratch → No", Own: "No", LimitURLs: true, Round: 1}}, false, 0},
+		"a chosen answer":    {[]TaskMessage{typo, {Role: "user", Kind: "answers", Text: "How? → Rewrite guide.md", Own: "Rewrite guide.md", LimitURLs: true, Round: 1}}, false, 1},
+	} {
+		tk := &Task{Prompt: "Rewrite guide.md", Round: 3, Messages: tc.msgs, MCPSteered: tc.mcp, Plan: &Plan{Rewrite: []string{"guide.md"}}}
+		if got := len(tk.askedPlan().Rewrite); got != tc.want {
+			t.Errorf("%s: %d", name, got)
+		}
+	}
+}
+
+// A schedule approves its own plan, so a big file that it deletes unasked waits for the person.
+func TestUnaskedDeletes(t *testing.T) {
+	r := bigDocRig(t)
+	p := &Plan{Delete: []string{"docs/using-tasks.md", "gone.md"}}
+	for ask, want := range map[string]int{"Update the docs": 1, "Remove docs that nobody needs": 0} {
+		r.task.Messages[0].Text = ask
+		if got := r.task.unaskedDeletesLocked(p); len(got) != want {
+			t.Errorf("%s: %v", ask, got)
+		}
 	}
 }

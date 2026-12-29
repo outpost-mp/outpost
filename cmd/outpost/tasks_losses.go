@@ -148,8 +148,8 @@ func (p *Plan) rewrites(rel string) bool {
 }
 
 // askedPlan is the plan with only those files under "rewrite" that the person's own request asks to write anew. What a
-// planner puts there is a guess: a weak one listed a handbook in which one sentence was to change. A task that the project
-// chat started has none, because its request is a model's words.
+// planner puts there is a guess: a weak one listed a handbook in which one sentence was to change. A request that a model wrote
+// (the project chat's, a chat's start_task, over MCP) asks for none.
 func (t *Task) askedPlan() *Plan {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -162,10 +162,10 @@ func (t *Task) askedPlan() *Plan {
 }
 
 func (t *Task) askedRewritesLocked(files []string) (out []string) {
-	if t.SelfStarted > 0 && t.SelfStarted == t.Round {
+	if t.MCPSteered || t.SelfStarted > 0 && t.SelfStarted == t.Round {
 		return nil
 	}
-	request := t.roundRequestLocked()
+	request := t.ownWordsLocked()
 	for _, f := range files {
 		if asksRewrite(request, f) {
 			out = append(out, f)
@@ -174,14 +174,42 @@ func (t *Task) askedRewritesLocked(files []string) (out []string) {
 	return out
 }
 
+// ownWordsLocked is what the person wrote for the newest request: not a request that a model wrote, and not the questions of
+// a planner. A plan that runs again is a round without a request, so the one before it counts.
+func (t *Task) ownWordsLocked() string {
+	var parts []string
+	round, any := 0, false
+	for _, m := range slices.Backward(t.Messages) {
+		if m.Role != "user" || m.Superseded || m.Kind != "text" && m.Kind != "answers" {
+			continue
+		}
+		if any && m.Round != round {
+			break
+		}
+		round, any = m.Round, true
+		if m.LimitURLs {
+			parts = append(parts, m.Own)
+		} else {
+			parts = append(parts, m.Text)
+		}
+	}
+	if !any {
+		return t.Prompt
+	}
+	slices.Reverse(parts)
+	return strings.Join(parts, "\n\n")
+}
+
 var (
-	quotedWords  = regexp.MustCompile("\"[^\"\\n]* [^\"\\n]*\"|`[^`\\n]* [^`\\n]*`|“[^”\\n]* [^”\\n]*”")
-	rewriteVerbs = rewriteWords("rewrite re-write rewriting overwrite replace redo regenerate recreate shorten condense summarize summarise trim shrink reduce cut translate convert empty clear")
-	freshWords   = rewriteWords("scratch anew afresh")
-	partOfWords  = rewriteWords("in of from inside within at on to with for by section line lines sentence paragraph heading word words table") // it is about a part of the file
-	wholeWords   = rewriteWords("all whole entire entirety")
-	notWords     = rewriteWords("not don't dont never without instead avoid no cannot can't")
-	nothingElse  = regexp.MustCompile(`(?i)\b(nothing else|only change|change only|(leave|keep) (the rest|everything else|all else|the other)|(rest|everything else|other lines?) (as (it|they) (is|are)|unchanged|untouched))`)
+	quotedWords  = regexp.MustCompile("(?s)```.*?```|\"[^\"\\n]* [^\"\\n]*\"|`[^`\\n]* [^`\\n]*`|“[^”\\n]* [^”\\n]*”|‘[^’\\n]* [^’\\n]*’|(^|\\s)'[^'\\n]* [^'\\n]*'")
+	rewriteVerbs = rewriteWords("rewrite re-write replace redo regenerate recreate shorten condense summarize summarise trim shrink translate")
+	freshVerbs   = rewriteWords("write create make do") // with one of freshWords after the file
+	freshWords   = rewriteWords("scratch anew afresh shorter")
+	beforeVerb   = rewriteWords("please and then also just now completely fully") // or the start of the sentence, or "can you", "want you to"
+	betweenWords = rewriteWords("the this a an my our whole entire complete existing old current all of and file document")
+	afterFile    = rewriteWords("completely entirely fully anew afresh again to so as and into for but because since using with much shorter please now")
+	notWords     = rewriteWords("not don't dont don’t never without instead avoid no cannot can't can’t rather")
+	nothingElse  = regexp.MustCompile(`(?i)\b(nothing else|only (change|fix|edit|correct)|(change|fix|edit|correct) only|just (change|fix|edit|correct)|(leave|keep) (the rest|everything else|all else|the other)|(rest|everything else|other lines?) (as (it|they) (is|are)|unchanged|untouched))`)
 )
 
 func rewriteWords(s string) map[string]bool {
@@ -193,45 +221,85 @@ func rewriteWords(s string) map[string]bool {
 }
 
 // asksRewrite says whether a request asks, in so many words, to write a whole file anew or to make it much shorter: "rewrite
-// notes.md", "write the README from scratch", not "rewrite the intro of notes.md". It errs to no: then the file is changed in
-// place, and a result that lost most of it waits for the person.
+// notes.md", "write the README from scratch", not "rewrite the intro of notes.md" or "shorten the notes.md intro". The verb
+// has to be an order, with the file as all that it is about. It errs to no: then the file is changed in place, and a result
+// that lost most of it waits for the person.
 func asksRewrite(request, file string) bool {
-	request = quotedWords.ReplaceAllString(request, " ")
+	request = quotedWords.ReplaceAllString(request, " _ ") // one word that fits nowhere
 	if nothingElse.MatchString(request) {
 		return false
 	}
 	file = strings.ToLower(shortRel(file))
 	base := path.Base(file)
-	stem := strings.TrimSuffix(base, path.Ext(base))
-	for _, sentence := range sentences(strings.ToLower(request)) {
-		words := strings.Fields(sentence)
-		for i, w := range words {
-			words[i] = strings.TrimPrefix(strings.Trim(w, "`'\"“”‘’()[]*,:;.!?"), "./")
+	stem := ""
+	switch ext := path.Ext(base); ext {
+	case ".md", ".txt", ".rst", ".adoc": // "the guide" is guide.md, but "main" is not always main.go
+		if stem = strings.TrimSuffix(base, ext); len(stem) < 4 {
+			stem = ""
 		}
-		fresh := slices.ContainsFunc(words, func(w string) bool { return freshWords[w] })
-		for at, w := range words {
-			named := w == file || w == base || len(stem) >= 4 && w == stem ||
-				(w == "file" || w == "document") && at > 0 && (words[at-1] == "the" || words[at-1] == "this" || wholeWords[words[at-1]])
-			if !named {
+	}
+	for _, sentence := range sentences(strings.ToLower(request)) {
+		var words []string
+		var ends []bool // a comma or the like follows
+		for _, w := range strings.Fields(sentence) {
+			bare := strings.TrimPrefix(strings.Trim(w, "`'\"“”‘’()[]*,:;.!?"), "./")
+			if bare == "" || bare == "-" || bare == "–" || bare == "—" || strings.Trim(bare, "0123456789") == "" && len(words) == 0 {
+				if len(ends) > 0 {
+					ends[len(ends)-1] = true
+				}
 				continue
 			}
-			// Back from the file to the verb: nothing between them may make it a part of the file.
-			for i := at - 1; i >= max(0, at-6); i-- {
-				if w := words[i]; rewriteVerbs[w] || fresh && (w == "write" || w == "create" || w == "make" || w == "do") {
-					if !slices.ContainsFunc(words[max(0, i-3):i], func(w string) bool { return notWords[w] }) {
-						return true
-					}
-					break
-				} else if partOfWords[w] && !(w == "of" && i > 0 && wholeWords[words[i-1]]) {
-					break
-				}
+			words, ends = append(words, bare), append(ends, strings.ContainsAny(w[len(w)-1:], ",:;.!?)"))
+		}
+		whole := slices.ContainsFunc(words, func(w string) bool { return w == file || w == base })
+		for at, w := range words {
+			named := w == file || w == base || stem != "" && w == stem
+			if !named && whole && (w == "file" || w == "document") && at > 0 { // "In notes.md, rewrite the whole file"
+				named = words[at-1] == "whole" || words[at-1] == "entire" || words[at-1] == "complete"
 			}
+			if at+1 < len(words) && !ends[at] && (words[at+1] == "file" || words[at+1] == "document") {
+				at++ // "the guide.md file"
+			}
+			rest := words[at+1:]
+			if !named || len(rest) > 0 && !ends[at] && !afterFile[rest[0]] && !(rest[0] == "from" && len(rest) > 1 && rest[1] == "scratch") {
+				continue
+			}
+			i := at - 1
+			for i >= 0 && !rewriteVerbs[words[i]] && !freshVerbs[words[i]] && (betweenWords[words[i]] || strings.Contains(words[i], ".")) {
+				i--
+			}
+			if i < 0 || !rewriteVerbs[words[i]] && !(freshVerbs[words[i]] && slices.ContainsFunc(rest, func(w string) bool { return freshWords[w] })) {
+				continue
+			}
+			if slices.ContainsFunc(words[:i], func(w string) bool { return notWords[w] }) || !isOrder(words[:i], ends[:i]) {
+				continue
+			}
+			return true
 		}
 	}
 	return false
 }
 
-// sentences splits a text where a sentence or a line ends; the dot in a file's name is not an end.
+// isOrder says whether a verb after these words is something the person asks for: "Rewrite", "please rewrite", "I want you to
+// rewrite", not "the script fails to rewrite".
+func isOrder(before []string, ends []bool) bool {
+	n := len(before)
+	if n == 0 || ends[n-1] || beforeVerb[before[n-1]] {
+		return true
+	}
+	last := before[n-1]
+	if n < 2 {
+		return false
+	}
+	switch prev := before[n-2]; last {
+	case "you":
+		return prev == "can" || prev == "could" || prev == "would" || prev == "will"
+	case "to":
+		return prev == "you" || prev == "want" || prev == "need" || prev == "like"
+	}
+	return false
+}
+
 func sentences(s string) []string {
 	return regexp.MustCompile(`[.!?;]+\s|\n`).Split(s, -1)
 }

@@ -44,6 +44,8 @@ type TaskMessage struct {
 	// only AskURLs, the addresses in it that the person gave, set when the task was made (roundURLs).
 	LimitURLs bool     `json:"limit_urls,omitempty"`
 	AskURLs   []string `json:"ask_urls,omitempty"`
+	// Own: of a message with LimitURLs, the part that the person chose or wrote (ownWordsLocked).
+	Own string `json:"own,omitempty"`
 }
 
 type Question struct {
@@ -539,7 +541,7 @@ func (c *Controller) answerQuestions(t *Task, answers map[string][]string, note,
 		t.MCPSteered = true
 	}
 	// The questions are the planner's words: only links in what the person chose or wrote are read (roundURLs).
-	t.addMsgLocked(TaskMessage{Role: "user", Kind: "answers", Text: strings.Join(lines, "\n"), LimitURLs: true, AskURLs: extractURLs(strings.Join(own, "\n"))})
+	t.addMsgLocked(TaskMessage{Role: "user", Kind: "answers", Text: strings.Join(lines, "\n"), LimitURLs: true, AskURLs: extractURLs(strings.Join(own, "\n")), Own: strings.Join(own, "\n")})
 	t.Status = "planning" // replan sets it again; set here so a second answer is refused
 	t.mu.Unlock()
 	c.replan(t, "Planning with your answers.")

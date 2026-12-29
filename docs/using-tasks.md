@@ -528,7 +528,8 @@ What you did yourself is not held: after an **Undo**, a rewind or an edit by han
 To have a file written anew or made much shorter, say so and name it: "rewrite `notes.md`", "write the README from scratch",
 "shorten the guide.md file". The plan's card then says *Writes `notes.md` anew*, the result is not held, and its text says how much went. A planner cannot
 decide this by itself, and approving a plan is not enough: without such words in your own request (they are looked for in English) the
-result waits for your yes. The same goes for a task that the project chat started without showing you a plan. A model that cannot be shown all of the file never writes it anew,
+result waits for your yes. The same goes for a request that a model wrote, such as one from the project chat or over MCP. A scheduled task whose plan deletes a
+bigger file waits for you too, unless its request speaks of deleting or moving something. A model that cannot be shown all of the file never writes it anew,
 so a rewrite of a big file needs a model with enough context, or Claude. Small files (under 40 lines and 4,000 characters) are not checked. A [chain](#saved-and-scheduled-tasks) stops at a result that lost
 a file, unless its next step is set to run always. A script can answer with `POST /api/tasks/{id}/commit`, if its token was made with "May approve held plans"; a program connected over MCP or a messaging app cannot.
 
