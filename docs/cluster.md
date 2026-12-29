@@ -53,12 +53,18 @@ waiting for them, up to two of them write the same subtask too. The copies are n
 task at first. Each one that has a quick syntax check is run through it on an exec node
 (`python -m py_compile` for `.py`, `node --check` for `.js`, `gofmt -e` for `.go`, and a JSON
 validity check; other file types have no check) and is dropped if it fails. If more than one
-copy is left, a free node acts as judge, compares them against the subtask's instructions and picks
+copy is left, a free node acts as judge (one that wrote none of the versions, when one at least as strong as
+the writers is free), compares them against the subtask's instructions and picks
 one. The task log and the subtask line say which node won and why. If the judge is not available,
 takes too long or gives no usable answer, the copy from the strongest node is kept. The usual peer review of the winner follows.
 
 A spare node whose context is too small for the subtask's files writes no copy while a node at least as
 strong has room for them.
+
+Spare copies go to nodes whose version can win. A node whose model is two size classes below the main writer's
+(a small model beside a large one) writes none. A node whose version was picked at most once in the last 8 to 12
+comparisons sits out too, and the task log says so. After 10 missed chances it gets another try, one picked version
+brings it back, and another model on the node starts with a clean record.
 
 It never takes a node from other work: extra copies start only on nodes nothing is waiting for, and
 they give up their node as soon as a ready subtask finds none free. The primary copy waits at most

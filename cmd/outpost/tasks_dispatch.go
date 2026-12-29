@@ -113,7 +113,8 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 	readySince := map[string]time.Time{}
 	waited := map[string]time.Duration{} // how long placed subtasks waited, for one that comes back
 	weakLogged := map[string]bool{}
-	tooWeak := map[string]bool{} // subtasks whose first model gave no usable answer: they go to the strongest
+	restSaid := map[string]bool{} // nodes the log has said sit out spare copies
+	tooWeak := map[string]bool{}  // subtasks whose first model gave no usable answer: they go to the strongest
 	bonMode := c.bestOfMode()
 	groups := map[string]*bonGroup{} // best-of-N groups of running subtasks
 	var groupsMu sync.Mutex
@@ -207,6 +208,7 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 		var held []func(node string) bool    // for each subtask that left a free node alone to wait for a better one: would it take this one?
 		var newGroups []*bonGroup
 		var newSpecs []PlanSubtask
+		var newWriters []string
 		for _, id := range ready {
 			if _, ok := readySince[id]; !ok {
 				readySince[id] = time.Now()
@@ -308,7 +310,7 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 				groupsMu.Lock()
 				groups[id] = grp
 				groupsMu.Unlock()
-				newGroups, newSpecs = append(newGroups, grp), append(newSpecs, specs[id])
+				newGroups, newSpecs, newWriters = append(newGroups, grp), append(newSpecs, specs[id]), append(newWriters, node)
 			}
 			subs.Add(1)
 			go func(id, node string, grp *bonGroup) {
@@ -380,11 +382,19 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 		if unplaced == 0 {
 			for i, grp := range newGroups {
 				free = slices.DeleteFunc(free, func(n nodeScore) bool { return c.line.wanted(spot, n.ID) }) // somebody else's call goes first
-				picked := pickExtraNodes(free, c.roomyNodes(t, newSpecs[i], free, scores, 0, needs))
+				picked, rested := c.pickCopies(scoreOf(scores, newWriters[i]), free, c.roomyNodes(t, newSpecs[i], free, scores, 0, needs))
 				var got []string
 				for _, n := range picked {
 					if c.tryReserve(n) {
 						got = append(got, n)
+					}
+				}
+				c.noteRested(rested, got)
+				for _, n := range rested {
+					if !restSaid[n.ID] && !slices.Contains(got, n.ID) {
+						restSaid[n.ID] = true
+						r := c.copyRecordOf(n.ID, n.Model)
+						t.logf("info", "%s sits out spare copies for now: its version was picked %d of the last %d times with %s.", c.nodeLabel(n.ID), r.picked(), len(r.Results), n.Model)
 					}
 				}
 				if len(got) < 1 {

@@ -4,7 +4,8 @@ package main
 //
 // When a hard subtask starts and at least two other nodes are idle with nothing
 // ready to run on them, up to two of them write the same subtask too. The
-// copies are not written into the task: the candidates that pass a quick
+// copies are not written into the task (copy_record.go says which nodes get
+// them): the candidates that pass a quick
 // syntax check on an exec node go to a judge node, which picks one against the
 // instructions. Extra copies hold a node only while nothing else wants it; the
 // scheduler cancels them as soon as a ready subtask finds no free node. Only
@@ -18,6 +19,7 @@ import (
 	"maps"
 	"path"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -95,6 +97,7 @@ func pickExtraNodes(free, fit []nodeScore) []string {
 // bonCand is one node's version of a subtask.
 type bonCand struct {
 	node   string
+	model  string // what the node had loaded when it started
 	res    *subtaskResult
 	err    error
 	done   chan struct{} // closed when the copy has finished or been cancelled
@@ -149,7 +152,7 @@ func (c *Controller) launchExtras(ctx context.Context, t *Task, g *bonGroup, spe
 	g.mu.Unlock()
 	for _, n := range nodes {
 		cctx, cancel := context.WithCancel(ctx)
-		cd := &bonCand{node: n, done: make(chan struct{}), cancel: cancel}
+		cd := &bonCand{node: n, model: c.loadedModelName(n), done: make(chan struct{}), cancel: cancel}
 		if !g.add(cd) {
 			cancel()
 			c.releaseNode(n)
@@ -196,6 +199,7 @@ func (c *Controller) cancelExtras(t *Task, g *bonGroup, subID string, n int, on 
 // own copy is done so the node is free for the judge.
 func (c *Controller) runBestOf(ctx context.Context, t *Task, spec PlanSubtask, node string, g *bonGroup, release func()) (string, error) {
 	start := time.Now()
+	model := c.loadedModelName(node)
 	res, perr := c.generateSubtask(ctx, t, spec, node, "", true)
 	wrote := time.Since(start)
 	if perr != nil {
@@ -228,6 +232,7 @@ func (c *Controller) runBestOf(ctx context.Context, t *Task, spec PlanSubtask, n
 			case <-grace.C:
 				for _, late := range g.running() {
 					t.logf("info", "%s: stopped waiting for the copy from %s, %s after the copy from %s ended.", spec.ID, c.nodeLabel(late.node), bonGrace, c.nodeLabel(node))
+					c.recordCopy(late.node, late.model, false)
 				}
 				stopAll()
 				<-e.done
@@ -240,7 +245,7 @@ func (c *Controller) runBestOf(ctx context.Context, t *Task, spec PlanSubtask, n
 	}
 	var cands []*bonCand
 	if perr == nil {
-		cands = append(cands, &bonCand{node: node, res: res})
+		cands = append(cands, &bonCand{node: node, model: model, res: res})
 	}
 	for _, e := range extras {
 		if e.err == nil && e.res != nil {
@@ -297,6 +302,12 @@ func (c *Controller) runBestOf(ctx context.Context, t *Task, spec PlanSubtask, n
 		plainReason = reason
 		if judge != "" {
 			reason = c.nodeLabel(judge) + " judged: " + reason
+		}
+	}
+	// What a judge or the syntax check decided counts for who writes spare copies; a fallback to the strongest node does not.
+	if judge != "" || len(passing) == 1 {
+		for _, cd := range cands {
+			c.recordCopy(cd.node, cd.model, cd == win)
 		}
 	}
 	for _, cd := range cands {
@@ -488,6 +499,18 @@ func parseJudge(text string, n int) (idx int, reason string, ok bool) {
 	return idx, reason, true
 }
 
+// pickJudge is pickReviewer, but among the free nodes at least as strong as the strongest writer it takes one that wrote
+// none of the versions first: a judge that wrote one tends to be asked about its own work.
+func pickJudge(best nodeScore, cands []*bonCand, free []nodeScore) string {
+	others := slices.DeleteFunc(slices.Clone(free), func(n nodeScore) bool {
+		return n.Tier < best.Tier || slices.ContainsFunc(cands, func(cd *bonCand) bool { return cd.node == n.ID })
+	})
+	if w := pickReviewer(best, others); w != "" {
+		return w
+	}
+	return pickReviewer(best, free)
+}
+
 // judgeCandidates asks a free node to pick one candidate. When no judge is
 // available, or it gives no usable answer within limit, the candidate from the
 // strongest node wins.
@@ -516,7 +539,7 @@ func (c *Controller) judgeCandidates(ctx context.Context, t *Task, spec PlanSubt
 		woke := c.nodeWake.wait()
 		all := withoutTiny(c.scoreNodes(c.taskWorkers(t)))
 		c.wantReviewer(spot, best, all, "")
-		if w := pickReviewer(best, c.inTurn(spot, c.freeScores(all, ""))); w != "" && c.takeSlot(spot, w) {
+		if w := pickJudge(best, cands, c.inTurn(spot, c.freeScores(all, ""))); w != "" && c.takeSlot(spot, w) {
 			judge = w
 			break
 		}
