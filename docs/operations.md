@@ -189,6 +189,12 @@ back to 1.6.7 or older puts their files (several GB) in its backups and reports 
 among them. Remove the app under **Settings → Integrations** before such a rollback if that matters; removing it
 deletes what its accounts keep there.
 
+**Projects and tasks after a rollback to 1.6.9 or older.** A project's own setup command, Claude model and
+spending cap do nothing until the next update, so paid work in it is held only by the other caps. Do not save that
+project's settings in the meantime: the old version drops them. In a project with a branch for each task, a task's
+own files are not shown, and approving or continuing such a task there runs it in the project's shared files and
+takes it off its branch for good. Update again before you go on with these tasks.
+
 **Automatic rollback.** A freshly installed update is on trial for its first 90 seconds. If it starts more
 than three times without staying up that long (it crashes on start), it rolls back to the version that
 installed it by itself, as if you had pressed Roll back: automatic install skips that version, and you get an
