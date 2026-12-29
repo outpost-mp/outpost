@@ -61,14 +61,15 @@ async def main():
             if t.get("pr") and t["status"] == "done": break
             assert t["status"] != "failed", t.get("error")
             await pg.wait_for_timeout(500)
-        assert t["pr"] == "https://github.com/octo/gitwalk/pull/1", t
+        repo, _, number = t["pr"].rpartition("/pull/")  # the stand-in counts on from earlier runs
+        assert repo == "https://github.com/octo/gitwalk" and number.isdigit(), t
         await pg.goto(U + "/#/tasks/" + tid)
         await pg.wait_for_selector(".card-msg.result a.btn.primary >> text=Open pull request")
 
         await pg.goto(U + "/#/projects/" + pid)
-        await pg.locator("textarea:visible").first.fill("Please merge #1"); await pg.keyboard.press("Enter")
+        await pg.locator("textarea:visible").first.fill(f"Please merge #{number}"); await pg.keyboard.press("Enter")
         await pg.locator("button:text-is('Merge')").click()
-        await pg.wait_for_selector("text=Merged pull request #1 into main")
+        await pg.wait_for_selector(f"text=Merged pull request #{number} into main")
         assert "wordcount/core.py" in git(os.path.abspath(REPO), "ls-tree", "-r", "--name-only", "main")
         await call("DELETE", "/api/projects/" + pid)
         assert not errors, errors

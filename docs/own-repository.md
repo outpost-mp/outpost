@@ -19,7 +19,7 @@ sent to a node, and goes only to the server your repository is on.
 | Server | Where | What the token needs |
 | --- | --- | --- |
 | github.com | Settings, Developer settings, Fine-grained tokens. Choose **Only select repositories** | *Contents* and *Pull requests*: read and write. *Actions* and *Commit statuses*: read (*Actions* read and write to start workflows from the project chat) |
-| GitLab | User settings, Access tokens | the `api` scope; your role in the project must be Developer or higher |
+| GitLab | User settings, Access tokens | the `api` and `write_repository` scopes; your role in the project must be Developer or higher |
 | Gitea, Forgejo, Codeberg | Settings, Applications | `write:repository`; also `read:user` for commits in your name |
 | GitHub Enterprise Server | Developer settings | *Contents* and *Pull requests*: read and write |
 
@@ -87,15 +87,15 @@ The **Threads** panel shows what needs you, what is working and what is done.
 A finished task says whether the tests passed and offers **Open pull request**, **Show changes** (the diff) and the
 files as a zip. To change something, write it in the task's own box: the follow-up lands on the same pull request.
 
-On github.com, Outpost then watches the pull request's checks. When one fails it reads the log and tries a fix, twice at
-most per request.
+On GitHub, GitLab, Gitea and Forgejo, Outpost then watches the pull request's checks. When one fails it reads the log
+(or, on some servers, only the check's name) and tries a fix, twice at most per request.
 
 If a request left most of a file gone without saying it would, the task says so first and nothing is pushed until you
 press **Commit it anyway** (or **Undo this request**).
 
 In the project chat you can ask "is it green?" and say "merge #12". A card shows the pull request, the target branch and
-the checks, and nothing is merged until you press **Merge**. This needs the project's owner, github.com, and a model
-that can call tools. Merging on the server works as always. The same chat can list the repository's workflows and start
+the checks, and nothing is merged until you press **Merge**. This needs the project's owner and a model that can call
+tools. Merging on the server works as always. The same chat can list the repository's workflows and start
 one, also with a card first ([start the checks](using-tasks.md#projects-attachments-and-git)).
 
 ## When something goes wrong
@@ -116,5 +116,6 @@ Outpost never force-pushes. Commits others push to a task's branch are kept and 
 
 ## What it does not do yet
 
-Following checks and merging from the chat work on github.com only. Real GitLab, Gitea and GitHub Enterprise servers
-have only been tried against stand-ins. See [known limits](known-limits.md).
+GitHub Enterprise Server gets pull requests but no checks or merging from the chat. Listing and starting workflows works
+with GitHub Actions (and a second server for mirrors). Real GitLab, Gitea and GitHub Enterprise servers have only been
+tried against stand-ins. See [which git servers](using-tasks.md#git-servers) and [known limits](known-limits.md).

@@ -910,10 +910,10 @@ function gitTokenHelp(url) {
   const host = (/^(?:https?:\/\/|ssh:\/\/)?(?:[^@/]*@)?(?:www\.)?([^/:]+)/i.exec((url || '').trim()) || [])[1] || '';
   switch (host.toLowerCase()) {
     case 'github.com': case '': return `On GitHub: ${link('https://github.com/settings/personal-access-tokens/new?name=Outpost&contents=write&pull_requests=write&actions=read&statuses=read', 'make a fine-grained token')} (the link fills in the permissions), choose <b>Only select repositories</b> and pick this one. It needs Contents and Pull requests (read and write), Actions and Commit statuses (read). To start workflows from the project chat, set Actions to read and write.`;
-    case 'gitlab.com': return `On GitLab: ${link('https://gitlab.com/-/user_settings/personal_access_tokens?name=Outpost&scopes=api', 'make a token')} with the <b>api</b> scope. Your role in the project must be Developer or higher.`;
-    case 'codeberg.org': return `On Codeberg: ${link('https://codeberg.org/user/settings/applications', 'make a token')} with <b>write:repository</b>.`;
+    case 'gitlab.com': return `On GitLab: ${link('https://gitlab.com/-/user_settings/personal_access_tokens?name=Outpost&scopes=api,write_repository', 'make a token')} with the <b>api</b> and <b>write_repository</b> scopes. Your role in the project must be Developer or higher.`;
+    case 'codeberg.org': return `On Codeberg: ${link('https://codeberg.org/user/settings/applications', 'make a token')} with <b>write:repository</b>, and <b>read:user</b> for commits in your name.`;
   }
-  return 'On a server of your own: GitLab needs the <b>api</b> scope (User settings, Access tokens). Gitea and Forgejo need <b>write:repository</b> (Settings, Applications). GitHub Enterprise needs Contents and Pull requests, read and write.';
+  return 'On a server of your own: GitLab needs the <b>api</b> and <b>write_repository</b> scopes (User settings, Access tokens). Gitea and Forgejo need <b>write:repository</b>, and <b>read:user</b> for commits in your name (Settings, Applications). GitHub Enterprise needs Contents and Pull requests, read and write.';
 }
 // Keeps the words under a token box in step with the address above it.
 function tokenHelpFor(url, help, fixed) {
@@ -1145,6 +1145,8 @@ async function projectAction(act, el) {
     const long = 'instructions' in body && pjRulesLong(body.instructions);
     if (long) { toast(long, 6000); $('pj-edit-instr').focus(); return; }
     if ('instructions' in body) body.was_instructions = was.saved || '';
+    // A new token goes first: a base branch changed in the same save is looked up with it, not with the one being replaced.
+    if (body.git_token && 'git_base' in body) { await post(`/api/projects/${id}`, { git_token: body.git_token }); const t = projectById(id); if (t) t.git_token_set = true; delete body.git_token; }
     const r = Object.keys(body).length ? await saveText(`/api/projects/${id}`, body, 'was_instructions') : {};
     if (!r) return; // looks at the newer text first: the dialog stays
     if ('git_base' in body && r.git_base) body.git_base = r.git_base; // an empty box took the repository's default branch
