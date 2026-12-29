@@ -79,7 +79,7 @@ func TestProjectAccessLevels(t *testing.T) {
 	if code, body := call("C", "POST", "/api/projects/pA", `{"instructions":"Use pytest."}`); code != 200 {
 		t.Errorf("edit member instructions: %d %s", code, body)
 	}
-	for _, b := range []string{`{"name":"Renamed"}`, `{"git_push":false}`, `{"git_branch":"x"}`, `{"git_token":"s3cret"}`, `{"pinned":true}`} {
+	for _, b := range []string{`{"name":"Renamed"}`, `{"git_push":false}`, `{"git_branch":"x"}`, `{"git_base":"x"}`, `{"git_token":"s3cret"}`, `{"pinned":true}`} {
 		if code, _ := call("C", "POST", "/api/projects/pA", b); code != 403 {
 			t.Errorf("edit member %s: %d, want 403", b, code)
 		}
