@@ -805,7 +805,7 @@ func (c *Controller) handleUnloadModel(w http.ResponseWriter, r *http.Request) {
 	if n := c.nodes[id]; n != nil {
 		c.handLocked(id)
 		// What runs there and what is on its way: an "Always ready" role would load it again at its next look.
-		lv := c.peekLiveLocked(id)
+		lv := c.liveLocked(id)
 		var off []string
 		if lv.hb != nil {
 			off = append(off, lv.hb.LoadedModel)
