@@ -340,6 +340,13 @@ func TestProjectActionsWithoutWords(t *testing.T) {
 	if m.Text != "Started 2 threads:" || threadTask(t, c, m.Threads[0]).HoldReason != taintedHold {
 		t.Errorf("two tasks: %+v", m)
 	}
+	for _, x := range c.projectThreads(p, ch.Owner) { // their planning may have ended by now: one of them is being worked on
+		tk := threadTask(t, c, x.ID)
+		waitTaskPlanned(t, tk)
+		tk.mu.Lock()
+		tk.Status = "running"
+		tk.mu.Unlock()
+	}
 	m = c.projectBlocks(p, ch.ID, block("thread", "Title: Look\nBrief: at\n> this\nplease"), scope, false)
 	if m.Text != "Started a thread for this:" || len(m.Threads) != 1 || len(m.SentTo) != 0 {
 		t.Fatalf("a thread: %+v", m)
@@ -1164,4 +1171,19 @@ func TestTaskFilesBecomeAProject(t *testing.T) {
 	}
 	os.RemoveAll(c.dataDir)
 	repair()
+}
+
+// waitTaskPlanned waits until a task's planning has ended, whatever came of it.
+func waitTaskPlanned(t *testing.T, tk *Task) {
+	t.Helper()
+	for i := 0; i < 1000; i++ {
+		tk.mu.Lock()
+		st := tk.Status
+		tk.mu.Unlock()
+		if st != "planning" {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("still planning")
 }

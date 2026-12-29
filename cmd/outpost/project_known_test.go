@@ -246,18 +246,7 @@ func TestTaskQuestionsAreAnsweredTogetherOrNotAtAll(t *testing.T) {
 	if a := cardOf(t, c, main, n); a == nil || a.Kind != "questions" || a.Known == nil {
 		t.Fatalf("%+v", a)
 	}
-	for i := 0; ; i++ { // the planning that the answer began ends first
-		tk.mu.Lock()
-		st := tk.Status
-		tk.mu.Unlock()
-		if st != "planning" {
-			break
-		}
-		if i > 1000 {
-			t.Fatal("still planning")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	waitTaskPlanned(t, tk) // the planning that the answer began
 	tk.mu.Lock()
 	tk.Status = "awaiting_answers"
 	for _, id := range []string{"m8", "m9"} {
