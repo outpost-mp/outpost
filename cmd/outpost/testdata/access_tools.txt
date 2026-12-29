@@ -56,6 +56,8 @@ owner   tool     outline
 owner   tool     list_artifacts
 owner   tool     read_artifact
 owner   tool     read_thread        # the owner's own threads
+owner   tool     pull_requests      # the project owner only: it uses the project's GitHub token
+owner   tool     merge_pull_request # the project owner only, on a message they typed; a card every time, no Always allow
 # Task tools
 task    tool     search_docs
 task    tool     write_file

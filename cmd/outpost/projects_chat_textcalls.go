@@ -249,7 +249,7 @@ func textToolCalls(text string, tools []agentTool) (calls []toolCall, rest strin
 func withoutAskingTools(tools []agentTool) []agentTool {
 	var out []agentTool
 	for _, t := range tools {
-		if !slices.Contains(actionKinds, t.Name) && t.Name != toolSaveSkill {
+		if !slices.Contains(actionKinds, t.Name) && t.Name != toolSaveSkill && t.Name != toolMergePull {
 			out = append(out, t)
 		}
 	}
