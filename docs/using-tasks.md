@@ -274,6 +274,14 @@ first failing test (pytest, unittest, go test, jest, cargo test) at the top, wit
 may take 10 minutes. Change both per task under **Change options** (1 to 8 rounds; 5 to 60 minutes), or
 as a project default in the project's settings (**Settings…** in the project's menu).
 
+**The project's own setup command.** A project can also have a **Setup command**, such as `go mod download` or
+`uv venv && uv pip install -r requirements.txt`. It runs in a task's copy of the project before the tests, the build
+and every command an agent runs (each gets a fresh copy, so it runs each time and counts in that run's time limit).
+It takes the place of the setup command the planner wrote; editing the setup command in a plan overrides it for that
+task. Only the owner can set it. It runs under the same [sandbox](security.md) as the tests: in strict mode the
+network opens only when the command line names an installer (`pip install`, `npm ci`, `go mod download`, `curl`),
+and then for the whole run, so put the installer in the command itself, not inside a script it calls.
+
 **The project's own test command.** When a project has a **Test command** (project settings), every task in it runs
 that command, whatever the planner had in mind, also when the plan has no tests. The plan card shows it. To run something
 else once, edit the plan and change its test command. Mockups, and tasks that only look at the project and change nothing,
