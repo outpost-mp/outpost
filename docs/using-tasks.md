@@ -593,6 +593,8 @@ is on and *Resume all*; Run now still works. Saved tasks with no schedule are li
 
 ## Projects, attachments and git
 
+To link your own repository and get a pull request for each change, follow [Work on your own repository](own-repository.md).
+
 **Projects** (sidebar → Projects) keep a folder of files between tasks. Pick a project in the
 composer and the task starts from the project's current files and writes into them, the way a
 follow-up round does. Only one task works in a project at a time; later ones show *Waiting for

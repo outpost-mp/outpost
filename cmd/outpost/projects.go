@@ -438,6 +438,7 @@ func (c *Controller) projectRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/projects/{id}/suggestions/{sid}/{act}", c.auth(c.handleProjectSuggestion))
 	mux.HandleFunc("GET /api/projects/{id}/download", c.auth(c.handleDownloadProject))
 	mux.HandleFunc("GET /api/projects/{id}/overview", c.auth(c.handleProjectOverview))
+	mux.HandleFunc("GET /api/projects/{id}/suggested-commands", c.auth(c.handleSuggestCommands))
 	mux.HandleFunc("POST /api/tasks/{id}/project", c.auth(c.handleTaskStartProject))
 }
 

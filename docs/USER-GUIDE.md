@@ -13,6 +13,7 @@ short overview.
 | [Installing at first boot](first-boot.md) | cloud-init files for machines made by Proxmox, Terraform or a cloud provider |
 | [Models: picking, adding and loading](models.md) | Which model fits which machine, the Models page, Pick best, the Load dialog, how models reach nodes |
 | [Using tasks](using-tasks.md) | The web UI, working with tasks, agent mode, saved and scheduled tasks, projects, attachments and git |
+| [Work on your own repository](own-repository.md) | Linking a git repository: the token and its permissions, the test command, tasks, pull requests, checks, merging, and the usual failures |
 | [Using your cluster away from home](remote-access.md) | Tailscale or WireGuard, without putting the controller on the internet |
 | [Moving the controller](moving.md) | A new machine, address or port, an older backup, the old controller, certificates that expire |
 | [Nodes working together](cluster.md) | Peer review, benchmarks and routing, best of N, memory pooling, labels, working hours, Wake-on-LAN |

@@ -953,6 +953,18 @@ function pjSetFields(id) {
 const pjSetDirty = (id) => !!pjSetWas && pjSetWas.id === id && Object.entries(pjSetFields(id)).some(([k, v]) => v !== pjSetWas[k]);
 const PJ_RULES_MAX = 8000; // the controller cuts the rest off (maxInstructions)
 const pjRulesLong = (t) => { const n = [...t.trim()].length; return n > PJ_RULES_MAX ? `Project instructions hold at most ${PJ_RULES_MAX.toLocaleString('en-US')} characters, and these are ${n.toLocaleString('en-US')}. Shorten them, or put them in an OUTPOST.md in the files.` : ''; };
+// What the project's files suggest for the empty command boxes. Filling one in is a press, and saving is still Save.
+async function pjSuggestCommands(id, setup, test, line) {
+  if (test.value) return;
+  let s;
+  try { s = await api(`/api/projects/${encodeURIComponent(id)}/suggested-commands`); } catch (e) { return; }
+  if (!line.isConnected || !s.test_command || test.value) return; // another project's dialog by now, or typed meanwhile
+  const withSetup = s.setup_command && !setup.value;
+  line.innerHTML = `The files suggest <code>${esc(s.test_command)}</code>${withSetup ? `, with the setup command <code>${esc(s.setup_command)}</code>` : ''}. <button type="button" class="link-btn">Use it</button>`;
+  line.querySelector('button').onclick = () => { test.value = s.test_command; if (withSetup) setup.value = s.setup_command; line.classList.add('hidden'); test.focus(); };
+  line.classList.remove('hidden');
+}
+
 function openPjSettings(id = pageArg, focus) {
   const p = projectById(id); if (!p) return;
   if (!pjCanEdit(p)) { toast('You can use this project but not change it. Ask its owner for edit access.', 4000); return; }
@@ -994,7 +1006,8 @@ function openPjSettings(id = pageArg, focus) {
     <select id="pj-set-model" data-pf="claude_model" data-id="${esc(p.id)}" ${pjIsOwner(p) ? '' : 'disabled title="Only the owner can change the Claude model"'}>${pjModelOptions(p.claude_model || '')}</select></div></div>
     ${pjIsOwner(p) ? `<label for="pj-set-cap">Monthly spending cap <span class="hint">(US dollars of Claude and OpenRouter for this project, besides the cap in Settings; empty = none of its own)</span></label><input id="pj-set-cap" type="number" min="0" step="1" data-pf="monthly_cap_usd" data-id="${esc(p.id)}" value="${p.monthly_cap_usd || ''}" placeholder="no cap of its own"><p class="hint">${usd(p.month_spent_usd || 0)} spent this month.</p>` : ''}
     <label>Setup command <span class="hint">(optional; runs in a task's copy before its commands and tests, in place of the plan's. The network opens when it names an installer)</span></label><input data-pf="setup_command" data-id="${esc(p.id)}" value="${esc(p.setup_command || '')}" ${ownerOnly} placeholder="none, for example go mod download">
-    <label>Test command</label><input data-pf="test_command" data-id="${esc(p.id)}" value="${esc(p.test_command)}" ${ownerOnly} placeholder="none, for example go test ./...">
+    <label>Test command <span class="hint">(runs on a node after the code is written; a failure goes to the fix rounds. It passes when it exits 0. Empty: the planner picks one for each task)</span></label><input data-pf="test_command" data-id="${esc(p.id)}" value="${esc(p.test_command)}" ${ownerOnly} placeholder="none, for example go test ./...">
+    <p class="hint hidden" id="pj-set-suggest"></p>
     <label>Format or lint check <span class="hint">(optional; runs before the tests, and a failure goes to the fix rounds. It passes when it exits 0, so for gofmt use <code>test -z "$(gofmt -l .)"</code>)</span></label><input data-pf="format_command" data-id="${esc(p.id)}" value="${esc(p.format_command || '')}" ${ownerOnly} placeholder="none, for example ruff check .">
     <label>Agent commands <span class="hint">(what the agent may run on a node; risky means a download piped into a shell, an upload or remote connection, <code>git push</code>, <code>sudo</code>, reading secrets. A scheduled run nobody watches skips what would need a question)</span></label>
     <select data-pf="agent_commands" data-id="${esc(p.id)}" ${pjIsOwner(p) ? '' : 'disabled title="Only the owner can change the commands that run on the nodes"'}>${[['', 'Run all, flag risky ones (default)'], ['ask_risky', 'Ask before risky commands'], ['ask_all', 'Ask before every command']].map(([v, w]) => `<option value="${v}" ${(p.agent_commands || '') === v ? 'selected' : ''}>${w}</option>`).join('')}</select>
@@ -1015,6 +1028,7 @@ function openPjSettings(id = pageArg, focus) {
   if (pf('git_push')) { gitBoxes(pf('git_push'), pf('git_pr'), pf('git_tasks')); tokenHelpFor(null, $('pj-set-token-help'), p.git_url); }
   if (pf('cg_url')) tokenHelpFor(pf('cg_url'), pf('cg_help'));
   if (pf('cg_push')) gitBoxes(pf('cg_push'), pf('cg_pr'), pf('cg_tasks'), pf('cg_branch'), pf('cg_token'));
+  if (pjIsOwner(p)) pjSuggestCommands(p.id, pf('setup_command'), pf('test_command'), $('pj-set-suggest'));
   $('pj-edit-name').onkeydown = (e) => { if (e.key === 'Enter' && !composing(e)) { e.preventDefault(); $('pj-set-body').querySelector('[data-act=project-save]').click(); } };
   $('pj-edit-draft').onclick = async () => {
     const btn = $('pj-edit-draft'), note = $('pj-edit-draft-note'), ta = $('pj-edit-instr'); // this dialog's own: another project's may be open when the answer comes

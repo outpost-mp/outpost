@@ -128,6 +128,7 @@ project:use              GET /api/projects/{id}/artifacts/file
 project:use              GET /api/projects/{id}/download
 project:use              GET /api/projects/{id}/file
 project:use              GET /api/projects/{id}/overview
+project:use              GET /api/projects/{id}/suggested-commands
 project:owner            GET /api/projects/{id}/share
 account                  GET /api/scorecard
 account                  GET /api/search

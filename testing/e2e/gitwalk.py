@@ -22,6 +22,7 @@ async def main():
     shutil.rmtree(seed, ignore_errors=True); shutil.rmtree(REPO, ignore_errors=True); os.makedirs(seed)
     git(seed, "init", "-q", "-b", "main")
     with open(seed + "/README.md", "w") as f: f.write("# gitwalk\n")
+    with open(seed + "/Makefile", "w") as f: f.write("test:\n\ttrue\n")
     git(seed, "add", "-A"); git(seed, "commit", "-q", "-m", "init"); git(seed, "clone", "-q", "--bare", seed, os.path.abspath(REPO))
     async with async_playwright() as p:
         b = await launch(p, executable_path=os.environ.get("OUTPOST_CHROMIUM") or None, args=["--no-sandbox"])
@@ -47,6 +48,9 @@ async def main():
 
         await pg.evaluate("(p) => openPjSettings(p)", pid)
         assert "one is saved" in await pg.inner_text("#pj-set-body label[for=pj-set-token]")
+        await pg.click("#pj-set-suggest button")  # the seed has a Makefile with a test target
+        assert await pg.input_value("#pj-set-body [data-pf=test_command]") == "make test"
+        await pg.fill("#pj-set-body [data-pf=test_command]", "")
         await pg.fill("#pj-set-token", "good"); await pg.click("[data-act=project-save]")
         await pg.wait_for_selector("#modal-pj-settings", state="hidden")
 

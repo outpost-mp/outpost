@@ -70,6 +70,7 @@ GET /api/projects/{id}/artifacts/file
 GET /api/projects/{id}/download
 GET /api/projects/{id}/file
 GET /api/projects/{id}/overview
+GET /api/projects/{id}/suggested-commands
 GET /api/projects/{id}/share
 GET /api/scorecard
 GET /api/search
