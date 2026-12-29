@@ -204,7 +204,9 @@ HELPER = r"""(() => {
   rb.typedStill = () => {
     const t = rb.typed; if (!t) return null;
     const e = t.e.isConnected ? t.e : document.querySelector(t.path);
-    return { was: t.v, now: e ? words(e) : null, same: t.e.isConnected, path: t.path, moved: location.hash !== t.at };
+    // The cap box belongs to the plan card, which goes when the plan is approved (also by a press still on its way).
+    const planGone = !e && t.path === '#ta-cap' && !document.querySelector('[data-act=task-approve]');
+    return { was: t.v, now: e ? words(e) : null, same: t.e.isConnected, path: t.path, moved: location.hash !== t.at || planGone };
   };
   rb.look = (deep) => {
     const out = { slow: rb.slow.splice(0), url: location.hash, ran: window.__ran || 0, bad: [], login: false, blank: '', stuck: [], dialogs: rb.dialogs().length };
