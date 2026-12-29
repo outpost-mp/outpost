@@ -557,7 +557,7 @@ is on and *Resume all*; Run now still works. Saved tasks with no schedule are li
 **Projects** (sidebar → Projects) keep a folder of files between tasks. Pick a project in the
 composer and the task starts from the project's current files and writes into them, the way a
 follow-up round does. Only one task works in a project at a time; later ones show *Waiting for
-project* and start when the first finishes. A project can store defaults (test command, peer review, fix rounds, test time limit) and its own instructions.
+project* and start when the first finishes, unless each task has [its own git branch](#projects-attachments-and-git). A project can store defaults (test command, peer review, fix rounds, test time limit) and its own instructions.
 Tasks without a project work as before, and existing tasks stay as they were. There is no Inbox page any more (removed 2026-11-30; the server still lists a virtual `inbox` project, the web UI ignores it, and old `#/inbox` and `#/projects/inbox` links go to Chat). A task with no project shows in the sidebar list like any other task and opens on its own page (`#/tasks/<id>/full`), or beside the chat that started it. In Task mode the **Project** choice starts as the project you came from, else none. On a finished unfiled task, **⋯ → Start a project from these files…** makes a new project from a copy of the task's files. Deleting a
 project deletes its tasks too (see the project menu below).
 
@@ -747,7 +747,24 @@ The **base branch** is where work starts from and where pull requests go, for ex
 default branch. A branch to commit to that does not exist yet is made from it. You can change it later in the project's settings: the name is
 looked up in the repository first, the working branch moves to the new base if it has no work of its own yet (nothing uncommitted,
 no commits, not pushed), and otherwise it stays and only new pull requests go to the new base.
-Nothing is pulled after the first clone, so edits made on the remote afterwards are not seen.
+Without the next option nothing is pulled after the first clone, so edits made on the remote afterwards are not seen, all tasks
+share one branch, and one task works at a time.
+
+**A branch for each task.** With *give each task its own branch* on (ticking *open a GitHub pull request* in a new project ticks it too; it needs
+pushing), every new task in the project gets its own copy of the repository's files:
+
+- It starts from the newest commit of the base branch, fetched just before planning. If the server cannot be reached it starts from what was fetched last, and the thread says so.
+- It works on a branch of its own, named after the request (`outpost-fix-the-export-button-1a2b3c`), and gets one pull request. The task's header links it.
+- Tasks of one project work at the same time, because none sees another's files. Work that builds on another task belongs in that task as a follow-up, or in a new task once its pull request is merged. Two tasks that change the same lines meet when their pull requests are merged, as with people.
+- A follow-up stays on the task's branch. Before it is planned, commits others pushed to the branch and new commits of the base branch are merged in; if they conflict they are left out, and the thread says so. When the task's pull request was merged already, the follow-up goes on from the newest base branch and gets a new pull request.
+- The project's own file list, download and chat show the base branch as of the last fetch. **Save to project** is refused there: ask for the change as a task.
+- Undoing an earlier request puts its files back as they were before it, also where the base branch changed them since.
+- Deleting a task removes its copy and its local branch. A pushed branch and its pull request stay on the server.
+
+Turning it on for a project that already has tasks loses nothing: older tasks keep the shared branch, and work in the project's files that is not
+committed or not pushed stays where it is (saving says so), but new tasks do not have it. Tasks of people the project is shared with get a branch too, which is not pushed.
+
+Pull requests say what was done, what was asked for and how the tests went. On GitHub the commits have the token's account as author and Outpost as committer; elsewhere both are Outpost.
 
 **Watching CI.** With *open PR* on, Outpost also watches the GitHub checks (check runs and commit statuses) on each
 commit it pushes, using the same token, every 30 seconds for up to 60 minutes; the token also needs read access to

@@ -224,6 +224,7 @@
           <h2 id="tv-title" aria-level="1"></h2>
           <a class="tb hidden" id="tv-chat" href="#/chat" title="The chat this task was started from">‹ Chat</a>
           <span class="pill" id="tv-status"></span>
+          <span id="tv-git" class="tb-full"></span>
         </div>
         <div class="task-bar-tools">
           <span id="tv-spend"></span>
@@ -1464,6 +1465,7 @@
         <label for="np-test">Test command <span class="hint">(optional)</span></label><input id="np-test" placeholder="go test ./...">
         <label class="toggle"><input type="checkbox" id="np-push"> push each finished round to the branch</label>
         <label class="toggle"><input type="checkbox" id="np-pr"> also open a GitHub pull request (needs an HTTPS token)</label>
+        <label class="toggle"><input type="checkbox" id="np-tasks"> give each task its own branch from the newest base branch, so tasks can work at the same time</label>
         </div>
         <div class="modal-foot"><button data-close>Cancel</button><button class="primary" id="np-go">Create project</button></div>
         <div class="error-msg hidden" role="alert" id="np-err"></div>
