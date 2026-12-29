@@ -145,6 +145,13 @@ func TestALossWaitsForAPerson(t *testing.T) {
 	}
 	waitUntil(t, "nothing waits", func() bool { return !held() })
 	waitUntil(t, "a second yes is refused", func() bool { return commitHeld(c, tk.ID, "").Code == 409 })
+	waitUntil(t, "the commit's own work has ended", func() bool {
+		release, err := c.holdProject(tk)
+		if err == nil {
+			release()
+		}
+		return err == nil
+	})
 	if textAt(guide) != "# Guide\nmade up again\n" {
 		t.Error("the file changed")
 	}
