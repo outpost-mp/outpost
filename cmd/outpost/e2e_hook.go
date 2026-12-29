@@ -18,6 +18,8 @@ import (
 
 // Test builds only (go build -tags e2e): point Hugging Face at a local stand-in.
 func init() {
+	// Clone from a folder on this machine (testing/e2e/taskbranches.py): the rig reaches no git server.
+	allowLocalGit = os.Getenv("OUTPOST_TEST_LOCAL_GIT") != ""
 	if v := os.Getenv("OUTPOST_TEST_HF"); v != "" {
 		setHFBase(v)
 	}

@@ -5,6 +5,7 @@ package main
 // an undo wrote over what a later one did, also while that one was working.
 
 import (
+	"context"
 	"errors"
 	"log"
 	"net/http"
@@ -29,14 +30,28 @@ func writeFilesErr(w http.ResponseWriter, err error) {
 // holdProject takes the project of an idle task for a change to its files, so that no task finds them changed under
 // it. release must be called, before the task is started again: its run takes the project itself.
 func (c *Controller) holdProject(t *Task) (release func(), err error) {
-	p := c.getProject(t.ProjectID)
-	if p == nil {
+	p, slot := c.getProject(t.ProjectID), c.taskSlot(t)
+	if p == nil || slot == nil {
 		return func() {}, nil
+	}
+	if t.GitBranch != "" {
+		t.mu.Lock()
+		ready := t.GitRound > 0
+		t.mu.Unlock()
+		if !ready { // what is there now is thrown away when they are made again
+			return nil, filesHeld{"nothing was changed, because this task did not get its copy of the repository's files yet: press Try again, or send the request again"}
+		}
 	}
 	for again := false; ; again = true {
 		select {
-		case p.slot <- struct{}{}:
-			return func() { <-p.slot }, nil
+		case slot <- struct{}{}:
+			if t.GitBranch == "" {
+				if err := c.unpark(context.Background(), p); err != nil {
+					<-slot
+					return nil, filesHeld{"nothing was changed: " + err.Error()}
+				}
+			}
+			return func() { <-slot }, nil
 		default:
 		}
 		if again {
@@ -44,7 +59,7 @@ func (c *Controller) holdProject(t *Task) (release func(), err error) {
 		}
 		t.waitStopped() // a task stopped a moment ago holds the project until its last call has ended
 	}
-	if t.running() {
+	if t.running() || t.GitBranch != "" {
 		return nil, filesHeld{"this task is still finishing (stopping its last step, or pushing its result): try again in a moment"}
 	}
 	return nil, filesHeld{"nothing was changed, because another task of this project is not finished: it is working, or it waits for a person. Try again when it has finished, or stop it"}
@@ -227,13 +242,13 @@ func keptRounds(t *Task) []keptRound {
 
 // matesRounds lists the kept rounds of the other tasks in the task's project.
 func (c *Controller) matesRounds(t *Task) []keptRound {
-	if c.getProject(t.ProjectID) == nil {
+	if c.getProject(t.ProjectID) == nil || t.GitBranch != "" { // files of its own: no other task writes them
 		return nil
 	}
 	c.mu.Lock()
 	var mates []*Task
 	for _, o := range c.tasks {
-		if o != t && o.ProjectID == t.ProjectID {
+		if o != t && o.ProjectID == t.ProjectID && o.GitBranch == "" {
 			mates = append(mates, o)
 		}
 	}

@@ -94,12 +94,17 @@ type Project struct {
 	GitKeyEnc   string `json:"git_ssh_key_enc,omitempty"`
 	GitPush     bool   `json:"git_push,omitempty"` // push after each round
 	GitPR       bool   `json:"git_pr,omitempty"`   // open a GitHub pull request after pushing
-	LastPush    string `json:"last_push,omitempty"`
-	LastPR      string `json:"last_pr,omitempty"`
+	// GitTasks: every new task works in files of its own, on a branch of its own from the newest GitBase (projects_trees.go).
+	GitTasks bool `json:"git_tasks,omitempty"`
+	// GitParked is the branch the project's own files were on before they began to follow GitBase.
+	GitParked string `json:"git_parked,omitempty"`
+	LastPush  string `json:"last_push,omitempty"`
+	LastPR    string `json:"last_pr,omitempty"`
 
-	dir  string
-	slot chan struct{} // holds a token while a task executes
-	mu   sync.Mutex
+	dir   string
+	slot  chan struct{} // holds a token while a task executes in the project's files
+	gitMu sync.Mutex    // one git command at a time that changes what the tasks' copies share; taken after a slot and before mu
+	mu    sync.Mutex
 }
 
 func (p *Project) repoDir() string { return filepath.Join(p.dir, "repo") }
@@ -210,27 +215,36 @@ func (c *Controller) projectTestCommand(t *Task) string {
 	return p.TestCommand
 }
 
-// execTask runs a task's execution phase. Tasks in a project take the project's slot first, so
-// one runs at a time; a finished round is then committed (and pushed) before the slot is freed.
+// execTask runs a task's execution phase. Tasks that work in the project's files take the project's slot
+// first, so one runs at a time; a task with files of its own waits for no other. A finished round is then committed (and pushed) before the slot is freed.
 func (c *Controller) execTask(ctx context.Context, t *Task) {
 	p := c.getProject(t.ProjectID)
 	if p == nil {
 		c.runWithTaskModels(ctx, t)
 		return
 	}
+	slot := c.taskSlot(t)
 	select {
-	case p.slot <- struct{}{}:
+	case slot <- struct{}{}:
 	default:
+		if t.GitBranch != "" { // only its own last run, which is ending
+			select {
+			case slot <- struct{}{}:
+			case <-ctx.Done():
+				return
+			}
+			break
+		}
 		t.setStatus("queued")
 		t.logf("info", "Waiting: another task in project %q is not finished. It is working, or it waits for a person.", p.Name)
 		t.addMsg(TaskMessage{Role: "event", Kind: "event", Text: "Another task in this project is not finished: it is still working, or it needs you (an answer, or Resume at its spending cap). This one starts when it finishes."})
 		select {
-		case p.slot <- struct{}{}:
+		case slot <- struct{}{}:
 		case <-ctx.Done():
 			return
 		}
 		if ctx.Err() != nil {
-			<-p.slot
+			<-slot
 			return
 		}
 		t.setStatus("running")
@@ -241,8 +255,14 @@ func (c *Controller) execTask(ctx context.Context, t *Task) {
 			defer crashAfterCleanup("execTask", p)()
 		}
 		t.setHoldsProject(false)
-		<-p.slot
+		<-slot
 	}()
+	if t.GitBranch == "" {
+		if err := c.unpark(ctx, p); err != nil {
+			c.failTask(t, err)
+			return
+		}
+	}
 	c.runWithTaskModels(ctx, t)
 	t.mu.Lock()
 	done := t.Status == "done"
@@ -282,6 +302,7 @@ type projectView struct {
 	GitKey        bool                `json:"git_ssh_key_set"`
 	GitPush       bool                `json:"git_push"`
 	GitPR         bool                `json:"git_pr"`
+	GitTasks      bool                `json:"git_tasks"`
 	LastPush      string              `json:"last_push"`
 	LastPR        string              `json:"last_pr"`
 	Pinned        bool                `json:"pinned"`
@@ -331,7 +352,7 @@ func (c *Controller) projectViews(uid string) []projectView {
 		p.mu.Lock()
 		out = append(out, projectView{ID: p.ID, Name: p.Name, Created: p.Created, Planner: p.Planner, Review: p.Review,
 			TestCommand: p.TestCommand, FormatCommand: p.FormatCommand, AgentCommands: p.AgentCommands, FixRounds: p.FixRounds, TestMinutes: p.TestMinutes, NodeLabel: p.NodeLabel, Instr: p.Instructions, Suggest: append([]ProjectSuggestion(nil), p.Suggestions...), GitURL: p.GitURL, GitBranch: p.GitBranch, GitBase: p.GitBase, GitUser: p.GitUser,
-			GitToken: p.GitTokenEnc != "", GitKey: p.GitKeyEnc != "", GitPush: p.GitPush, GitPR: p.GitPR,
+			GitToken: p.GitTokenEnc != "", GitKey: p.GitKeyEnc != "", GitPush: p.GitPush, GitPR: p.GitPR, GitTasks: p.GitTasks,
 			LastPush: p.LastPush, LastPR: p.LastPR, Pinned: p.Pinned, Tasks: counts[p.ID], Role: role, SharedWith: len(p.Members)})
 		if role != "owner" { // the owner's git credentials and settings are not the member's to see
 			v := &out[len(out)-1]
@@ -385,6 +406,7 @@ type projectReq struct {
 	GitSSHKey     *string `json:"git_ssh_key"` // same
 	GitPush       *bool   `json:"git_push"`
 	GitPR         *bool   `json:"git_pr"`
+	GitTasks      *bool   `json:"git_tasks"` // a branch for each task
 	Pinned        *bool   `json:"pinned"`
 }
 
@@ -438,6 +460,9 @@ func (c *Controller) applyProjectReq(p *Project, req projectReq) error {
 	if req.GitPR != nil {
 		p.GitPR = *req.GitPR
 	}
+	if req.GitTasks != nil {
+		p.GitTasks = *req.GitTasks
+	}
 	if req.Pinned != nil {
 		p.Pinned = *req.Pinned
 	}
@@ -480,6 +505,10 @@ func (c *Controller) handleCreateProject(w http.ResponseWriter, r *http.Request)
 	fail := func(code int, err error) {
 		os.RemoveAll(p.dir)
 		writeJSON(w, code, map[string]string{"error": err.Error()})
+	}
+	if err := checkGitTasks(p.GitTasks, p.GitPush, p.GitURL); err != nil {
+		fail(400, err)
+		return
 	}
 	if p.GitURL == "" {
 		if p.GitPush || p.GitPR {
@@ -546,7 +575,7 @@ func (c *Controller) handleUpdateProject(w http.ResponseWriter, r *http.Request)
 	p.mu.Unlock()
 	if c.projectAccess(c.me(r).ID, p) != "owner" { // people it is shared with may change the settings, not the name, git, pin or the commands every task runs on the owner's nodes
 		if (strings.TrimSpace(req.Name) != "" && strings.TrimSpace(req.Name) != oldName) || req.GitURL != "" || req.GitBranch != nil || req.GitBase != nil || req.GitUser != nil ||
-			req.GitToken != nil || req.GitSSHKey != nil || req.GitPush != nil || req.GitPR != nil || req.Pinned != nil ||
+			req.GitToken != nil || req.GitSSHKey != nil || req.GitPush != nil || req.GitPR != nil || req.GitTasks != nil || req.Pinned != nil ||
 			(req.AgentCommands != nil && normAgentCommands(*req.AgentCommands) != oldAgent) ||
 			(req.TestCommand != nil && strings.TrimSpace(*req.TestCommand) != oldTest) ||
 			(req.FormatCommand != nil && strings.TrimSpace(*req.FormatCommand) != oldFormat) ||
@@ -564,7 +593,8 @@ func (c *Controller) handleUpdateProject(w http.ResponseWriter, r *http.Request)
 	// project as it was (it used to keep the bad branch in memory, and the next
 	// save wrote it to project.json).
 	p.mu.Lock()
-	branch, push, pr, gitURL := p.GitBranch, p.GitPush, p.GitPR, p.GitURL
+	branch, push, pr, gitURL, tasks := p.GitBranch, p.GitPush, p.GitPR, p.GitURL, p.GitTasks
+	tasksWas := tasks
 	p.mu.Unlock()
 	if req.GitBranch != nil {
 		if b := strings.TrimSpace(*req.GitBranch); b != "" || gitURL == "" {
@@ -578,6 +608,13 @@ func (c *Controller) handleUpdateProject(w http.ResponseWriter, r *http.Request)
 	}
 	if req.GitPR != nil {
 		pr = *req.GitPR
+	}
+	if req.GitTasks != nil {
+		tasks = *req.GitTasks
+	}
+	if err := checkGitTasks(tasks, push, gitURL); err != nil {
+		writeJSON(w, 400, map[string]string{"error": err.Error()})
+		return
 	}
 	if ((push || pr) && gitURL == "") || (branch != "" && gitURL != "" && !validBranch(branch)) {
 		writeJSON(w, 400, map[string]string{"error": "check the git branch name; pushing needs a git URL"})
@@ -607,10 +644,19 @@ func (c *Controller) handleUpdateProject(w http.ResponseWriter, r *http.Request)
 	note := ""
 	if req.GitBase != nil && *req.GitBase != wasBase {
 		note = "Pull requests now go to " + *req.GitBase + ". The working branch stays as it is, because it has work of its own or a task is using it."
-		if c.moveToBase(r.Context(), p, wasBase, *req.GitBase) {
+		if tasks {
+			note = "New tasks now start from " + *req.GitBase + ", and their pull requests go to it."
+		} else if c.moveToBase(r.Context(), p, wasBase, *req.GitBase) {
 			note = "New work now starts from " + *req.GitBase + ", and pull requests go to it."
 		}
 		c.projectEvent(p, "git", "Base branch changed to "+*req.GitBase)
+	}
+	if tasks && !tasksWas {
+		c.projectEvent(p, "git", "Each new task now gets a branch of its own")
+		why := c.ownWork(r.Context(), p)
+		if why != "" {
+			note = strings.TrimSpace(note + " The project's own files have " + why + ". They stay as they are, and new tasks do not have that work.")
+		}
 	}
 	p.mu.Lock()
 	base := p.GitBase
@@ -779,13 +825,13 @@ func (c *Controller) handleDuplicateProject(w http.ResponseWriter, r *http.Reque
 	cp := &Project{Schema: projectSchema, Owner: c.me(r).ID, ID: newID("proj"), Created: time.Now(), slot: make(chan struct{}, 1),
 		Name: copyName(p.Name), Planner: p.Planner, TestCommand: p.TestCommand, FormatCommand: p.FormatCommand, AgentCommands: p.AgentCommands, FixRounds: p.FixRounds,
 		TestMinutes: p.TestMinutes, NodeLabel: p.NodeLabel, Instructions: p.Instructions,
-		GitURL: p.GitURL, GitBranch: p.GitBranch, GitBase: p.GitBase, GitUser: p.GitUser, GitTokenEnc: p.GitTokenEnc, GitKeyEnc: p.GitKeyEnc}
+		GitURL: p.GitURL, GitBranch: p.GitBranch, GitBase: p.GitBase, GitParked: p.GitParked, GitUser: p.GitUser, GitTokenEnc: p.GitTokenEnc, GitKeyEnc: p.GitKeyEnc}
 	if p.Review != nil {
 		v := *p.Review
 		cp.Review = &v
 	}
 	if req.Detach {
-		cp.GitURL, cp.GitBranch, cp.GitBase, cp.GitUser, cp.GitTokenEnc, cp.GitKeyEnc = "", "", "", "", "", ""
+		cp.GitURL, cp.GitBranch, cp.GitBase, cp.GitParked, cp.GitUser, cp.GitTokenEnc, cp.GitKeyEnc = "", "", "", "", "", "", ""
 	}
 	src := p.repoDir()
 	p.mu.Unlock()
@@ -798,7 +844,14 @@ func (c *Controller) handleDuplicateProject(w http.ResponseWriter, r *http.Reque
 		fail(err)
 		return
 	}
-	if err := copyProjectFiles(src, cp.repoDir()); err != nil {
+	p.gitMu.Lock() // no task's commit or fetch goes on while .git is copied
+	err := copyProjectFiles(src, cp.repoDir())
+	p.gitMu.Unlock()
+	if err != nil {
+		fail(err)
+		return
+	}
+	if err := os.RemoveAll(filepath.Join(cp.repoDir(), ".git", "worktrees")); err != nil { // the tasks' copies are not the duplicate's
 		fail(err)
 		return
 	}

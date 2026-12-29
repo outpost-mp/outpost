@@ -59,6 +59,11 @@ func (c *Controller) handleConnectGit(w http.ResponseWriter, r *http.Request) {
 		tmp.GitPush = req.GitPush != nil && *req.GitPush
 		tmp.GitPR = req.GitPR != nil && *req.GitPR
 	}
+	tmp.GitTasks = req.GitTasks != nil && *req.GitTasks
+	if err := checkGitTasks(tmp.GitTasks, tmp.GitPush, tmp.GitURL); err != nil {
+		writeJSON(w, 400, map[string]string{"error": err.Error()})
+		return
+	}
 	os.RemoveAll(tmp.dir)
 	defer os.RemoveAll(tmp.dir)
 	if err := os.MkdirAll(tmp.dir, 0o700); err != nil {
@@ -85,7 +90,7 @@ func (c *Controller) handleConnectGit(w http.ResponseWriter, r *http.Request) {
 	p.mu.Lock()
 	p.GitURL, p.GitBranch, p.GitBase = tmp.GitURL, tmp.GitBranch, tmp.GitBase
 	p.GitUser, p.GitTokenEnc, p.GitKeyEnc = tmp.GitUser, tmp.GitTokenEnc, tmp.GitKeyEnc
-	p.GitPush, p.GitPR = tmp.GitPush, tmp.GitPR
+	p.GitPush, p.GitPR, p.GitTasks, p.GitParked = tmp.GitPush, tmp.GitPR, tmp.GitTasks, ""
 	p.mu.Unlock()
 	if err := p.save(); err != nil {
 		writeJSON(w, 500, map[string]string{"error": err.Error()})

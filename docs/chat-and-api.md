@@ -188,6 +188,8 @@ Word's text with tables as tab-separated cells and fields as their shown result,
 and string and number formula results, and the
 text of each PowerPoint slide, text boxes and tables after the title and the main text (speaker notes after the slides). Files that ask for a password, and those older than Word 6, Excel 5 and PowerPoint 97, are refused with a message. An encrypted PDF or workbook that opens without a password is read. A file is read by what is in it, whatever its name says: a web page or a list with tabs that a bank calls `report.xls`, an RTF file called `.doc`. Tar archives (`.tar`, `.tar.gz`/`.tgz`, `.tar.bz2`/`.tbz2`) are read like a `.zip`: a listing, then the text files and up to 10 documents inside (archives inside are listed only; at most 512 MB of an archive is walked, so a huge or bomb archive gets a shortened listing). A single gzip file such as `server.log.gz` or `report.pdf.gz` is read as the file inside (up to 64 MB unpacked). `.rar`, `.7z` and `.xz` archives are refused. A file in a `.zip` that needs a password is listed as "(password protected)". A file built to exhaust the controller is refused or cut instead: XML nested more than 512 levels deep stops being read there, a CSV or TSV with a record of more than about 20,000 columns is read as plain text, and a PDF whose pages unpack to more than about 1 GB of memory is refused with a message (PDFs are read in a separate process with that limit and a 30 second limit).
 
+In a project conversation that Claude or OpenRouter answers, the paid model is given the attached documents and the newest 3 pictures too (with the cost and the spending caps counting them). It takes up to about 400,000 characters of document text per answer (less for an OpenRouter model with a small context), newest first; a line under the answer names anything that was cut or left behind, and says so when the OpenRouter model cannot read pictures.
+
 **Long pastes.** Pasting more than about 4,000 characters or 60 lines into the Chat box attaches it as a text file (`pasted.json`, `pasted.py`, or `pasted.txt`, named from what it looks like) instead of filling the box. Anything you already typed stays as it is. Click the chip to read or edit the text, put it back into the message, or remove it; Ctrl+Z straight after the paste also puts it back inline. It counts toward the 5 documents and 25 MB per message.
 
 **Run code.** **Run code** in the ＋ menu (per chat, remembered with the chat; it is **off** until you switch it on, and the switch changes only that chat; how your new chats and project conversations start is a separate setting, **Settings → Defaults → Start new chats and projects with Run code on**, also off at first, which the chat switch never changes; if you switch Run code on while no online node allows commands, a message says so and its **Open Nodes** button takes an admin to the Nodes page, where **Allow commands** is switched on per node (off at first for every node); it is copied by **Branch**) lets the answering model run programs: Python, Go or a shell script, whichever an
@@ -255,7 +257,7 @@ there; under an answer, **Regenerate** asks again, **Try on…** asks again on a
 **Branch** starts a new chat with the conversation up to that point (its images, files and instructions come
 too; a branch of a project conversation is a conversation of the same project, and the chat's connectors come along). Nothing is thrown away: the earlier message or answer, and everything that followed it, stays as a
 version, and the **‹ 1 / 2 ›** arrows switch between versions (up to 100 per message; beyond that the oldest
-goes). Only the version on screen is sent to the model. A research report in a project conversation cannot be regenerated on its own: ask for the research again. **Copy** copies a message's text.
+goes). Only the version on screen is sent to the model. A research report in a project conversation cannot be regenerated on its own: ask for the research again. **Copy** copies a message's text. The messages you send show `code`, **bold**, lists and fenced code blocks formatted (so do a task's plan and its subtask instructions); everything else stays as you typed it, and Copy, Edit and the model get the original text.
 
 **The same chat in several places.** You can have a chat open in several tabs, on a phone and on a computer at once. Each place
 shows new messages, names and answers by itself, also after a laptop slept or the network was away. When two places send in the
@@ -1041,6 +1043,22 @@ Admins can load a model without leaving Chat. Under **Pick a specific model…**
 Typing `/load <model> on <node>`, or simply `load <model> on <node>` (when the last word is the name of an online node; anything else is sent as an ordinary message), loads it with that node's saved load settings when they are for this model, and with the model's own defaults when another model was loaded there before. `/load <model>` with no node uses the node picked in the composer. The model name may be partial: the library is searched first (the shortest match wins), then the built-in catalog, which must match one model. A card asks first when the load downloads the model, removes other models from the node's disk to make room, or replaces the model loaded there; a model already on the node with nothing loaded starts straight away. Skip, or no answer within two minutes, loads nothing. Fetching and removing run in the background; `/status` shows when the model is ready, and a failure shows in the node's details. Other people see neither the button nor the command.
 
 **Untested:** the real cluster (downloads, removals and loads from chat), Firefox and Safari.
+
+### OpenAPI description: chats, tasks and models
+
+`GET /api/openapi.json` is an [OpenAPI](https://spec.openapis.org/oas/v3.0.3) 3.0 description of the routes other programs use most, so that a tool can generate a client for your language. It covers chats (list, start, read, send, stop, rename and delete), tasks (list, start, read, approve, answer, send, stop, resume, delete, read a file, download) and models (the library and `GET /v1/models`). Download it with a **Full access** token (a signed-in browser works too); the same file is `cmd/outpost/openapi.json` in the source.
+
+```sh
+curl --cacert controller.pem -H "Authorization: Bearer $OUTPOST_TOKEN" \
+  https://controller.example.local:8443/api/openapi.json -o outpost.json
+```
+
+- It lists only routes that an API token may use. Each says which kinds of token (`x-outpost-token-kinds`); the `/api/` routes need **Full access**.
+- Answers may hold more fields than are described, so set your client to ignore the ones it does not know.
+- A chat answer and a task run after the request returns: read the chat until `busy` is gone, or the task until its `status` changes.
+- `/v1/chat/completions`, `/v1/responses`, `/v1/embeddings` and `/v1/messages` follow OpenAI's and Anthropic's own descriptions and are not repeated.
+
+A test holds the file to the program: it fails when a described route, access rule or field no longer matches. **Untested:** clients generated in any language (the file passes an OpenAPI validator and one Python generator reads it), and the real cluster.
 
 ## Command line
 

@@ -423,7 +423,7 @@ machine behind your router counts as one address. Nothing is wrong with the clus
 **A task is paused at the cap.** A Claude or OpenRouter task reached its spending cap, or this month's cap. Raise it,
 or finish with a local planner. See [Claude usage and the spending cap](chat-and-api.md#claude-usage-and-the-spending-cap).
 
-**A task says "Waiting for project".** Only one task works in a project at a time. It starts when the first finishes.
+**A task says "Waiting for project".** Only one task works in a project's shared files at a time. It starts when the first finishes. In a project linked to a git repository, turn on *give each task its own branch* (the project's settings, Git) and tasks work at the same time.
 
 ## Integrations
 
