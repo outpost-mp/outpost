@@ -242,6 +242,12 @@ func taskStatusItem(t *Task) StatusItem {
 			si.Line = "The plan is waiting for your approval."
 		case "awaiting_answers":
 			si.Line = "It has questions for you."
+		case "done":
+			if t.Held {
+				si.Line = "Not committed yet: " + lossText(t.Losses) + ". It waits for you."
+			} else {
+				si.Line = "It is waiting on you."
+			}
 		default:
 			si.Line = "It is waiting on you."
 		}

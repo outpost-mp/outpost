@@ -1,0 +1,12 @@
+---
+title: Tasks never throw away a big file
+status: Built (this PR); untested with real models and on the real cluster
+size: M
+e2e: bigfiles.py
+---
+A task that was to change one sentence in a 113 KB document replaced it with 71 invented lines, because the worker had room for a part of it and was asked for all of it.
+
+- A file is written whole only by a model that was shown all of it. A longer one is changed with edit blocks (`<<<EDIT path>>>`, old lines, new lines), from the parts of it that have to do with the request (`cmd/outpost/partfiles.go`). It holds for subtasks, best-of copies, Redo, subtasks the planner writes, reviews, one-request fixes, the visual check, and agents (`agentRun.unread`).
+- An answer that cannot be used goes back to the model with the reason; when none fits, the subtask fails and says why.
+- A reviewer sees what a change removed, and a warning when most of a file is gone. The best-of judge compares big files by their changes.
+- A finished request that lost most of a file, though its plan did not say so (`rewrite`, `delete`), is not committed or pushed until its owner says so (`cmd/outpost/tasks_losses.go`, `POST /api/tasks/{id}/commit`). Text that moved to another file of the change, a new indent and a rename all over a file do not count.

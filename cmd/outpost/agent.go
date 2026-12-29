@@ -145,6 +145,7 @@ type agentRun struct {
 
 	parseFails int // tool calls llama-server could not parse, one after the other: a step that can be read starts the count again
 	msgs       []agentMsg
+	seen       map[string]map[string]bool // by file: the lines the model has read or written itself (unread)
 	Written    []string
 	Calls      int
 	Summary    string
@@ -192,7 +193,9 @@ func (a *agentRun) execute(ctx context.Context, call toolCall) string {
 		if slices.Contains(a.t.deletedFiles(), p) {
 			return "(this change deleted the file; it had:)\n" + a.readFile(a.t.deletedDir(), p, n("start_line"), n("end_line"))
 		}
-		return a.readFile(repo, p, n("start_line"), n("end_line"))
+		out := a.readFile(repo, p, n("start_line"), n("end_line"))
+		a.noteSeen(p, out)
+		return out
 	case "list_files":
 		dir := strings.Trim(strings.TrimPrefix(s("dir"), "./"), "/")
 		if why := hiddenFile(repo, dir); why != "" {
@@ -241,6 +244,7 @@ func (a *agentRun) execute(ctx context.Context, call toolCall) string {
 		}
 		a.t.touch(p)
 		a.noteWritten(p)
+		a.noteSeen(p, s("new_text"))
 		return fmt.Sprintf("edited %s (%d bytes)", p, len(content))
 	case "write_file", "append_file":
 		if args["dropped"] != nil {
@@ -278,6 +282,11 @@ func (a *agentRun) execute(ctx context.Context, call toolCall) string {
 				return msg
 			}
 		}
+		if call.Name == "write_file" {
+			if msg := a.unread(p, string(prev)); msg != "" {
+				return msg
+			}
+		}
 		if shrink, _ := args["shrink"].(bool); call.Name == "write_file" && !shrink {
 			if msg := shrinkRefusal(string(prev), content); msg != "" {
 				return msg
@@ -288,6 +297,7 @@ func (a *agentRun) execute(ctx context.Context, call toolCall) string {
 		}
 		a.t.touch(p)
 		a.noteWritten(p)
+		a.noteSeen(p, s("content"))
 		return fmt.Sprintf("wrote %s (%d bytes)", p, len(content))
 	case "run":
 		cmd := strings.TrimSpace(s("command"))
@@ -330,6 +340,41 @@ func (a *agentRun) noteWritten(p string) {
 		}
 	}
 	a.Written = append(a.Written, p)
+}
+
+// noteSeen remembers the lines of a file that the model was shown or wrote.
+func (a *agentRun) noteSeen(rel, text string) {
+	rel = shortRel(rel)
+	if a.seen == nil {
+		a.seen = map[string]map[string]bool{}
+	}
+	if a.seen[rel] == nil {
+		a.seen[rel] = map[string]bool{}
+	}
+	for _, l := range strings.Split(text, "\n") {
+		a.seen[rel][strings.TrimSpace(l)] = true
+	}
+}
+
+// unread refuses to replace a file of which the model has not seen every line: what it did not see would be lost. now is
+// what the file has. A small file is let through. By their text, not their numbers, because an edit moves the lines below it.
+func (a *agentRun) unread(rel, now string) string {
+	if isSmall(now) {
+		return ""
+	}
+	total, unseen := 0, 0
+	for _, l := range strings.Split(now, "\n") {
+		if l = strings.TrimSpace(l); l != "" {
+			total++
+			if !a.seen[shortRel(rel)][l] {
+				unseen++
+			}
+		}
+	}
+	if unseen == 0 {
+		return ""
+	}
+	return fmt.Sprintf("error: not written. %s exists, and you have not read %d of its %d lines, which would be lost. Change part of it with edit_file (old_text, new_text), or read all of it with read_file first.", rel, unseen, total)
 }
 
 func (a *agentRun) readFile(repo, rel string, from, to int) string {
@@ -989,6 +1034,13 @@ func (c *Controller) agentFix(ctx context.Context, t *Task, plan *Plan, cmd, out
 		if why := agentMayWrite(t.repoDir(), p); why != "" {
 			t.logf("warn", "Ignored a fix for %s: it is hidden from models by %s, or that file itself.", p, ignoreFileName)
 			continue
+		}
+		if cur, err := safeJoin(t.repoDir(), p); err == nil {
+			old, err := os.ReadFile(cur)
+			if err != nil && !os.IsNotExist(err) || a.unread(p, string(old)) != "" || shrinks(string(old), blk.Content) {
+				t.logf("warn", "Ignored a fix for %s: the model had not read all of the file, or would have removed most of it.", p)
+				continue
+			}
 		}
 		if err := t.writeFile(p, blk.Content); err != nil {
 			t.logf("warn", "Ignored a fix for %s: %v", p, err)

@@ -445,7 +445,6 @@ var droppedReads = map[string]struct {
 	"stash.go":                  {2, "the search index of an Artifacts folder, built again from its files"},
 	"state_read.go":             {1, "this is the code that keeps the second copy"},
 	"stats.go":                  {2, "before and after of a changed file, for the line counts on a task"},
-	"tasks_dispatch.go":         {1, "a project file put into a prompt"},
 	"tasks_rounds.go":           {1, "a round's file list; an empty one means every file is new"},
 	"update.go":                 {1, "the pinned version; none means not pinned"},
 	"users.go":                  {2, "shows the audit log"},

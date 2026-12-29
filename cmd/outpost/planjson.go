@@ -42,7 +42,7 @@ func planSchemaFor(mayAsk, wantFiles bool) json.RawMessage {
 		"note": str,
 		"assumptions": map[string]any{"type": "array", "maxItems": 6, "items": obj([]string{"topic", "choice"}, map[string]any{
 			"topic": str, "choice": str, "options": upTo(5)})},
-		"delete": upTo(40),
+		"delete": upTo(40), "rewrite": upTo(12),
 		"rename": map[string]any{"type": "array", "maxItems": 40, "items": obj([]string{"from", "to"}, map[string]any{"from": str, "to": str})},
 		"subtasks": map[string]any{"type": "array", "maxItems": 12, "items": obj([]string{"id", "title", "files", "instructions"}, map[string]any{
 			"id": str, "title": str, "files": upTo(12), "depends_on": upTo(11), "kind": str,

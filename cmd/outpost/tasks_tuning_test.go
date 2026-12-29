@@ -464,12 +464,12 @@ func TestPlanFitGoesByTheBiggestContext(t *testing.T) {
 	r.c.nodes["big"].LoadPrefs, r.c.nodes["small"].LoadPrefs = &ModelLoad{Ctx: 65536}, &ModelLoad{Ctx: 8192}
 	writeAt(t, filepath.Join(r.task.repoDir(), "dice.py"), strings.Repeat("x = 1\n", 3000))
 	r.c.warnPlanFit(r.task, r.task.Plan)
-	if strings.Contains(r.logs(), "expect it to be cut") {
+	if strings.Contains(r.logs(), "shown the places that matter") {
 		t.Errorf("18 KB fit on the big node:\n%s", r.logs())
 	}
 	r.c.nodes["big"].LoadPrefs = &ModelLoad{Ctx: 8192}
 	r.c.warnPlanFit(r.task, r.task.Plan)
-	if !strings.Contains(r.logs(), "expect it to be cut") {
+	if !strings.Contains(r.logs(), "shown the places that matter") {
 		t.Errorf("no warning:\n%s", r.logs())
 	}
 }

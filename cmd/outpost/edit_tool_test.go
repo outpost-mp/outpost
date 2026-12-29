@@ -48,7 +48,7 @@ func bigFile(lines int) string {
 func TestAgentEditFileAndShrinkGuard(t *testing.T) {
 	tk := agentTask(t, map[string]string{"big.go": bigFile(60) + "target := 1\n", "tiny.txt": "a\nb\n"})
 	c := &Controller{}
-	a := c.newAgent(tk, "", "Fix", "sys", "go", "", []agentTool{toolEditFile, toolWriteFile, toolAppendFile})
+	a := c.newAgent(tk, "", "Fix", "sys", "go", "", []agentTool{toolReadFile, toolEditFile, toolWriteFile, toolAppendFile})
 	run := func(name, args string) string {
 		return a.execute(context.Background(), call("x", name, args))
 	}
@@ -81,6 +81,10 @@ func TestAgentEditFileAndShrinkGuard(t *testing.T) {
 	if data, _ := os.ReadFile(filepath.Join(tk.repoDir(), "big.go")); strings.Count(string(data), "line of code here") != 60 {
 		t.Fatalf("a refused write changed the file")
 	}
+	if got := run("write_file", `{"path":"big.go","content":"package main","shrink":true}`); !strings.Contains(got, "have not read") {
+		t.Fatalf("unread: %q", got)
+	}
+	run("read_file", `{"path":"big.go"}`)
 	if got := run("write_file", `{"path":"big.go","content":"package main","shrink":true}`); !strings.HasPrefix(got, "wrote big.go") {
 		t.Fatalf("shrink:true: %q", got)
 	}

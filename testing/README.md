@@ -164,6 +164,7 @@ Then, with `OUTPOST_E2E_DIR=$PWD/testing/e2e/run`:
 | `pjwelcome.py` | New project welcome: greeting, three starter buttons that fill the message box and switch Ask/Task/Research, empty Threads pane line. Shots in `run/shots/pjwelcome/`. |
 | `panextras.py` | Threads pane and conversation extras: search box, notices between messages (project instructions), day lines, the unread dot. Shots in `run/shots/panextras/`. |
 | `projectnew.py` | Projects page: "New task in this project" in a card's menu opens that project's page in Task mode. The base branch box of the new-project dialog and the settings. |
+| `bigfiles.py` | A task keeps the files it was not asked to throw away, in a project with a repository in a folder: a document too big for the node gets one sentence changed in place and is pushed, and a result that lost most of a file waits on the page until **Commit it anyway**. |
 | `taskbranches.py` | A project whose tasks each get a branch: made in the dialog from a repository in a folder, two tasks at work at the same time, each pushed to a branch of its own from the newest base branch, and a follow-up on the same branch. |
 | `taskmode.py` | Chat Task mode (the old New task page): `#/new` redirects into it, options, starters, Save for later keeps the options, and the started task carries them. Run on a fresh rig. |
 | `chatthink.py` | Chat thinking behind a fold (closed by default, stays open when opened, kept after reload), the green working bar, and an answer cut at the length limit carried on automatically. |
