@@ -355,7 +355,7 @@ func (pp *projectPulls) merge(h codeHost, n int, note func(string)) string {
 		}
 	}
 	note(fmt.Sprintf("Merged pull request #%d into %s%s", n, pr.Base, how))
-	return fmt.Sprintf("Merged pull request #%d into %s (%s)%s. Checks at the time: %s.%s", n, pr.Base, mergeMethodWords[method], how, state, also)
+	return fmt.Sprintf("Merged pull request #%d into %s, %s%s. Checks at the time: %s.%s", n, pr.Base, mergeMethodWords[method], how, state, also)
 }
 
 // asksToMerge reports whether the person's own words order this merge, and it was not made on this

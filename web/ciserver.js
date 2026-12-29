@@ -30,7 +30,7 @@ async function pjAlways(id) {
   const show = (v) => {
     box.innerHTML = !v.grants.length ? '' : `<h4 class="pj-h4">Always allowed in this project's chat</h4>
       <p class="hint">Done without a card when your own message asks for it. Ask again brings the card back.</p>
-      <div class="list">${v.grants.map((g) => `<div><span>${esc(g.label)}</span><button type="button" class="small" data-grant="${esc(g.id)}">Ask again</button></div>`).join('')}</div>`;
+      <div>${v.grants.map((g) => `<div class="mem-row"><span class="nv-grow">${esc(g.label)}</span><button type="button" class="small" data-grant="${esc(g.id)}">Ask again</button></div>`).join('')}</div>`;
     box.querySelectorAll('[data-grant]').forEach((b) => {
       b.onclick = async () => {
         try { show(await api(`${url}/${encodeURIComponent(b.dataset.grant)}`, { method: 'DELETE' })); } catch (e) { toast(e.message, 6000); }
