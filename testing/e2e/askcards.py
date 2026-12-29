@@ -1,7 +1,8 @@
 # The project chat as coordinator, on a wide window and on a phone: one message becomes two threads; when both answer,
 # one post lists them by state, and the question one of them ends with is a card whose choice answers that thread; a
 # task's questions and its plan come as cards too, a plan only starts with its own button; an answered card folds and
-# opens again; Resolve; and on a phone a thread is one page with a way back and a line that says what is working.
+# opens again and offers the decision for the project's memory; a question the owner answered before is answered by the
+# project chat, with the sentence it used and a way to change it; Resolve; and on a phone a thread is one page with a way back and a line that says what is working.
 import asyncio, os
 from playwright.async_api import async_playwright
 from pwlaunch import launch, console_noise
@@ -48,6 +49,15 @@ async def main():
         await done.locator(".ask-head").click()
         assert "Postgres" in await done.inner_text(), "it opens again"
         await done.locator(".ask-head").click()
+        # the decision is offered for the project's memory, and only saved with a click
+        mems = "(p) => fetch('/api/memory').then((r) => r.json()).then((x) => x.memories.filter((m) => m.project === p).map((m) => m.text))"
+        assert await pg.evaluate(mems, pid) == []
+        await done.locator("[data-ask-act=keep]").click()
+        assert await done.locator(".ask-keep input").input_value() == "Decision: Which store should the notes use? SQLite."
+        await pg.screenshot(path=OUT + "remember.png")
+        await done.locator("[data-ask-act=keep-save]").click()
+        await done.locator("text=In this project's memory").wait_for()
+        assert await pg.evaluate(mems, pid) == ["Decision: Which store should the notes use? SQLite."]
         # the choice went to the thread as the owner's message
         chats = await pg.evaluate("(p) => fetch('/api/chats?project=' + p).then((r) => r.json())", pid)
         th = next(c["id"] for c in chats if c["title"] == "Pick a store")
@@ -83,6 +93,27 @@ async def main():
         await row.hover(); await row.locator("[data-act=proj-th-resolve]").click()
         await pg.wait_for_function("(id) => pjConvs.find((c) => c.id === id).resolved", arg=th)
         assert not await pg.locator(f"#pj-threads .g-idle .pj-conv-row[data-chat='{th}']").count()
+        # another project, where the owner said it before the thread asked: the project chat answers and says so
+        pid2 = (await pg.evaluate(POST, ["/api/projects", {"name": "Said before"}]))["id"]
+        await pg.goto(U + "/#/projects/" + pid2); await pg.wait_for_selector(".pj-starter")
+        await say("Use SQLite wherever a store is needed.")
+        await pg.wait_for_function("() => chatCur && !chatCur.busy && chatCur.messages.length === 2")
+        await say("Compare the stores and review the README")
+        known = pg.locator("#chat-msgs .ask-card.done", has_text="The project chat answered.")
+        await known.wait_for()
+        text = await known.inner_text()
+        assert "SQLite" in text and "Use SQLite wherever a store is needed." in text and "in the project chat" in text, text
+        assert not await known.locator("[data-ask-act=keep]").count()
+        await pg.screenshot(path=OUT + "known.png")
+        await known.locator("[data-ask-act=change]").click()
+        await pg.locator("#chat-msgs [data-ask-act=back]").click()
+        await known.locator("[data-ask-act=change]").click()
+        await pg.screenshot(path=OUT + "change.png")
+        await pg.locator("#chat-msgs .ask-card:not(.done) .ask-opt").nth(1).click()
+        await pg.wait_for_function("() => [...document.querySelectorAll('#chat-msgs .ask-card.done')].some((c) => c.innerText.includes('Postgres'))")
+        chats = await pg.evaluate("(p) => fetch('/api/chats?project=' + p).then((r) => r.json())", pid2)
+        th = next(c["id"] for c in chats if c["title"] == "Pick a store")
+        await pg.wait_for_function("(id) => fetch('/api/chats/' + id).then((r) => r.json()).then((c) => !c.busy && c.messages[c.messages.length - 1].text.startsWith('Postgres it is'))", arg=th)
         await b.close()
         assert not errors, errors
     print("askcards ok")

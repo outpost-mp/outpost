@@ -23,8 +23,11 @@ type AskCard struct {
 	Questions []Question `json:"questions"`
 	Steps     []string   `json:"steps,omitempty"` // of a plan
 	// Written for the page only:
-	Answer string `json:"answer,omitempty"`
-	Closed bool   `json:"closed,omitempty"` // it no longer waits, answered or not
+	Answer string       `json:"answer,omitempty"`
+	Closed bool         `json:"closed,omitempty"` // it no longer waits, answered or not
+	Known  *KnownAnswer `json:"known,omitempty"`  // the project chat answered it for the owner (project_known.go)
+	Keep   string       `json:"keep,omitempty"`   // the decision as a fact the owner may keep for the project (offerMemory)
+	Kept   bool         `json:"kept,omitempty"`   // they did
 }
 
 const (
@@ -161,10 +164,14 @@ func (a *AskCard) answeredTask(t *Task) {
 		switch {
 		case !seen:
 		case a.Kind == "questions" && m.Kind == "answers":
+			a.Known = m.Known
 			a.Answer = firstNonEmpty(m.Own, "You decide")
 			return
 		case a.Kind == "agent" && m.Kind == "agent_answer" && m.For == a.Msg:
-			a.Answer = m.Text
+			a.Known, a.Answer = m.Known, m.Text
+			if m.Known != nil {
+				a.Answer = m.Known.Answer
+			}
 			return
 		case a.Kind == "plan" && (m.Kind == "plan" || m.Role == "user"):
 			return // changed before it was approved
@@ -184,7 +191,23 @@ func (a *AskCard) answeredIn(msgs []ChatMsg) {
 			seen = true
 			continue
 		}
+		if a.Known != nil && (m.Known != nil || m.Role == "assistant" && asksBack(m.Text)) {
+			k := *a.Known
+			k.Fixed, a.Known = true, &k
+			return // what follows is about the next question
+		}
 		if !seen || m.Role != "user" || m.Auto != "" {
+			continue
+		}
+		if m.Known != nil {
+			a.Closed, a.Answer, a.Known = true, m.Known.Answer, m.Known
+			continue // the owner may have changed it
+		}
+		if a.Known != nil {
+			if m.Card { // changed on the card; other words of theirs in the thread are no answer to it
+				a.Answer, a.Known = m.Text, nil
+				return
+			}
 			continue
 		}
 		a.Closed, a.Answer = true, m.Text
@@ -201,7 +224,7 @@ func (a *AskCard) answeredIn(msgs []ChatMsg) {
 // chatForPage is the chat as the page gets it: with the cards of the questions in it, and whether they are answered.
 func (c *Controller) chatForPage(ch *Chat) []byte {
 	ch.mu.Lock()
-	project := ch.ProjectID != ""
+	project, pid, uid := ch.ProjectID != "", ch.ProjectID, ch.Owner
 	posts := map[string]*StatusPost{}
 	for _, m := range ch.Messages {
 		if m.Status != nil && m.Status.hasAsk() {
@@ -209,6 +232,11 @@ func (c *Controller) chatForPage(ch *Chat) []byte {
 		}
 	}
 	ch.mu.Unlock()
+	var facts []string // for a card that may be offered as one
+	remember := project && c.memoryOn()
+	if remember {
+		facts = c.mem().forScope(uid, pid)
+	}
 	for id, p := range posts { // one lock at a time
 		post := *p
 		post.Items = append([]StatusItem(nil), p.Items...)
@@ -230,6 +258,9 @@ func (c *Controller) chatForPage(ch *Chat) []byte {
 			} else {
 				a.Closed = true
 			}
+			if remember {
+				a.offerMemory(facts)
+			}
 			post.Items[i].Ask = &a
 		}
 		posts[id] = &post
@@ -250,6 +281,9 @@ func (c *Controller) chatForPage(ch *Chat) []byte {
 			if rest, q, ok := splitAsk(m.Text); ok {
 				a := &AskCard{Kind: "reply", Msg: m.ID, Text: rest, Questions: []Question{q}}
 				a.answeredIn(kept)
+				if remember {
+					a.offerMemory(facts)
+				}
 				m.Ask = a
 			}
 		}

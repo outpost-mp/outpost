@@ -18,6 +18,7 @@ type projectCall struct {
 	Spend, SpendLabel, Job, Label, System string
 	Budget, MaxOut                        int
 	Temperature                           float64
+	NoThink                               bool // a node's model answers at once: the answer is a word or two
 	User                                  func(budget int) string
 }
 
@@ -90,7 +91,7 @@ func (c *Controller) projectComplete(ctx context.Context, p *Project, uid string
 		maxOut = min(maxOut, ctxTok/3)
 		budget = min(budget, max((ctxTok-maxOut)*3-len(o.System)-1500, 3000))
 		step = func(ctx context.Context, req llmRequest) (*llmResponse, error) {
-			spec := InferenceSpec{Messages: []ChatMessage{{Role: "system", Content: req.System}, {Role: "user", Content: req.User}}, Params: InferenceParams{MaxTokens: req.MaxTokens}}
+			spec := InferenceSpec{Messages: []ChatMessage{{Role: "system", Content: req.System}, {Role: "user", Content: req.User}}, Params: InferenceParams{MaxTokens: req.MaxTokens, NoThink: o.NoThink}}
 			out, err := c.runInferenceJob(ctx, node, spec, o.Job, 5*time.Minute)
 			if err != nil {
 				return nil, err

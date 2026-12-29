@@ -185,6 +185,8 @@ type Task struct {
 	// LinkAnswered: the planner's questions were answered through a notification link (notify_actions.go), which
 	// needs no sign-in, so the plan that follows never starts on its own.
 	LinkAnswered bool `json:"link_answered,omitempty"`
+	// KnownAnswered: the project chat answered the planner's questions for the owner (project_known.go): the plan waits.
+	KnownAnswered bool `json:"known_answered,omitempty"`
 	// MCPSteered: an MCP client answered the planner's questions or sent the task a message (answer_task). As
 	// with LinkAnswered, no plan of this task starts on its own from then on: what such a client may start is
 	// decided by "Let MCP approve plans", not by how the task began.

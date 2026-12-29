@@ -237,14 +237,22 @@ func (c *Controller) threadTaskNeeds(t *Task) {
 // postStatus puts a status list in the project chat without asking a model: nothing has to be thought about, or the
 // model has already had its turns (maxAutoSteps). It waits while the chat is answering.
 func (c *Controller) postStatus(chatID string, items []threadReport) {
-	for start := time.Now(); time.Since(start) < continueWait; time.Sleep(continuePoll) {
-		post := c.statusPostFor(chatID, items) // each time: the wait may have been long
-		ch := c.getChat(chatID)
-		if post == nil || ch == nil {
-			return
+	c.postWhenFree(chatID, func() *ChatMsg {
+		post := c.statusPostFor(chatID, items)                 // each time: the wait may have been long
+		if post == nil || post.Needs == 0 && allNeeds(items) { // answered meanwhile
+			return nil
 		}
-		if post.Needs == 0 && allNeeds(items) {
-			return // answered meanwhile
+		return &ChatMsg{Text: post.plainText(), Status: post, Outside: post.outside}
+	})
+}
+
+// postWhenFree puts a message from Outpost in a chat once nothing is being answered there. make is asked for it each
+// time, without a lock held; nil means there is nothing to say any more.
+func (c *Controller) postWhenFree(chatID string, make func() *ChatMsg) {
+	for start := time.Now(); time.Since(start) < continueWait; time.Sleep(continuePoll) {
+		ch, m := c.getChat(chatID), make()
+		if ch == nil || m == nil {
+			return
 		}
 		ch.mu.Lock()
 		if ch.deleted {
@@ -252,8 +260,9 @@ func (c *Controller) postStatus(chatID string, items []threadReport) {
 			return
 		}
 		if ch.Busy == "" {
-			ch.Messages = append(ch.Messages, ChatMsg{ID: newID("m"), Role: "assistant", Text: post.plainText(), Status: post, Outside: post.outside, At: time.Now()})
-			ch.Updated = time.Now()
+			m.ID, m.Role, m.At = newID("m"), "assistant", time.Now()
+			ch.Messages = append(ch.Messages, *m)
+			ch.Updated = m.At
 			ch.saveLocked()
 			ch.mu.Unlock()
 			taskLive.changed("chat_" + chatID)

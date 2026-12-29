@@ -389,6 +389,9 @@ func (c *Controller) threadAnswered(th *Chat, msg ChatMsg) {
 			return // the same for a task: the thread answers again when it ends (taskFinishedToChat)
 		}
 		r.worked = w.any
+		if !w.needs && c.answerThreadKnown(th, msg) {
+			return // the thread goes on with what the owner had already said
+		}
 	}
 	c.addReport(parent, r)
 }

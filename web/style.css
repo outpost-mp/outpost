@@ -3080,6 +3080,10 @@ button.ask-opt:hover:not(:disabled) { background: var(--tint); }
 .ask-got { display: flex; align-items: center; gap: 10px; padding: 6px 10px 6px 6px; border-radius: 9px; background: var(--bg); min-width: 0; }
 .ask-got > .ask-n:first-child { padding-left: 5px; }
 .ask-got.muted { padding-left: 11px; font-size: 13px; }
+.ask-under { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; padding: 6px 10px 5px 11px; color: var(--muted); font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; }
+.ask-under q { color: var(--ink); }
+.ask-under .link-btn, .ask-under a { font-size: inherit; }
+.ask-keep { margin: 6px 6px 6px; }
 .ask-ok { flex: none; margin: 0 4px 3px auto; width: 6px; height: 11px; border-right: 1.7px solid var(--muted); border-bottom: 1.7px solid var(--muted); transform: rotate(45deg); }
 .pj-status li.with-ask { flex-wrap: wrap; }
 .pj-status li.with-ask .ask-card { flex: 1 1 100%; margin-left: 23px; }

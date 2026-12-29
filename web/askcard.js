@@ -4,6 +4,9 @@
 // plan have a button of their own, so nothing starts by a stray click. Every question also takes the person's own words.
 const askSay = new Set(); // cards whose box for an own answer is open
 const askOpened = new Set(); // answered cards that are opened again
+const askChange = new Set(); // cards the project chat answered, opened to change the answer
+const askKept = new Set(); // cards whose decision was saved here, maybe in other words
+const askKeep = {}; // card -> the fact in its box, while it is open
 const askPicks = {}; // card -> question id -> Set of options, until they are sent
 let askBusy = '';
 const askLetter = (k) => String.fromCharCode(65 + k);
@@ -31,13 +34,13 @@ function askCard(a, it) {
   if (!qs.length) return '';
   const at = `data-ask="${esc(key)}" data-kind="${esc(a.kind)}" data-task="${esc(a.task || '')}" data-msg="${esc(a.msg || '')}" data-chat="${esc(chat)}"`;
   const say = `<div class="ask-say"><input class="ask-text-in" id="ask-in-${esc(key.replace(/\W/g, '-'))}" maxlength="4000" placeholder="Your answer…" aria-label="Your own answer"><button type="button" class="small primary" data-ask-act="say" ${askBusy ? 'disabled' : ''}>Send</button></div>`;
-  if (a.closed) {
+  if (a.closed && !askChange.has(key)) {
     const q = qs[0], k = qs.length === 1 ? (q.options || []).findIndex((o) => o === a.answer || askSplit(o)[0] === a.answer) : -1, open = askOpened.has(key);
     const got = a.answer ? `<div class="ask-got">${k >= 0 ? `<span class="ask-l" aria-hidden="true">${askLetter(k)}</span>` : ''}<span class="ask-n" dir="auto">${esc(k >= 0 ? askSplit(a.answer)[0] : a.answer.split('\n').map((x) => askSplit(x)[0]).join(', '))}</span><span class="ask-ok" role="img" aria-label="Answered"></span></div>` : '<div class="ask-got muted">No longer waiting for an answer.</div>';
     const all = open ? `<div class="ask-was">${qs.map((x) => `${qs.length > 1 ? `<div class="ask-q" dir="auto">${esc(x.question)}</div>` : ''}${(x.options || []).map((o, i) => askOption(a, x, o, i, 'was')).join('')}`).join('')}${(a.steps || []).length ? `<ol class="ask-steps">${a.steps.map((s) => `<li dir="auto">${esc(s)}</li>`).join('')}</ol>` : ''}</div>` : '';
     const more = qs.length > 1 || (q.options || []).length || (a.steps || []).length;
     const title = `<span dir="auto">${esc(qs.length > 1 ? `${q.question} and ${qs.length - 1} more` : q.question)}</span>`;
-    return `<div class="ask-card done" ${at}>${more ? `<button type="button" class="ask-head" data-ask-act="fold" aria-expanded="${open}">${title}<span class="ask-chev" aria-hidden="true"></span></button>` : `<div class="ask-head">${title}</div>`}${all}${got}</div>`;
+    return `<div class="ask-card done" ${at}>${more ? `<button type="button" class="ask-head" data-ask-act="fold" aria-expanded="${open}">${title}<span class="ask-chev" aria-hidden="true"></span></button>` : `<div class="ask-head">${title}</div>`}${all}${got}${askKnown(a, it)}${askMemory(a, key)}</div>`;
   }
   const text = a.text && it ? `<div class="ask-note md">${md(a.text)}</div>` : '';
   if (a.kind === 'plan') {
@@ -48,7 +51,40 @@ function askCard(a, it) {
   const foot = own || (askSay.has(key) && quick) ? say
     : quick ? '<div class="ask-foot plain">Or <button type="button" class="link-btn" data-ask-act="own">answer in your own words</button></div>'
       : `<div class="ask-say"><input class="ask-text-in" id="ask-in-${esc(key.replace(/\W/g, '-'))}" maxlength="4000" placeholder="Anything to add… (optional)" aria-label="Anything to add"><button type="button" class="small primary" data-ask-act="send" ${askBusy ? 'disabled' : ''}>Send answers</button></div>`;
-  return `<div class="ask-card" ${at}>${text}${body}${foot}</div>`;
+  const back = a.closed ? '<div class="ask-foot plain"><button type="button" class="link-btn" data-ask-act="back">Keep the answer it has</button></div>' : '';
+  return `<div class="ask-card" ${at}>${text}${body}${foot}${back}</div>`;
+}
+// An answer the project chat gave for the person: the sentence it came from, and the way to change it.
+function askKnown(a, it) {
+  const k = a.known; if (!k) return '';
+  const change = a.kind === 'reply' && k.fixed ? '' : a.kind === 'reply' ? '<button type="button" class="link-btn" data-ask-act="change">Change</button>' : it ? `<a href="#/tasks/${esc(a.task)}">Change in the task</a>` : '';
+  return `<div class="ask-under"><span>The project chat answered. You said ${esc(k.where)}: <q dir="auto">${esc(k.quote)}</q></span>${change}</div>`;
+}
+// A decision made on a card can be kept for the project: nothing is saved without this click.
+function askMemory(a, key) {
+  if (a.kept || askKept.has(key)) return '<div class="ask-under">In this project\'s memory.</div>';
+  if (!a.keep) return '';
+  if (askKeep[key] === undefined) return '<div class="ask-under"><button type="button" class="link-btn" data-ask-act="keep">Remember for this project</button></div>';
+  return `<div class="ask-say ask-keep"><input class="ask-text-in" id="ask-keep-${esc(key.replace(/\W/g, '-'))}" maxlength="300" value="${esc(askKeep[key])}" aria-label="What to remember for this project"><button type="button" class="small primary" data-ask-act="keep-save">Remember</button><button type="button" class="small" data-ask-act="keep-no">Cancel</button></div>`;
+}
+async function askRemember(key, text) {
+  try {
+    await post('/api/memory', { text, project: chatProject, source: 'a decision in the project chat' });
+    delete askKeep[key]; askKept.add(key);
+    toast('Remembered. Settings → Memory lists everything.');
+    if (chatCur) await chatLoad(chatCur.id);
+  } catch (e) { toast(e.message, 6000); }
+  chatRender();
+}
+// The thread went on with the answer that is being changed: it is stopped first, and takes the new one right after.
+async function askPost(chat, body, id, stop) {
+  if (stop) await post(`/api/chats/${chat}/stop`, {}).catch(() => {});
+  for (let n = 0; ; n++) {
+    try { return await postOnce(`/api/chats/${chat}/messages`, body, id); } catch (e) {
+      if (!stop || n >= 12 || !/still (answering|being written)/i.test(e.message)) throw e;
+      await new Promise((r) => { setTimeout(r, 400); });
+    }
+  }
 }
 async function askSend(card, a, what) {
   const d = card.dataset, key = d.ask;
@@ -58,8 +94,8 @@ async function askSend(card, a, what) {
     if (d.kind === 'plan') await post(`/api/tasks/${d.task}/approve`, { seen: d.msg });
     else if (d.kind === 'questions') await post(`/api/tasks/${d.task}/answers`, Object.assign({ seen: d.msg }, what));
     else if (d.kind === 'agent') await post(`/api/tasks/${d.task}/agent-answer`, { id: d.msg, answer: what.text });
-    else await postOnce(`/api/chats/${d.chat}/messages`, { text: what.text, pick: !!what.pick, card: !!chatCur && d.chat !== chatCur.id }, 'ask-' + d.msg);
-    delete askPicks[key]; askSay.delete(key);
+    else await askPost(d.chat, { text: what.text, pick: !!what.pick, card: askChange.has(key) || (!!chatCur && d.chat !== chatCur.id) }, 'ask-' + d.msg, askChange.has(key));
+    delete askPicks[key]; askSay.delete(key); askChange.delete(key);
   } catch (e) { toast(e.message, 6000); }
   askBusy = '';
   const here = chatCur && chatCur.id;
@@ -80,6 +116,11 @@ document.addEventListener('click', (e) => {
   const key = card.dataset.ask, a = askFind(key); if (!a) return;
   const act = b.dataset.askAct, box = card.querySelector('.ask-text-in'), typed = box ? box.value.trim() : '';
   if (act === 'fold') { if (askOpened.has(key)) askOpened.delete(key); else askOpened.add(key); chatRender(); return; }
+  if (act === 'change') { askChange.add(key); chatRender(); return; }
+  if (act === 'back') { askChange.delete(key); askSay.delete(key); chatRender(); return; }
+  if (act === 'keep') { askKeep[key] = a.keep; chatRender(); const el = document.querySelector(`.ask-card[data-ask="${CSS.escape(key)}"] .ask-keep input`); if (el) el.focus(); return; }
+  if (act === 'keep-no') { delete askKeep[key]; chatRender(); return; }
+  if (act === 'keep-save') { if (typed) askRemember(key, typed); return; }
   if (act === 'own') { askSay.add(key); chatRender(); const el = document.querySelector(`.ask-card[data-ask="${CSS.escape(key)}"] .ask-text-in`); if (el) el.focus(); return; }
   if (act === 'approve') { askSend(card, a, {}); return; }
   if (act === 'say') {
@@ -99,6 +140,6 @@ document.addEventListener('click', (e) => {
 });
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Enter' || e.isComposing || !e.target.classList || !e.target.classList.contains('ask-text-in')) return;
-  const b = e.target.closest('.ask-card').querySelector('[data-ask-act="say"], [data-ask-act="send"]');
+  const b = e.target.closest('.ask-card').querySelector('[data-ask-act="say"], [data-ask-act="send"], [data-ask-act="keep-save"]');
   if (b) { e.preventDefault(); b.click(); }
 });
