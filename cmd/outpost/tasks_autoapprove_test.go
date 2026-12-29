@@ -94,8 +94,8 @@ func TestAutoApproveHold(t *testing.T) {
 	if h := autoApproveHold(&Task{Planner: "node:n1"}, &Plan{}); h != "" {
 		t.Fatalf("local plan held: %s", h)
 	}
-	if h := autoApproveHold(&Task{Planner: "claude"}, &Plan{}); h == "" {
-		t.Fatal("cloud planner should hold")
+	if h := autoApproveHold(&Task{Planner: "claude", AfterPlan: "auto"}, &Plan{}); h != "" {
+		t.Fatalf("a paid plan starts within its spending cap: %s", h)
 	}
 	if h := autoApproveHold(&Task{Planner: "node:n1"}, &Plan{Rename: []PlanRename{{}}}); h == "" {
 		t.Fatal("rename should hold")

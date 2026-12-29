@@ -14,7 +14,8 @@ type HeardNote struct {
 	Thread string   `json:"thread"`
 	Title  string   `json:"title"`
 	Said   []string `json:"said"`
-	Did    string   `json:"did,omitempty"` // for the page; the model gets it only when it holds no outside text
+	Picked bool     `json:"picked,omitempty"` // the newest is a click on one of the thread's choices
+	Did    string   `json:"did,omitempty"`    // for the page; the model gets it only when it holds no outside text
 }
 
 const (
@@ -34,17 +35,18 @@ func (h *HeardNote) text(outside bool) string {
 	return b.String() + "(End of the note.)"
 }
 
-// ownerAskedLocked is what the owner typed in the thread itself when that is what the last answer is to, or "". th.mu is held.
-func ownerAskedLocked(th *Chat) string {
+// ownerAskedLocked is what the owner typed in the thread itself when that is what the last answer is to, or "".
+// picked: they clicked a choice, whose words are the thread's model's. th.mu is held.
+func ownerAskedLocked(th *Chat) (said string, picked bool) {
 	for i := len(th.Messages) - 1; i >= 0; i-- {
 		if m := th.Messages[i]; m.Role == "user" {
 			if m.notWritten() || m.Card || m.Known != nil {
-				return ""
+				return "", false
 			}
-			return firstNonEmpty(strings.TrimSpace(m.Text), "(a picture or a file)")
+			return firstNonEmpty(strings.TrimSpace(m.Text), "(a picture or a file)"), m.Picked
 		}
 	}
-	return ""
+	return "", false
 }
 
 // threadHeard tells the project chat about an answer that is not reported to it (reportsUp).
@@ -53,8 +55,9 @@ func (c *Controller) threadHeard(th *Chat, msg ChatMsg) {
 		return
 	}
 	th.mu.Lock()
-	said, parent := ownerAskedLocked(th), th.ParentID
-	h := HeardNote{Thread: th.ID, Title: th.Title, Did: statusLine(msg.Text)}
+	said, picked := ownerAskedLocked(th)
+	parent := th.ParentID
+	h := HeardNote{Thread: th.ID, Title: th.Title, Picked: picked, Did: statusLine(msg.Text)}
 	outside := msg.Outside || recentOutsideLocked(th)
 	th.mu.Unlock()
 	if said == "" || parent == "" {
@@ -64,6 +67,12 @@ func (c *Controller) threadHeard(th *Chat, msg ChatMsg) {
 		h.Did = "It could not answer."
 	}
 	said = clip(oneLine(said), heardSaidLen)
+	switch {
+	case picked && outside:
+		said = "one of the choices the thread offered" // the words may come from a page it read
+	case picked:
+		said += " (a choice the thread offered)"
+	}
 	go c.postWhenFree(parent, func() *ChatMsg {
 		n := h
 		n.Said = []string{said}

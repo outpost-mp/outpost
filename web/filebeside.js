@@ -41,10 +41,10 @@ function threadViewMessage(d) {
   if (d.esc && fv.el) { fvClose(); return true; }
   if (!Array.isArray(d.view)) return false;
   const ours = (u) => { try { return new URL(u, location.href).origin === location.origin; } catch (e) { return false; } };
-  const list = d.view.slice(0, 500), on = list[d.at];
-  if (!on || !list.every((e) => e && ours(e.url) && ours(e.dl) && FV_KINDS.includes(e.kind))) return true;
+  const on = d.view[d.at], list = d.view.filter((e) => e && ours(e.url) && ours(e.dl) && FV_KINDS.includes(e.kind));
+  if (!list.includes(on)) return true;
   if (fv.el) fvClose();
-  fv.list = list; fv.i = d.at; fv.to = 'frame';
+  fv.list = list; fv.i = list.indexOf(on); fv.to = 'frame';
   fvStart(); fvBeside('left');
   return true;
 }

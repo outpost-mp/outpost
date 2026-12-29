@@ -141,3 +141,24 @@ func TestPlannerFollowsTheChoice(t *testing.T) {
 		}
 	}
 }
+
+// An answer to a question belongs to the request before it.
+func TestPlanAskedForBeforeAQuestion(t *testing.T) {
+	u := func(s string) ChatMsg { return ChatMsg{Role: "user", Text: s} }
+	a := func(s string) ChatMsg { return ChatMsg{Role: "assistant", Text: s} }
+	for name, x := range map[string]struct {
+		msgs []ChatMsg
+		want bool
+	}{
+		"answer to a question":  {[]ChatMsg{u("Just plan the move, don't build it"), a("Which store?"), u("Postgres")}, true},
+		"after a report":        {[]ChatMsg{u("Just plan the move"), a("Looking."), {Role: "user", Auto: "report", Text: "done"}}, true},
+		"go ahead":              {[]ChatMsg{u("Just plan the move"), a("Shall I build it?"), u("Yes, build it")}, false},
+		"another request":       {[]ChatMsg{u("Just plan the move"), a("The plan waits."), u("Add a footer")}, false},
+		"passed on to a thread": {[]ChatMsg{{Role: "user", From: "project chat", Fwd: []FwdMsg{{Text: "Just plan the move"}}}, a("Which store?"), u("Postgres")}, true},
+		"new brief in a thread": {[]ChatMsg{u("Just plan the move"), a("Which?"), {Role: "user", From: "project chat", Fwd: []FwdMsg{{Text: "Add a footer"}}}}, false},
+	} {
+		if got := asksForPlanIn(x.msgs); got != x.want {
+			t.Errorf("%s: %v", name, got)
+		}
+	}
+}

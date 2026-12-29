@@ -90,6 +90,7 @@ function fvStart() {
       else if (e.target.closest('.fv-next')) fvStep(1);
     });
     document.body.appendChild(fv.el);
+    fvBeside(fv.side || ''); // the side was chosen before there was an element
   }
   fvShow();
   fv.el.querySelector('.fv-x').focus();

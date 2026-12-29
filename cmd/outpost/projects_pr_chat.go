@@ -47,6 +47,7 @@ type projectPulls struct {
 	noStart     map[string]bool // the same for workflow cards
 	pulls       bool            // the project has a host with pull requests
 	asked       askedMessage    // what this answer is to
+	byClick     bool            // Outpost itself does what the clicked choice says (clickAtOnce)
 }
 
 // newProjectPulls is nil unless the person asking owns the project and it has a repository with a

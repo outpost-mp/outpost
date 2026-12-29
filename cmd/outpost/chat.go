@@ -125,6 +125,8 @@ type ChatMsg struct {
 	// the owner's click on such a choice allows (project_click.go).
 	Acts  []AskAct `json:"acts,omitempty"`
 	Order []AskAct `json:"order,omitempty"`
+	// Picked: the text is a choice a model wrote, which the owner clicked.
+	Picked bool `json:"picked,omitempty"`
 	// Heard: this is only a line about what the owner wrote in a thread (project_note.go).
 	Heard *HeardNote `json:"heard,omitempty"`
 	// From marks a user message the project chat sent into a thread on the owner's behalf ("project chat"; project_threads_coord.go).
@@ -695,6 +697,7 @@ func (c *Controller) handleChatSend(w http.ResponseWriter, r *http.Request) {
 	if err := c.startChatReplyPicked(ch, req.Text, imgs, docs, req.ReplyTo, sk, req.Node, req.Once, c.markPicked(r, req.Pick), func(m *ChatMsg) {
 		m.Card = req.Card
 		m.Typed = req.Card && byHand // also for a click on a choice, which is not ByHand
+		m.Picked = req.Pick
 		if req.Pick && byHand {
 			m.Order = ch.orderedLocked(req.Asks, req.Text)
 		}

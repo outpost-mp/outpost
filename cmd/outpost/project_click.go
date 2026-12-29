@@ -219,8 +219,9 @@ func (ch *Chat) orderedLocked(msgID, text string) (out []AskAct) {
 }
 
 // clicked reports whether the owner's click allows the action with this key, and it was not done on that click before.
+// Only clickAtOnce acts on a click: a model that answers the message, as with Regenerate, gets the usual card.
 func (pp *projectPulls) clicked(key string) bool {
-	return slices.ContainsFunc(pp.asked.order, func(a AskAct) bool { return a.Key == key }) &&
+	return pp.byClick && slices.ContainsFunc(pp.asked.order, func(a AskAct) bool { return a.Key == key }) &&
 		!slices.Contains(pp.c.doneFor(pp.chatID, pp.asked.id), "click:"+key)
 }
 
@@ -237,6 +238,7 @@ func (c *Controller) clickAtOnce(ctx context.Context, p *Project, ch *Chat) (msg
 	if pp == nil || !pp.mayMerge {
 		return ChatMsg{}, false
 	}
+	pp.byClick = true
 	msg.Role = "assistant"
 	var lines []string
 	for _, a := range order {

@@ -355,7 +355,7 @@ function pjThreadCards(ids, sent) {
 // What the person wrote in a thread, as one light line: the thread answered it there.
 function pjHeard(m) {
   const h = m.heard, said = (h.said || []).at(-1) || '';
-  return `<div class="chat-answer pj-heard" data-mid="${esc(m.id)}"><span class="pj-curve" aria-hidden="true"></span><span class="pj-heard-t"><span class="muted">You wrote in</span> <a href="${pjThreadHref(h.thread)}">${esc(h.title || 'Thread')}</a><span class="muted">: <q dir="auto">${esc(cut(said, 90))}</q></span>${h.did ? `<span class="pj-heard-d" dir="auto">${esc(h.did)}</span>` : ''}</span></div>`;
+  return `<div class="chat-answer pj-heard" data-mid="${esc(m.id)}"><span class="pj-curve" aria-hidden="true"></span><span class="pj-heard-t"><span class="muted">You ${h.picked ? 'chose' : 'wrote'} in</span> <a href="${pjThreadHref(h.thread)}">${esc(h.title || 'Thread')}</a><span class="muted">: <q dir="auto">${esc(cut(said, 90))}</q></span>${h.did ? `<span class="pj-heard-d" dir="auto">${esc(h.did)}</span>` : ''}</span></div>`;
 }
 const pjThreadHref = (id) => (pjWide() ? `#/projects/${esc(chatProject || pageArg)}/pane/${esc(id)}` : `#/projects/${esc(chatProject || pageArg)}/chats/${esc(id)}`);
 // Where a thread stands: the controller says it (needs, working, failed, done), with a line about it.

@@ -6,6 +6,7 @@ package main
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -41,7 +42,11 @@ func planOnly(prompt string) (string, bool) {
 	return prompt, false
 }
 
-// ownerAsksPlan looks at what the owner last asked in a chat, in a thread also at what was passed on to it.
+// goAheadRe: the owner says yes to the work itself, after a plan was asked for.
+var goAheadRe = regexp.MustCompile(`(?i)\b(?:build|implement|start|do|make|run|write) (?:it|that|this|them)\b|\bgo ahead\b|\bstart (?:now|building|working)\b`)
+
+// ownerAsksPlan looks at what the owner last asked in a chat, in a thread also at what was passed on to it. An answer
+// to a question belongs to the request before it: "just plan it", "which store?", "SQLite" still asks for a plan.
 func (c *Controller) ownerAsksPlan(chatID string) bool {
 	ch := c.getChat(chatID)
 	if ch == nil {
@@ -49,20 +54,36 @@ func (c *Controller) ownerAsksPlan(chatID string) bool {
 	}
 	ch.mu.Lock()
 	defer ch.mu.Unlock()
-	for i := len(ch.Messages) - 1; i >= 0; i-- {
-		m := ch.Messages[i]
-		if m.Role != "user" || m.Auto != "" || len(m.Tasks) > 0 {
+	return asksForPlanIn(ch.Messages)
+}
+
+func asksForPlanIn(msgs []ChatMsg) bool {
+	found := false
+	for i := len(msgs) - 1; i >= 0; i-- {
+		m := msgs[i]
+		if m.Role != "user" {
+			if found && m.Known == nil && m.Heard == nil && !asksBack(m.Text) {
+				return false // answered: what is before it is another request
+			}
+			continue
+		}
+		if m.Auto != "" || len(m.Tasks) > 0 {
 			continue // a report is no new request: the one before it still stands
 		}
-		if m.From == "" {
-			return asksForPlan(m.Text)
-		}
-		for _, f := range m.Fwd {
-			if asksForPlan(f.Text) {
-				return true
+		found = true
+		texts := []string{m.Text}
+		if m.From != "" {
+			texts = nil
+			for _, f := range m.Fwd {
+				texts = append(texts, f.Text)
 			}
 		}
-		return false
+		if slices.ContainsFunc(texts, asksForPlan) {
+			return true
+		}
+		if m.From != "" || slices.ContainsFunc(texts, goAheadRe.MatchString) {
+			return false
+		}
 	}
 	return false
 }

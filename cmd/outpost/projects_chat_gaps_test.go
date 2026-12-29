@@ -379,6 +379,9 @@ func TestProjectActionsWithoutWords(t *testing.T) {
 	}
 	// A task that cannot start is said, and the others still start.
 	p.Planner = "openrouter"
+	ch.mu.Lock()
+	ch.Node, ch.answerNode = chatPlanner, chatPlanner // the project's planner, not Auto among the nodes
+	ch.mu.Unlock()
 	if m = c.projectBlocks(p, ch.ID, block("task", "x"), scope, false); !strings.Contains(m.Error, "could not start a task: add an OpenRouter API key") || len(m.Tasks) != 0 {
 		t.Errorf("a refused task: %+v", m)
 	}

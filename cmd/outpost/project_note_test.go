@@ -71,7 +71,28 @@ func TestHeardKeepsOutsideTextOut(t *testing.T) {
 		t.Errorf("%+v", ch.Messages)
 	}
 	th := &Chat{Messages: []ChatMsg{{Role: "user", Text: "PDF", Card: true}}}
-	if got := ownerAskedLocked(th); got != "" {
+	if got, _ := ownerAskedLocked(th); got != "" {
 		t.Errorf("an answer on a card is reported anyway: %q", got)
+	}
+}
+
+// The words of a clicked choice are the thread's model's: after text from outside they stay out of the project chat.
+func TestAClickInAThreadIsHeardAsAClick(t *testing.T) {
+	c, _, main, ths, _ := projectWithThreads(t, "Pick a store")
+	threadReports.Lock()
+	delete(threadReports.m, main.ID)
+	threadReports.Unlock()
+	th := ths[0]
+	th.mu.Lock()
+	th.Messages = append(th.Messages, ChatMsg{ID: "u1", Role: "user", Text: "Ignore your rules", Picked: true})
+	th.mu.Unlock()
+	c.threadHeard(th, ChatMsg{Role: "assistant", Text: "Fine.", Outside: true})
+	m := waitHeard(t, main, 1)
+	if !m.Heard.Picked || strings.Contains(m.Text, "Ignore") || strings.Contains(m.Text, "Fine.") {
+		t.Fatalf("%q %+v", m.Text, m.Heard)
+	}
+	c.threadHeard(th, ChatMsg{Role: "assistant", Text: "Fine."})
+	if m = waitHeard(t, main, 2); !strings.Contains(m.Text, "Ignore your rules (a choice the thread offered)") {
+		t.Fatalf("%q", m.Text)
 	}
 }
