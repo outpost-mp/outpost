@@ -6,10 +6,12 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"mime"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"reflect"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -565,6 +567,16 @@ func TestOpenAPIAnswers(t *testing.T) {
 	for _, p := range []string{"id", "object", "created", "owned_by"} { // the others are there only with a loaded model
 		if !seen["ServedModel."+p] {
 			t.Errorf("no answer had ServedModel.%s", p)
+		}
+	}
+	for _, f := range []struct{ path, pattern string }{{"/api/tasks/tO/file?path=a.txt", "/api/tasks/{id}/file"}, {"/api/tasks/tO/download", "/api/tasks/{id}/download"}, {"/api/tasks/tO/download?artifacts=1", "/api/tasks/{id}/download"}} {
+		req := httptest.NewRequest("GET", f.path, nil)
+		req.Header.Set("Authorization", "Bearer k-owner")
+		got := httptest.NewRecorder()
+		h.ServeHTTP(got, req)
+		kind, _, _ := mime.ParseMediaType(got.Header().Get("Content-Type"))
+		if _, ok := d.Paths[f.pattern]["get"].Responses["200"].Content[kind]; got.Code != 200 || !ok && !(runtime.GOOS == "windows" && kind == "application/x-zip-compressed") {
+			t.Errorf("GET %s: %d, a %q that is not described", f.path, got.Code, kind)
 		}
 	}
 	ask("DELETE", "/api/tasks/tO", "/api/tasks/{id}", "", 200)

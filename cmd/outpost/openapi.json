@@ -1018,6 +1018,12 @@
      "200": {
       "description": "OK",
       "content": {
+       "application/zip": {
+        "schema": {
+         "type": "string",
+         "format": "binary"
+        }
+       },
        "application/octet-stream": {
         "schema": {
          "type": "string",
@@ -1502,7 +1508,7 @@
      },
      "need": {
       "type": "string",
-      "description": "coding, vision or general (with node auto)."
+      "description": "Follow-up messages only: coding, vision or general (with node auto)."
      },
      "stashes": {
       "type": "array",
