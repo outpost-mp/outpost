@@ -232,6 +232,7 @@ func TestCrashInARequest(t *testing.T) {
 		case "/ok":
 			return
 		}
+		growStack()
 		var n *NodeRec
 		_ = n.Name
 	})
@@ -299,6 +300,7 @@ func TestTaskThatFailsInternallyEndsAlone(t *testing.T) {
 		c.liveLocked("n").reserved = 1
 		task := &Task{ID: "t1", dir: t.TempDir()}
 		c.startTask(task, func(context.Context, *Task) {
+			growStack()
 			if throughCleanup {
 				defer c.releaseNode("n")
 			}
