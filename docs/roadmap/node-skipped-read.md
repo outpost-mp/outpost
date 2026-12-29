@@ -55,7 +55,7 @@ icon and its control server (`tray*.go`, `node_control.go`), the macOS and Windo
 - Windows: graphics in the CPU that have 1 GB or more set aside as their own memory are listed as a GPU beside a real
   card (Linux drops them when a card of 4 GB or more exists). Not changed without a Windows machine to try it on.
 - Linux CPU use counts time given to virtual machines twice in the total, so a machine that hosts them reads a little
-  low.
+  low. **Fixed since:** [leftovers-dec-29-failed-work](leftovers-dec-29-failed-work.md).
 - A tuning run's benchmark program is not waited for when the node restarts; it is stopped, and ends within seconds.
 
 **Untested.** The GPU fix on a real machine with two GPUs (the unit test builds the kernel's folders by hand); the

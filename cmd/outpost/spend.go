@@ -336,6 +336,7 @@ func (c *Controller) monthlyCap() (limit, spent float64) {
 // wakeMonthlyPaused nudges tasks paused by the monthly cap so they check it again
 // (after the cap is raised or turned off).
 func (c *Controller) wakeMonthlyPaused() {
+	c.holds.wake()
 	c.mu.Lock()
 	tasks := make([]*Task, 0, len(c.tasks))
 	for _, t := range c.tasks {

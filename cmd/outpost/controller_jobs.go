@@ -65,9 +65,10 @@ func (c *Controller) dispatchJobFiles(nodeID string, job *JobDispatch, srcs map[
 	if err := nc.send("job.dispatch", job); err != nil {
 		c.mu.Lock()
 		rec.wait = nil // the caller gets the error itself
-		c.finishJobLocked(rec, "failed", errf("send_failed", true, "%v", err))
+		info := errf("send_failed", true, "%v", err)
+		c.finishJobLocked(rec, "failed", info)
 		c.mu.Unlock()
-		return nil, err
+		return nil, info // with its code, so that a task waits for the node instead of failing (isNodeProblem)
 	}
 	return ch, nil
 }

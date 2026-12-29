@@ -15,7 +15,7 @@ Earlier drills each tested one kind of trouble (crashes, bad networks, wrong clo
 - (2026-12-25) A load a person asked for is forgotten without a word when the controller stops or is killed while the node still fetches the model or its llama.cpp build. The node then runs nothing, and a task that borrows it afterwards leaves it empty again. Three steps show it: unload node2, load a model it does not have, kill the controller.
 - An interrupted task planned by a node resumes by itself only when that same node is back with a model, and says so after ten minutes; a task kept from resuming by safe mode waits for Resume without a time limit, and its nodes stay on loan meanwhile.
 
-- A job whose message could not be written to the node returns the bare write error to its caller, not the `send_failed` error it stores on the job, so a planner call at that moment fails the task instead of waiting for the node (`dispatchJob`; found by the diff review, older than this work).
+- A job whose message could not be written to the node returns the bare write error to its caller, not the `send_failed` error it stores on the job, so a planner call at that moment fails the task instead of waiting for the node (`dispatchJob`; found by the diff review, older than this work). **Fixed since:** [leftovers-dec-29-failed-work](leftovers-dec-29-failed-work.md).
 - When a task's planner is replaced, the prompt of that one call was sized for the removed node's context (the default), so a replacement with a smaller context can get a prompt that is cut; later calls are sized right.
 
 **Not covered:** pooling, updates and rollbacks, several accounts, pictures, 3D, vLLM and attached servers, real models, Windows and macOS nodes, the real cluster.
