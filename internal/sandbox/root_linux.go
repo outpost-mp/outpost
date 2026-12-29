@@ -137,7 +137,7 @@ func enterPrivateRoot(p *Policy) (skipped []error, err error) {
 	}
 	// Programs look for these; without them "no such file" would hide the real reason, which is that
 	// a command may only write in its own folders. Errors are for the ones that are already there.
-	for _, d := range []string{"/run", "/tmp", "/var", "/var/tmp"} {
+	for _, d := range []string{"/run", "/var", "/var/tmp"} {
 		_ = os.Mkdir(d, 0o755)
 	}
 	_ = os.Symlink("/run", "/var/run")
@@ -146,6 +146,11 @@ func enterPrivateRoot(p *Policy) (skipped []error, err error) {
 	}
 	if err := os.Remove(oldRoot); err != nil {
 		return nil, err
+	}
+	if p.Tmp != "" {
+		if err := mountTmp(p); err != nil {
+			skipped = append(skipped, tmpProblem(err))
+		}
 	}
 	if err := syscall.Mount("", "/", "", syscall.MS_REMOUNT|syscall.MS_BIND|syscall.MS_RDONLY|syscall.MS_NOSUID|syscall.MS_NODEV, ""); err != nil {
 		return nil, fmt.Errorf("read-only root: %w", err)

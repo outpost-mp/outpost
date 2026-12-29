@@ -24,6 +24,17 @@ const (
 	claudeModelsRetryIn = time.Hour // after a refresh that failed
 )
 
+// claudeFor is the model to use where own was chosen for one project: own while it is on the list, else the one in
+// Settings.
+func (s Settings) claudeFor(own string) string {
+	for _, m := range []string{own, s.ClaudeModel} {
+		if m != "" && s.knowsClaude(m) {
+			return m
+		}
+	}
+	return defaultClaudeModel
+}
+
 // knowsClaude: the model may be picked. Either it has a price in this Outpost or Anthropic listed it.
 func (s *Settings) knowsClaude(id string) bool {
 	if _, ok := claudePrices[id]; ok {

@@ -435,10 +435,7 @@ func (c *Controller) projectPlanner(p *Project, uid string) (planner, model, orM
 			return
 		}
 	}
-	model, orModel, maxUSD = set.ClaudeModel, set.OpenRouterModel, set.DefaultCapUSD
-	if !set.knowsClaude(model) {
-		model = defaultClaudeModel
-	}
+	model, orModel, maxUSD = set.claudeFor(p.claudeModel()), set.OpenRouterModel, set.DefaultCapUSD
 	if isCloudPlanner(planner) && !c.userMayPay(uid) {
 		err = errors.New("this project's planner is a paid cloud model and you do not have permission to use those; pick a node as the planner in the project's settings, or ask an admin")
 		return
@@ -516,6 +513,9 @@ func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *proj
 	}
 	if isCloudPlanner(planner) {
 		maxOut = cloudProjectChatOut
+		if m := openRouterCatalog().Get(orModel); planner == "openrouter" && m != nil && m.Ctx > 0 {
+			maxOut = min(maxOut, m.Ctx/4) // a small model's context has to hold the question too
+		}
 		budget += files.chars // or what the tools read would be dropped to make room for the documents
 		if planner == "openrouter" {
 			who = "OpenRouter · " + openRouterLabel(orModel)
@@ -532,6 +532,7 @@ func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *proj
 				}
 				return estimateCost(model, req.Size(), n)
 			}
+			asked := req.MaxTokens
 			if limit, spent := c.monthlyCap(); limit > 0 {
 				maxOut, est, ok := fitOutput(estFor, req.MaxTokens, cloudDefaultNeed, limit-spent)
 				if !ok {
@@ -564,6 +565,9 @@ func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *proj
 				log.Printf("project chat: could not save the spending ledger: %v", explainErr(serr))
 			}
 			cost += resp.CostUSD
+			if req.MaxTokens < asked {
+				resp.Limit = req.MaxTokens // a spending cap cut it (paidEmptyReason)
+			}
 			return resp, nil
 		}
 	} else {
@@ -694,6 +698,14 @@ func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *proj
 	scope.known = ws.knownURL
 	msg := c.projectBlocks(p, pc.chatID, text, scope, ws.tainted() || pr.outside || chatOutside(pc.conv))
 	guardEmptyAnswer(&msg, 0)
+	if isCloudPlanner(planner) {
+		switch {
+		case msg.Error == emptyAnswerError:
+			msg.Error = paidEmptyReason(resp)
+		case resp.Cut && msg.Error == "":
+			msg.Note = joinNotes(msg.Note, "The answer was cut off at the length limit, so its end is missing.")
+		}
+	}
 	msg.Who, msg.Cost, msg.Reads, msg.Held = who, cost, pr.Notes, joinNotes(files.note(), pr.held)
 	if memInfer != nil && c.memorySuggestOn() {
 		pc.mu.Lock()

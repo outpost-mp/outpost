@@ -232,10 +232,12 @@ type Task struct {
 
 	saveTimer *time.Timer // pending delayed save (saveSoonLocked)
 	zipMu     sync.Mutex  // one result.zip at a time (taskResultZip); taken before mu
-	mu        sync.Mutex
-	dir       string
-	repo      string // working files; the project's repo for a project task, else <dir>/repo
-	cancel    context.CancelFunc
+	// handWarned: the hand-saved files an Undo was last refused for (handSavedErr); under mu, replaced, never changed.
+	handWarned map[string]handWarning
+	mu         sync.Mutex
+	dir        string
+	repo       string // working files; the project's repo for a project task, else <dir>/repo
+	cancel     context.CancelFunc
 	// runStarted is when the current run began (startTask, or the end of a
 	// cost-cap pause). The unattended time limit counts from here, not from
 	// Created, so a follow-up on an old task gets its own time.

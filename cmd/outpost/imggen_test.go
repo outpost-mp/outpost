@@ -434,17 +434,19 @@ func TestGenerationEndToEnd(t *testing.T) {
 		t.Fatalf("observed %v", c.gens.settings.Observed)
 	}
 	// The record survives a restart.
-	// (the last save lands just after the in-memory status flips, so give it a moment)
-	var r *GenRec
-	for i := 0; i < 200; i++ {
-		c2 := genController(t)
-		c2.dataDir = c.dataDir
-		c2.loadGens()
-		if r = c2.gens.recs[id]; r != nil && r.status() == "done" && r.Items[1].Seconds == 1.5 {
+	// (the last save lands just after the in-memory status flips. Only the file is read until then: loading beside a
+	// save can find the file in use on Windows, takes it for damaged and sets it aside for good)
+	for end := time.Now().Add(testPatience); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+		var saved GenRec
+		b, _ := os.ReadFile(filepath.Join(c.dataDir, "generations", id, "meta.json"))
+		if json.Unmarshal(b, &saved) == nil && saved.status() == "done" && saved.Items[1].Seconds == 1.5 {
 			break
 		}
-		time.Sleep(10 * time.Millisecond)
 	}
+	c2 := genController(t)
+	c2.dataDir = c.dataDir
+	c2.loadGens()
+	r := c2.gens.recs[id]
 	if r == nil || r.status() != "done" || r.Items[1].Seconds != 1.5 {
 		t.Fatalf("reloaded %+v", r)
 	}

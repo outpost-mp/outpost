@@ -354,8 +354,8 @@ function pjThreadCards(ids, sent) {
 const PJ_ST_GROUPS = [['needs', 'Needs you', 'needs'], ['failed', 'Failed', 'failed'], ['done', 'Done', 'done'], ['working', 'Still working', 'work']];
 function pjPRChip(u) {
   if (!/^https:\/\//.test(u || '')) return '';
-  const n = /\/(pull|merge_requests)\/(\d+)/.exec(u);
-  const label = n ? `${n[1] === 'pull' ? 'PR' : 'MR'} ${n[2]}` : 'Pull request';
+  const n = /\/(pulls?|merge_requests)\/(\d+)/.exec(u);
+  const label = n ? `${n[1] === 'merge_requests' ? 'MR' : 'PR'} ${n[2]}` : 'Pull request';
   return `<a class="pj-pr" href="${esc(u)}" target="_blank" rel="noopener" title="${esc(u)}"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-branch"/></svg>${esc(label)}</a>`;
 }
 function pjStatusList(m) { // the summary line and the groups
@@ -509,8 +509,8 @@ function pjMarkSeen(id, updated) {
   pjSeenSave();
 }
 function prChip(url, tip) {
-  const n = /\/pull\/(\d+)/.exec(url);
-  return `<a class="pj-chip pj-pr" href="${esc(url)}" target="_blank" rel="noopener" title="${esc(tip || url)}">⇄ ${n ? '#' + n[1] : 'Pull request'}</a>`;
+  const n = /\/(pulls?|merge_requests)\/(\d+)/.exec(url);
+  return `<a class="pj-chip pj-pr" href="${esc(url)}" target="_blank" rel="noopener" title="${esc(tip || url)}">⇄ ${n ? (n[1] === 'merge_requests' ? '!' : '#') + n[2] : 'Pull request'}</a>`;
 }
 function pjRow(t, f) {
   const g = projectGroup(t);
@@ -551,7 +551,7 @@ function pjConvSection(p) {
   return `<section class="pj-sec convs">${head}${folded ? '' : (list.length ? shown.map(pjConvRow).join('') + more : `<div class="pj-none pj-th-empty"><div class="pj-th-icons" aria-hidden="true">${statusIcon('chat')}${statusIcon('work')}${statusIcon('needs')}${statusIcon('done')}</div><p>Longer jobs the project chat starts show up here as threads, with their progress and anything waiting on you.</p></div>`)}</section>`;
 }
 const ART_ICON = { shot: '▭', build: '⚙', result: '▣', pr: '⇄', resource: '▤', upload: '▤', folder: '▱' };
-const ART_KIND = { shot: 'Screenshot', build: 'Build', result: 'Result', pr: 'GitHub', resource: 'Searchable', upload: 'Uploaded', folder: 'Uploaded folder' };
+const ART_KIND = { shot: 'Screenshot', build: 'Build', result: 'Result', pr: 'Pull request', resource: 'Searchable', upload: 'Uploaded', folder: 'Uploaded folder' };
 function pjArtCard(a) {
   const ext = a.kind === 'resource' || a.kind === 'upload' ? (a.name.split('.').pop() || '').slice(0, 5).toUpperCase() : '';
   const pv = a.preview ? `<img src="${esc(a.preview)}" alt="" loading="lazy">` : `<span>${ART_ICON[a.kind] || '▤'}${ext && ext !== a.name.toUpperCase() ? `<small>${esc(ext)}</small>` : ''}</span>`;
@@ -903,13 +903,23 @@ function openPjFiles() { const p = projectById(pageArg); if (!p) return; $('pj-f
 // Where a project's tasks commit to.
 const pjGitTo = (p) => p.git_tasks ? 'a branch per task' : p.git_branch;
 // The three git boxes of a form. A branch per task needs pushing, and is what most people want with pull requests:
-// ticking pull requests ticks it too, and it can be taken off again.
-function gitBoxes(push, pr, tasks, branch) {
+// ticking pull requests ticks it too, and it can be taken off again. In a new link, a token ticks all three until
+// one of them was touched: that is what a token is for.
+function gitBoxes(push, pr, tasks, branch, token) {
+  let own = false;
   const show = () => { if (branch) { branch.disabled = tasks.checked; branch.title = tasks.checked ? 'Not used while each task gets its own branch' : ''; } };
-  push.onchange = () => { if (!push.checked) pr.checked = tasks.checked = false; show(); };
-  pr.onchange = () => { if (pr.checked) push.checked = tasks.checked = true; show(); };
-  tasks.onchange = () => { if (tasks.checked) push.checked = true; show(); };
+  push.onchange = () => { own = true; if (!push.checked) pr.checked = tasks.checked = false; show(); };
+  pr.onchange = () => { own = true; if (pr.checked) push.checked = tasks.checked = true; show(); };
+  tasks.onchange = () => { own = true; if (tasks.checked) push.checked = true; show(); };
+  if (token) token.oninput = () => { if (!own) { push.checked = pr.checked = tasks.checked = !!token.value.trim(); show(); } };
   show();
+}
+
+// The Claude models a project can have: first "follow Settings", which names the model that is there now.
+function pjModelOptions(own) {
+  const def = state && state.claude_model;
+  return `<option value="" ${own ? '' : 'selected'}>Default (${esc(def ? claudeName(def) : 'the one in Settings')})</option>`
+    + claudeModelOptions(own) + (own && !claudeList().some((m) => m.id === own) ? `<option value="${esc(own)}" selected>${esc(own)} · no longer offered</option>` : '');
 }
 
 let pjSetWas = null; // what the settings dialog showed when it was opened
@@ -917,7 +927,7 @@ function pjSetFields(id) {
   const f = (k) => $('pj-set-body').querySelector(`[data-pf=${k}]`);
   const o = { instructions: $('pj-edit-instr').value, review: f('review').checked, fix_rounds: +f('fix_rounds').value, test_minutes: +f('test_minutes').value, node_label: f('node_label').value };
   if (f('git_push')) { o.git_push = f('git_push').checked; o.git_pr = f('git_pr').checked; o.git_tasks = f('git_tasks').checked; o.git_base = f('git_base').value.trim(); }
-  if (pjIsOwner(projectById(id) || {})) Object.assign(o, { name: $('pj-edit-name').value.trim(), planner: f('planner').value, test_command: f('test_command').value, format_command: f('format_command').value, agent_commands: f('agent_commands').value });
+  if (pjIsOwner(projectById(id) || {})) Object.assign(o, { name: $('pj-edit-name').value.trim(), planner: f('planner').value, claude_model: f('claude_model').value, test_command: f('test_command').value, format_command: f('format_command').value, agent_commands: f('agent_commands').value });
   return o;
 }
 const pjSetDirty = (id) => !!pjSetWas && pjSetWas.id === id && Object.entries(pjSetFields(id)).some(([k, v]) => v !== pjSetWas[k]);
@@ -936,8 +946,10 @@ function openPjSettings(id = pageArg, focus) {
     <div class="draft-row"><button type="button" class="small" id="pj-edit-draft" title="The project's planner reads the files and writes a first draft here. Nothing is saved until you press Save.">Draft from the files</button><span class="hint" id="pj-edit-draft-note"></span></div>
     ${(p.suggestions || []).map((s) => `<div class="note u6 nv-note"><span class="nv-grow"><b>Suggested after a failed task:</b> ${esc(s.text)} <span class="muted">(${esc(s.task_title || '')})</span></span><button class="small primary" data-act="project-suggest" data-id="${esc(p.id)}" data-sid="${esc(s.id)}" data-do="add">Add to instructions</button><button class="small" data-act="project-suggest" data-id="${esc(p.id)}" data-sid="${esc(s.id)}" data-do="dismiss">Dismiss</button></div>`).join('')}
     <h4 class="pj-h4">Task defaults</h4><p class="hint">Defaults for tasks started in <b>${esc(p.name)}</b>. A task's own options still win.</p>
-    <label for="pj-set-planner">Planner <span class="hint">(plans tasks and answers the project chat)</span></label>
-    <select id="pj-set-planner" data-pf="planner" data-id="${esc(p.id)}" ${pjIsOwner(p) ? '' : 'disabled title="Only the owner can change the planner"'}><option value="">Default planner (set in Settings → Tasks)</option>${plannerOptions(p.planner || '__none__')}</select>
+    <div class="row2"><div><label for="pj-set-planner">Planner <span class="hint">(plans tasks and answers the project chat)</span></label>
+    <select id="pj-set-planner" data-pf="planner" data-id="${esc(p.id)}" ${pjIsOwner(p) ? '' : 'disabled title="Only the owner can change the planner"'}><option value="">Default planner (set in Settings → Tasks)</option>${plannerOptions(p.planner || '__none__')}</select></div>
+    <div><label for="pj-set-model">Claude model <span class="hint">(when Claude plans or answers)</span></label>
+    <select id="pj-set-model" data-pf="claude_model" data-id="${esc(p.id)}" ${pjIsOwner(p) ? '' : 'disabled title="Only the owner can change the Claude model"'}>${pjModelOptions(p.claude_model || '')}</select></div></div>
     <label>Test command</label><input data-pf="test_command" data-id="${esc(p.id)}" value="${esc(p.test_command)}" ${ownerOnly} placeholder="none, for example go test ./...">
     <label>Format or lint check <span class="hint">(optional; runs before the tests, and a failure goes to the fix rounds. It passes when it exits 0, so for gofmt use <code>test -z "$(gofmt -l .)"</code>)</span></label><input data-pf="format_command" data-id="${esc(p.id)}" value="${esc(p.format_command || '')}" ${ownerOnly} placeholder="none, for example ruff check .">
     <label>Agent commands <span class="hint">(what the agent may run on a node; risky means a download piped into a shell, an upload or remote connection, <code>git push</code>, <code>sudo</code>, reading secrets. A scheduled run nobody watches skips what would need a question)</span></label>
@@ -948,7 +960,7 @@ function openPjSettings(id = pageArg, focus) {
     ${p.git_url && pjIsOwner(p) ? `<h4 class="pj-h4">Git</h4><p class="hint"><code>${esc(p.git_url)}</code> → ${p.git_tasks ? 'a branch for each task' : `branch <code>${esc(p.git_branch)}</code>`}${p.last_push ? ' · last push ' + ago(p.last_push) : ''}${p.last_pr ? ` · <a href="${esc(p.last_pr)}" target="_blank" rel="noopener">last pull request</a>` : ''}</p>
     <label for="pj-set-base">Base branch <span class="hint">(work starts from it and pull requests go to it; empty = the repository's default branch)</span></label><input id="pj-set-base" data-pf="git_base" data-id="${esc(p.id)}" value="${esc(p.git_base || '')}" placeholder="the repository's default branch" autocomplete="off" spellcheck="false">
     <label class="toggle"><input type="checkbox" data-pf="git_push" data-id="${esc(p.id)}" ${p.git_push ? 'checked' : ''}> push each finished round to the branch</label>
-    <label class="toggle"><input type="checkbox" data-pf="git_pr" data-id="${esc(p.id)}" ${p.git_pr ? 'checked' : ''}> also open a GitHub pull request</label>
+    <label class="toggle"><input type="checkbox" data-pf="git_pr" data-id="${esc(p.id)}" ${p.git_pr ? 'checked' : ''}> also open a pull request (GitHub, GitLab, Gitea or Forgejo; needs an HTTPS token)</label>
     <label class="toggle"><input type="checkbox" data-pf="git_tasks" data-id="${esc(p.id)}" ${p.git_tasks ? 'checked' : ''}> give each task its own branch from the newest base branch, so tasks can work at the same time</label>
     ${/^https:\/\/(www\.)?github\.com\//i.test(p.git_url) ? `<h4 class="pj-h4">Review a pull request</h4><p class="hint">Paste a pull request from this repository. The project's planner reads the changes and writes a draft review here: a model on your cluster, or Claude or OpenRouter if you chose one (then the changes are sent to that service). Nothing is posted to GitHub unless you press Post, and the draft is not kept anywhere.</p>
     <div class="pr-row"><input data-pf="pr_url" data-id="${esc(p.id)}" placeholder="https://github.com/owner/repo/pull/12" autocomplete="off" aria-label="Pull request address"><button type="button" class="small primary" data-act="pr-review-draft" data-id="${esc(p.id)}">Draft a review</button></div>
@@ -963,7 +975,7 @@ function openPjSettings(id = pageArg, focus) {
       <label>HTTPS token <span class="hint">(optional; stored encrypted)</span></label><input data-pf="cg_token" data-id="${esc(p.id)}" type="password" autocomplete="off">
       <label>or SSH private key <span class="hint">(optional; stored encrypted)</span></label><textarea rows="3" data-pf="cg_key" data-id="${esc(p.id)}" autocomplete="off"></textarea>
       <label class="toggle"><input type="checkbox" data-pf="cg_push" data-id="${esc(p.id)}"> push each finished round to the branch</label>
-      <label class="toggle"><input type="checkbox" data-pf="cg_pr" data-id="${esc(p.id)}"> also open a GitHub pull request (needs an HTTPS token)</label>
+      <label class="toggle"><input type="checkbox" data-pf="cg_pr" data-id="${esc(p.id)}"> also open a pull request (GitHub, GitLab, Gitea or Forgejo; needs an HTTPS token)</label>
       <label class="toggle"><input type="checkbox" data-pf="cg_tasks" data-id="${esc(p.id)}"> give each task its own branch from the newest base branch, so tasks can work at the same time</label>
       <p><button type="button" class="small primary" data-act="project-git-connect" data-id="${esc(p.id)}">Connect repository</button></p>
     </div>` : ''}
@@ -974,7 +986,7 @@ function openPjSettings(id = pageArg, focus) {
   $('pj-set-body').querySelectorAll('[data-close]').forEach((b) => { b.onclick = () => closeModal('modal-pj-settings'); });
   const pf = (k) => $('pj-set-body').querySelector(`[data-pf=${k}]`);
   if (pf('git_push')) gitBoxes(pf('git_push'), pf('git_pr'), pf('git_tasks'));
-  if (pf('cg_push')) gitBoxes(pf('cg_push'), pf('cg_pr'), pf('cg_tasks'), pf('cg_branch'));
+  if (pf('cg_push')) gitBoxes(pf('cg_push'), pf('cg_pr'), pf('cg_tasks'), pf('cg_branch'), pf('cg_token'));
   $('pj-edit-name').onkeydown = (e) => { if (e.key === 'Enter' && !composing(e)) { e.preventDefault(); $('pj-set-body').querySelector('[data-act=project-save]').click(); } };
   $('pj-edit-draft').onclick = async () => {
     const btn = $('pj-edit-draft'), note = $('pj-edit-draft-note'), ta = $('pj-edit-instr'); // this dialog's own: another project's may be open when the answer comes
@@ -988,6 +1000,11 @@ function openPjSettings(id = pageArg, focus) {
     btn.disabled = false;
   };
   pjSetWas = { ...pjSetFields(p.id), id: p.id, saved: p.instructions || '' };
+  if (!settings) api('/api/settings').then((st) => { // the names and prices of the Claude models
+    settings = settings || st;
+    const el = pf('claude_model');
+    if (el && el.isConnected) { const v = el.value; el.innerHTML = pjModelOptions(v); el.value = v; }
+  }).catch(() => {});
   openModal('modal-pj-settings');
   if (focus) { const el = $(focus === 'name' ? 'pj-edit-name' : 'pj-edit-instr'); el.focus(); if (focus === 'name') el.select(); }
 }
@@ -1191,7 +1208,7 @@ async function projPageAction(act, el) {
 // The git fields stay out of sight until asked for: most projects start as an empty folder. One that still holds something is shown.
 function npGit(ask) { const on = ask || ['np-url', 'np-base', 'np-branch', 'np-token', 'np-key', 'np-test'].some((i) => $(i).value.trim()); $('np-git').classList.toggle('hidden', !on); $('np-git-show').classList.toggle('hidden', on); $('np-git-show').setAttribute('aria-expanded', String(on)); if (ask) $('np-url').focus(); }
 $('np-git-show').onclick = () => npGit(true);
-gitBoxes($('np-push'), $('np-pr'), $('np-tasks'), $('np-branch'));
+gitBoxes($('np-push'), $('np-pr'), $('np-tasks'), $('np-branch'), $('np-token'));
 // Context for a new project: files and folders that are uploaded to it once it exists (its Artifacts, as a drop on the project's pane does).
 let npFiles = [];
 function npFilesDraw() {
@@ -1224,7 +1241,7 @@ $('np-go').onclick = async () => {
     const done = typed() === sent && npFiles.every((f) => files.includes(f)), here = done && !$('modal-newproj').classList.contains('hidden');
     if (done) {
       boxes.forEach((i) => { $(i).value = ''; });
-      $('np-push').checked = $('np-pr').checked = $('np-tasks').checked = false; gitBoxes($('np-push'), $('np-pr'), $('np-tasks'), $('np-branch')); npFiles = []; npFilesDraw();
+      $('np-push').checked = $('np-pr').checked = $('np-tasks').checked = false; gitBoxes($('np-push'), $('np-pr'), $('np-tasks'), $('np-branch'), $('np-token')); npFiles = []; npFilesDraw();
       closeModal('modal-newproj');
     }
     toast(left ? 'Project created, but ' + left : 'Project created', left ? 7000 : undefined);

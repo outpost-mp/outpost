@@ -149,6 +149,10 @@ func (c *Controller) handleUploadStart(w http.ResponseWriter, r *http.Request) {
 	defer c.modelSavedNow(name) // before the answer leaves, once c.mu is free (asyncwrite.go)
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if twin := c.modelTwinLocked(name); twin != "" {
+		writeJSON(w, 409, map[string]string{"error": twinError(twin)})
+		return
+	}
 	m := c.models[name]
 	if m != nil {
 		same := m.Source == "upload" && m.Status == "uploading" && len(m.Files) == len(files)

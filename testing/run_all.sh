@@ -64,16 +64,20 @@ fast() {
 	fi
 	step "lab scripts (testing/lab_unit_test.py)"
 	python3 testing/lab_unit_test.py
-	step "JavaScript syntax (node --check)"
-	for f in web/*.js; do
-		echo "check $f"
-		node --check "$f"
-	done
-	step "JavaScript unit tests"
-	node testing/js/markdown_test.js
-	node testing/js/nodefilter_test.js
-	node testing/js/nodedrawer_test.js
-	node testing/js/api_test.js
+	if [ -n "${SKIP_JS:-}" ] && ! command -v node >/dev/null 2>&1; then
+		step "JavaScript checks SKIPPED: this machine has no Node.js"
+	else
+		step "JavaScript syntax (node --check)"
+		for f in web/*.js; do
+			echo "check $f"
+			node --check "$f"
+		done
+		step "JavaScript unit tests"
+		node testing/js/markdown_test.js
+		node testing/js/nodefilter_test.js
+		node testing/js/nodedrawer_test.js
+		node testing/js/api_test.js
+	fi
 	step "cross-build all platforms"
 	# All five at once (they share the build cache); any failure fails the step.
 	pids=""

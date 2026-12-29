@@ -448,3 +448,108 @@ func TestStoppedTaskMakesNoTree(t *testing.T) {
 		t.Fatalf("a change by hand: %v", err)
 	}
 }
+
+// A push the server refused is made up for by the next round, also when that one changes nothing.
+func TestFailedPushIsPushedLater(t *testing.T) {
+	for _, own := range []bool{true, false} {
+		c := testController(t)
+		p, bare, _ := treeProject(t, c)
+		p.GitTasks = own
+		a := treeTask(t, c, p, "task_aaaaaa", "Paint it red")
+		if !own {
+			a.GitBranch, a.GitBase, a.repo = "", "", p.repoDir()
+		}
+		prepare(t, c, a)
+		branch, dir := p.GitBranch, p.repoDir()
+		if own {
+			branch, dir = a.GitBranch, a.repoDir()
+		}
+		c.exportRound(a, p) // no work at all: no branch
+		writeAt(t, filepath.Join(dir, "red.txt"), "red")
+		if err := os.Rename(bare, bare+".away"); err != nil {
+			t.Fatal(err)
+		}
+		c.exportRound(a, p)
+		if err := os.Rename(bare+".away", bare); err != nil {
+			t.Fatal(err)
+		}
+		if got := gitT(t, bare, "branch", "--list", branch); got != "" {
+			t.Fatalf("own %v: branch %q is there already", own, got)
+		}
+		a.nextRound(2)
+		c.exportRound(a, p)
+		if got := gitT(t, bare, "show", branch+":red.txt"); got != "red" {
+			t.Errorf("own %v: the waiting commit was not pushed: %q\n%s", own, got, taskEvents(a))
+		}
+		before := len(a.Messages)
+		c.exportRound(a, p)
+		if got := a.Messages[before:]; len(got) != 1 || !strings.Contains(got[0].Text, "no commit") {
+			t.Errorf("own %v: with everything pushed: %v", own, got)
+		}
+	}
+}
+
+// Commits others push to the branch while the task works are merged in, and never overwritten.
+func TestPushAfterOthersPushed(t *testing.T) {
+	for _, own := range []bool{true, false} {
+		c := testController(t)
+		p, bare, seed := treeProject(t, c)
+		p.GitTasks = own
+		a := treeTask(t, c, p, "task_aaaaaa", "Paint it red")
+		if !own {
+			a.GitBranch, a.GitBase, a.repo = "", "", p.repoDir()
+		}
+		prepare(t, c, a)
+		branch, dir := p.GitBranch, p.repoDir()
+		if own {
+			branch, dir = a.GitBranch, a.repoDir()
+		}
+		writeAt(t, filepath.Join(dir, "red.txt"), "red")
+		c.exportRound(a, p)
+		commitTo(t, seed, branch, "theirs.txt", "theirs")
+		theirs := gitT(t, bare, "rev-parse", branch)
+		writeAt(t, filepath.Join(dir, "blue.txt"), "blue")
+		a.nextRound(2)
+		c.exportRound(a, p)
+		if gitT(t, bare, "show", branch+":blue.txt") != "blue" || gitT(t, bare, "merge-base", theirs, branch) != theirs || readAt(t, filepath.Join(dir, "theirs.txt")) != "theirs" {
+			t.Errorf("own %v: both are not there\n%s", own, taskEvents(a))
+		}
+
+		commitTo(t, seed, branch, "red.txt", "theirs too")
+		theirs = gitT(t, bare, "rev-parse", branch)
+		writeAt(t, filepath.Join(dir, "red.txt"), "redder")
+		a.nextRound(3)
+		c.exportRound(a, p)
+		if gitT(t, bare, "rev-parse", branch) != theirs || readAt(t, filepath.Join(dir, "red.txt")) != "redder" || !strings.Contains(taskEvents(a), "conflict with this work") {
+			t.Errorf("own %v: after a conflict\n%s", own, taskEvents(a))
+		}
+	}
+}
+
+// A merge that a restart cut off in the project's own files is taken back, and never committed as it is.
+func TestCutOffMerge(t *testing.T) {
+	c := testController(t)
+	p, bare, seed := treeProject(t, c)
+	p.GitTasks = false
+	a := treeTask(t, c, p, "task_aaaaaa", "Paint it red")
+	a.GitBranch, a.GitBase, a.repo = "", "", p.repoDir()
+	writeAt(t, filepath.Join(p.repoDir(), "README.md"), "red\n")
+	c.exportRound(a, p)
+	commitTo(t, seed, p.GitBranch, "README.md", "theirs\n")
+	theirs := gitT(t, bare, "rev-parse", p.GitBranch)
+	writeAt(t, filepath.Join(p.repoDir(), "README.md"), "redder\n")
+	gitT(t, p.repoDir(), "commit", "-qam", "ours")
+	gitT(t, p.repoDir(), "fetch", "-q", "origin")
+	ctx := context.Background()
+	if _, err := c.git(ctx, p, p.repoDir(), append(append([]string{}, gitWho...), "merge", "origin/"+p.GitBranch)...); err == nil || !c.halfMerged(p, a) {
+		t.Fatal("no conflict")
+	}
+	c.exportRound(a, p)
+	if gitT(t, bare, "rev-parse", p.GitBranch) != theirs || !strings.Contains(taskEvents(a), "cut off") {
+		t.Errorf("a half merge was committed\n%s", taskEvents(a))
+	}
+	c.dropMerge(ctx, p, a)
+	if c.halfMerged(p, a) || readAt(t, filepath.Join(p.repoDir(), "README.md")) != "redder\n" {
+		t.Error("the merge was not taken back")
+	}
+}
