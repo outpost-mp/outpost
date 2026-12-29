@@ -1,6 +1,9 @@
 package main
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestScorecardCountsOnce(t *testing.T) {
 	c := &Controller{dataDir: t.TempDir()}
@@ -44,5 +47,15 @@ func TestCleanRatesThresholdAndLanguage(t *testing.T) {
 	}
 	if len(c.cleanRates([]string{"m"}, "python")) != 0 || len(c.cleanRates([]string{"m"}, "")) != 0 {
 		t.Fatal("another or unknown language must give no rates")
+	}
+}
+
+// The log line names the machines, not their ids.
+func TestScorecardNoteNamesTheNodes(t *testing.T) {
+	names := map[string]string{"nd_1": "alpha", "nd_2": "beta"}
+	got := scorecardNote("t5", nodeScore{ID: "nd_1", Model: "m1", CleanN: scoreMinSubtasks, Clean: 0.5}, nodeScore{ID: "nd_2", Model: "m2"}, "python",
+		func(id string) string { return names[id] })
+	if !strings.Contains(got, "went to alpha (m1, clean on 50%") || !strings.Contains(got, "instead of beta (m2, no scorecard") || strings.Contains(got, "nd_") {
+		t.Error(got)
 	}
 }
