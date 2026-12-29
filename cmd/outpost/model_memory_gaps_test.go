@@ -1,6 +1,7 @@
 package main
 
 import (
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -146,8 +147,19 @@ func TestLoadProgressCountsWork(t *testing.T) {
 		t.Cleanup(func() { cmd.Process.Kill(); cmd.Wait() })
 		return cmd.Process.Pid
 	}
-	reads := sh("exec head -c 4000000000 /dev/zero > /dev/null") // moves data
-	waitUntil(t, "what a process reads to count", func() bool { return loadProgress(reads) >= loadStep })
+	// This process reads, not head or dd: newer ones move the data inside the kernel (splice), which counts for no process.
+	zero, err := os.Open("/dev/zero")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer zero.Close()
+	before := loadProgress(os.Getpid())
+	if _, err := io.ReadFull(zero, make([]byte, 32<<20)); err != nil {
+		t.Fatal(err)
+	}
+	if got := loadProgress(os.Getpid()) - before; got < loadStep {
+		t.Errorf("reading 32 MB counts %d", got)
+	}
 	computes := sh("while :; do :; done") // moves next to nothing
 	waitUntil(t, "computing to count", func() bool { return loadProgress(computes) >= 100 })
 	still := sh("sleep 600")

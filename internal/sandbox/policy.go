@@ -168,10 +168,18 @@ func inSystemRO(d string) bool {
 	return strings.HasPrefix(d, "/usr/") || strings.HasPrefix(d, "/opt/") || strings.HasPrefix(d, "/snap/")
 }
 
+// TmpDir is the temporary and home folder of the commands that run in a job's folder. It is beside that folder, not in
+// it: a project's tests and tools often go through all files of the project, and would find files there that come and
+// go while they look. Whoever deletes the job's folder deletes this one too.
+func TmpDir(dir string) string { return filepath.Clean(dir) + TmpSuffix }
+
+// TmpSuffix is what the name of a temporary folder has behind that of its job's folder.
+const TmpSuffix = ".tmp"
+
 // Build turns the job into the rules the child applies. It does not
 // touch the system, so it is the same on every OS and easy to test.
 func Build(in Input) *Policy {
-	tmp := filepath.Join(in.Dir, ".outpost-tmp")
+	tmp := TmpDir(in.Dir)
 	p := &Policy{Mode: in.Mode, Dir: in.Dir, Tmp: tmp, FSize: defaultFSize, Argv: in.Argv}
 	p.RO = append(append([]string{}, sandboxSystemRO...), in.ToolDir)
 	p.RO = append(p.RO, in.ExtraRO...)

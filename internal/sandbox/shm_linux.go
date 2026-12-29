@@ -113,8 +113,12 @@ func (k *shmKeeper) end() {
 // inUse lists the entries of the folder that some process has open, mapped, or as its working folder.
 func (k *shmKeeper) inUse() map[string]bool {
 	used := map[string]bool{}
+	dir := k.dir
+	if d, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = d // /proc names files by their real path, and /dev/shm is a link to /run/shm on some machines
+	}
 	note := func(path string) {
-		if rest, ok := strings.CutPrefix(path, k.dir+"/"); ok {
+		if rest, ok := strings.CutPrefix(path, dir+"/"); ok {
 			name, _, _ := strings.Cut(rest, "/")
 			used[strings.TrimSuffix(name, " (deleted)")] = true
 		}

@@ -67,8 +67,8 @@ func TestSandboxTmpHasAShortName(t *testing.T) {
 			if got := runInJob(t, mode, dir, socketInTmp); got != "/tmp" {
 				t.Errorf("TMPDIR=%s", got)
 			}
-			if _, err := os.Stat(filepath.Join(dir, ".outpost-tmp", "note")); err != nil {
-				t.Error("the files are not in the job's folder:", err)
+			if _, err := os.Stat(filepath.Join(TmpDir(dir), "note")); err != nil {
+				t.Error("the files are not beside the job's folder:", err)
 			}
 		})
 		t.Run(mode+" without a private tree", func(t *testing.T) {
@@ -81,8 +81,8 @@ func TestSandboxTmpHasAShortName(t *testing.T) {
 			if _, err := os.Lstat(got); !os.IsNotExist(err) {
 				t.Error("the link stayed:", err)
 			}
-			if _, err := os.Stat(filepath.Join(dir, ".outpost-tmp", "note")); err != nil {
-				t.Error("the files are not in the job's folder:", err)
+			if _, err := os.Stat(filepath.Join(TmpDir(dir), "note")); err != nil {
+				t.Error("the files are not beside the job's folder:", err)
 			}
 		})
 	}
@@ -109,9 +109,9 @@ func TestSandboxShortTmpPlantedLinks(t *testing.T) {
 	os.WriteFile(filepath.Join(outside, "secret"), []byte("tls-key"), 0o600)
 	try := func(t *testing.T) {
 		dir := longJob(t)
-		os.MkdirAll(filepath.Join(dir, ".outpost-tmp"), 0o700)
-		os.Symlink(outside, filepath.Join(dir, ".outpost-tmp", "out"))
-		os.Symlink("/.outpost-old-root"+outside, filepath.Join(dir, ".outpost-tmp", "old"))
+		os.MkdirAll(TmpDir(dir), 0o700)
+		os.Symlink(outside, filepath.Join(TmpDir(dir), "out"))
+		os.Symlink("/.outpost-old-root"+outside, filepath.Join(TmpDir(dir), "old"))
 		got := runInJob(t, Basic, dir, `
 import os
 d = os.environ["TMPDIR"]
@@ -137,7 +137,7 @@ func TestSandboxNoTmpLinkInAnOpenedTmp(t *testing.T) {
 	withoutPrivateRoot(t)
 	dir := longJob(t)
 	for _, rw := range []string{"/tmp", "/tmp/"} {
-		if got := runInJob(t, Basic, dir, `import os; print(os.environ["TMPDIR"])`, rw); got != filepath.Join(dir, ".outpost-tmp") {
+		if got := runInJob(t, Basic, dir, `import os; print(os.environ["TMPDIR"])`, rw); got != TmpDir(dir) {
 			t.Errorf("%s: %s", rw, got)
 		}
 	}
@@ -165,7 +165,7 @@ func TestShortTmpEnv(t *testing.T) {
 	p := Build(Input{Mode: Basic, Dir: "/data/work/ws1", CacheDir: "/data/cache", Argv: []string{"true"}})
 	p.useTmp("/tmp")
 	env := strings.Join(p.Env, "\n")
-	for _, want := range []string{"TMPDIR=/tmp", "HOME=/data/work/ws1/.outpost-tmp", "-Djava.io.tmpdir=/tmp ", "-Duser.home=/data/work/ws1/.outpost-tmp"} {
+	for _, want := range []string{"TMPDIR=/tmp", "HOME=/data/work/ws1.tmp", "-Djava.io.tmpdir=/tmp ", "-Duser.home=/data/work/ws1.tmp"} {
 		if !strings.Contains(env, want) {
 			t.Errorf("no %s in\n%s", want, env)
 		}

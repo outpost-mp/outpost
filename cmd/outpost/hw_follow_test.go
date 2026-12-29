@@ -104,6 +104,7 @@ func TestCPUBusyPctWhenIdleStepsBack(t *testing.T) {
 // A hello that is only built to read the hardware (a load does that) is not what the controller has: the
 // heartbeats change their GPUs only when a hello is sent.
 func TestGPUReadingsFollowOnlySentHellos(t *testing.T) {
+	t.Setenv("PATH", t.TempDir()) // no vulkaninfo, which gives the size of the card in the machine the test runs on
 	fakeDRM(t, []map[string]string{
 		{"vendor": "0x1002", "mem_info_vram_total": "2147483648", "gpu_busy_percent": "77"},
 		{"vendor": "0x10de"},

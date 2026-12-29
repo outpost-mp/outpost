@@ -460,17 +460,22 @@ func copyIntoAgentDir(src, agentDir, name string) {
 // adoptInstalledBinary keeps a copy of the binary that "outpost install" put in
 // /usr/local/bin when it is an older Outpost for this platform, so machines
 // installed before rollback support can still roll back to it.
-func adoptInstalledBinary(agentDir string) {
-	platform, version, err := inspectBinary(installedBinary)
+func adoptInstalledBinary(agentDir string) { adoptBinary(agentDir, installedBinary) }
+
+func adoptBinary(agentDir, installed string) {
+	platform, version, err := inspectBinary(installed)
 	if err != nil || platform != thisPlatform() || compareVersions(version, Version) >= 0 {
 		return
+	}
+	if pin := readPin(agentDir); pin != "" && compareVersions(version, pin) > 0 {
+		return // a copy newer than the pin would end the rollback (selectTarget)
 	}
 	for _, c := range installedCopies(agentDir) {
 		if c.version == version {
 			return
 		}
 	}
-	copyIntoAgentDir(installedBinary, agentDir, agentBinaryName(version))
+	copyIntoAgentDir(installed, agentDir, agentBinaryName(version))
 }
 
 // previousVersion is the newest installed version older than the running one.
