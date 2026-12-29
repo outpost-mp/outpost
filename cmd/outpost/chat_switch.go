@@ -919,26 +919,37 @@ func (c *Controller) runChatLoad(ctx context.Context, plan *chatLoadPlan) error 
 	return nil
 }
 
-// sourceStillHas asks, for a model that the node downloads itself, whether its files can still be had: the answer may
-// be years younger than the library record. A model the controller holds, or another node has, needs no asking.
+// gaveWay is a load that did not go ahead for a reason that says nothing about the model on that node: it changed
+// meanwhile, or a server did not answer just now. To noTurn it is like a person's change (errChangedByHand).
+type gaveWay struct{ error }
+
+func (g gaveWay) Is(target error) bool { return target == errChangedByHand }
+func (g gaveWay) Unwrap() error        { return g.error }
+
+// sourceStillHas asks, before anything is removed for it, whether the new model can be had: a library record can be
+// years old. A model the controller holds, or one the node can copy from another node, needs no asking.
 func (c *Controller) sourceStillHas(ctx context.Context, plan *chatLoadPlan) error {
+	peers := len(c.pickPeers(plan.Node, plan.Model)) > 0 // the nodes a copy would really come from
 	c.mu.Lock()
 	m := c.models[plan.Model]
-	ask := m != nil && m.Storage == "direct" && m.Format == "" && m.Repo != ""
-	for id, n := range c.nodes {
-		if id != plan.Node && c.peekLiveLocked(id).conn != nil && n.Hello != nil &&
-			slices.ContainsFunc(n.Hello.Models, func(sm ModelInfo) bool { return sm.Name == plan.Model }) {
-			ask = false
-		}
-	}
-	var repo string
-	var files []string
-	if ask {
-		repo, files = m.Repo, slices.Clone(m.HFFiles)
-	}
-	c.mu.Unlock()
-	if !ask {
+	if m == nil {
+		c.mu.Unlock()
 		return nil
+	}
+	if peers {
+		// copyFromPeers copies only files it can check
+		peers = len(m.Files) > 0 && !slices.ContainsFunc(m.Files, func(f ModelFile) bool { return len(f.SHA256) != 64 })
+	}
+	off, share, direct, repo, files := m.Offline, m.Share, m.Storage == "direct", m.Repo, slices.Clone(m.HFFiles)
+	format := m.Format
+	c.mu.Unlock()
+	switch {
+	case off:
+		return gaveWay{fmt.Errorf("%s is kept in the network folder %s, which is not responding", plan.Model, c.shareName(share))}
+	case !direct || format != "" || peers:
+		return nil
+	case repo == "":
+		return gaveWay{fmt.Errorf("%s has no download address, and no node it can be copied from is connected", plan.Model)}
 	}
 	base := c.modelBase()
 	token := c.hfTokenFor(base)
@@ -954,11 +965,15 @@ func (c *Controller) sourceStillHas(ctx context.Context, plan *chatLoadPlan) err
 		}
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
-			return fmt.Errorf("%s cannot be downloaded now: %s: %w", plan.Model, srcName(base), hideAddr(err))
+			return gaveWay{fmt.Errorf("%s cannot be downloaded now: %s: %w", plan.Model, srcName(base), hideAddr(err))}
 		}
 		resp.Body.Close()
 		if resp.StatusCode != http.StatusOK {
-			return fmt.Errorf("%s cannot be downloaded now: %s: %s for %s", plan.Model, srcName(base), httpSays(resp.StatusCode), f)
+			err = fmt.Errorf("%s cannot be downloaded now: %s: %s for %s", plan.Model, srcName(base), httpSays(resp.StatusCode), f)
+			if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
+				return gaveWay{err}
+			}
+			return err
 		}
 	}
 	return nil
@@ -973,15 +988,24 @@ func (c *Controller) mayStillRemoveLocked(ctx context.Context, node, model strin
 	m, n := c.models[model], c.nodes[node]
 	switch {
 	case c.peekLiveLocked(node).hb != nil && c.peekLiveLocked(node).hb.LoadedModel == model:
-		return fmt.Errorf("%s is loaded there by now, so it was not removed", model)
+		return gaveWay{fmt.Errorf("%s is loaded there by now, so it was not removed", model)}
 	case m != nil && m.Pinned, n != nil && n.keptModels()[model]:
-		return fmt.Errorf("%s is to be kept by now, so it was not removed", model)
+		return gaveWay{fmt.Errorf("%s is to be kept by now, so it was not removed", model)}
 	}
 	return nil
 }
 
 // removeForRoom removes the models a plan names from its node's disk, one at a time.
 func (c *Controller) removeForRoom(ctx context.Context, plan *chatLoadPlan) error {
+	// All of them first: one that may not go leaves too little room, and the others would have gone for nothing.
+	c.mu.Lock()
+	for _, r := range plan.Removals {
+		if err := c.mayStillRemoveLocked(ctx, plan.Node, r.Name); err != nil {
+			c.mu.Unlock()
+			return err
+		}
+	}
+	c.mu.Unlock()
 	for _, r := range plan.Removals {
 		c.mu.Lock()
 		nc, not := c.peekLiveLocked(plan.Node).conn, c.mayStillRemoveLocked(ctx, plan.Node, r.Name)

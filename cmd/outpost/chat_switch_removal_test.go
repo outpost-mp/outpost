@@ -52,20 +52,23 @@ func TestNothingIsRemovedForAModelThatCannotBeHad(t *testing.T) {
 // What a person did to the node since the load was planned stops its removals too.
 func TestRemovalsStopForAPersonsChange(t *testing.T) {
 	for name, change := range map[string]func(c *Controller){
-		"a Load or Unload":     func(c *Controller) { c.handLocked("a") },
-		"the model was pinned": func(c *Controller) { c.models["old"].Pinned = true },
-		"the model is loaded":  func(c *Controller) { c.liveLocked("a").hb = &Heartbeat{LoadedModel: "old"} },
+		"a Load or Unload":      func(c *Controller) { c.handLocked("a") },
+		"the model was pinned":  func(c *Controller) { c.models["old"].Pinned = true },
+		"the model is loaded":   func(c *Controller) { c.liveLocked("a").hb = &Heartbeat{LoadedModel: "old"} },
+		"a later one is pinned": func(c *Controller) { c.models["later"].Pinned = true },
 	} {
 		t.Run(name, func(t *testing.T) {
 			c, g := loadFixture(t)
 			removesModels(g)
 			plan := roomPlan(c, "m")
+			c.models["later"] = &ModelRec{Name: "later", Status: "ready"}
+			plan.Removals = append(plan.Removals, evictCand{Name: "later", Bytes: 5})
 			c.mu.Lock()
 			plan.since = c.peekLiveLocked("a").hand + 1
 			change(c)
 			c.mu.Unlock()
-			if err := c.runChatLoad(context.Background(), plan); err == nil {
-				t.Error("the load went ahead")
+			if err := c.runChatLoad(context.Background(), plan); err == nil || !noTurn(err) {
+				t.Errorf("the load: %v (it says nothing about the model on the node)", err)
 			}
 			wantTold(t, name, g)
 		})
@@ -142,5 +145,29 @@ func TestLateAnswerDoesNotApproveANewerCard(t *testing.T) {
 	id, answer := ask("ask")
 	if post("go", id) != 200 || <-answer != "go" {
 		t.Error("go for the open card was not taken")
+	}
+}
+
+// Models that cannot be had although their record says "ready".
+func TestSourceAskedForWhatCannotBeHad(t *testing.T) {
+	srv := httptest.NewServer(http.NotFoundHandler())
+	defer srv.Close()
+	setHFBase(srv.URL)
+	defer setHFBase("")
+	c, _ := loadFixture(t)
+	plan := &chatLoadPlan{Node: "a", Model: "d"}
+	// Another node lists the model but serves no peers: the download would come from its source.
+	c.nodes["b"] = &NodeRec{ID: "b", Hello: &Hello{Models: []ModelInfo{{Name: "d", Bytes: 100}}}}
+	c.liveLocked("b").conn = &nodeConn{}
+	if err := c.sourceStillHas(context.Background(), plan); err == nil || noTurn(err) {
+		t.Errorf("gone from its source: %v", err)
+	}
+	c.models["m"].Offline = true
+	if err := c.sourceStillHas(context.Background(), &chatLoadPlan{Node: "a", Model: "m"}); err == nil {
+		t.Error("its network folder does not answer")
+	}
+	c.models["d"].Repo = ""
+	if err := c.sourceStillHas(context.Background(), plan); err == nil {
+		t.Error("nowhere to get it from")
 	}
 }
