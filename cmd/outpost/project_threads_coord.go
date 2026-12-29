@@ -328,7 +328,7 @@ func (c *Controller) deliverQueued(th *Chat) (done bool) {
 	th.mu.Unlock()
 	// The answer already said it was sent, so say in the project chat that it was not.
 	log.Printf("project chat %s: a message to thread %s was not delivered: the thread stayed busy", parent, th.ID)
-	go c.continueProject(parent, "Not sent: "+title, fmt.Sprintf("The thread %q (%s) was busy the whole time, so this message was not delivered to it:\n\n%s", title, th.ID, msg.Text), msg.Outside)
+	go c.tellNotSent(parent, title, fmt.Sprintf("The thread %q (%s) was busy the whole time, so this message was not delivered to it:\n\n%s", title, th.ID, msg.Text), msg.Outside)
 	return done
 }
 

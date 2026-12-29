@@ -85,6 +85,15 @@ func (c *Controller) continueProjectStatus(chatID, label, text string, outside b
 	return true
 }
 
+// tellNotSent says in the project chat that a message to a thread was never delivered. The owner believes it was sent, so
+// when the chat's model has had its turns without them, the chat says it itself.
+func (c *Controller) tellNotSent(chatID, title, text string, outside bool) {
+	label := "Not sent: " + title
+	if !c.continueProjectStatus(chatID, label, text, outside, nil) {
+		c.postWhenFree(chatID, func() *ChatMsg { return &ChatMsg{Text: label + "\n\n" + text, Outside: outside} })
+	}
+}
+
 // taskFinishedToChat tells the conversation that started a task how it ended.
 func (c *Controller) taskFinishedToChat(t *Task) {
 	t.mu.Lock()

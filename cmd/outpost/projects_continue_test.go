@@ -58,10 +58,10 @@ func TestContinueProjectAnswersAndCaps(t *testing.T) {
 	ch.mu.Unlock()
 	c.continueProject(ch.ID, "Task finished", "[From Outpost] done", false)
 	ch.mu.Lock()
-	last := ch.Messages[len(ch.Messages)-1]
+	added := ch.Messages[2] // not the last one: the lead may have answered already
 	ch.mu.Unlock()
-	if last.Role != "user" || last.Auto != "Task finished" {
-		t.Fatalf("last %+v", last)
+	if added.Role != "user" || added.Auto != "Task finished" {
+		t.Fatalf("added %+v", added)
 	}
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
@@ -74,6 +74,29 @@ func TestContinueProjectAnswersAndCaps(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 	}
 	t.Fatal("the lead did not answer the continuation")
+}
+
+// A message that never reached its thread is said in the project chat also after its fifth Outpost message in a row,
+// without asking the model.
+func TestProjectChatSaysWhatWasNotSentAtTheCap(t *testing.T) {
+	c, p, _, bodies := projectWebRig(t, true, fmt.Sprintf(claudeText, "Noted."))
+	ch := c.projectConvChat(p, true)
+	ch.mu.Lock()
+	ch.Messages = append(ch.Messages, ChatMsg{ID: "u1", Role: "user", Text: "build it", At: time.Now()})
+	for i := 0; i < maxAutoSteps; i++ {
+		ch.Messages = append(ch.Messages, ChatMsg{ID: newID("m"), Role: "user", Auto: "x", Text: "x"})
+	}
+	n := len(ch.Messages)
+	ch.mu.Unlock()
+	c.tellNotSent(ch.ID, "Docs", "This message was not delivered:\n\nuse tabs", true)
+	ch.mu.Lock()
+	defer ch.mu.Unlock()
+	if len(ch.Messages) != n+1 || ch.Busy != "" || len(bodies()) != 0 {
+		t.Fatalf("%d messages (had %d), busy %q, %d model calls", len(ch.Messages), n, ch.Busy, len(bodies()))
+	}
+	if last := ch.Messages[n]; last.Role != "assistant" || !strings.HasSuffix(last.Text, "use tabs") || !last.Outside {
+		t.Fatalf("last %+v", last)
+	}
 }
 
 // A conversation can be busy for longer than the six minutes (120 tries) after which a finished task's report was
