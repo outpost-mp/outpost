@@ -14,6 +14,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -125,7 +126,7 @@ func (c *Controller) repoHost(ctx context.Context, p *Project) (repoHost, error)
 // checkPulls refuses pull requests where none could be opened, when they are turned on and not after the first task's
 // work. An address that cannot be cloned is left to the clone, which says why.
 func checkPulls(ctx context.Context, remote string, hasToken bool) error {
-	if gitRemoteHost(remote) == "" || !validGitURL(remote) {
+	if filepath.IsAbs(remote) || !validGitURL(remote) { // a folder: tests only (C:\... would pass for a host named C)
 		return nil
 	}
 	if !hasToken {
