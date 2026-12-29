@@ -163,11 +163,17 @@ func (c *Controller) advisePaid(ctx context.Context, choice string, a adviceAsk)
 	}
 	ctx, cancel := context.WithTimeout(ctx, adviceLimit)
 	defer cancel()
-	req := llmRequest{System: a.system, User: a.user(200000), MaxTokens: cloudShortOut, Label: "advice"}
+	room := 200000
+	if or, ok := strings.CutPrefix(choice, advisorOR); ok {
+		_ = openRouterCatalog().Refresh(ctx, c.openRouterKey(), false)
+		if m := openRouterCatalog().Get(or); m != nil && m.Ctx > 0 {
+			room = min(room, m.Ctx*2) // characters: about half of its context
+		}
+	}
+	req := llmRequest{System: a.system, User: a.user(room), MaxTokens: cloudShortOut, Label: "advice"}
 	provider, model := "claude", strings.TrimPrefix(choice, advisorClaude)
 	if or, ok := strings.CutPrefix(choice, advisorOR); ok {
 		provider, model = "openrouter", or
-		_ = openRouterCatalog().Refresh(ctx, c.openRouterKey(), false)
 	}
 	estFor := func(n int) float64 {
 		if provider == "openrouter" {

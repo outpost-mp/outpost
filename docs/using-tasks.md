@@ -394,7 +394,7 @@ the thread untouched, with a line saying what was put back. Only possible once t
 for requests that were followed by a request that changed files. Build outputs of the task are cleared. After a rewind (not *files only*), *Re-run plan* and the retries work on the plan the thread still shows.
 In a project the files belong to all its tasks, so putting files back (Undo, Rewind, editing an opening request,
 running a plan again from the start), picking another version of a best-of subtask and saving an edited file are refused while another task of the project is not finished. Putting back is also refused
-when another task changed one of the same files later: undo it in that task first, or send a new request instead. (Changes
+when another task changed one of the same files later: undo it in that task first, or send a new request instead. When you have saved one of those files from the preview panel (**Save to project**) since the task changed it, the first try is refused and names the file, because no kept copy holds your text: download it if you want it, and do the same again to go ahead. (Changes
 made before this version was installed carry no time, so that second check does not know their order.)
 
 **Editing a message.** Hover one of your messages and click the pencil to edit it in place, like in
@@ -557,7 +557,7 @@ is on and *Resume all*; Run now still works. Saved tasks with no schedule are li
 **Projects** (sidebar → Projects) keep a folder of files between tasks. Pick a project in the
 composer and the task starts from the project's current files and writes into them, the way a
 follow-up round does. Only one task works in a project at a time; later ones show *Waiting for
-project* and start when the first finishes, unless each task has [its own git branch](#projects-attachments-and-git). A project can store defaults (test command, peer review, fix rounds, test time limit) and its own instructions.
+project* and start when the first finishes, unless each task has [its own git branch](#projects-attachments-and-git). A project can store defaults (planner, [Claude model](#a-projects-claude-model), test command, peer review, fix rounds, test time limit) and its own instructions.
 Tasks without a project work as before, and existing tasks stay as they were. There is no Inbox page any more (removed 2026-11-30; the server still lists a virtual `inbox` project, the web UI ignores it, and old `#/inbox` and `#/projects/inbox` links go to Chat). A task with no project shows in the sidebar list like any other task and opens on its own page (`#/tasks/<id>/full`), or beside the chat that started it. In Task mode the **Project** choice starts as the project you came from, else none. On a finished unfiled task, **⋯ → Start a project from these files…** makes a new project from a copy of the task's files. Deleting a
 project deletes its tasks too (see the project menu below).
 
@@ -791,3 +791,9 @@ task waits for your Resume click. Tasks planned with Claude or OpenRouter, and t
 spending cap, always wait for your Resume click so a restart never spends money. Turn automatic
 resuming off under Settings → Tasks → Running tasks.
 
+### A project's Claude model
+
+**Project settings → Claude model** sets the Claude model for one project: its tasks and its project chat use it
+whenever Claude plans or answers there. **Default** follows the model in Settings. A model picked for one task or
+message still wins, and a model that Anthropic no longer offers gives way to the one in Settings. Only the project's
+owner can change it. The planner is set the same way, just above it.

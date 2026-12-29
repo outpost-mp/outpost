@@ -212,6 +212,9 @@ func Layers(mode string) []string {
 // Wrap rewrites cmd so it starts the sandbox child with the policy. The
 // returned note says what was enforced.
 func Wrap(cmd *exec.Cmd, p *Policy) error {
+	if len(cmd.ExtraFiles) > 0 {
+		return unavailable("a sandboxed command cannot be given open files")
+	}
 	c := sandboxProbe()
 	p.Landlock = c.ABI > 0
 	if p.Mode == Strict && !p.Landlock {
@@ -241,9 +244,8 @@ func Wrap(cmd *exec.Cmd, p *Policy) error {
 	if p.Root {
 		p.OuterMounts = mountNSMark()
 		p.RW = append(p.RW, "/dev/pts") // its own (see devices); the machine's holds this account's open terminals
-	}
-	if len(cmd.ExtraFiles) > 0 {
-		return unavailable("a sandboxed command cannot be given open files")
+	} else {
+		linkTmp(p, "/tmp")
 	}
 	if os.Getuid() == 0 && !slices.ContainsFunc(p.Env, func(kv string) bool { return strings.HasPrefix(kv, "TAR_OPTIONS=") }) {
 		// As root, tar gives each file its owner back, which the sandbox refuses: every "tar xzf" ended with an error.
@@ -251,6 +253,7 @@ func Wrap(cmd *exec.Cmd, p *Policy) error {
 	}
 	f, err := policyFile(p)
 	if err != nil {
+		p.unlinkTmp()
 		return unavailable("cannot hand the command to the sandbox: %v", err)
 	}
 	cmd.ExtraFiles = []*os.File{f}                                                // policyFD

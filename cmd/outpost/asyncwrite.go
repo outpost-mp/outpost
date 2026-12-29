@@ -36,13 +36,14 @@ type asyncFiles struct {
 }
 
 type pendingWrite struct {
-	b      []byte
-	mode   os.FileMode
-	how    store.Kept
-	orFail bool          // writeOrFail: not kept for later when it cannot be written
-	before *pendingWrite // orFail: what waited here and was never written; it still has to be if this one fails
-	gone   bool          // drop: what it belongs to was deleted meanwhile
-	done   []*saveResult
+	running bool // run has taken it; until then busy[path] may only hold its place
+	b       []byte
+	mode    os.FileMode
+	how     store.Kept
+	orFail  bool          // writeOrFail: not kept for later when it cannot be written
+	before  *pendingWrite // orFail: what waited here and was never written; it still has to be if this one fails
+	gone    bool          // drop: what it belongs to was deleted meanwhile
+	done    []*saveResult
 }
 
 // saveResult is how a save went, once it has.
@@ -116,7 +117,7 @@ func (a *asyncFiles) run(path string) {
 			delete(a.busy, path)
 			return
 		}
-		a.busy[path] = p
+		a.busy[path], p.running = p, true
 		a.mu.Unlock()
 		err := a.writePending(path, p)
 		a.mu.Lock()
@@ -174,7 +175,7 @@ func (a *asyncFiles) drop(path string) {
 	}
 	switch {
 	case p == nil:
-	case w != nil && w != p: // settle must still wait for the write under way
+	case w != nil && w != p && w.running: // settle must still wait for the write under way
 		w.done = append(w.done, p.done...)
 	default: // run has not taken it yet
 		p.finish(nil)

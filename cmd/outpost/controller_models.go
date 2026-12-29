@@ -670,6 +670,7 @@ func (c *Controller) downloadModel(ctx context.Context, m *ModelRec, gen int) {
 			if toShare && dir != "" {
 				c.dropShareFolder(dir, m)
 			} else {
+				c.modelSavedNow(m.Name) // a crash in between must not leave a record that still says it is downloading
 				c.dropStoredFiles(m)
 			}
 			go c.deliverNotification("model_failed", "Model not stored on the controller", fmt.Sprintf("%s could not be downloaded to the controller: %s Nodes can still use it and download it themselves. To try again, choose Store on controller on the Models page.", m.Name, sentence(explainErr(err))), "")

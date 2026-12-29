@@ -95,7 +95,9 @@ type ChatMsg struct {
 	// cost of a cloud planner's answer. Old versions ignore them.
 	Tasks []string `json:"tasks,omitempty"`
 	Reads []string `json:"reads,omitempty"`
-	Held  string   `json:"held,omitempty"` // what a paid model was not given, and why; always shown under the answer
+	// ReadsIn is the project whose files Reads names: a chat can be moved to another one.
+	ReadsIn string `json:"reads_in,omitempty"`
+	Held    string `json:"held,omitempty"` // what a paid model was not given, and why; always shown under the answer
 	// Cmd is the slash command this answer is the result of ("/status"); the result is the Text (chat_commands.go).
 	Cmd      string  `json:"cmd,omitempty"`
 	Question string  `json:"question,omitempty"`
@@ -934,6 +936,9 @@ func (c *Controller) beginAnswerLocked(ch *Chat, alts []ChatAlt, ver int) {
 		}
 		found.apply(&msg)
 		msg.Calls = kept.list()
+		if proj != nil && len(msg.Reads) > 0 {
+			msg.ReadsIn = proj.ID
+		}
 		if opinion != nil {
 			msg.Advised = opinion.model
 		}

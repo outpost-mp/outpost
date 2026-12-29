@@ -11,6 +11,13 @@ let askOnce = true;  // a paid model answers only the next message
 let pickMenu = null; // the open menu: {mode: task | ask | replan, all, q, from, pick, task, seen}
 
 const pickPaid = (k) => /^(claude|openrouter|cloud:)/.test(k || '');
+// The project whose defaults apply here: the open one, or the one a new task goes into.
+const pickProject = () => projectById(chatProject || (!chatCur && $('nt-project').value) || '');
+// The Claude model used when none is picked: the project's own while it is offered, else the one in Settings.
+function claudeDefault() {
+  const p = pickProject(), own = p && p.claude_model;
+  return own && claudeList().some((m) => m.id === own && !m.gone) ? own : (state && state.claude_model) || '';
+}
 const claudeList = () => (settings && settings.claude_models) || (state && state.claude_model ? [{ id: state.claude_model, label: state.claude_model }] : []);
 const claudeName = (id) => (claudeList().find((m) => m.id === id) || { label: id || 'Claude' }).label;
 const orReady = () => !!(state && state.has_openrouter_key && state.openrouter_model);
@@ -18,12 +25,12 @@ const paidOff = () => (!mayPay() ? 'An admin can allow you to use paid models.' 
 
 // The default for tasks and answers here, as it will really be used: a paid one that cannot be used falls back to Auto.
 function pickDefault() {
-  const p = projectById(chatProject || (!chatCur && $('nt-project').value) || ''), raw = (p && p.planner) || (state && state.default_planner) || 'auto';
+  const p = pickProject(), raw = (p && p.planner) || (state && state.default_planner) || 'auto';
   if (['claude', 'openrouter', 'auto_api'].includes(raw) && paidOff()) return { raw, planner: 'auto' };
   if (raw === 'claude' && !state.has_claude_key) return { raw, planner: 'auto_api' };
   return { raw, planner: raw };
 }
-const pickKey = (c) => (c.planner === 'claude' ? 'claude:' + (c.model || (state && state.claude_model) || '') : c.planner);
+const pickKey = (c) => (c.planner === 'claude' ? 'claude:' + (c.model || claudeDefault()) : c.planner);
 const pickFromKey = (k) => (k.startsWith('claude:') ? { planner: 'claude', model: k.slice(7) } : { planner: k, model: '' });
 const taskChoice = () => taskPick || { planner: pickDefault().planner, model: '', after: 'auto' };
 function askKey() {

@@ -245,7 +245,7 @@ func (c *Controller) createTask(req createReq, files []attachedFile, opt createO
 		req.Planner = p
 	}
 	if req.ClaudeModel == "" {
-		req.ClaudeModel = set.ClaudeModel
+		req.ClaudeModel = set.claudeFor(proj.claudeModel())
 	}
 	if !set.knowsClaude(req.ClaudeModel) {
 		req.ClaudeModel = defaultClaudeModel
@@ -1038,9 +1038,9 @@ func (c *Controller) deleteTaskNow(t *Task) {
 	c.dropTree(t)
 	removeForGood(t.dir)
 	c.dropTaskShares(t.ID) // taskshare.go: its read-only links stop working
+	c.forgetJobs(t.ID)     // no job record names it on the Nodes page (forget.go); before the spending, which looks
 	c.spendDeleted(t.ID)   // its cost stays on the Spending page, marked deleted and without its title
 	c.forgetNotices(t.ID)  // and no notification names it any longer
-	c.forgetJobs(t.ID)     // nor a job record on the Nodes page (forget.go)
 	c.loanKick.fire()      // nodes that ran a model for it get their own back (task_loans.go)
 }
 

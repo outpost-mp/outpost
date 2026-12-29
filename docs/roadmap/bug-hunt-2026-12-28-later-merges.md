@@ -10,4 +10,4 @@ there, for example on an older Python, the task was told the app does not start 
 that runs. The browser crash is now reported instead. Code: `cmd/outpost/visual.go`.
 
 Found and left: a task deleted during its first paid OpenRouter call can keep its title on the Usage page when the cost
-lookup takes more than 5 seconds. Everything else read (#1125, #1127, #1129, #1131 to #1134) showed no fault.
+lookup takes more than 5 seconds. **Fixed since:** [leftovers-dec-29](leftovers-dec-29.md). Everything else read (#1125, #1127, #1129, #1131 to #1134) showed no fault.
