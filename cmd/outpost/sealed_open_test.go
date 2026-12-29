@@ -44,17 +44,13 @@ func TestSealedWaitingPageShowsWhyTheStartFailed(t *testing.T) {
 	if err := h.boxes["u1"].untilReady(); err == nil {
 		t.Fatal("it got ready")
 	}
-	for range 2 { // the reload, and one more look
-		w := visit()
-		if len(host.starts) != 1 {
-			break
-		}
-		if !strings.Contains(w.Body.String(), "it said so") || w.Header().Get("Refresh") != "" {
-			t.Fatalf("the reload: %d %s", w.Code, w.Body)
-		}
-		return // the page stopped reloading: the next visit is by hand
+	w := visit() // the reload
+	if len(host.starts) != 1 {
+		t.Fatalf("the reload started it again: %v", host.starts)
 	}
-	t.Fatalf("the reload started it again: %v", host.starts)
+	if !strings.Contains(w.Body.String(), "it said so") || w.Header().Get("Refresh") != "" {
+		t.Fatalf("the reload: %d %s", w.Code, w.Body)
+	}
 }
 
 // A visit by hand after that tries again at once.
