@@ -156,8 +156,16 @@ func TestNodeFetchFileGivesUpOnSilentController(t *testing.T) {
 	half := len(data) / 2
 	release := make(chan struct{})
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Length", strconv.Itoa(len(data)))
-		w.Write(data[:half])
+		// Goes on where the node stopped, as the controller does: started over, a slow last try left less than half.
+		from := 0
+		if _, err := fmt.Sscanf(r.Header.Get("Range"), "bytes=%d-", &from); err == nil && from <= half {
+			w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", from, len(data)-1, len(data)))
+			w.Header().Set("Content-Length", strconv.Itoa(len(data)-from))
+			w.WriteHeader(http.StatusPartialContent)
+		} else {
+			w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+		}
+		w.Write(data[from:half])
 		w.(http.Flusher).Flush()
 		select {
 		case <-r.Context().Done():

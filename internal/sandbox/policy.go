@@ -265,14 +265,19 @@ func dedupeEnv(env []string) []string {
 
 // Note is the one line the fixer gets so it does not "fix" correct code
 // that the sandbox blocked.
-func Note(mode string, net bool) string {
+// confined is false on a kernel without Landlock where no private file tree can be built either.
+func Note(mode string, net, confined bool) string {
+	limits := "it can only change files in its job folder and cannot use services on the machine such as Docker"
+	if !confined {
+		limits = "this node's system cannot limit which files it opens"
+	}
 	switch {
 	case mode == Off || mode == "" || runtime.GOOS != "linux": // only Linux confines files and network
 		return ""
 	case net:
-		return "this command ran in the Outpost sandbox (" + mode + "): it can only change files in its job folder and cannot use services on the machine such as Docker; the network was open"
+		return "this command ran in the Outpost sandbox (" + mode + "): " + limits + "; the network was open"
 	}
-	return "this command ran in the Outpost sandbox (" + mode + "): it can only change files in its job folder, cannot use services on the machine such as Docker, and the network was OFF (no downloads, no outside connections)"
+	return "this command ran in the Outpost sandbox (" + mode + "): " + limits + "; the network was OFF (no downloads, no outside connections)"
 }
 
 var sandboxDeniedRe = regexp.MustCompile(`(?i)permission denied|operation not permitted|network is unreachable|temporary failure in name resolution|no such host|cannot connect to the docker daemon|failed to connect to (?:the )?(?:docker|bus)|could not resolve|dial tcp|connection refused|read-only file system|name or service not known|cannot (?:fetch|download)`)

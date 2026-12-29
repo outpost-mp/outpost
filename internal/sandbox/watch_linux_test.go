@@ -103,6 +103,42 @@ func TestCancelEndsTheWholeTree(t *testing.T) {
 	})
 }
 
+// A shell ends at the signal; the program it started gets the same time to finish as without the sandbox.
+func TestCancelLetsTheChildFinish(t *testing.T) {
+	inEachSetup(t, func(t *testing.T) {
+		dir := t.TempDir()
+		cmd := exec.Command("sh")
+		cmd.Dir = dir
+		setProcGroup(cmd)
+		if err := Wrap(cmd, Build(Input{Mode: Basic, Dir: dir, CacheDir: t.TempDir(), Argv: []string{"sh", "-c",
+			"sh -c 'trap \"sleep 0.5; touch saved; exit\" TERM; touch up; while :; do sleep 0.05; done' & wait"}})); err != nil {
+			t.Fatal(err)
+		}
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		defer killProcGroup(cmd)
+		for i := 0; ; i++ {
+			if _, err := os.Stat(filepath.Join(dir, "up")); err == nil {
+				break
+			}
+			if i > 1000 {
+				t.Fatal("the command did not start")
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		start := time.Now()
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
+		_ = cmd.Wait()
+		if _, err := os.Stat(filepath.Join(dir, "saved")); err != nil {
+			t.Error("the program was killed while it was saving")
+		}
+		if d := time.Since(start); d > 2*time.Second {
+			t.Errorf("took %s: it goes on as soon as nothing is left", d)
+		}
+	})
+}
+
 // SB-4: a command could stop the node, its model server or another job.
 func TestCommandCannotSignalOutside(t *testing.T) {
 	if sandboxProbe().ABI < 6 {
@@ -190,6 +226,16 @@ func TestSharedMemoryIsCleaned(t *testing.T) {
 	put("ob12/sock")
 	put("someone's file")
 	put("obsidian")
+	own := fmt.Sprintf("joblib_memmapping_folder_%d_ab", os.Getpid()) // of a program that still runs, so not a job's
+	put(own + "/a.pkl")
+	put("torch_999999999_1")
+	late := exec.Command("sleep", "60") // started after the job began: could be a number the job had
+	if err := late.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { late.Process.Kill(); late.Wait() }()
+	lateName := fmt.Sprintf("torch_%d_1", late.Process.Pid)
+	put(lateName)
 	os.Symlink(k.dir+"/before", filepath.Join(k.dir, "torch_link"))
 	open, err := os.Open(put("psm_open"))
 	if err != nil {
@@ -211,6 +257,7 @@ func TestSharedMemoryIsCleaned(t *testing.T) {
 	want("one still runs", map[string]bool{"psm_left": true})
 	k.end()
 	want("none runs", map[string]bool{"before": true, "psm_before": true, "psm_left": false, "ob12": false, "torch_link": false,
+		own: true, "torch_999999999_1": false, lateName: false,
 		"psm_open": true, "torch_mapped": true, "someone's file": true, "obsidian": true})
 }
 
