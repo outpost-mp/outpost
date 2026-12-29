@@ -1042,6 +1042,22 @@ Typing `/load <model> on <node>`, or simply `load <model> on <node>` (when the l
 
 **Untested:** the real cluster (downloads, removals and loads from chat), Firefox and Safari.
 
+### OpenAPI description: chats, tasks and models
+
+`GET /api/openapi.json` is an [OpenAPI](https://spec.openapis.org/oas/v3.0.3) 3.0 description of the routes other programs use most, so that a tool can generate a client for your language. It covers chats (list, start, read, send, stop, rename and delete), tasks (list, start, read, approve, answer, send, stop, resume, delete, read a file, download) and models (the library and `GET /v1/models`). Download it with a **Full access** token (a signed-in browser works too); the same file is `cmd/outpost/openapi.json` in the source.
+
+```sh
+curl --cacert controller.pem -H "Authorization: Bearer $OUTPOST_TOKEN" \
+  https://controller.example.local:8443/api/openapi.json -o outpost.json
+```
+
+- It lists only routes that an API token may use. Each says which kinds of token (`x-outpost-token-kinds`); the `/api/` routes need **Full access**.
+- Answers may hold more fields than are described, so set your client to ignore the ones it does not know.
+- A chat answer and a task run after the request returns: read the chat until `busy` is gone, or the task until its `status` changes.
+- `/v1/chat/completions`, `/v1/responses`, `/v1/embeddings` and `/v1/messages` follow OpenAI's and Anthropic's own descriptions and are not repeated.
+
+A test holds the file to the program: it fails when a described route, access rule or field no longer matches. **Untested:** clients generated in any language (the file passes an OpenAPI validator and one Python generator reads it), and the real cluster.
+
 ## Command line
 
 The same `outpost` binary is a client for a controller: check the cluster, run tasks and saved tasks, load models and ask the cluster a question from a terminal or a CI job. It uses an API token (Settings → Security and tokens) and adds no server routes, so the controller's own checks decide what each token may do: most commands need **Full access**, loading models and node actions need an admin's Full access token, `saved run` also works with **Run saved tasks**, and `ask` with **Chat only**.
