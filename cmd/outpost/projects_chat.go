@@ -478,6 +478,11 @@ func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *proj
 	p.mu.Unlock()
 	scope := offerScope{project: p, declinedFrom: pc.conv, pick: pc.pick}
 	system := c.projectChatSystemFor(p, uid) + projectNoRunHelp + projectThreadText(pc.conv) + c.offerPrompt(scope)
+	for i := range hist { // a picture sent without words is still a message (as on the nodes, chatHistoryDocs)
+		if a := pc.att[hist[i].ID]; a != nil && hist[i].Text == "" && len(a.images)+a.older > 0 {
+			hist[i].Text = "Describe this image."
+		}
+	}
 	var files cloudFiles
 	if isCloudPlanner(planner) && len(pc.att) > 0 {
 		noPictures := ""
@@ -488,7 +493,7 @@ func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *proj
 		if parts := transcriptParts(hist, projectChatHistory, nil); len(parts) > 0 {
 			from = parts[0].at
 		}
-		files = prepareCloudFiles(hist, from, pc.att, cloudDocRoom(planner, orModel), noPictures)
+		files = prepareCloudFiles(hist, from, pc.att, cloudDocRoom(planner, model, orModel), noPictures)
 	}
 	user := projectChatTranscriptWith(hist, projectChatHistory, files.after)
 	last := ""

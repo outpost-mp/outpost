@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"strings"
 	"unicode/utf8"
+
+	"outpost/internal/llm"
 )
 
 // cloudDocChars is the most document text one paid answer is given, over all messages: the whole of one document.
@@ -88,6 +90,9 @@ func prepareCloudFiles(msgs []ProjectChatMsg, from int, att map[string]*attachme
 			for _, d := range a.docs {
 				gone = append(gone, d.info.Name)
 			}
+			if len(a.images) > 0 {
+				gone = append(gone, "an earlier picture")
+			}
 			continue
 		}
 		var b strings.Builder
@@ -142,11 +147,17 @@ func prepareCloudFiles(msgs []ProjectChatMsg, from int, att map[string]*attachme
 }
 
 // cloudDocRoom is how much document text a paid model is given: less for an OpenRouter model with a small context.
-func cloudDocRoom(planner, orModel string) int {
-	if planner == "openrouter" {
+func cloudDocRoom(planner, model, orModel string) int {
+	switch {
+	case planner == "openrouter":
+		if base, changed := llm.OpenRouterBaseModel(orModel); changed {
+			orModel = base
+		}
 		if m := openRouterCatalog().Get(orModel); m != nil && m.Ctx > 0 {
 			return min(cloudDocChars, m.Ctx*2) // about half of its context
 		}
+	case strings.Contains(model, "haiku"):
+		return cloudDocChars / 2 // the smallest context of the Claude models
 	}
 	return cloudDocChars
 }

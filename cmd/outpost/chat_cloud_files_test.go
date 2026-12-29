@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/base64"
 	"io"
 	"net/http"
@@ -72,6 +73,25 @@ func TestCloudFilesTooLong(t *testing.T) {
 	}
 	if len(f.images) != 0 || !strings.Contains(f.after["c"], "nnnn") || !strings.Contains(f.after["b"], "cut here") || strings.ContainsRune(f.after["b"], '\uFFFD') || f.after["a"] != "" {
 		t.Errorf("after %v", f.after)
+	}
+}
+
+// A picture sent without any words goes too, also as the first message.
+func TestPaidModelGetsAPictureWithoutWords(t *testing.T) {
+	c, p, pc, _ := projectWebRig(t, false, `{"content":[{"type":"text","text":"A dot."}],"usage":{"input_tokens":10,"output_tokens":2}}`, "!no credit")
+	var body string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		body = string(b)
+		io.WriteString(w, `{"content":[{"type":"text","text":"A dot."}],"usage":{"input_tokens":10,"output_tokens":2}}`)
+	}))
+	t.Cleanup(srv.Close)
+	t.Setenv("OUTPOST_ANTHROPIC_URL", srv.URL)
+	pc.pick = &cloudPick{"claude", "claude-opus-5-6"}
+	pc.Messages = []ProjectChatMsg{{ID: "m1", Role: "user"}}
+	pc.att = map[string]*attachment{"m1": {images: []llmImage{{Media: "image/png", B64: onePixelPNG}}}}
+	if msg := c.answerProjectChat(context.Background(), p, pc); msg.Error != "" || msg.Held != "" || !strings.Contains(body, onePixelPNG) || !strings.Contains(body, "Describe this image.") {
+		t.Errorf("%+v, sent %.200s", msg, body)
 	}
 }
 
