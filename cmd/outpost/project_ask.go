@@ -191,6 +191,11 @@ func (a *AskCard) answeredIn(msgs []ChatMsg) {
 			seen = true
 			continue
 		}
+		if a.Known != nil && (m.Known != nil || m.Role == "assistant" && asksBack(m.Text)) {
+			k := *a.Known
+			k.Fixed, a.Known = true, &k
+			return // what follows is about the next question
+		}
 		if !seen || m.Role != "user" || m.Auto != "" {
 			continue
 		}
@@ -199,10 +204,11 @@ func (a *AskCard) answeredIn(msgs []ChatMsg) {
 			continue // the owner may have changed it
 		}
 		if a.Known != nil {
-			if m.From == "" { // their next words in the thread, or a choice on the card
+			if m.Card { // changed on the card; other words of theirs in the thread are no answer to it
 				a.Answer, a.Known = m.Text, nil
+				return
 			}
-			return
+			continue
 		}
 		a.Closed, a.Answer = true, m.Text
 		if len(m.Fwd) > 0 {

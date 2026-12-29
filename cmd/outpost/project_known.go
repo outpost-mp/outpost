@@ -29,10 +29,10 @@ import (
 // KnownAnswer is an answer the project chat gave for the owner.
 type KnownAnswer struct {
 	Answer string `json:"answer"`
-	Quote  string `json:"quote"`         // the owner's sentence, word for word
-	Where  string `json:"where"`         // where they said it (knownIn...)
-	Msg    string `json:"msg,omitempty"` // their message in the project chat
-	fwd    *FwdMsg
+	Quote  string `json:"quote"`           // the owner's sentence, word for word
+	Where  string `json:"where"`           // where they said it (knownIn...)
+	Msg    string `json:"msg,omitempty"`   // their message in the project chat
+	Fixed  bool   `json:"fixed,omitempty"` // for the page: the thread has asked something else since, so a change goes in the thread
 }
 
 const (
@@ -77,8 +77,13 @@ Reply LINE: NONE when the sentence is about another matter, when it only mention
 // saidLine is one sentence of the owner's.
 type saidLine struct {
 	text, where string
-	fwd         *FwdMsg // the message it stands in, of the project chat
-	whole       bool    // a decision: the question it answered stands in it
+	msg         string // the message it stands in, of the project chat
+	whole       bool   // a decision: the question it answered stands in it
+}
+
+// decided is the answer part of a decision.
+func (l saidLine) decided() string {
+	return strings.TrimSpace(l.text[strings.LastIndex(l.text, "?")+1:])
 }
 
 // saidSentences splits what the owner wrote into sentences, without code, quoted lines and headings.
@@ -120,9 +125,8 @@ func (c *Controller) ownerSaid(p *Project, main, asks *Chat) []saidLine {
 		if !m.saidByOwner() {
 			continue
 		}
-		f := &FwdMsg{ID: m.ID, Text: m.Text, At: m.At}
 		for _, s := range saidSentences(m.Text) {
-			out = append(out, saidLine{text: s, where: knownInChat, fwd: f})
+			out = append(out, saidLine{text: s, where: knownInChat, msg: m.ID})
 		}
 	}
 	main.mu.Unlock()
@@ -137,6 +141,9 @@ func (c *Controller) ownerSaid(p *Project, main, asks *Chat) []saidLine {
 						asked = lastQuestion(m.Text)
 					}
 				case m.Card && m.Role == "user" && m.From == "" && m.Auto == "":
+					if !m.ByHand && !m.Typed || m.Outside {
+						continue // sent by a program
+					}
 					if s := decisionText(asked, m.Text); s != "" {
 						out = append(out, saidLine{text: s, where: knownInCard, whole: true})
 					}
@@ -219,7 +226,11 @@ func knownCandidates(q Question, said []saidLine) (lines []saidLine, option int)
 		return n
 	}
 	plain := func(l saidLine) bool {
-		return l.whole || !strings.HasSuffix(strings.TrimRight(l.text, "\"'”) "), "?") && !knownHedgeRe.MatchString(l.text)
+		text := l.text
+		if l.whole {
+			text = l.decided()
+		}
+		return !strings.HasSuffix(strings.TrimRight(text, "\"'”) "), "?") && !knownHedgeRe.MatchString(text)
 	}
 	if len(q.Options) == 0 {
 		for _, l := range said {
@@ -237,7 +248,7 @@ func knownCandidates(q Question, said []saidLine) (lines []saidLine, option int)
 			if shared(text) == 0 {
 				continue
 			}
-			text = text[strings.LastIndex(text, "?")+1:]
+			text = l.decided()
 		}
 		words, named, n := tellingWords(text), -1, 0
 		for i := range opts {
@@ -275,7 +286,7 @@ func knownAskable(q Question, context string) bool {
 }
 
 // knownAnswer finds the answer to one question in what the owner said, or nil.
-func (c *Controller) knownAnswer(ctx context.Context, p *Project, uid string, q Question, about string, said []saidLine) *KnownAnswer {
+func (c *Controller) knownAnswer(ctx context.Context, p *Project, uid string, q Question, about, before string, said []saidLine) *KnownAnswer {
 	lines, option := knownCandidates(q, said)
 	if len(lines) == 0 {
 		return nil
@@ -287,6 +298,9 @@ func (c *Controller) knownAnswer(ctx context.Context, p *Project, uid string, q 
 		for _, o := range q.Options {
 			b.WriteString("- " + oneLine(o) + "\n")
 		}
+	}
+	if r := []rune(oneLine(before)); len(r) > 0 {
+		fmt.Fprintf(&b, "What the worker wrote with it: %s\n", string(r[max(0, len(r)-1200):]))
 	}
 	b.WriteString("\nWhat the owner said before:\n")
 	for i, l := range lines {
@@ -303,14 +317,11 @@ func (c *Controller) knownAnswer(ctx context.Context, p *Project, uid string, q 
 		return nil
 	}
 	l := lines[n-1]
-	k := &KnownAnswer{Answer: l.text, Quote: l.text, Where: l.where, fwd: l.fwd}
+	k := &KnownAnswer{Answer: l.text, Quote: l.text, Where: l.where, Msg: l.msg}
 	if option >= 0 {
 		k.Answer = q.Options[option]
 	} else if l.whole {
-		k.Answer = strings.TrimSpace(l.text[strings.LastIndex(l.text, "?")+1:])
-	}
-	if l.fwd != nil {
-		k.Msg = l.fwd.ID
+		k.Answer = l.decided()
 	}
 	if k.Answer == "" || knownRiskRe.MatchString(k.Answer) {
 		return nil
@@ -368,12 +379,8 @@ func (c *Controller) answerThreadKnown(th *Chat, msg ChatMsg) bool {
 	if card == nil || !ok || msg.Outside {
 		return false
 	}
-	rest, _, choices := splitAsk(msg.Text)
-	if !choices {
-		rest = "" // the sentence itself is all there is to go by
-	}
 	q := card.Questions[0]
-	if !knownAskable(q, lastSentence(rest)) {
+	if !knownAskable(q, msg.Text) { // all of it: what the thread is about to do may stand anywhere
 		return false
 	}
 	if _, busy := knownBusy.LoadOrStore(msg.ID, struct{}{}); busy {
@@ -382,19 +389,12 @@ func (c *Controller) answerThreadKnown(th *Chat, msg ChatMsg) bool {
 	defer knownBusy.Delete(msg.ID)
 	ctx, cancel := context.WithTimeout(context.Background(), knownWait)
 	defer cancel()
-	k := c.knownAnswer(ctx, p, main.Owner, q, title, c.ownerSaid(p, main, th))
+	k := c.knownAnswer(ctx, p, main.Owner, q, title, msg.Text, c.ownerSaid(p, main, th))
 	if k == nil {
 		return false
 	}
 	m := ChatMsg{ID: newID("m"), Role: "user", From: threadFrom, Known: k}
-	var own []FwdMsg
-	if k.fwd != nil {
-		own = []FwdMsg{*k.fwd}
-	}
-	m.handOver(own, k.text(), false)
-	main.mu.Lock()
-	m.OwnURLs = main.ownURLsIn(m.Text)
-	main.mu.Unlock()
+	m.handOver(nil, k.text(), false) // the one sentence, not the message it stands in: that may ask for other work
 	th.mu.Lock()
 	if last := th.Messages[len(th.Messages)-1]; last.ID != msg.ID || th.Busy != "" || th.deleted { // the owner was quicker
 		th.mu.Unlock()
@@ -405,14 +405,6 @@ func (c *Controller) answerThreadKnown(th *Chat, msg ChatMsg) bool {
 	c.beginAnswerLocked(th, nil, 0) // unlocks th.mu
 	c.tellKnown(main.ID, StatusItem{Kind: "thread", ID: th.ID, Title: title, State: "done", Ask: card}, []Question{q}, []*KnownAnswer{k})
 	return true
-}
-
-// lastSentence is the end of what stands before a question: what it is about.
-func lastSentence(s string) string {
-	if all := saidSentences(s); len(all) > 0 {
-		return all[len(all)-1]
-	}
-	return ""
 }
 
 // answerTaskKnown does the same for the questions of a planner or a working agent in a thread. All of a planner's
@@ -454,7 +446,7 @@ func (c *Controller) answerTaskKnown(t *Task) bool {
 		}
 	}
 	for _, q := range card.Questions {
-		k := c.knownAnswer(ctx, p, main.Owner, q, title, said)
+		k := c.knownAnswer(ctx, p, main.Owner, q, title, card.Text, said)
 		if k == nil {
 			return false
 		}

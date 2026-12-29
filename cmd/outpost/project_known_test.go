@@ -51,6 +51,12 @@ func TestKnownCandidates(t *testing.T) {
 		}
 	}
 	d := []saidLine{{text: "Decision: Which store should the notes use? SQLite.", whole: true, where: knownInMemory}}
+	for _, a := range []string{"Not SQLite.", "SQLite if it is fast."} {
+		n := []saidLine{{text: "Decision: Which store should the notes use? " + a, whole: true}}
+		if l, _ := knownCandidates(store, n); len(l) > 0 {
+			t.Errorf("%q is no choice of it", a)
+		}
+	}
 	if _, o := knownCandidates(store, d); o != 0 {
 		t.Error("an earlier decision on the same matter counts")
 	}
@@ -116,7 +122,7 @@ func knownRig(t *testing.T, verdict string) (*Controller, *Project, *Chat, *Chat
 	t.Cleanup(func() { fakeInferHold.Store(nil) })
 	th := ths[0]
 	main.mu.Lock()
-	main.Messages = append(main.Messages, ChatMsg{ID: "own1", Role: "user", ByHand: true, Text: "Use SQLite wherever a store is needed."}, ChatMsg{ID: "a1", Role: "assistant", Text: "Noted."})
+	main.Messages = append(main.Messages, ChatMsg{ID: "own1", Role: "user", ByHand: true, Text: "Use SQLite wherever a store is needed. Also look at the legacy branch."}, ChatMsg{ID: "a1", Role: "assistant", Text: "Noted."})
 	main.mu.Unlock()
 	msg := ChatMsg{ID: "ask1", Role: "assistant", Text: "I read both.\n\nWhich store should the notes use?\nA. SQLite: one file\nB. Postgres: a server to run"}
 	th.mu.Lock()
@@ -144,7 +150,7 @@ func TestThreadQuestionIsAnsweredFromWhatWasSaid(t *testing.T) {
 	got := th.Messages[3]
 	th.mu.Unlock()
 	if got.Known == nil || got.Known.Answer != "SQLite: one file" || got.Known.Msg != "own1" || got.ByHand || got.From != threadFrom ||
-		len(got.Fwd) != 1 || got.Fwd[0].Text != "Use SQLite wherever a store is needed." || !strings.Contains(got.Coord, "not an approval") {
+		len(got.Fwd) != 0 || !strings.Contains(got.Text, "“Use SQLite wherever a store is needed.”") || strings.Contains(got.Text, "legacy") || !strings.Contains(got.Coord, "not an approval") {
 		t.Fatalf("%+v", got)
 	}
 	if a := cardOf(t, c, main, n); a == nil || !a.Closed || a.Known == nil || a.Answer != "SQLite: one file" || a.Keep != "" {
@@ -155,8 +161,15 @@ func TestThreadQuestionIsAnsweredFromWhatWasSaid(t *testing.T) {
 		t.Errorf("%+v", m)
 	}
 	main.mu.Unlock()
-	// changed on the card
+	// what the owner types in the thread is no change of it; the card's own choice is
 	th.mu.Lock()
+	th.Messages = append(th.Messages, ChatMsg{ID: "own3", Role: "user", Text: "Look at the tests too", ByHand: true})
+	asksMore := append(append([]ChatMsg(nil), th.Messages...), ChatMsg{Role: "assistant", Text: "Which colour?\nA. Red\nB. Blue"}, ChatMsg{Role: "user", Text: "Blue", Card: true})
+	late := AskCard{Kind: "reply", Msg: msg.ID}
+	late.answeredIn(asksMore)
+	if late.Known == nil || !late.Known.Fixed || late.Answer != "SQLite: one file" || got.Known.Fixed {
+		t.Errorf("the answer to the next question: %+v", late)
+	}
 	th.Messages = append(th.Messages, ChatMsg{ID: "own2", Role: "user", Text: "Postgres", Card: true})
 	th.mu.Unlock()
 	if a := cardOf(t, c, main, n); a.Known != nil || a.Answer != "Postgres" || a.Keep != "Decision: Which store should the notes use? Postgres." {
@@ -176,6 +189,9 @@ func TestThreadQuestionGoesToTheOwner(t *testing.T) {
 		{"not typed by a person", "LINE: 1\nRISK: NO", func(main, _ *Chat, _ *ChatMsg) { main.Messages[2].ByHand = false }},
 		{"answered twice already", "LINE: 1\nRISK: NO", func(_, th *Chat, _ *ChatMsg) {
 			th.Messages[0].Known, th.Messages[1].Known = &KnownAnswer{}, &KnownAnswer{}
+		}},
+		{"a risk further up in the answer", "LINE: 1\nRISK: NO", func(_, _ *Chat, msg *ChatMsg) {
+			msg.Text = "Switching will erase notes.db. I can do it now.\n\n" + msg.Text
 		}},
 		{"a merge", "LINE: 1\nRISK: NO", func(_, th *Chat, msg *ChatMsg) {
 			msg.Text = strings.Replace(msg.Text, "I read both.", "I merge it with the store you name.", 1)
@@ -222,6 +238,9 @@ func TestTaskQuestionsAreAnsweredTogetherOrNotAtAll(t *testing.T) {
 	tk.mu.Unlock()
 	if got.Known == nil || got.Own != "SQLite" || !strings.Contains(got.Text, "The project chat gave these answers") {
 		t.Fatalf("%+v", got)
+	}
+	if autoApproveHold(tk, &Plan{}) == "" {
+		t.Error("the plan that follows starts on its own")
 	}
 	waitChatIdle(t, main, n+1)
 	if a := cardOf(t, c, main, n); a == nil || a.Kind != "questions" || a.Known == nil {
@@ -283,5 +302,19 @@ func TestDecisionIsOfferedAsMemory(t *testing.T) {
 	}
 	if a := cardOf(t, c, main, i); a.Keep != "" || !a.Kept {
 		t.Fatalf("saved: %+v", a)
+	}
+}
+
+// An answer on a card counts as the owner's only when a signed-in person gave it.
+func TestCardAnswersCountOnlyFromThePage(t *testing.T) {
+	c, p, main, th, _ := knownRig(t, "")
+	main.Messages = main.Messages[:2]
+	th.Messages = append(th.Messages, ChatMsg{Role: "user", Text: "Postgres", Card: true})
+	if got := c.ownerSaid(p, main, th); len(got) != 0 {
+		t.Fatalf("%+v", got)
+	}
+	th.Messages[len(th.Messages)-1].Typed = true
+	if got := c.ownerSaid(p, main, th); len(got) != 1 || !got[0].whole {
+		t.Fatalf("%+v", got)
 	}
 }

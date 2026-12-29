@@ -552,6 +552,7 @@ func (c *Controller) answerQuestionsFor(t *Task, answers map[string][]string, no
 		t.MCPSteered = true
 	}
 	var first *KnownAnswer
+	t.KnownAnswered = t.KnownAnswered || len(known) > 0
 	for i, k := range known {
 		if first == nil {
 			first = k

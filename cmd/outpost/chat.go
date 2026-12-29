@@ -33,7 +33,7 @@ type ChatMsg struct {
 	// ByHand: sent from the web UI by a signed-in person. Done: merges and starts made on this message
 	// (projects_always.go).
 	ByHand bool `json:"by_hand,omitempty"`
-	// Typed is the same for the message that started the chat. It says what the person wrote (project_known.go), but
+	// Typed is the same for the message that started the chat and for an answer on a card. It says what the person wrote (project_known.go), but
 	// lets no merge or start skip its card, as ByHand can.
 	Typed bool `json:"typed,omitempty"`
 	// Retried: the project chat's message whose answer failed was given one more try (retryThread).
@@ -679,7 +679,11 @@ func (c *Controller) handleChatSend(w http.ResponseWriter, r *http.Request) {
 		ch.needOverride = req.Need
 	}
 	ch.mu.Unlock()
-	if err := c.startChatReplyPicked(ch, req.Text, imgs, docs, req.ReplyTo, sk, req.Node, req.Once, c.markPicked(r, req.Pick), func(m *ChatMsg) { m.Card = req.Card }); err != nil {
+	byHand := c.byHand(r)
+	if err := c.startChatReplyPicked(ch, req.Text, imgs, docs, req.ReplyTo, sk, req.Node, req.Once, c.markPicked(r, req.Pick), func(m *ChatMsg) {
+		m.Card = req.Card
+		m.Typed = req.Card && byHand // also for a click on a choice, which is not ByHand
+	}); err != nil {
 		code := 507
 		if errors.Is(err, errChatBusy) {
 			code = 409

@@ -435,7 +435,7 @@ func (t *Task) unaskedDeletesLocked(p *Plan) (out []string) {
 // not once somebody answered or steered it from outside the web UI. HoldReason does not stop it: nobody is there to
 // click, and the pages are ones the saved request names (docs/access.md, Known choices). t.mu is held.
 func (t *Task) approvesItselfLocked() bool {
-	return t.Unattended && t.Round == 1 && !t.LinkAnswered && !t.MCPSteered
+	return t.Unattended && t.Round == 1 && !t.LinkAnswered && !t.KnownAnswered && !t.MCPSteered
 }
 
 // autoApproveHold says why a plan the project conversation asked for still
@@ -448,6 +448,8 @@ func autoApproveHold(t *Task, p *Plan) string {
 		return "the planner could not make a plan, so you choose whether to run it as one agent task"
 	case t.HoldReason != "":
 		return t.HoldReason
+	case t.KnownAnswered:
+		return "the project chat answered the questions from what you said before, so you approve the plan yourself"
 	case t.LinkAnswered:
 		return "the planner's questions were answered from a notification link, so you approve the plan yourself"
 	case t.MCPSteered:

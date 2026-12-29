@@ -5,6 +5,7 @@
 const askSay = new Set(); // cards whose box for an own answer is open
 const askOpened = new Set(); // answered cards that are opened again
 const askChange = new Set(); // cards the project chat answered, opened to change the answer
+const askKept = new Set(); // cards whose decision was saved here, maybe in other words
 const askKeep = {}; // card -> the fact in its box, while it is open
 const askPicks = {}; // card -> question id -> Set of options, until they are sent
 let askBusy = '';
@@ -56,12 +57,12 @@ function askCard(a, it) {
 // An answer the project chat gave for the person: the sentence it came from, and the way to change it.
 function askKnown(a, it) {
   const k = a.known; if (!k) return '';
-  const change = a.kind === 'reply' ? '<button type="button" class="link-btn" data-ask-act="change">Change</button>' : it ? `<a href="#/tasks/${esc(a.task)}">Change in the task</a>` : '';
+  const change = a.kind === 'reply' && k.fixed ? '' : a.kind === 'reply' ? '<button type="button" class="link-btn" data-ask-act="change">Change</button>' : it ? `<a href="#/tasks/${esc(a.task)}">Change in the task</a>` : '';
   return `<div class="ask-under"><span>The project chat answered. You said ${esc(k.where)}: <q dir="auto">${esc(k.quote)}</q></span>${change}</div>`;
 }
 // A decision made on a card can be kept for the project: nothing is saved without this click.
 function askMemory(a, key) {
-  if (a.kept) return '<div class="ask-under">In this project\'s memory.</div>';
+  if (a.kept || askKept.has(key)) return '<div class="ask-under">In this project\'s memory.</div>';
   if (!a.keep) return '';
   if (askKeep[key] === undefined) return '<div class="ask-under"><button type="button" class="link-btn" data-ask-act="keep">Remember for this project</button></div>';
   return `<div class="ask-say ask-keep"><input class="ask-text-in" id="ask-keep-${esc(key.replace(/\W/g, '-'))}" maxlength="300" value="${esc(askKeep[key])}" aria-label="What to remember for this project"><button type="button" class="small primary" data-ask-act="keep-save">Remember</button><button type="button" class="small" data-ask-act="keep-no">Cancel</button></div>`;
@@ -69,7 +70,7 @@ function askMemory(a, key) {
 async function askRemember(key, text) {
   try {
     await post('/api/memory', { text, project: chatProject, source: 'a decision in the project chat' });
-    delete askKeep[key];
+    delete askKeep[key]; askKept.add(key);
     toast('Remembered. Settings → Memory lists everything.');
     if (chatCur) await chatLoad(chatCur.id);
   } catch (e) { toast(e.message, 6000); }
@@ -93,7 +94,7 @@ async function askSend(card, a, what) {
     if (d.kind === 'plan') await post(`/api/tasks/${d.task}/approve`, { seen: d.msg });
     else if (d.kind === 'questions') await post(`/api/tasks/${d.task}/answers`, Object.assign({ seen: d.msg }, what));
     else if (d.kind === 'agent') await post(`/api/tasks/${d.task}/agent-answer`, { id: d.msg, answer: what.text });
-    else await askPost(d.chat, { text: what.text, pick: !!what.pick, card: !!chatCur && d.chat !== chatCur.id }, 'ask-' + d.msg, askChange.has(key));
+    else await askPost(d.chat, { text: what.text, pick: !!what.pick, card: askChange.has(key) || (!!chatCur && d.chat !== chatCur.id) }, 'ask-' + d.msg, askChange.has(key));
     delete askPicks[key]; askSay.delete(key); askChange.delete(key);
   } catch (e) { toast(e.message, 6000); }
   askBusy = '';
