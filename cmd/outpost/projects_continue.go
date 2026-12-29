@@ -39,35 +39,50 @@ func autoSteps(msgs []ChatMsg) int {
 // continueProject adds an Outpost message (label is shown, text goes to the model) to the
 // project's conversation and answers it. It waits while the conversation is busy.
 func (c *Controller) continueProject(chatID, label, text string, outside bool) {
-	c.continueProjectStatus(chatID, label, text, outside, nil)
+	if c.continueProjectStatus(chatID, label, text, outside, nil) {
+		return
+	}
+	th := c.getChat(chatID)
+	if th == nil {
+		return
+	}
+	th.mu.Lock()
+	parent, r := th.ParentID, threadReport{id: th.ID, title: th.Title, text: text, outside: outside}
+	th.mu.Unlock()
+	if parent != "" { // the thread itself says no more, so the project chat hears it as it is
+		r.text = strings.TrimSuffix(strings.TrimSpace(strings.TrimPrefix(text, "[From Outpost, not the owner] ")), continueAsk)
+		c.addReport(parent, r)
+	}
 }
 
-// continueProjectStatus is continueProject with a status list shown on the message (project_status_post.go).
-func (c *Controller) continueProjectStatus(chatID, label, text string, outside bool, status *StatusPost) {
+// continueProjectStatus is continueProject with a status list shown on the message (project_status_post.go). It is false
+// when the model has answered maxAutoSteps such messages in a row, so this one was not posted.
+func (c *Controller) continueProjectStatus(chatID, label, text string, outside bool, status *StatusPost) bool {
 	ch := c.getChat(chatID)
 	if ch == nil || ch.ProjectID == "" || c.getProject(ch.ProjectID) == nil {
-		return
+		return true
 	}
 	for start := time.Now(); time.Since(start) < continueWait; time.Sleep(continuePoll) {
 		gone := c.getProject(ch.ProjectID) == nil
 		ch.mu.Lock()
 		if gone || ch.deleted { // removed while this waited
 			ch.mu.Unlock()
-			return
+			return true
 		}
 		if ch.Busy == "" {
 			if autoSteps(ch.Messages) >= maxAutoSteps {
 				ch.mu.Unlock()
 				log.Printf("project chat %s: %q not posted: %d Outpost messages in a row already", chatID, label, maxAutoSteps)
-				return
+				return false
 			}
 			ch.Messages = append(ch.Messages, ChatMsg{ID: newID("m"), Role: "user", Text: text, Auto: label, Outside: outside, Status: status, At: time.Now()})
 			c.beginAnswerLocked(ch, nil, 0)
-			return
+			return true
 		}
 		ch.mu.Unlock()
 	}
 	log.Printf("project chat %s: %q not posted: the chat stayed busy", chatID, label)
+	return true
 }
 
 // taskFinishedToChat tells the conversation that started a task how it ended.
@@ -75,8 +90,11 @@ func (c *Controller) taskFinishedToChat(t *Task) {
 	t.mu.Lock()
 	chat, from, round, status, title, id := t.ChatID, t.FromChat, t.Round, t.Status, t.Title, t.ID
 	t.mu.Unlock()
-	if chat == "" || !from || round != 1 {
+	if chat == "" || round != 1 {
 		return
+	}
+	if ch := c.getChat(chat); !from && (ch == nil || ch.parentID() == "") {
+		return // started with the Task choice outside a thread: its card shows how it ended
 	}
 	label := "Task finished: " + title
 	if status != "done" {

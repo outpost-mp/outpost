@@ -38,10 +38,10 @@ async def asked(pg, pid, cid, scheme):
     th = await pg.evaluate("() => chatCur.messages.find((m) => (m.threads || []).length).threads[0]")
     await pg.wait_for_function("() => chatCur && !chatCur.busy", timeout=60000)
     api("/api/chats/%s/messages" % cid, {"text": "What are the threads doing?"})
-    await pg.wait_for_selector(".chat-answer .pj-status a.pj-st-t[href$='/%s']" % th, timeout=60000)
+    await pg.wait_for_selector(".chat-answer a[href$='/%s']" % th, timeout=60000)
     got = await pg.evaluate("() => { const m = chatCur.messages.find((m) => m.role === 'assistant' && m.status); return [m.model || '', m.text]; }")
     assert got[0] == "" and "Review the parser module (thread, " in got[1], got
-    await pg.locator(".chat-answer .pj-status").scroll_into_view_if_needed()
+    await pg.locator(".chat-answer .pj-lab.up, .chat-answer .pj-status").last.scroll_into_view_if_needed()
     await pg.wait_for_timeout(300)
     await pg.screenshot(path=S + "asked-%s.png" % scheme)
 

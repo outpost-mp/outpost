@@ -686,6 +686,9 @@ func (a *agentRun) ask(ctx context.Context, question string, options []string) (
 	t.saveLocked()
 	t.mu.Unlock()
 	t.logf("info", "%s asks: %s", a.label, firstLine(question, 200))
+	if a.c != nil {
+		go a.c.threadTaskNeeds(t)
+	}
 	defer func() {
 		if p := recover(); p != nil { // running after a fault (crash.go)
 			defer crashAfterCleanup("ask", p)()
@@ -740,7 +743,7 @@ func (t *Task) deliverAnswer(msgID, answer string) error {
 		}
 	}
 	delete(t.asks, msgID)
-	t.addMsgLocked(TaskMessage{Role: "user", Kind: "agent_answer", Text: answer})
+	t.addMsgLocked(TaskMessage{Role: "user", Kind: "agent_answer", Text: answer, For: msgID})
 	ch <- answer
 	return nil
 }

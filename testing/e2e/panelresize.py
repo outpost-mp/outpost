@@ -59,13 +59,13 @@ async def main():
             assert await pg.locator("#pj-panel .pj-acard.k-resource").count() == 2
             # sections fold and stay folded after a reload
             await pg.click("#pj-panel [data-act=proj-fold][data-key=waiting]")
-            assert not await pg.locator("#pj-panel .pj-sec.waiting .pj-row").count()
+            assert not await pg.locator("#pj-panel .pj-sec.g-waiting .pj-row").count()
             # nobody chose: a project with tasks opens its panel by itself, after a reload too (the task list comes later then)
             await pg.evaluate("localStorage.removeItem('pj-panel')")
-            await pg.reload(); await pg.wait_for_selector("#pj-panel .pj-sec.waiting")
-            assert not await pg.locator("#pj-panel .pj-sec.waiting .pj-row").count()
+            await pg.reload(); await pg.wait_for_selector("#pj-panel .pj-sec.g-waiting")
+            assert not await pg.locator("#pj-panel .pj-sec.g-waiting .pj-row").count()
             await pg.click("#pj-panel [data-act=proj-fold][data-key=waiting]")
-            await pg.wait_for_selector("#pj-panel .pj-sec.waiting .pj-row")
+            await pg.wait_for_selector("#pj-panel .pj-sec.g-waiting .pj-row")
             await pg.screenshot(path=OUT + f"after-{scheme}.png")
             h = pg.locator("#pj-panel .side-resize")
             assert await h.count() == 1

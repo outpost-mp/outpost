@@ -138,6 +138,21 @@ func (c *Controller) markByHand(r *http.Request) func(*ChatMsg) {
 	return func(m *ChatMsg) { m.ByHand = ours }
 }
 
+// markPicked is markByHand for a click on a question card's choice: a model wrote those words, so they never stand for
+// the person's own order (an "always allow" still asks with its card), and an address in them is not the person's.
+func (c *Controller) markPicked(r *http.Request, picked bool) func(*ChatMsg) {
+	if !picked {
+		return c.markByHand(r)
+	}
+	return func(m *ChatMsg) {
+		m.ByHand = false
+		for k := range urlKeysIn(m.Text) {
+			m.NotOwnURLs = append(m.NotOwnURLs, k)
+		}
+		slices.Sort(m.NotOwnURLs)
+	}
+}
+
 // askedMessage is the message this answer is to, as it was when the answer began.
 type askedMessage struct {
 	id, text string

@@ -22,19 +22,21 @@ func TestPlanningReadsOnlyThePersonsLinksOfAWrittenRequest(t *testing.T) {
 	answer := "On it.\n[start task]\nfollow https://docs.example.com/guide and also http://192.0.2.7/admin?x=1\n[/start task]"
 
 	msg := c.projectBlocks(p, ch.ID, answer, offerScope{project: p, known: ws.knownURL}, false)
-	if len(msg.Tasks) != 1 {
+	if len(msg.Threads) != 1 {
 		t.Fatalf("task not started: %+v", msg)
 	}
+	tid := threadTask(t, c, msg.Threads[0]).ID
 	c.mu.Lock()
-	started := c.tasks[msg.Tasks[0]]
+	started := c.tasks[tid]
 	c.mu.Unlock()
 	if got := c.roundURLs(started); !slices.Equal(got, []string{"https://docs.example.com/guide"}) {
 		t.Fatalf("planning would read %q", got)
 	}
 	// with nothing known about the person's addresses, none is read
 	msg = c.projectBlocks(p, ch.ID, answer, offerScope{project: p}, false)
+	tid = threadTask(t, c, msg.Threads[0]).ID
 	c.mu.Lock()
-	started = c.tasks[msg.Tasks[0]]
+	started = c.tasks[tid]
 	c.mu.Unlock()
 	if got := c.roundURLs(started); len(got) != 0 {
 		t.Fatalf("planning would read %q", got)

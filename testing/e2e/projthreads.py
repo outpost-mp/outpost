@@ -1,7 +1,7 @@
 # Project threads: in a new project the first message goes to the project chat in the middle; the
 # node planner answers and starts a thread for work that needs its own conversation; the thread opens
-# in the pane (a frame) and answers there while the project chat stays put; the answer shows a thread
-# card; the Threads list has the project chat first; ＋ New thread starts one by hand in the pane;
+# in the pane (a frame) with a click and answers there while the project chat stays put; the answer shows a
+# line for the thread; the Threads list has the threads only; ＋ New thread starts one by hand in the pane;
 # on a phone the card opens the thread in the main view. Light, dark, phone shots in
 # $OUTPOST_E2E_DIR/shots/projthreads/.
 import asyncio, os
@@ -51,7 +51,8 @@ async def main():
             await pg.wait_for_selector("#chat-text")
             await pg.fill("#chat-text", "Please review the README and tell me what to add")
             await pg.click("#chat-send")
-            # the answer starts a thread, which opens in the pane by itself
+            # the answer starts a thread, which works by itself; a click on its line opens it in the pane
+            await pg.click("#chat-msgs .pj-thline a")
             await until(pg, f"/^#\\/projects\\/{pid}\\/pane\\/chat_/.test(location.hash)")
             th = (await pg.evaluate("location.hash")).rsplit("/", 1)[1]
             await until(pg, f"chatCur && chatCur.messages.some((m) => (m.threads || []).includes('{th}'))")
@@ -70,7 +71,7 @@ async def main():
             await pg.click("#chat-send")
             await until(pg, f"chatCur && chatCur.id === '{main_id}' && chatCur.messages.some((m) => m.role === 'assistant' && (m.text || '').includes('Passing that on'))")
             assert "[to thread]" not in await pg.inner_text("#chat-msgs")
-            assert await pg.locator(f"#chat-msgs .pj-thline[data-thread='{th}']").all_inner_texts() and "Sent to thread" in await pg.locator(f"#chat-msgs .pj-thline[data-thread='{th}']").last.inner_text()
+            assert await pg.locator(f"#chat-msgs .pj-thline[data-thread='{th}']").all_inner_texts() and "Sent to" in await pg.locator(f"#chat-msgs .pj-thline[data-thread='{th}']").last.inner_text()
             ths = await pg.evaluate("(p) => fetch('/api/chats?project=' + p).then(r => r.json())", pid)
             assert [c["id"] for c in ths if c.get("parent_id")] == [th], ths  # still one thread
             msgs = (await pg.evaluate("(id) => fetch('/api/chats/' + id).then(r => r.json())", th))["messages"]
@@ -79,12 +80,11 @@ async def main():
             await pg.click("#chat-send")
             await until(pg, "chatCur && chatCur.messages.some((m) => (m.text || '').includes('From the thread: the README is missing'))")
             assert any("Read thread" in r for m in (await pg.evaluate("chatCur.messages")) for r in (m.get("reads") or [])), "a Read thread chip"
-            # the list: project chat first, then the thread
+            # the list: the threads, without the project chat, which is beside it
             await pg.click("#pj-pane-back")
             await until(pg, f"location.hash === '#/projects/{pid}'")
             rows = await pg.eval_on_selector_all("#pj-threads .pj-conv-row", "(r) => r.map((x) => x.dataset.chat)")
-            assert rows[:2] == [main_id, th], rows
-            assert "Project chat" in await pg.inner_text(f"#pj-threads .pj-conv-row[data-chat='{main_id}']")
+            assert rows == [th], rows
             await pg.screenshot(path=OUT + f"threads-list-{scheme}.png")
             # ＋ New thread: a new conversation in the pane, filed under the project chat
             await pg.click("[data-act=proj-conv-new]")

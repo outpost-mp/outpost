@@ -2,7 +2,7 @@
 # lost, and lists that stood still. Names as arguments run only those checks. It deletes the projects and groups it makes.
 import asyncio, json, os, sys
 from playwright.async_api import async_playwright
-from pwlaunch import launch, console_noise
+from pwlaunch import launch, console_noise, pick_mode
 E = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
 U = "https://127.0.0.1:18460"
 CALL = "([p, b, m]) => fetch(p, {method: m || 'POST', headers: {'Content-Type': 'application/json'}, body: m === 'GET' ? undefined : JSON.stringify(b || {})}).then((r) => r.json().catch(() => ({})))"
@@ -45,7 +45,7 @@ async def starter(pg, a, b):
 
 async def late_task(pg, a, b):
     # A task was started, another project opened before the answer came: the answer took the person to a chat that is not in that project.
-    await opened(pg, a); await pg.click("#pj-mode [data-mode=task]"); await pg.fill("#chat-text", "write a poem")
+    await opened(pg, a); await pick_mode(pg, "task"); await pg.fill("#chat-text", "write a poem")
     await pg.route("**/api/chats/task", answer({"task": "task_x", "chat": "chat_x"}, 1.5)); await pg.click("#chat-send")
     await opened(pg, b); await pg.wait_for_timeout(2500); await pg.unroute("**/api/chats/task")
     h = await pg.evaluate("location.hash"); assert h == "#/projects/" + b, "taken away to " + h

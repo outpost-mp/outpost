@@ -1,0 +1,353 @@
+package main
+
+// Question cards: what a thread or a task waits for, as a card in the project chat that can be answered there. A task's
+// questions, a working agent's question and a plan to approve come from the task itself. A thread that ends its answer
+// with a question gets a card with a box, and with choices when it listed them as "A. Name: what it leads to". A
+// weak model that lists nothing still gets a card that works. Whether a card is answered is read from the task or the
+// thread when the chat is opened (chatForPage), so an answer given anywhere closes it.
+
+import (
+	"encoding/json"
+	"regexp"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+)
+
+// AskCard is one question on a status item or under an answer.
+type AskCard struct {
+	Kind      string     `json:"kind"`           // questions | agent | plan (of a task) | reply (a chat's own question)
+	Task      string     `json:"task,omitempty"` // the task that waits
+	Msg       string     `json:"msg,omitempty"`  // the message that asks, of the task or of the chat
+	Text      string     `json:"text,omitempty"` // what is good to know first
+	Questions []Question `json:"questions"`
+	Steps     []string   `json:"steps,omitempty"` // of a plan
+	// Written for the page only:
+	Answer string `json:"answer,omitempty"`
+	Closed bool   `json:"closed,omitempty"` // it no longer waits, answered or not
+}
+
+const (
+	askMinOptions = 2
+	askMaxOptions = 6
+	askMaxSteps   = 12
+)
+
+var (
+	askOptionRe    = regexp.MustCompile(`^\s*(?:[-*•]\s+)?(?:\*\*|__)?\(?([A-Fa-f])(?:[.):]|\*\*[.):]?)(?:\*\*|__)?\s+(.+)$`)
+	askRecommendRe = regexp.MustCompile(`(?i)\s*[*_]*\((?:my )?recommended\)[*_]*`)
+	askEmphRe      = regexp.MustCompile("\\*\\*|__|`")
+)
+
+// splitAsk reads a question with lettered choices off the end of an answer: rest is what stands before the question.
+// ok is false unless the choices run A, B, C in order after a question, or before a question that ends the answer.
+func splitAsk(text string) (rest string, q Question, ok bool) {
+	lines := strings.Split(strings.TrimRight(text, " \n\t"), "\n")
+	end, tail := len(lines), ""
+	for end > 0 && strings.TrimSpace(lines[end-1]) == "" {
+		end--
+	}
+	if end > 0 && !askOptionRe.MatchString(lines[end-1]) { // "A. .. B. .. Which one?"
+		if tail = strings.TrimSpace(lines[end-1]); !strings.HasSuffix(strings.Trim(tail, "*_ "), "?") {
+			return text, q, false
+		}
+		end--
+	}
+	var opts []string
+	at := end
+	for at > 0 && len(opts) <= askMaxOptions {
+		ln := strings.TrimSpace(lines[at-1])
+		if ln == "" {
+			at--
+			continue
+		}
+		m := askOptionRe.FindStringSubmatch(lines[at-1])
+		if m == nil {
+			break
+		}
+		o := strings.TrimSpace(askEmphRe.ReplaceAllString(m[2], ""))
+		if askRecommendRe.MatchString(o) {
+			o = strings.TrimSpace(askRecommendRe.ReplaceAllString(o, ""))
+			q.Recommended = append(q.Recommended, o)
+		}
+		opts = append([]string{strings.ToUpper(m[1]) + o}, opts...)
+		at--
+	}
+	if len(opts) < askMinOptions || len(opts) > askMaxOptions {
+		return text, Question{}, false
+	}
+	for i, o := range opts {
+		if o[0] != byte('A'+i) || len(o) < 2 {
+			return text, Question{}, false
+		}
+		q.Options = append(q.Options, o[1:])
+	}
+	ask := tail
+	if ask == "" {
+		if at == 0 {
+			return text, Question{}, false
+		}
+		ask = strings.TrimSpace(lines[at-1])
+		if !strings.HasSuffix(strings.Trim(ask, "*_ "), "?") {
+			return text, Question{}, false
+		}
+		at--
+	}
+	q.ID, q.Question = "q", lastQuestion(ask)
+	rest = strings.Join(lines[:at], "\n")
+	if i := strings.LastIndex(ask, q.Question); i > 0 && strings.Trim(ask[:i], "*_ ") != "" {
+		rest += "\n" + strings.Trim(ask[:i], "*_ ") // the sentences before the question on its line
+	}
+	return strings.TrimSpace(rest), q, true
+}
+
+// askOfAnswer is the card for a thread whose last answer ends with a question.
+func askOfAnswer(m ChatMsg) *AskCard {
+	_, q, ok := splitAsk(m.Text)
+	if !ok {
+		if q = (Question{ID: "q", Question: lastQuestion(m.Text)}); q.Question == "" {
+			return nil
+		}
+	}
+	return &AskCard{Kind: "reply", Msg: m.ID, Questions: []Question{q}}
+}
+
+// askOfTaskLocked is the card for what a task waits for, or nil when it waits for something else (a cost cap, a
+// result to look at): that is opened instead. t.mu is held.
+func askOfTaskLocked(t *Task) *AskCard {
+	for i := len(t.Messages) - 1; i >= 0; i-- {
+		m := t.Messages[i]
+		if m.Superseded {
+			continue
+		}
+		switch {
+		case m.Kind == "questions" && t.Status == "awaiting_answers":
+			return &AskCard{Kind: "questions", Task: t.ID, Msg: m.ID, Text: m.Text, Questions: m.Questions}
+		case m.Kind == "plan" && m.Plan != nil && t.Status == "awaiting_approval":
+			a := &AskCard{Kind: "plan", Task: t.ID, Msg: m.ID, Text: m.Plan.Summary, Questions: []Question{{ID: "plan", Question: "Start this plan?"}}}
+			if t.HoldReason != "" {
+				a.Text = strings.TrimSpace(a.Text + "\n\n" + upperFirst(t.HoldReason) + ".")
+			}
+			for _, s := range m.Plan.Subtasks {
+				if len(a.Steps) < askMaxSteps {
+					a.Steps = append(a.Steps, s.Title)
+				}
+			}
+			return a
+		case m.Pending && len(m.Questions) > 0:
+			return &AskCard{Kind: "agent", Task: t.ID, Msg: m.ID, Questions: m.Questions}
+		}
+	}
+	return nil
+}
+
+// answeredTask fills in how a task's card was answered.
+func (a *AskCard) answeredTask(t *Task) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if now := askOfTaskLocked(t); now != nil && now.Msg == a.Msg {
+		return
+	}
+	a.Closed = true
+	seen := false
+	for _, m := range t.Messages {
+		if m.ID == a.Msg {
+			if seen = true; m.Pending { // another agent asked after this one
+				a.Closed = false
+				return
+			}
+			continue
+		}
+		switch {
+		case !seen:
+		case a.Kind == "questions" && m.Kind == "answers":
+			a.Answer = firstNonEmpty(m.Own, "You decide")
+			return
+		case a.Kind == "agent" && m.Kind == "agent_answer" && m.For == a.Msg:
+			a.Answer = m.Text
+			return
+		case a.Kind == "plan" && (m.Kind == "plan" || m.Role == "user"):
+			return // changed before it was approved
+		}
+	}
+	if a.Kind == "plan" && seen && t.Approved != nil {
+		a.Answer = "Approved"
+	}
+}
+
+// answeredIn fills in how a chat's own question was answered: by what the owner wrote next in that chat. msgs belong to
+// a chat whose lock is held.
+func (a *AskCard) answeredIn(msgs []ChatMsg) {
+	seen := false
+	for _, m := range msgs {
+		if m.ID == a.Msg {
+			seen = true
+			continue
+		}
+		if !seen || m.Role != "user" || m.Auto != "" {
+			continue
+		}
+		a.Closed, a.Answer = true, m.Text
+		if len(m.Fwd) > 0 {
+			a.Answer = m.Fwd[len(m.Fwd)-1].Text
+		}
+		return
+	}
+	if !seen {
+		a.Closed = true
+	}
+}
+
+// chatForPage is the chat as the page gets it: with the cards of the questions in it, and whether they are answered.
+func (c *Controller) chatForPage(ch *Chat) []byte {
+	ch.mu.Lock()
+	project := ch.ProjectID != ""
+	posts := map[string]*StatusPost{}
+	for _, m := range ch.Messages {
+		if m.Status != nil && m.Status.hasAsk() {
+			posts[m.ID] = m.Status
+		}
+	}
+	ch.mu.Unlock()
+	for id, p := range posts { // one lock at a time
+		post := *p
+		post.Items = append([]StatusItem(nil), p.Items...)
+		for i := range post.Items {
+			if post.Items[i].Ask == nil {
+				continue
+			}
+			a := *post.Items[i].Ask
+			if a.Task != "" {
+				if t := c.getTask(a.Task); t != nil {
+					a.answeredTask(t)
+				} else {
+					a.Closed = true
+				}
+			} else if th := c.getChat(post.Items[i].ID); th != nil {
+				th.mu.Lock()
+				a.answeredIn(th.Messages)
+				th.mu.Unlock()
+			} else {
+				a.Closed = true
+			}
+			post.Items[i].Ask = &a
+		}
+		posts[id] = &post
+	}
+	ch.mu.Lock()
+	defer ch.mu.Unlock()
+	kept := ch.Messages
+	if project {
+		ch.Messages = append(make([]ChatMsg, 0, len(kept)), kept...) // never null: the page counts them
+		for i := range ch.Messages {
+			m := &ch.Messages[i]
+			if p := posts[m.ID]; p != nil {
+				m.Status = p
+			}
+			if m.Role != "assistant" || m.Error != "" || m.Status != nil {
+				continue
+			}
+			if rest, q, ok := splitAsk(m.Text); ok {
+				a := &AskCard{Kind: "reply", Msg: m.ID, Text: rest, Questions: []Question{q}}
+				a.answeredIn(kept)
+				m.Ask = a
+			}
+		}
+	}
+	b, _ := json.Marshal(ch)
+	ch.Messages = kept
+	return b
+}
+
+func (p *StatusPost) hasAsk() bool {
+	for _, si := range p.Items {
+		if si.Ask != nil {
+			return true
+		}
+	}
+	return false
+}
+
+// foldReport turns the project chat's answer to a report about several threads into one grouped list: the controller
+// knows the threads and their states, so of the answer only the sentence about each is used, and what else it says
+// goes above the list. When the answer names no thread, the list with the threads' own lines stays above it.
+func foldReport(msgs []ChatMsg, msg *ChatMsg) {
+	if len(msgs) == 0 || msg.Error != "" || msg.Status != nil {
+		return
+	}
+	last := msgs[len(msgs)-1]
+	if last.Role != "user" || last.Status == nil || last.Status.settled() < 2 {
+		return
+	}
+	post := *last.Status
+	post.Items = append([]StatusItem(nil), last.Status.Items...)
+	var rest []string
+	found, at := 0, -1 // at: the item whose sentence may go on in the next line
+	for _, ln := range strings.Split(msg.Text, "\n") {
+		if i, line := post.lineFor(ln); i >= 0 {
+			post.Items[i].Line = clip(line, 2*statusLineLen)
+			found, at = found+1, i
+			continue
+		}
+		if t := strings.TrimSpace(ln); at >= 0 && t != "" && strings.HasPrefix(ln, "  ") && !strings.HasPrefix(t, "-") {
+			post.Items[at].Line = clip(post.Items[at].Line+" "+oneLine(t), 2*statusLineLen)
+			continue
+		}
+		at = -1
+		if !strings.HasPrefix(strings.TrimSpace(ln), "#") { // its own group headings
+			rest = append(rest, ln)
+		}
+	}
+	if found == 0 {
+		return
+	}
+	if s := strings.TrimSpace(strings.Join(rest, "\n")); s != "" {
+		post.Summary = s
+	}
+	msg.Status = &post
+}
+
+// lineFor finds the item that a line like "- Title: what came of it" is about.
+func (p *StatusPost) lineFor(ln string) (int, string) {
+	ln = strings.TrimSpace(mdMarkRe.ReplaceAllString(mdLinkRe.ReplaceAllString(listMarkRe.ReplaceAllString(strings.TrimSpace(ln), ""), "$1"), ""))
+	for i, si := range p.Items {
+		title := strings.TrimSpace(mdMarkRe.ReplaceAllString(si.Title, ""))
+		rest, ok := cutFold(strings.TrimLeft(ln, `"'“ `), title)
+		if !ok || title == "" {
+			continue
+		}
+		rest = strings.TrimLeft(rest, `"'” `)
+		for _, sep := range []string{":", "—", "–", "-"} {
+			if s, ok := strings.CutPrefix(rest, sep); ok && strings.TrimSpace(s) != "" {
+				return i, strings.TrimSpace(s)
+			}
+		}
+	}
+	return -1, ""
+}
+
+func cutFold(s, prefix string) (string, bool) {
+	if len(s) < len(prefix) || !strings.EqualFold(s[:len(prefix)], prefix) {
+		return s, false
+	}
+	return s[len(prefix):], true
+}
+
+// settled is how many of its items are not working any more.
+func (p *StatusPost) settled() int {
+	n := 0
+	for _, si := range p.Items {
+		if si.State != "working" {
+			n++
+		}
+	}
+	return n
+}
+
+func upperFirst(s string) string {
+	if s == "" {
+		return s
+	}
+	r, n := utf8.DecodeRuneInString(s)
+	return string(unicode.ToUpper(r)) + s[n:]
+}

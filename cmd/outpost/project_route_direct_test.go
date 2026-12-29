@@ -306,7 +306,7 @@ func TestTellThreadWithoutTheModel(t *testing.T) {
 	ths[0].mu.Lock()
 	got := ths[0].Messages[2]
 	ths[0].mu.Unlock()
-	if got.Text != "Please also check the LICENSE file." || got.From != threadFrom {
+	if got.Coord != "Please also check the LICENSE file." || len(got.Fwd) != 1 || got.Fwd[0].Text != "Tell the review thread to also check the LICENSE file." || got.From != threadFrom {
 		t.Fatalf("the thread got %+v", got)
 	}
 	for _, text := range []string{"Tell the docs thread to also check the LICENSE file.", "Tell the thread to also check the LICENSE file."} {

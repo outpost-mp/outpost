@@ -250,6 +250,23 @@ func (c *Controller) startChatTask(ch *Chat, p *Project, q chatTaskReq, files []
 	if p != nil {
 		req.Project = p.ID
 	}
+	if p != nil && c.isMainChat(ch.ID) { // the project chat: the task gets a thread
+		ch.mu.Lock()
+		node := ch.Node
+		ch.mu.Unlock()
+		id, now := newID("m"), time.Now()
+		th, t, code, err := c.startTaskThread(p, ch.ID, threadBlock{title: threadAskTitle(text), own: []FwdMsg{{ID: id, Text: text, At: now}}}, node, false, req, files, createOpts{Owner: ch.Owner})
+		if err != nil {
+			return nil, code, err
+		}
+		ch.mu.Lock()
+		ch.Messages = append(ch.Messages, ChatMsg{ID: id, Role: "user", Text: text, At: now, Threads: []string{th.ID}})
+		ch.Updated = time.Now()
+		ch.saveLocked()
+		ch.mu.Unlock()
+		taskLive.changed("chat_" + ch.ID)
+		return t, 200, nil
+	}
 	t, code, err := c.createTask(req, files, createOpts{ChatID: ch.ID, Owner: ch.Owner})
 	if err != nil {
 		return nil, code, err
@@ -350,14 +367,19 @@ func (c *Controller) handleNewChatTask(w http.ResponseWriter, r *http.Request) {
 	}
 	c.chats[ch.ID] = ch
 	c.chatMu.Unlock()
+	if p != nil { // the first conversation is the project chat, any other one is a thread of it
+		c.claimProjectChat(p.ID, ch.ID)
+		if main := p.mainChatFor(ch.Owner); main != ch.ID && c.getChat(main) != nil {
+			ch.mu.Lock()
+			ch.ParentID = main
+			ch.mu.Unlock()
+		}
+	}
 	t, code, err := c.startChatTask(ch, p, req, files)
 	if err != nil {
 		c.removeChat(ch.ID)
 		writeJSON(w, code, map[string]string{"error": err.Error()})
 		return
-	}
-	if p != nil {
-		c.claimProjectChat(p.ID, ch.ID)
 	}
 	writeJSON(w, 200, map[string]string{"task": t.ID, "chat": ch.ID})
 }
@@ -799,14 +821,33 @@ func (c *Controller) projectBlocks(p *Project, chatID, text string, scope offerS
 	if tainted {
 		hold = taintedHold
 	}
+	main := c.isMainChat(chatID)                   // the project chat: each task gets a thread
+	split := len(asks)+len(threads)+len(sends) > 1 // each thread is told that it has only a part
+	for i := range threads {
+		threads[i].part = split
+	}
 	for _, prompt := range asks {
+		title := ""
+		if main {
+			title, prompt = taskThreadTitle(prompt, owner, len(asks) == 1)
+		}
 		// The conversation already settled what to do, so the plan starts on its own (autoApproveHold),
 		// unless this answer read outside text: then the person approves the plan first.
 		req := createReq{Prompt: prompt, Project: p.ID}
 		if pk := scope.pick; pk != nil { // the paid model that answered makes the plan, the nodes do the work
 			req.Planner, req.ClaudeModel, req.AfterPlan = pk.planner, pk.model, "auto"
 		}
-		t, _, terr := c.createTask(req, nil, createOpts{FromChat: true, ChatID: chatID, Owner: taskOwner, HoldReason: hold, Written: true, Known: scope.known})
+		opt := createOpts{FromChat: true, ChatID: chatID, Owner: taskOwner, HoldReason: hold, Written: true, Known: scope.known}
+		if main {
+			th, _, _, terr := c.startTaskThread(p, chatID, threadBlock{title: title, part: split}, "", tainted, req, nil, opt)
+			if terr != nil {
+				failed = append(failed, terr.Error())
+				continue
+			}
+			msg.Threads = append(msg.Threads, th.ID)
+			continue
+		}
+		t, _, terr := c.createTask(req, nil, opt)
 		if terr != nil {
 			failed = append(failed, terr.Error())
 			continue
@@ -818,10 +859,21 @@ func (c *Controller) projectBlocks(p *Project, chatID, text string, scope offerS
 	}
 	if len(threads) > 0 {
 		ids, err := c.startProjectThreads(p, chatID, threads, tainted)
-		msg.Threads = ids
+		msg.Threads = append(msg.Threads, ids...)
 		if err != nil {
 			msg.Error = joinNotes(msg.Error, "could not start a thread: "+explainErr(err))
 		}
+	}
+	if msg.research != "" && main && c.researchedAlready(chatID, msg.research) {
+		msg.research, msg.Note = "", joinNotes(msg.Note, "This was already researched in a thread, so it was not started again.")
+	}
+	if msg.research != "" && main {
+		if th, err := c.startResearchThread(p, chatID, msg.research, tainted); err != nil {
+			msg.Error = joinNotes(msg.Error, "could not start a thread: "+explainErr(err))
+		} else {
+			msg.Threads = append(msg.Threads, th.ID)
+		}
+		msg.research = ""
 	}
 	if len(sends) > 0 {
 		sent, notes := c.sendToThreads(p, chatID, taskOwner, sends, tainted)
@@ -832,12 +884,15 @@ func (c *Controller) projectBlocks(p *Project, chatID, text string, scope offerS
 			}
 		}
 		msg.Note = joinNotes(msg.Note, notes)
-		if msg.Text == "" && len(sent) > 0 && len(threads) == 0 {
+		if msg.Text == "" && len(sent) > 0 && len(msg.Threads) == len(msg.SentTo) {
 			msg.Text = "Sent your message to the thread:"
 		}
 	}
 	if msg.Text == "" && len(msg.Threads) > 0 {
 		msg.Text = "Started a thread for this:"
+		if len(msg.Threads) > 1 {
+			msg.Text = fmt.Sprintf("Started %d threads:", len(msg.Threads))
+		}
 	}
 	if msg.Text == "" && len(msg.Tasks) > 0 {
 		msg.Text = "Started a task for this:"
@@ -932,6 +987,9 @@ func transcriptParts(msgs []ProjectChatMsg, budget int, after map[string]string)
 		if len(m.Tasks) > 0 {
 			line += "\n(started task " + strings.Join(m.Tasks, ", ") + ")"
 		}
+		if m.Role == "user" && len(m.Threads) > 0 {
+			line += "\n(a thread works on this: " + strings.Join(m.Threads, ", ") + ")"
+		}
 		if used+len(line) > budget && len(parts) > 0 {
 			break
 		}
@@ -989,7 +1047,7 @@ func projectGuidance(p *Project, main bool) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, `You are the lead for the software project %q in Outpost, a self-hosted cluster that plans and writes code with the computers on the owner's network. You talk with the owner about this project. You can see the project's state below; you cannot change files or run commands yourself.
 
-%sWhen the owner wants files built, changed or fixed, start a task. The cluster plans it, writes the files, runs the tests and reports back here. Actions ([start task], and the thread and research blocks described below) are plain text blocks you write in your answer, exactly as shown; they are not tools, so never call them as tools. Write each task on its own like this:
+%sWhen the owner wants files built, changed or fixed, start a task. The cluster plans it, writes the files and runs the tests, and you hear when it is done. Actions ([start task], and the thread and research blocks described below) are plain text blocks you write in your answer, exactly as shown; they are not tools, so never call them as tools. Write each task on its own like this:
 
 [start task]
 A complete request for the planner: what to change and why, the files involved, how to check it.

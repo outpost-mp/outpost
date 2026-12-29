@@ -146,6 +146,9 @@ func (c *Controller) forgetNotices(taskID string) {
 
 // notifyTask sends an event about a task. t.mu must not be held; any other lock may be.
 func (c *Controller) notifyTask(t *Task, event, message string) {
+	if event == "question" || event == "plan" || event == "cap" {
+		go c.threadTaskNeeds(t)
+	}
 	t.mu.Lock()
 	id, title := t.ID, t.Title
 	t.mu.Unlock()

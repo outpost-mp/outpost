@@ -359,6 +359,7 @@ function openChatMenu(id, x, y, from) {
     inProject ? item('unproject', 'Remove from project') : '',
     inProject && page === 'project' && typeof chatCur !== 'undefined' && chatCur && chatCur.id === id ? item('instr', 'Instructions for this thread…') + item('export', 'Export…') : '',
     typeof chatCur !== 'undefined' && chatCur && chatCur.id === id && chatCur.messages.some((x) => x.role === 'assistant' && x.text) ? item('totask', 'Make this a task…') : '',
+    c.parent_id ? item(c.resolved ? 'reopen' : 'resolve', c.resolved ? 'Reopen' : 'Resolve') : '',
     inProject ? '' : item(c.archived ? 'unarchive' : 'archive', c.archived ? 'Unarchive' : 'Archive'),
     item('copy-link', 'Copy link'), '<hr>', item('delete', 'Delete…<span class="kbd">Del</span>', 'class="danger"')].join('');
   m.setAttribute('aria-label', `Actions for ${c.title}`);
@@ -535,6 +536,11 @@ async function runGroupCtx(act, kind, id) {
       else if (act === 'instr') chatInstrOpen();
       else if (act === 'export') chatExportOpen();
       else if (act === 'unproject') await moveChatToProject(id, '');
+      else if (act === 'resolve' || act === 'reopen') {
+        await pjResolve(c, act === 'resolve');
+        toast(act === 'resolve' ? 'Resolved' : 'Moved back to Idle');
+        if (EMBED) embedTell({ changed: true }); else { pjConvsFetch(); renderProjectPage(); }
+      }
       else if (act === 'archive' || act === 'unarchive') {
         sideSeq++;
         await post(`/api/chats/${id}/meta`, { archived: act === 'archive' });

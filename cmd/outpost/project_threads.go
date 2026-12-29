@@ -13,6 +13,7 @@ import (
 	"log"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -32,19 +33,34 @@ var (
 const projectThreadGuidance = `
 This is the project chat: answer quick questions here briefly. For work that needs its own back-and-forth (reviewing code, investigating, designing, a long explanation), start a thread, a separate conversation beside this one, instead of answering at length:
 [start thread]
-Title: short name
-Brief: the owner's request in full and what to report back
+Title: the goal in three to six words, starting with a verb
+Brief: what the thread has to do, what helps it, and what to report back
 [/start thread]
-At most 3 per answer; say in one line what you started. Use [start task] when files should change.
+At most 3 per answer; say in one line what you started. Use [start task] when files should change; a task and research get a thread of their own too.
+You coordinate: the owner talks to you, the threads do the work, and you tell the owner what came out of it. Never say that work is done before a thread has reported it, and never claim more than it reported.
+When a request can be read in more than one way, take the likeliest, say in one sentence which one you took, and start; ask first only if a wrong guess would be costly.
+The owner also writes in the threads. That is answered there and shown to you in the thread list: do not repeat or answer it here, but keep to it, and tell another thread if it changes that thread's work.
 Before you start a thread, check the thread list: if one already covers it, send that thread a message instead.
-` + threadBlockHints
+` + askGuidance + threadBlockHints
+
+// askGuidance: a question written like this becomes a card with buttons (splitAsk).
+const askGuidance = `When you need a decision from the owner, end your answer with one question and two to four choices, each on its own line, with the best one marked. Ask only when the choice is really theirs:
+Which format should the report use?
+A. PDF (recommended): looks the same everywhere
+B. Word: they can edit it
+`
 
 // projectInThreadGuidance is added to a thread's system prompt.
 const projectInThreadGuidance = `
 This is a thread of the project chat: work on the brief in its first message and answer in full. Do not write [start thread] blocks. When the brief asks for a review, an investigation or an explanation, your answer is the result: do not start a task for it, suggest changes in words.
-`
+The project chat reads your answer and tells the owner about it, so begin with the outcome. The owner can also write to you here directly: then answer the owner, and what they say here goes before older notes from the project chat. When a task you started finishes, say what was done and how it was checked.
+` + askGuidance
 
-type threadBlock struct{ title, brief string }
+type threadBlock struct {
+	title, brief string
+	own          []FwdMsg // the owner's message, when it is not in the project chat yet (Task mode)
+	part         bool     // the owner's message was split over more than one thread
+}
 
 // splitThreadBlocks takes the [start thread] blocks out of an answer. A block with no "Title:" line
 // is named after its first words.
@@ -166,53 +182,90 @@ func (c *Controller) ensureMainChat(projectID string) {
 // of model as the message that started it, also one picked for that message only (a paid model
 // then answers the whole thread, within the spending caps). It returns the new threads' ids.
 func (c *Controller) startProjectThreads(p *Project, parentID string, blocks []threadBlock, outside bool) ([]string, error) {
-	par := c.getChat(parentID)
-	if par == nil {
-		return nil, errors.New("the project chat is gone")
-	}
-	par.mu.Lock()
-	owner, node, parent, runCode, instr := par.Owner, firstNonEmpty(par.answerNode, par.Node), par.ParentID, par.RunCode, par.Instructions
-	netOpen := par.NetOpen
-	stashes := append([]string(nil), par.Stashes...)
-	own := make([][]string, len(blocks))
-	files := make([]threadFiles, len(blocks))
-	for i, b := range blocks {
-		own[i] = par.ownURLsIn(b.brief)
-		files[i] = filesForThread(par.Messages, b.brief)
-	}
-	par.mu.Unlock()
-	if parent != "" {
-		return nil, errors.New("a thread cannot start threads")
-	}
-	if node == chatResearch || node == "" {
-		node = chatPlanner
-	}
 	var ids []string
-	for i, b := range blocks {
-		now := time.Now()
-		ch := &Chat{ID: newID("chat"), Owner: owner, Title: b.title, Node: node, ProjectID: p.ID, ParentID: parentID,
-			RunCode: runCode, NetOpen: netOpen, Instructions: instr, Stashes: stashes, Created: now, Updated: now, dir: c.chatsDir()}
-		// The files are copied before anyone can see the thread, so it is never answered or deleted half way.
-		msg := ChatMsg{ID: newID("m"), Role: "user", Text: b.brief, From: threadFrom, OwnURLs: own[i], Outside: outside, At: now}
-		var failed []string
-		msg.Docs, msg.Images, failed = ch.takeFiles(par, msg.ID, files[i])
-		if len(failed) > 0 { // the thread is told, so it asks for them instead of guessing
-			msg.Text += "\n\n(Attached to the owner's message but not passed on: " + strings.Join(failed, ", ") + ".)"
-		}
-		c.chatMu.Lock()
-		if err := c.chatRoomLocked(owner, true); err != nil {
-			c.chatMu.Unlock()
-			c.dropChatFiles(ch.ID)
+	for _, b := range blocks {
+		ch, err := c.makeThread(p, parentID, b, "", outside)
+		if err != nil {
 			return ids, err
 		}
-		c.chats[ch.ID] = ch
-		c.chatMu.Unlock()
 		ch.mu.Lock()
-		ch.Messages = append(ch.Messages, msg)
 		c.beginAnswerLocked(ch, nil, 0) // unlocks ch.mu
 		ids = append(ids, ch.ID)
 	}
 	return ids, nil
+}
+
+// makeThread makes one thread of the project chat parentID with the brief as its first message, not answered yet.
+// node answers it; "" is the choice of the message being answered now.
+func (c *Controller) makeThread(p *Project, parentID string, b threadBlock, node string, outside bool) (*Chat, error) {
+	par := c.getChat(parentID)
+	if par == nil {
+		return nil, errors.New("the project chat is gone")
+	}
+	beside := c.workingBeside(p, par)
+	par.mu.Lock()
+	node = firstNonEmpty(node, par.answerNode, par.Node)
+	parent := par.ParentID
+	now := time.Now()
+	ch := &Chat{ID: newID("chat"), Owner: par.Owner, Title: b.title, ProjectID: p.ID, ParentID: parentID,
+		RunCode: par.RunCode, NetOpen: par.NetOpen, Instructions: par.Instructions, Stashes: append([]string(nil), par.Stashes...),
+		Created: now, Updated: now, dir: c.chatsDir()}
+	msg := ChatMsg{ID: newID("m"), Role: "user", From: threadFrom, Outside: outside, At: now}
+	files, words := threadFiles{}, b.own
+	if words == nil {
+		files, words = filesForThread(par.Messages, b.brief), forwarded(par.Messages)
+	}
+	msg.handOver(words, b.brief, b.part)
+	msg.OwnURLs = par.ownURLsIn(msg.Text)
+	par.mu.Unlock()
+	if parent != "" {
+		return nil, errThreadInThread
+	}
+	if node == chatResearch || node == "" {
+		node = chatPlanner
+	}
+	ch.Node = node
+	// The files are copied before anyone can see the thread, so it is never answered or deleted half way.
+	var failed []string
+	msg.Docs, msg.Images, failed = ch.takeFiles(par, msg.ID, files)
+	if len(failed) > 0 { // the thread is told, so it asks for them instead of guessing
+		msg.addNote("(Attached to the owner's message but not passed on: " + strings.Join(failed, ", ") + ".)")
+	}
+	if beside != "" {
+		msg.addNote(beside)
+	}
+	ch.Messages = []ChatMsg{msg}
+	c.chatMu.Lock()
+	if err := c.chatRoomLocked(ch.Owner, true); err != nil {
+		c.chatMu.Unlock()
+		c.dropChatFiles(ch.ID)
+		return nil, err
+	}
+	c.chats[ch.ID] = ch
+	c.chatMu.Unlock()
+	return ch, nil
+}
+
+const maxBeside = 5 // working threads a new one is told about
+
+// workingBeside tells a new thread which others of its project work right now, so that it leaves their part alone: it
+// cannot see them. "" when none does.
+func (c *Controller) workingBeside(p *Project, par *Chat) string {
+	par.mu.Lock()
+	uid := par.Owner
+	par.mu.Unlock()
+	works, names := c.threadWorks(p, uid), []string(nil)
+	for _, th := range c.projectThreads(p, uid) {
+		th.mu.Lock()
+		if threadStateLocked(th, works[th.ID]) == "working" && len(names) < maxBeside {
+			names = append(names, strconv.Quote(oneLine(th.Title)))
+		}
+		th.mu.Unlock()
+	}
+	if len(names) == 0 {
+		return ""
+	}
+	return "(Also being worked on in other threads now: " + strings.Join(names, ", ") + ". Leave the files and decisions of that work to them.)"
 }
 
 const threadLastOutside = "(not shown here: it used text from the web or another outside source; read_thread shows it)"
@@ -224,16 +277,21 @@ const threadLastOutside = "(not shown here: it used text from the web or another
 // read_thread shows such an answer and marks what is written from it.
 func (c *Controller) projectThreadsState(p *Project, uid string) string {
 	type row struct {
-		title, id, state, last, doing string
-		at                            time.Time
+		title, id, state, last, doing, owner string
+		at                                   time.Time
 	}
-	needs := c.threadsNeedingOwner(p, uid)
+	works := c.threadWorks(p, uid)
 	var rows []row
 	for _, ch := range c.projectThreads(p, uid) {
 		ch.mu.Lock()
-		r := row{title: ch.Title, id: ch.ID, state: threadStateLocked(ch, needs[ch.ID]), at: ch.Updated}
+		r := row{title: ch.Title, id: ch.ID, state: threadStateLocked(ch, works[ch.ID]), at: ch.Updated, owner: ownerInThreadLocked(ch)}
+		if ch.Resolved {
+			r.state += ", resolved by the owner"
+		}
 		if ch.Busy != "" {
 			r.doing = threadDoingLocked(ch, time.Now())
+		} else if w := works[ch.ID]; w.needs || w.working {
+			r.doing = w.line
 		}
 		for i := len(ch.Messages) - 1; i >= 0; i-- {
 			if m := ch.Messages[i]; m.Role == "assistant" && m.Error == "" && m.Text != "" {
@@ -260,6 +318,9 @@ func (c *Controller) projectThreadsState(p *Project, uid string) string {
 		fmt.Fprintf(&b, "- %s (%s) [%s]\n", r.title, r.id, r.state)
 		if r.doing != "" {
 			fmt.Fprintf(&b, "  now: %s\n", r.doing)
+		}
+		if r.owner != "" {
+			fmt.Fprintf(&b, "  the owner wrote there: %s\n", clip(oneLine(r.owner), 300))
 		}
 		if r.last != "" {
 			n := 400

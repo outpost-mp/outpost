@@ -3,7 +3,7 @@
 # Shots: run/shots/plannerpick/.
 import asyncio, os
 from playwright.async_api import async_playwright
-from pwlaunch import launch, console_noise
+from pwlaunch import launch, console_noise, pick_mode
 E = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
 U = "https://127.0.0.1:18460"
 S = E + "shots/plannerpick/"; os.makedirs(S, exist_ok=True)
@@ -21,7 +21,7 @@ async def main():
             await pg.wait_for_function("() => !!state && !!me")
             return pg
         async def task_mode(pg):
-            await pg.goto(U + "/#/chat"); await pg.click("#pj-mode [data-mode=task]"); await pg.wait_for_selector("#pick-btn", state="visible")
+            await pg.goto(U + "/#/chat"); await pick_mode(pg, "task"); await pg.wait_for_selector("#pick-btn", state="visible")
         label = lambda pg: pg.evaluate("() => document.getElementById('pick-btn').getAttribute('aria-label')")
         async def pick_paid(pg, key="claude:claude-sonnet-5-6"):
             await pg.click("#pick-btn"); await pg.wait_for_selector("#pick-menu [data-pick]")
@@ -112,7 +112,7 @@ async def main():
         # a project's chat: Claude for one message, then the project's own choice again
         pid = (await pg.evaluate(POST, ["/api/projects", {"name": "Picker check", "planner": "auto"}]))["id"]
         try:
-            await pg.goto(U + f"/#/projects/{pid}"); await pg.wait_for_selector("#pick-btn", state="visible"); await pg.click("#pj-mode [data-mode=ask]")
+            await pg.goto(U + f"/#/projects/{pid}"); await pg.wait_for_selector("#pick-btn", state="visible"); await pick_mode(pg, "ask")
             await pg.wait_for_function("() => chatProject && projectById(chatProject)")
             assert "Claude" not in await label(pg), await label(pg)
             await pick_paid(pg)
@@ -124,7 +124,7 @@ async def main():
             assert "Sonnet 5.6" in c["last"]["node"] and c["node"] == "planner", c
             assert "Claude" not in await label(pg), "after the message: " + await label(pg)
             # a paid model picked for a task stays in the place where it was picked
-            await pg.click("#pj-mode [data-mode=task]"); await pick_paid(pg); await pg.click('[data-pick-for="more"]'); await pg.keyboard.press("Escape")
+            await pick_mode(pg, "task"); await pick_paid(pg); await pg.click('[data-pick-for="more"]'); await pg.keyboard.press("Escape")
             assert "whole task" in await label(pg), await label(pg)
             await task_mode(pg); await pg.wait_for_function("() => !chatProject")
             assert "Sonnet 5.6" not in await label(pg), "picked in the project, still set in a new chat: " + await label(pg)

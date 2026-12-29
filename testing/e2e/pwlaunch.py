@@ -121,3 +121,17 @@ async def gone(pg, sel, timeout=30000):
             return
         await pg.wait_for_timeout(100)
     raise AssertionError("still there: " + sel)
+
+
+async def pick_mode(pg, mode):
+    """Ask, Task or Research for the next message: the switch of a plain chat, the ＋ menu and its chip in a project."""
+    switch = pg.locator(f"#pj-mode [data-mode={mode}]")
+    if await switch.is_visible():
+        await switch.click()
+        return
+    chip = pg.locator('[data-sk-chip="mode"]')
+    if await chip.count():
+        await chip.first.click()
+    if mode != "ask":
+        await pg.click("#chat-plus")
+        await pg.click(f'[data-sk-menu="mode-{mode}"]')

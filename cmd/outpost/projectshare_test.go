@@ -262,11 +262,12 @@ func TestMemberChatBlocksStartMemberTasks(t *testing.T) {
 	ch := &Chat{ID: "chat_b", Owner: "uB", ProjectID: "pA", Messages: []ChatMsg{}, dir: c.chatsDir()}
 	c.chats = map[string]*Chat{ch.ID: ch}
 	msg := c.projectBlocks(p, ch.ID, "On it.\n[start task]\nadd a readme\n[/start task]", offerScope{project: p}, false)
-	if len(msg.Tasks) != 1 {
+	if len(msg.Threads) != 1 {
 		t.Fatalf("task not started: %+v", msg)
 	}
+	tid := threadTask(t, c, msg.Threads[0]).ID
 	c.mu.Lock()
-	started := c.tasks[msg.Tasks[0]]
+	started := c.tasks[tid]
 	owner := started.Owner
 	c.mu.Unlock()
 	if !owns("uB", owner) {

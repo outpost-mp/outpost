@@ -155,22 +155,22 @@ func TestProjectChatHandlers(t *testing.T) {
 	if tk == nil || ch == nil {
 		t.Fatalf("no task or chat: %+v", out)
 	}
-	if tk.Prompt != "Paint it red" || tk.ProjectID != "proj_a" || tk.ChatID != ch.ID || tk.Owner != "uB" {
+	if tk.Prompt != "Paint it red" || tk.ProjectID != "proj_a" || c.getChat(tk.ChatID).ParentID != ch.ID || tk.Owner != "uB" {
 		t.Errorf("the task is %q in %q of %q for %q", tk.Prompt, tk.ProjectID, tk.ChatID, tk.Owner)
 	}
 	if ch.ProjectID != "proj_a" || ch.Node != chatPlanner || ch.Owner != "uB" || p.ConvChatID != ch.ID {
 		t.Errorf("the chat is %+v, the project's chat %q", ch, p.ConvChatID)
 	}
 	msgs := onDisk(t, c, ch.ID).Messages
-	if len(msgs) != 1 || msgs[0].Role != "user" || msgs[0].Text != "Paint it red" || !slices.Equal(msgs[0].Tasks, []string{tk.ID}) || msgs[0].At.IsZero() {
+	if len(msgs) != 1 || msgs[0].Role != "user" || msgs[0].Text != "Paint it red" || !slices.Equal(msgs[0].Threads, []string{tk.ChatID}) || msgs[0].At.IsZero() {
 		t.Errorf("the chat has on disk %+v", msgs)
 	}
 	send(200, "/api/chats/"+ch.ID+"/task", `{"prompt":"And blue"}`)
-	if t2 := c.getTask(out.Task); t2 == nil || t2.ChatID != ch.ID || t2.ProjectID != "proj_a" || len(ch.Messages) != 2 {
+	if t2 := c.getTask(out.Task); t2 == nil || t2.ChatID == ch.ID || t2.ProjectID != "proj_a" || len(ch.Messages) != 2 {
 		t.Errorf("the second task is %+v", t2)
 	}
 	send(200, "/api/projects/proj_a/chat", `{"text":"And green","mode":"task"}`)
-	if t3 := c.getTask(out.Task); t3 == nil || t3.ChatID != ch.ID || t3.Prompt != "And green" {
+	if t3 := c.getTask(out.Task); t3 == nil || t3.ChatID == ch.ID || t3.Prompt != "And green" {
 		t.Errorf("the third task is %+v", t3)
 	}
 	for _, pid := range []string{"", "inbox"} {
@@ -330,14 +330,14 @@ func TestProjectActionsWithoutWords(t *testing.T) {
 	scope := offerScope{project: p}
 	block := func(kind, text string) string { return "[start " + kind + "]\n" + text + "\n[/start " + kind + "]\n" }
 	m := c.projectBlocks(p, ch.ID, block("task", "Paint:\n```\nred\n```\nnow"), scope, false)
-	if m.Text != "Started a task for this:" || len(m.Tasks) != 1 || m.Error != "" {
+	if m.Text != "Started a thread for this:" || len(m.Threads) != 1 || m.Error != "" {
 		t.Fatalf("one task: %+v", m)
 	}
-	if tk := c.getTask(m.Tasks[0]); tk.Prompt != "Paint:\n```\nred\n```\nnow" || !tk.FromChat || tk.ChatID != ch.ID || tk.HoldReason != "" {
+	if tk := threadTask(t, c, m.Threads[0]); tk.Prompt != "Paint:\n```\nred\n```\nnow" || !tk.FromChat || c.getChat(tk.ChatID).ParentID != ch.ID || tk.HoldReason != "" {
 		t.Errorf("the task is %+v", tk)
 	}
 	m = c.projectBlocks(p, ch.ID, block("task", "one")+block("task", "two"), scope, true)
-	if m.Text != "Started 2 tasks:" || c.getTask(m.Tasks[0]).HoldReason != taintedHold {
+	if m.Text != "Started 2 threads:" || threadTask(t, c, m.Threads[0]).HoldReason != taintedHold {
 		t.Errorf("two tasks: %+v", m)
 	}
 	m = c.projectBlocks(p, ch.ID, block("thread", "Title: Look\nBrief: at\n> this\nplease"), scope, false)
@@ -346,7 +346,7 @@ func TestProjectActionsWithoutWords(t *testing.T) {
 	}
 	th := c.getChat(m.Threads[0])
 	waitChatIdle(t, th, 2)
-	if th.Title != "Look" || th.Messages[0].Text != "at\n> this\nplease" || th.Owner != ch.Owner || th.ProjectID != p.ID || th.ParentID != ch.ID {
+	if th.Title != "Look" || !strings.HasPrefix(th.Messages[0].Coord, "at\n> this\nplease\n\n(Also being worked on") || len(th.Messages[0].Fwd) != 1 || th.Messages[0].Fwd[0].Text != "hello" || th.Owner != ch.Owner || th.ProjectID != p.ID || th.ParentID != ch.ID {
 		t.Errorf("the thread is %q %+v", th.Title, th.Messages[0])
 	}
 	m = c.projectBlocks(p, ch.ID, "[to thread]\nThread: Look\nMessage: and\n> that\ntoo\n[/to thread]", scope, false)
@@ -354,7 +354,7 @@ func TestProjectActionsWithoutWords(t *testing.T) {
 		t.Errorf("a message to a thread: %+v", m)
 	}
 	waitChatIdle(t, th, 4)
-	if th.Messages[2].Text != "and\n> that\ntoo" {
+	if th.Messages[2].Coord != "and\n> that\ntoo" {
 		t.Errorf("the thread got %q", th.Messages[2].Text)
 	}
 	// Nothing came of the answer: the reason is shown, not "the model sent an empty answer".
@@ -367,7 +367,7 @@ func TestProjectActionsWithoutWords(t *testing.T) {
 		t.Errorf("the words became %q", m.Text)
 	}
 	quoted := "Write it like this:\n```\n[start task]\nx\n[/start task]\n```"
-	if m = c.projectBlocks(p, ch.ID, quoted, scope, false); m.Text != quoted || len(m.Tasks) != 0 {
+	if m = c.projectBlocks(p, ch.ID, quoted, scope, false); m.Text != quoted || len(m.Tasks)+len(m.Threads) != 0 {
 		t.Errorf("a quoted block: %+v", m)
 	}
 	// A task that cannot start is said, and the others still start.
@@ -376,7 +376,7 @@ func TestProjectActionsWithoutWords(t *testing.T) {
 		t.Errorf("a refused task: %+v", m)
 	}
 	c.settings.ChatWebSearch = true
-	if m = c.projectBlocks(p, ch.ID, "[start research]\nHow?\n[/start research]", scope, false); m.Text != "Starting research on: How?" || m.research != "How?" {
+	if m = c.projectBlocks(p, ch.ID, "[start research]\nHow?\n[/start research]", scope, false); m.Text != "Started a thread for this:" || len(m.Threads) != 1 || m.research != "" {
 		t.Errorf("research: %+v", m)
 	}
 }
@@ -422,16 +422,16 @@ func TestThreadTranscriptAndState(t *testing.T) {
 	ths[0].Messages = append(ths[0].Messages, ChatMsg{Role: "assistant", Text: "not this", Error: "broke"}, ChatMsg{Role: "user", Text: "nor this"})
 	ths[0].mu.Unlock()
 	list := c.projectThreadsState(p, "")
-	a, b := strings.Index(list, "- Look at the roof ("+th.ID+") [waiting on the owner]\n  latest answer: "+threadLastOutside+"\n"), strings.Index(list, "- Second ("+ths[1].ID+") [answered]\n  latest answer: echo: ")
+	a, b := strings.Index(list, "- Look at the roof ("+th.ID+") [waiting on the owner]\n  now: The plan is waiting for your approval.\n  the owner wrote there: nor this\n  latest answer: "+threadLastOutside+"\n"), strings.Index(list, "- Second ("+ths[1].ID+") [answered]\n  latest answer: echo: ")
 	if a < 0 || b < a || !strings.Contains(list, "Threads in this project (newest first):\n") {
 		t.Errorf("the list of threads reads\n%s", list)
 	}
 	for in, want := range map[string]string{"Done.": "answered", "Shall I?": "waiting on the owner", "**Shall I?**": "waiting on the owner"} {
-		if got := threadStateLocked(&Chat{Messages: []ChatMsg{{Role: "assistant", Text: "Older?"}, {Role: "assistant", Text: in}, {Role: "assistant", Text: "x?", Error: "e"}, {Role: "user", Text: "y?"}}}, false); got != want {
+		if got := threadStateLocked(&Chat{Messages: []ChatMsg{{Role: "assistant", Text: "Older?"}, {Role: "assistant", Text: in}, {Role: "assistant", Text: "x?", Error: "e"}, {Role: "user", Text: "y?"}}}, threadWork{}); got != want {
 			t.Errorf("after %q the state is %q", in, got)
 		}
 	}
-	if threadStateLocked(&Chat{Busy: "answering"}, true) != "working" {
+	if threadStateLocked(&Chat{Busy: "answering"}, threadWork{needs: true}) != "working" {
 		t.Error("a busy thread is working")
 	}
 	// A thread the owner's message names is read along, two at most.
@@ -480,7 +480,7 @@ func TestStatusPostKindsAndCounts(t *testing.T) {
 		t.Errorf("the counts are %+v", post)
 	}
 	note := post.modelNote()
-	if !strings.Contains(note, "\nStill working: task \"Title of task_run\" (task_run).") || strings.Contains(note, "Still working: thread \"Asks\"") || !strings.Contains(note, "One thing needs you.") {
+	if !strings.Contains(note, "\nStill working: task \"Title of task_run\" (task_run).") || strings.Contains(note, "Still working: thread \"Asks\"") || !strings.Contains(note, "\n- Broke: ") || strings.Contains(note, "- Works: ") || !strings.Contains(note, "do not ask it again") {
 		t.Errorf("the note to the model reads %s", note)
 	}
 	for _, tc := range []struct{ status, state, line string }{{"awaiting_approval", "needs", "The plan is waiting for your approval."}, {"awaiting_answers", "needs", "It has questions for you."},

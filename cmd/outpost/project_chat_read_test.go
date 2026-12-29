@@ -20,7 +20,7 @@ func TestStatusPostSeesTaskOfThread(t *testing.T) {
 	tk.ChatID, tk.FromChat = ths[0].ID, true
 	for _, errText := range []string{"", "no node is ready"} {
 		post := c.statusPostFor(main.ID, []threadReport{{id: ths[0].ID, title: "Build the parser", text: "I started a task for it.", errText: errText}})
-		if post.Needs != 1 || post.Items[0].Line != threadTaskWaits || post.Summary != "One thing needs you." {
+		if post.Needs != 1 || post.Items[0].Line != "The plan is waiting for your approval." || post.Summary != "One thing needs you." {
 			t.Errorf("%q %+v", post.Summary, post.Items)
 		}
 	}
@@ -183,8 +183,8 @@ func TestBusyThreadGetsMessageLater(t *testing.T) {
 		th.mu.Lock()
 		var got []string
 		for _, m := range th.Messages {
-			if strings.HasPrefix(m.Text, "also check") {
-				got = append(got, m.Text)
+			if strings.HasPrefix(m.asked(), "also check") {
+				got = append(got, m.asked())
 			}
 		}
 		idle := th.Busy == ""

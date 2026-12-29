@@ -65,6 +65,8 @@ func (c *Controller) beginProjectResearchLocked(ch *Chat, p *Project, question s
 		taskLive.changed("chat_" + ch.ID)
 		if msg.Error == "" && strings.TrimSpace(msg.Text) != "" {
 			c.researchFinishedToChat(ch.ID, question, msg.Saved)
+		} else if ch.parentID() != "" {
+			c.threadAnswered(ch, msg) // nothing to go on with in the thread, but the project chat must not wait for it
 		}
 	}()
 }

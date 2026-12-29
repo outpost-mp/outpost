@@ -15,7 +15,7 @@ import (
 
 // statusHoldMax is how long finished work is held while other threads or tasks of the same project
 // chat are still working. After it the list is posted with those under "Still working".
-var statusHoldMax = 10 * time.Minute
+var statusHoldMax = time.Minute
 
 const (
 	statusMaxItems = 20  // items shown on one list
@@ -40,7 +40,10 @@ type StatusItem struct {
 	Title string   `json:"title"` // as it was when the list was written
 	State string   `json:"state"` // needs | done | failed | working
 	Line  string   `json:"line,omitempty"`
-	PRs   []string `json:"prs,omitempty"` // pull request links
+	PRs   []string `json:"prs,omitempty"`   // pull request links
+	Check string   `json:"check,omitempty"` // what the controller knows is not checked, whatever a model says of it
+	Ask   *AskCard `json:"ask,omitempty"`   // the question it waits with, answered on the page (project_ask.go)
+	Work  bool     `json:"work,omitempty"`  // a thread that ran a task, whose next step the project chat may start
 }
 
 var (
@@ -73,7 +76,7 @@ func statusLine(text string) string {
 // hasTaskResult reports whether the post carries a finished task (not only threads, or tasks still working).
 func (p *StatusPost) hasTaskResult() bool {
 	for _, si := range p.Items {
-		if si.Kind == "task" && si.State != "working" {
+		if (si.Kind == "task" || si.Work) && si.State != "working" {
 			return true
 		}
 	}
@@ -82,6 +85,9 @@ func (p *StatusPost) hasTaskResult() bool {
 
 // lastQuestion is the last sentence of an answer that ends with a question, for a thread waiting on the owner.
 func lastQuestion(text string) string {
+	if _, q, ok := splitAsk(text); ok {
+		return clip(q.Question, statusLineLen)
+	}
 	t := strings.TrimSpace(mdMarkRe.ReplaceAllString(mdLinkRe.ReplaceAllString(text, "$1"), ""))
 	t = strings.TrimRight(t, " )\"'\n") // as threadStateLocked reads it: "(fix it?)" is a question
 	if i := strings.LastIndexAny(strings.TrimRight(t, "? \n"), ".!?\n"); i >= 0 {
@@ -123,10 +129,9 @@ func (c *Controller) statusPostFor(parent string, items []threadReport) *StatusP
 	}
 	in := map[string]bool{}
 	post := &StatusPost{}
-	threadPRs := c.threadTaskPRs(pid)
-	needs := map[string]bool{} // threads with a task that waits for the owner
+	works := map[string]threadWork{}
 	if p := c.getProject(pid); p != nil {
-		needs = c.threadsNeedingOwner(p, owner)
+		works = c.threadWorks(p, owner)
 	}
 	for _, it := range items {
 		in[it.id] = true
@@ -138,21 +143,27 @@ func (c *Controller) statusPostFor(parent string, items []threadReport) *StatusP
 		if th := c.getChat(it.id); th != nil {
 			th.mu.Lock()
 			si.Title = th.Title
-			switch threadStateLocked(th, needs[it.id]) {
+			switch threadStateLocked(th, works[it.id]) {
 			case "working":
 				si.State = "working"
 			case "waiting on the owner":
 				si.State, si.Line = "needs", lastQuestion(it.text)
-				if needs[it.id] {
-					si.Line = threadTaskWaits
+				if w := works[it.id]; w.needs {
+					si.Line, si.Ask = w.line, w.ask
+				} else {
+					si.Ask = askOfAnswer(lastAnswerLocked(th))
 				}
 			}
 			th.mu.Unlock()
 		}
-		if it.errText != "" && !needs[it.id] {
+		if it.errText != "" && !works[it.id].needs {
 			si.State, si.Line = "failed", "Could not answer: "+clip(it.errText, statusLineLen)
 		}
-		si.PRs = addPRs(prLinkRe.FindAllString(it.text, -1), threadPRs[it.id]...)
+		if l := works[it.id].last; l != nil && it.worked {
+			si.Check = l.Check
+		}
+		si.PRs = addPRs(prLinkRe.FindAllString(it.text, -1), works[it.id].prs...)
+		si.Work = it.worked
 		post.Items = append(post.Items, si)
 	}
 	// Still working: threads the project chat briefed that are answering, and tasks it started.
@@ -166,8 +177,9 @@ func (c *Controller) statusPostFor(parent string, items []threadReport) *StatusP
 	c.chatMu.Unlock()
 	for _, ch := range threads {
 		ch.mu.Lock()
-		if ch.ParentID == parent && ch.Busy != "" && routedFromProjectChat(ch.Messages) {
-			post.Items = append(post.Items, StatusItem{Kind: "thread", ID: ch.ID, Title: ch.Title, State: "working", Line: "Answering."})
+		if w := works[ch.ID]; ch.ParentID == parent && (ch.Busy != "" && reportsUp(ch.Messages) || ch.Busy == "" && w.working && !w.needs) {
+			line := firstNonEmpty(w.line, "Answering.")
+			post.Items = append(post.Items, StatusItem{Kind: "thread", ID: ch.ID, Title: ch.Title, State: "working", Line: line})
 		}
 		ch.mu.Unlock()
 	}
@@ -228,6 +240,15 @@ func taskWorkingStatus(s string) bool {
 	return false
 }
 
+func lastTaskQuestions(msgs []TaskMessage) []Question {
+	for i := len(msgs) - 1; i >= 0; i-- {
+		if msgs[i].Kind == "questions" {
+			return msgs[i].Questions
+		}
+	}
+	return nil
+}
+
 // taskStatusItem is one task's line: how it ended (or how far it is) and its pull request.
 func taskStatusItem(t *Task) StatusItem {
 	t.mu.Lock()
@@ -236,12 +257,15 @@ func taskStatusItem(t *Task) StatusItem {
 	si := StatusItem{Kind: "task", ID: t.ID, Title: s.Title}
 	switch {
 	case s.NeedsYou:
-		si.State = "needs"
+		si.State, si.Ask = "needs", askOfTaskLocked(t)
 		switch t.Status {
 		case "awaiting_approval":
 			si.Line = "The plan is waiting for your approval."
 		case "awaiting_answers":
 			si.Line = "It has questions for you."
+			if qs := lastTaskQuestions(t.Messages); len(qs) == 1 {
+				si.Line = clip(oneLine(qs[0].Question), statusLineLen)
+			}
 		case "done":
 			if t.Held {
 				si.Line = "Not committed yet: " + lossText(t.Losses) + ". It waits for you."
@@ -250,6 +274,9 @@ func taskStatusItem(t *Task) StatusItem {
 			}
 		default:
 			si.Line = "It is waiting on you."
+			if si.Ask != nil && si.Ask.Kind == "agent" {
+				si.Line = clip(oneLine(si.Ask.Questions[0].Question), statusLineLen)
+			}
 		}
 	case t.Status == "done":
 		si.State, si.Line = "done", statusLine(resultText(t))
@@ -265,30 +292,16 @@ func taskStatusItem(t *Task) StatusItem {
 			si.Line = fmt.Sprintf("Working, %d of %d subtasks done.", s.Done, s.Total)
 		}
 	}
+	if t.Status == "done" {
+		switch {
+		case t.TestStatus == "failing":
+			si.Check = "The tests still fail."
+		case t.TestStatus == "skipped" && t.Plan != nil && t.Plan.TestCommand != "":
+			si.Check = "The tests were not run."
+		}
+	}
 	si.PRs = addPRs(nil, t.feedLocked().PR)
 	return si
-}
-
-// threadTaskPRs maps thread id to the pull requests of the tasks it started, for one project.
-func (c *Controller) threadTaskPRs(pid string) map[string][]string {
-	c.mu.Lock()
-	var list []*Task
-	for _, t := range c.tasks {
-		if t.ProjectID == pid && t.ChatID != "" {
-			list = append(list, t)
-		}
-	}
-	c.mu.Unlock()
-	out := map[string][]string{}
-	for _, t := range list {
-		t.mu.Lock()
-		pr, chat := t.feedLocked().PR, t.ChatID
-		t.mu.Unlock()
-		if pr != "" {
-			out[chat] = addPRs(out[chat], pr)
-		}
-	}
-	return out
 }
 
 // label is the line the owner sees above the list: "4 threads", "2 threads, 1 task".
@@ -311,15 +324,37 @@ func (p *StatusPost) label() string {
 	return strings.Join(parts, ", ")
 }
 
-// modelNote tells the model what the owner already sees, so its answer does not repeat the list.
+// modelNote tells the model what the owner already sees, so its answer does not repeat it, and how to write one that
+// goes into the list (foldReport).
 func (p *StatusPost) modelNote() string {
 	var b strings.Builder
-	b.WriteString("\n\nThe owner already sees a status list of these, with links: " + p.Summary)
+	many := p.settled() > 1
+	if !many {
+		b.WriteString("\n\nAbove your answer the owner sees only the name and state of the thread, with a link. So say what came out of it.")
+	}
+	asks := false
 	for _, si := range p.Items {
 		if si.State == "working" {
 			fmt.Fprintf(&b, "\nStill working: %s %q (%s).", si.Kind, si.Title, si.ID)
 		}
+		if si.Check != "" {
+			fmt.Fprintf(&b, "\nThe owner sees beside %q: %s Do not claim otherwise.", si.Title, si.Check)
+		}
+		asks = asks || si.Ask != nil
 	}
-	b.WriteString("\nSo do not repeat it item by item: in one to three sentences say what matters (a decision, a next step, a problem), or that all is done.")
+	if many {
+		b.WriteString("\n\nAnswer with one line for each of these, in this form:")
+		for _, si := range p.Items {
+			if si.State != "working" {
+				fmt.Fprintf(&b, "\n- %s: (one or two short sentences: what was found or done, how it was checked, what is left)", oneLine(si.Title))
+			}
+		}
+		b.WriteString("\nWrite one opening sentence before the lines only if something matters across them. Outpost puts the lines into a list with links, grouped by state, so write no headings and no states.")
+	} else {
+		b.WriteString("\nBegin with the result, in one to four short sentences: what was found or done, how it was checked, and any decision or problem that is left. Do not write headings or a status list, and do not say that a thread answered.")
+	}
+	if asks {
+		b.WriteString("\nWhat waits for the owner is shown as a card they can answer: do not ask it again.")
+	}
 	return b.String()
 }

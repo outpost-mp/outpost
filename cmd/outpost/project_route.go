@@ -22,7 +22,7 @@ Brief: Review the parser module and write up how it handles errors, with example
 - Files to build, change or fix: start a task, as described next. Example, "Add a --verbose flag to the CLI".
 - More for a thread that already exists ("also", "tell the X thread"): a [to thread] block, as described below.
 A review is never a task: tasks write files. Always say in a line what you started.
-Files attached to the owner's message go with the thread. To pass it a file attached earlier, name the file in the brief.
+The thread also gets the owner's message word for word, with its files. So the brief says what helps beyond it: how you read the request, what the thread has to know from this chat, what to look out for, and which other threads work on the same files. Never tell it something the owner did not say as if they had. To pass it a file attached earlier, name the file in the brief.
 
 `
 
@@ -79,7 +79,7 @@ func (c *Controller) ownerAsk(chatID string) (text, auto string) {
 	newest := true
 	for i := len(ch.Messages) - 1; i >= 0; i-- {
 		m := ch.Messages[i]
-		if m.Role == "user" && len(m.Tasks) > 0 {
+		if m.Role == "user" && len(m.Tasks)+len(m.Threads) > 0 {
 			continue // started with the Task choice, maybe while an answer was being written: nobody answers it
 		}
 		first := newest
@@ -156,7 +156,7 @@ func (ch *Chat) reviewOnly() bool {
 		if m.Role != "user" || m.Auto != "" {
 			continue
 		}
-		if m.From != threadFrom || buildWordRe.MatchString(m.Text) || first && !reviewIntent(m.Text) {
+		if m.From != threadFrom || buildWordRe.MatchString(m.asked()) || first && !reviewIntent(m.asked()) {
 			return false
 		}
 		first = false

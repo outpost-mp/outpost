@@ -7,8 +7,6 @@ let chatESAt = 0, chatConnLost = false, chatES = null, chatESId = '', chatCur = 
 // is moved into the middle of the page (project.js pjPlaceChat). chatProject is the project id while it shows one
 // of a project's conversations; chatWant is the chat id it should show ('' is a new, empty one).
 let chatProject = '', chatWant = '';
-// chatSentAt: when this browser last sent in a project chat; the answer to it opens the first thread it started (pjThreadOpen).
-let chatSentAt = 0;
 const chatVisible = () => page === 'chat' || (page === 'project' && !!chatProject);
 const chatShows = (id) => chatWant === id && chatVisible();
 // On a phone: Enter makes a new line (the Send button sends); Ctrl+Enter still sends from a keyboard.
@@ -33,7 +31,7 @@ function chatLeave(to) {
 // What was set for a chat not started yet stays with it, as the text and the files do, while another page is looked at.
 function chatPendingReset() { chatPendingInstr = null; chatPendingRun = null; chatPendingNet = false; chatPendingStash = []; if (typeof cnPending !== 'undefined') cnPending = []; }
 // to is the chat that is opened next; without it, the project page does not know yet which one that will be.
-function chatReset(to = (pageArg || '') + '/?') { chatCur = null; chatFromId = ''; chatNodeFor = ''; chatTyped = {}; chatLive = {}; chatLast = null; chatPickOpen = false; chatEditing = null; chatSaid = null; chatPromptKey = ''; chatReplySet(''); chatReactNote = null; if (to !== chatAlong) chatPendingReset(); taskPick = null; chatLeave(to); } // a paid model picked for a task here stays here
+function chatReset(to = (pageArg || '') + '/?') { chatCur = null; chatNewFor = chatNewId = ''; chatFromId = ''; chatNodeFor = ''; chatTyped = {}; chatLive = {}; chatLast = null; chatPickOpen = false; chatEditing = null; chatSaid = null; chatPromptKey = ''; chatReplySet(''); chatReactNote = null; if (to !== chatAlong) chatPendingReset(); taskPick = null; chatLeave(to); } // a paid model picked for a task here stays here
 async function chatOpen(id) {
   chatReset('/' + (id || '')); chatProject = ''; chatWant = id || ''; chatQueueLeave(chatWant);
   if (chatNodeAway()) $('chat-node').value = 'auto'; // the last chat waits for its node, another one does not
@@ -60,8 +58,7 @@ async function chatOpenProject(pid, id) {
 function chatChrome() {
   const proj = !!chatProject;
   $('chat-main').classList.toggle('in-project', proj);
-  $('pj-mode').classList.remove('hidden');
-  $('pj-mode').classList.toggle('plain', !proj); // a plain chat has the same Ask | Task | Research switch as a project
+  $('pj-mode').classList.toggle('hidden', proj); // a project decides that itself; the ＋ menu says it outright (chatskills.js)
   $('chat-note').classList.add('hidden'); // the wait rule shows in the answer while a chat waits for a node
   // In a project the chat's own top row (title, Instructions, New thread) joins the project's header, so the page has
   // one header row; a plain chat, and a thread in the pane (its own page), keep it above the messages.
@@ -214,7 +211,7 @@ async function chatLoad(id) {
   if (!chatShows(id) || seq < chatLoadShown) return;
   chatLoadShown = seq; clearTimeout(chatAgain); chatLoadBad = false;
   chatQueueLeave(id);
-  chatCur = c;
+  chatCur = c; chatNewMark(c);
   chatQueueRestore(c);
   if (!c.busy) chatLast = null;
   // Only once: a chat loads again whenever something in it changes, and that must not undo a choice made for the next message.
@@ -225,7 +222,6 @@ async function chatLoad(id) {
   chatRender();
   chatStream(id);
   if (chatProject && typeof pjConvChanged === 'function') pjConvChanged(chatCur);
-  chatThreadOpen();
   chatQueueFlush();
 }
 // chatBoxAdd puts text back in the box, under what is already there.
@@ -310,15 +306,6 @@ function chatStream(id) {
 let chatKick = null;
 function chatLoadSoon(id) { clearTimeout(chatKick); chatKick = setTimeout(() => { if (chatShows(id)) { chatLoad(id); chatListChanged(); } }, 150); }
 // The sidebar lists the plain chats and the project page its conversations; both follow the pushed state or poll, so nudge them.
-// The answer to what this browser just sent in the project chat started a thread: open it in the pane, once.
-function chatThreadOpen() {
-  if (!chatSentAt || !chatProject || !chatCur || EMBED) return;
-  const last = chatCur.messages[chatCur.messages.length - 1];
-  if (!last || last.role !== 'assistant' || new Date(last.at).getTime() < chatSentAt - 60000) return; // still answering
-  const th = last.threads || [];
-  chatSentAt = 0;
-  if (th.length && page === 'project' && matchMedia('(min-width: 900px)').matches && !paneTask && !paneChatSide) location.hash = `#/projects/${chatProject}/pane/${th[0]}`;
-}
 function chatListChanged() { if (EMBED) embedTell({ changed: true }); if (chatProject) { if (typeof pjConvsFetch === 'function') pjConvsFetch(); } else if (typeof refreshGroups === 'function') refreshGroups(true); }
 // In a project the header is one row: the project chat shows no title or chat menu of its own (the project's menu has its actions); a thread shown in the main view keeps both.
 function chatTopSync() {
@@ -489,7 +476,7 @@ function chatReplySet(id) {
   bar.classList.remove('hidden');
 }
 function chatBubble(m, i, last) {
-  if (m.role === 'user' && m.auto) return m.status ? pjStatusPost(m) : `${pjAbout(m, i)}${pjTaskCards(m.tasks)}`;
+  if (m.role === 'user' && m.auto) return m.status ? pjStatusPost(m, i) : `${pjAbout(m, i)}${pjTaskCards(m.tasks)}`;
   if (m.role === 'user') {
     if (chatEditing === m.id) {
       return `<div class="bubble-row"><div class="bubble-edit"><textarea id="chat-edit-text" rows="3" aria-label="Edit message">${esc(chatTypedFor('edit', m.id) ?? m.text)}</textarea>
@@ -503,11 +490,12 @@ function chatBubble(m, i, last) {
       const what = [d.pages && `${d.pages} ${unit}${d.pages === 1 ? '' : 's'}`, `${(d.words || 0).toLocaleString()} words`, d.cut && 'cut to fit'].filter(Boolean).join(' · ');
       return `<span class="doc-chip${d.warning ? ' warn' : ''}"><span aria-hidden="true"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-doc"/></svg></span> <span class="doc-n" dir="auto">${esc(d.name)}</span> <span class="muted">${esc(what)}</span>${d.file ? ` <a href="${dsrc(d.file)}" target="_blank" rel="noopener" data-view data-view-name="${esc(d.name.replace(/\.[^.]+$/, ''))}.txt" title="Read the text taken from ${esc(d.name)}">Text</a>` : ''}${d.warning ? `<span class="doc-w">${esc(d.warning)}</span>` : ''}</span>`;
     }).join('')}</div>` : '';
-    const started = (m.tasks || []).length; // a message that started a task (project conversations) is not answered, so it is not edited
-    const acts = `<div class="chat-acts">${chatVer(m)}${started ? '' : `<button data-edit="${esc(m.id)}" data-idle title="Change this message and answer again"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-edit"/></svg> Edit</button>`}<button data-copy-msg="${i}" title="Copy the text"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-copy"/></svg> Copy</button>${started ? '' : `<button data-reply="${esc(m.id)}" title="Quote this message in your next one"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-reply"/></svg> Reply</button>`}${started ? `<span class="pj-when">started as a task</span>` : ''}</div>`;
+    const started = (m.tasks || []).length + (m.threads || []).length || m.fwd || m.coord; // a message that started a task (project conversations) is not answered, so it is not edited
+    const acts = `<div class="chat-acts">${chatVer(m)}${started ? '' : `<button data-edit="${esc(m.id)}" data-idle title="Change this message and answer again"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-edit"/></svg> Edit</button>`}<button data-copy-msg="${i}" title="Copy the text"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-copy"/></svg> Copy</button>${started ? '' : `<button data-reply="${esc(m.id)}" title="Quote this message in your next one"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-reply"/></svg> Reply</button>`}${(m.tasks || []).length + (m.threads || []).length ? `<span class="pj-when">started as a task</span>` : ''}</div>`;
+    if (chatProject && (m.fwd || m.coord)) return pjForwarded(m, pics + docs, acts) + pjTaskCards(m.tasks);
     const fwd = chatProject && chatCur.parent_id && (i === 0 || m.from) ? `<div class="pj-fwd">${EMBED ? 'Forwarded from project chat' : `<a href="#/projects/${esc(chatProject)}/chats/${esc(chatCur.parent_id)}">Forwarded from project chat</a>`} ⤴</div>` : '';
     const ago = chatProject && m.at && typeof pjAgo === 'function' ? `<div class="pj-ago">${esc(pjAgo(m.at))}</div>` : '';
-    return `<div class="bubble-row"><div class="bubble-col${chatProject ? ' pj-ucol' : ''}"><div class="bubble" data-mid="${esc(m.id)}">${chatQuoteHTML(m)}${mdTyped(m.text)}${pics}${docs}</div>${m.skill_name ? `<div class="bubble-skill" title="This message was sent with a skill">Skill: <a href="#/skills/${esc(m.skill)}">${esc(m.skill_name)}</a></div>` : ''}${acts}${fwd}${ago}</div></div>${pjTaskCards(m.tasks)}`;
+    return `<div class="bubble-row"><div class="bubble-col${chatProject ? ' pj-ucol' : ''}"><div class="bubble" data-mid="${esc(m.id)}">${chatQuoteHTML(m)}${mdTyped(m.text)}${pics}${docs}</div>${m.skill_name ? `<div class="bubble-skill" title="This message was sent with a skill">Skill: <a href="#/skills/${esc(m.skill)}">${esc(m.skill_name)}</a></div>` : ''}${acts}${fwd}${ago}</div></div>${pjTaskCards(m.tasks)}${pjThreadCards(m.threads)}`;
   }
   if (m.cmd) return chatCmdCard(m);
   const meta = [m.model && `${esc(m.model)}`, m.node && `on ${esc(m.node)}`, m.tok_s && `${m.tok_s} tok/s`, chatCacheTag(m), m.note && esc(m.note), chatNeedTag(m)].filter(Boolean).join(' · ');
@@ -522,7 +510,7 @@ function chatBubble(m, i, last) {
   const kept = chatCallsTag(m);
   const adv = m.advised ? `<span class="ans-adv">Answered with a second opinion from ${esc(m.advised)}</span>` : '';
   const foot = (det && meta) || m.react || kept || adv ? `<div class="sub ans-meta">${det ? meta : ''}${det && meta && adv ? ' · ' : ''}${adv}${kept}${m.react ? ` ${chatReactChip(m)}` : ''}</div>` : '';
-  return `<div class="chat-answer${pj ? ' pj-answer' : ''}${det ? ' det' : ''}" data-mid="${esc(m.id)}">${chatRuns(m, det)}${pj ? pjResearchHead(m) : ''}${(pj && pjRsLive(m)) || researchCard(m)}${top}${pj && m.status ? `<div class="pj-status">${pjStatusList(m)}</div>` : `<div class="chat-text md pj-answer-text">${pj ? pjLinkRefs(md(m.text), pjKnownFiles()) : md(m.text)}</div>`}${shSources(m)}${pvCards(pvCollect(m.text))}${pj ? pjResearchSaved(m) : ''}${m.held ? `<div class="sub ans-held">${esc(m.held)}</div>` : ''}${foot}${opinionCard(m)}${acts}${offerCard(m, pj ? { project: pj, chat: chatCur.id } : { chat: chatCur.id })}${memSuggestCard(m, pj ? { project: pj, chat: chatCur.id } : { chat: chatCur.id })}</div>${pjTaskCards(m.tasks)}${pj ? pjThreadCards(m.threads, m.sent_to) : ''}`;
+  return `<div class="chat-answer${pj ? ' pj-answer' : ''}${det ? ' det' : ''}" data-mid="${esc(m.id)}">${chatRuns(m, det)}${pj ? pjResearchHead(m) : ''}${(pj && pjRsLive(m)) || researchCard(m)}${top}${pj && m.status ? pjStatusAnswer(m) : `<div class="chat-text md pj-answer-text">${pj ? pjLinkRefs(md(m.ask ? m.ask.text || '' : m.text), pjKnownFiles()) : md(m.text)}</div>${pj ? (m.ask ? askCard(m.ask) : '') + pjAskUnder(i) : ''}`}${shSources(m)}${pvCards(pvCollect(m.text))}${pj ? pjResearchSaved(m) : ''}${m.held ? `<div class="sub ans-held">${esc(m.held)}</div>` : ''}${foot}${opinionCard(m)}${acts}${offerCard(m, pj ? { project: pj, chat: chatCur.id } : { chat: chatCur.id })}${memSuggestCard(m, pj ? { project: pj, chat: chatCur.id } : { chat: chatCur.id })}</div>${pjTaskCards(m.tasks)}${pj ? pjThreadCards(m.threads, m.sent_to) : ''}`;
 }
 // Second opinions (chat_opinion.go): the button shows when an advisor is chosen that did not write the answer itself.
 function opinionBtn(m) {
@@ -579,6 +567,24 @@ function chatShowEarlier(to) { // draw the messages from index to on, and keep w
   chatRender();
   box.scrollTop = box.scrollHeight - fromEnd;
 }
+// The New line: above the first message that came since this browser last had this conversation of a project open. It is
+// set when the conversation is opened or looked at again, and stays there while it is read.
+const chatIsThread = () => EMBED || !!(chatCur && chatCur.parent_id);
+let chatNewId = '', chatNewFor = '';
+function chatNewMark(c) {
+  if (!chatProject) { chatNewId = ''; return; }
+  if (chatNewFor !== c.id) {
+    chatNewFor = c.id;
+    const seen = pjSeen.seen[c.id], own = (m) => m.role === 'user' && !m.auto && !m.from;
+    const m = seen && c.messages.find((x, i) => i > 0 && new Date(x.at).getTime() > seen && !own(x));
+    chatNewId = m ? m.id : '';
+  }
+  if (document.visibilityState === 'visible' && !(pjSeen.seen[c.id] >= new Date(c.updated).getTime())) pjMarkSeen(c.id, c.updated);
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible' || !chatCur || !chatProject || !chatShows(chatCur.id)) return;
+  chatNewFor = ''; chatNewMark(chatCur); chatRender();
+});
 function chatMsgsParts() { // the messages as HTML, one piece each
   const from = chatFirstShown();
   let prev = '', n = 0;
@@ -591,7 +597,7 @@ function chatMsgsParts() { // the messages as HTML, one piece each
     const key = d && !isNaN(d) ? d.toDateString() : '';
     const sep = key && key !== prev ? `<div class="chat-day"><span>${esc(chatDayLabel(m.at))}</span></div>` : '';
     if (key) prev = key;
-    return (d && !isNaN(d) ? evsBefore(d) : '') + sep + chatBubble(m, i) + (i === 0 && chatProject && chatCur.parent_id && typeof pjThreadCard === 'function' ? pjThreadCard() : '');
+    return (d && !isNaN(d) ? evsBefore(d) : '') + sep + (m.id === chatNewId ? '<div class="chat-day pj-new"><span>New</span></div>' : '') + chatBubble(m, i) + (i === 0 && chatProject && chatCur.parent_id && typeof pjThreadCard === 'function' ? pjThreadCard() : '');
   });
   const more = from ? `<p class="chat-earlier"><button type="button" class="link-btn" data-earlier>Show ${Math.min(CHAT_ROWS * 2, from)} earlier messages</button> · ${from.toLocaleString()} not shown</p>` : '';
   return [more, ...out, evsBefore(null)];
@@ -643,7 +649,7 @@ function chatRender() {
   if (caret && !at.isConnected && $(caret[0])) { const ta = $(caret[0]); ta.focus({ preventScroll: true }); ta.setSelectionRange(caret[1], caret[2]); ta.scrollTop = caret[3]; }
   chatRenderLive();
   chatPaneRender();
-  chatButtons();
+  chatButtons(); pjWorkLine(); pjThreadBar();
   chatAnnounce();
   if (stick) box.scrollTop = box.scrollHeight;
   chatJumpSync();
@@ -935,7 +941,6 @@ async function chatQueueFlush() {
   chatQueueSending = true; chatQueued = null; chatQueueForget(q.id);
   try {
     await postOnce(`/api/chats/${q.id}/messages`, { text: q.text, node: q.node, once: q.one, images: q.images, docs: q.docs, skill: q.skill, reply_to: q.reply_to }, q.once);
-    if (chatProject) chatSentAt = srvNow();
     if (chatProject && (q.node === 'research' || q.one)) chatNodeFor = '';
     await chatLoad(q.id);
   } catch (e) {
@@ -1003,8 +1008,7 @@ async function chatSendNow(accepted) {
       chatBoxDone(typed, from, r.id, proj);
       chatImg.drop(sent); if (drops === chatDrops) chatUserSkillSet(null, true); // another chat opened meanwhile has its own
       if (!chatVisible() || (chatWant || '') !== from || chatProject !== proj) { toast('The new chat has started. It is in the list.', 4000); chatListChanged(); return; } // something else was opened meanwhile
-      if (chatProject) chatSentAt = srvNow();
-      if (EMBED) { location.replace(`#/projects/${chatProject}/chats/${r.id}`); embedTell({ thread: r.id }); return; }
+        if (EMBED) { location.replace(`#/projects/${chatProject}/chats/${r.id}`); embedTell({ thread: r.id }); return; }
       location.hash = chatProject ? `#/projects/${chatProject}/chats/${r.id}` : '#/chat/' + r.id + (node === 'research' && chatRsPane() ? '/research' : ''); // Research opens in the pane
       return;
     }
@@ -1014,7 +1018,6 @@ async function chatSendNow(accepted) {
     chatImg.drop(sent); if (drops === chatDrops) chatUserSkillSet(null, true);
     if (!chatShows(id)) return; // another chat was opened meanwhile: its box, quote and attachments are its own
     if (chatReplyTo === quote) chatReplySet(''); // not one picked for the next message meanwhile
-    if (chatProject) chatSentAt = srvNow();
     if (chatProject && (node === 'research' || one)) chatNodeFor = ''; // in a project Research is for one message, and so is a paid model unless it was picked for the whole chat
     await chatLoad(id);
     if (node === 'research' && chatShows(id) && chatRsPane() && paneRes === null && !paneTask && !paneChatSide) location.hash = chatRsHref('');
@@ -1235,7 +1238,7 @@ function chatToTask() {
 }
 
 function chatPlaceholder() {
-  const what = chatProject ? 'Ask about this project or describe work to do…' : 'Ask anything…';
+  const what = !chatProject ? 'Ask anything…' : chatIsThread() ? 'Reply in this thread…' : 'Ask, or say what you want done…';
   $('chat-text').placeholder = what; // the key badge by Send says which key sends
   $('chat-key').textContent = chatCtrlSend() ? 'Ctrl+Enter' : 'Enter';
   $('chat-key').title = chatCtrlSend() ? 'Ctrl+Enter sends, Enter adds a line. Click to make Enter send instead.' : 'Enter sends, Shift+Enter adds a line. Click to require Ctrl+Enter instead.';
