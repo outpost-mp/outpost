@@ -1455,18 +1455,21 @@
           <div class="np-files" id="np-files"></div>
           <input type="file" id="np-file" multiple hidden>
         </div>
-        <button type="button" class="link-btn" id="np-git-show" aria-expanded="false" aria-controls="np-git">Start from a git repository instead… <span class="hint">(adds URL, branch, token, tests, push)</span></button>
+        <button type="button" class="link-btn" id="np-git-show" aria-expanded="false" aria-controls="np-git">Work on a git repository… <span class="hint">(GitHub, GitLab, Gitea, Forgejo or any git server)</span></button>
         <div id="np-git" class="hidden">
-        <label for="np-url">Git URL <span class="hint">(optional; https://… or ssh://… or git@host:path)</span></label><input id="np-url" placeholder="https://github.com/me/repo.git" autocomplete="off">
+        <label for="np-url">Repository address <span class="hint">(https://… or ssh://… or git@host:path)</span></label><input id="np-url" placeholder="https://github.com/me/repo.git" autocomplete="off">
+        <label for="np-token">Access token <span class="hint">(for an HTTPS address; needed to push and to open pull requests, stored encrypted)</span></label><input id="np-token" type="password" autocomplete="off">
+        <p class="hint tok-help" id="np-token-help"></p>
         <label for="np-base">Base branch <span class="hint">(work starts from it and pull requests go to it; empty = the repository's default branch)</span></label><input id="np-base" placeholder="for example dev" autocomplete="off" spellcheck="false">
-        <label for="np-branch">Branch to commit to <span class="hint">(made from the base branch if missing; default outpost)</span></label><input id="np-branch" placeholder="outpost" autocomplete="off" spellcheck="false">
-        <label for="np-token">HTTPS token <span class="hint">(optional; stored encrypted)</span></label><input id="np-token" type="password" autocomplete="off">
-        <label for="np-key">or SSH private key <span class="hint">(optional; stored encrypted)</span></label><textarea id="np-key" rows="3" autocomplete="off"></textarea>
-        <label for="np-setup">Setup command <span class="hint">(optional; fetches what the tests need)</span></label><input id="np-setup" placeholder="go mod download">
-        <label for="np-test">Test command <span class="hint">(optional)</span></label><input id="np-test" placeholder="go test ./...">
+        <label for="np-test">Test command <span class="hint">(optional; runs on a node and failures are fixed. Empty: the planner picks one for each task)</span></label><input id="np-test" placeholder="for example go test ./... or npm test">
+        <label for="np-setup">Setup command <span class="hint">(optional; fetches what the tests need)</span></label><input id="np-setup" placeholder="for example npm ci">
         <label class="toggle"><input type="checkbox" id="np-push"> push each finished round to the branch</label>
-        <label class="toggle"><input type="checkbox" id="np-pr"> also open a pull request (GitHub, GitLab, Gitea or Forgejo; needs an HTTPS token)</label>
+        <label class="toggle"><input type="checkbox" id="np-pr"> also open a pull request (needs a token)</label>
         <label class="toggle"><input type="checkbox" id="np-tasks"> give each task its own branch from the newest base branch, so tasks can work at the same time</label>
+        <details id="np-more"><summary class="hint">More options</summary>
+        <label for="np-branch">Branch to commit to <span class="hint">(made from the base branch if missing; default outpost; not used with a branch per task)</span></label><input id="np-branch" placeholder="outpost" autocomplete="off" spellcheck="false">
+        <label for="np-key">SSH private key, instead of a token <span class="hint">(stored encrypted)</span></label><textarea id="np-key" rows="3" autocomplete="off"></textarea>
+        </details>
         </div>
         <div class="modal-foot"><button data-close>Cancel</button><button class="primary" id="np-go">Create project</button></div>
         <div class="error-msg hidden" role="alert" id="np-err"></div>

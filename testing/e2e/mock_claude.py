@@ -121,6 +121,16 @@ class H(BaseHTTPRequestHandler):
             # The project chat sends longer work to a thread (projthreads.py).
             thread_text = ("That needs a closer look, so I started a thread for it.\n\n"
                 "[start thread]\nTitle: Review the README\nBrief: Read README.md and list what is missing.\n[/start thread]")
+        asked = re.search(r"(?:merge|is) (?:pull request )?#(\d+)", lastq.lower())
+        if "This is the project chat" in sys0 and asked and any(t["name"] == "pull_requests" for t in body.get("tools") or []):
+            # "Is #2 green?" and "merge #2" (gitwalk.py): look, or ask to merge, then repeat what the tool said.
+            results = [b for m in body["messages"] if isinstance(m["content"], list) for b in m["content"] if isinstance(b, dict) and b.get("type") == "tool_result"]
+            if not results:
+                name = "merge_pull_request" if "merge" in asked.group(0) else "pull_requests"
+                return self.send(200, {"id": "msg_pr", "type": "message", "role": "assistant", "model": body["model"],
+                    "content": [tool_use(7, name, number=int(asked.group(1)))], "stop_reason": "tool_use", "usage": {"input_tokens": 900, "output_tokens": 20}})
+            said = results[-1]["content"]
+            thread_text = said if isinstance(said, str) else " ".join(b.get("text", "") for b in said)
         if thread_text is not None:
             return self.send(200, {"id": "msg_th", "type": "message", "role": "assistant", "model": body["model"],
                 "content": [{"type": "text", "text": thread_text}], "stop_reason": "end_turn", "usage": {"input_tokens": 900, "output_tokens": 40}})

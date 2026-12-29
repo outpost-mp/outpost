@@ -20,6 +20,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -165,12 +166,32 @@ func (c *Controller) git(ctx context.Context, p *Project, dir string, args ...st
 			return s, fmt.Errorf("git %s timed out", gitWord(args))
 		}
 		msg := firstLine(lastGitLines(s, 3), 400)
-		if keyFile == "" && token == "" && (strings.Contains(s, "Permission denied (publickey") || strings.Contains(s, "could not read Username")) {
-			msg += " (this project has no token or SSH key of its own; paste a token or deploy key under the project's settings, Git)"
+		if why := gitRefusal(s, token != "", keyFile != ""); why != "" {
+			return s, fmt.Errorf("%s (git %s said: %s)", why, gitWord(args), msg)
 		}
 		return s, fmt.Errorf("git %s failed: %s", gitWord(args), msg)
 	}
 	return s, nil
+}
+
+// gitRefusal says in plain words why a git server turned a command away, or "" when git's own words say it best.
+func gitRefusal(out string, token, key bool) string {
+	has := func(s ...string) bool {
+		return slices.ContainsFunc(s, func(x string) bool { return strings.Contains(out, x) })
+	}
+	switch {
+	case !token && !key && has("Permission denied (publickey", "could not read Username"):
+		return "The server wants a sign-in, and this project has no token or SSH key of its own: paste a token or deploy key under the project's settings, Git"
+	case token && has("could not read Username", "Authentication failed", "Invalid username or token", "returned error: 401"):
+		return "The server did not accept the token. Check that all of it was pasted and that it has not expired or been removed; a new one can be saved under the project's settings, Git"
+	case token && has("Write access to repository not granted", "returned error: 403", "You are not allowed to push"):
+		return "The token is not allowed to do this. It needs read and write access to this repository's contents: change that on the server, or save another token under the project's settings, Git"
+	case has("Repository not found") || has("repository '") && has("' not found"):
+		return "There is no repository at that address, or the token cannot see it. Check the address and that the token was given this repository"
+	case key && has("Permission denied (publickey"):
+		return "The server did not accept the SSH key. Add its public half to the repository as a deploy key, with write access if Outpost should push"
+	}
+	return ""
 }
 
 // gitEnvKeep are the variables of the controller's own environment that git

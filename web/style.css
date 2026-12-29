@@ -376,6 +376,7 @@ html.embed .skip-link { display: none; }
 .dots i:nth-child(2) { animation-delay: .2s; } .dots i:nth-child(3) { animation-delay: .4s; }
 @keyframes blink { 0%, 80%, 100% { opacity: .25; } 40% { opacity: 1; } }
 .event-row { text-align: center; font-size: 12px; color: var(--muted); }
+.event-row.event-bad { color: var(--warn); }
 .card-msg { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
 .card-msg p { margin: 6px 0; }
 .card-msg .ask-text { white-space: pre-wrap; overflow-wrap: anywhere; } /* a command to approve: all of it above the buttons, no inner scrolling that hides the end */
@@ -2994,3 +2995,6 @@ button.upd-chip:hover { background: color-mix(in srgb, var(--accent) 24%, var(--
 .side-out { margin-left: auto; opacity: .55; }
 .hz-table { margin-bottom: 10px; }
 @media (max-width: 640px) { .hz-table td { max-width: 100%; white-space: normal; } .hz-table td:nth-child(3):empty, .hz-table td:nth-child(4):empty { display: none; } }
+
+/* 2026-12-29: what a repository token needs, under its box */
+.tok-help { margin-top: 4px; }
