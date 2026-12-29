@@ -108,7 +108,7 @@ func (c *Controller) testAndFix(ctx context.Context, t *Task) {
 		if len(skipped) > 0 {
 			t.logf("warn", "Not sent to the test node (over the 2 GiB limit): %s", strings.Join(skipped, ", "))
 		}
-		out, res, err := c.runExecJobFiles(ctx, node, c.execArgv(node, c.setupCommand(t, plan), testCmd), inputs, srcs, nil, t.Title+" · tests", t.testLimit())
+		out, res, err := c.runExecJobFiles(ctx, node, c.setupArgv(node, c.ownSetupCommand(t, plan) != "", c.setupCommand(t, plan), testCmd), inputs, srcs, nil, t.Title+" · tests", t.testLimit())
 		status := ""
 		if res != nil {
 			status = res.Status

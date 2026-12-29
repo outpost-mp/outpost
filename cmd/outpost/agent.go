@@ -506,6 +506,17 @@ func searchIn(repo string, files []repoFile, pattern, dir string) string {
 	return b.String()
 }
 
+// dropRepeatedSetup takes the setup command off the front of a command that chains it itself, as the run tool's
+// description and the failing command a fixer is shown suggest: a second "uv venv" fails.
+func dropRepeatedSetup(command, setup string) string {
+	if rest, ok := strings.CutPrefix(strings.TrimSpace(command), setup); ok && setup != "" {
+		if rest, ok = strings.CutPrefix(strings.TrimSpace(rest), "&&"); ok && strings.TrimSpace(rest) != "" {
+			return strings.TrimSpace(rest)
+		}
+	}
+	return command
+}
+
 // run executes a command on an exec node that has the tools it names.
 func (a *agentRun) run(ctx context.Context, command string) string {
 	if command == "" {
@@ -534,6 +545,7 @@ func (a *agentRun) run(ctx context.Context, command string) string {
 		return commandDeclined
 	}
 	setup := c.agentSetupCommand(t)
+	command = dropRepeatedSetup(command, setup)
 	execs := c.execNodesFor(t)
 	if len(execs) == 0 {
 		note := c.noExecNote(t, "commands cannot run")
@@ -556,7 +568,7 @@ func (a *agentRun) run(ctx context.Context, command string) string {
 		limit = 10 * time.Second
 	}
 	t.logf("info", "%s: run on %s: %s", a.label, c.nodeLabel(node), commandLine(command, 160))
-	out, res, err := c.runExecJobFiles(ctx, node, c.execArgv(node, setup, command), inputs, srcs, nil, t.Title+" · agent run", limit)
+	out, res, err := c.runExecJobFiles(ctx, node, c.setupArgv(node, setup != "", setup, command), inputs, srcs, nil, t.Title+" · agent run", limit)
 	status := ""
 	if res != nil {
 		status = res.Status
@@ -576,7 +588,7 @@ func (a *agentRun) run(ctx context.Context, command string) string {
 	}
 	text = withSandboxNote(text, out)
 	if setup != "" { // so a failure of the setup is not taken for one of the command
-		text = "(the project's setup command ran first: " + firstLine(setup, 200) + ")\n" + text
+		text = "(the project's setup command runs before every command, so do not repeat it: " + firstLine(setup, 200) + ")\n" + text
 	}
 	return fmt.Sprintf("exit code %d\n%s", out.ExitCode, text) + noSuchFolderNote(command, text)
 }
