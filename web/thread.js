@@ -321,7 +321,7 @@ function msgItem(t, m, liveQuestions, livePlan) {
     const btn = canEditMsg(t, m) ? `<button class="msg-tool" data-act="task-msg-edit" data-msg="${esc(m.id)}" title="Edit message" aria-label="Edit message">${PENCIL}</button>` : '';
     return { key, cls: 'from-user', html: `<div class="bubble-row">${btn}<div class="bubble">${tag}${mdTyped(m.text)}${pics}${edited}</div></div>` };
   }
-  if (m.role === 'event' || m.kind === 'event') return { key, cls: 'event-row', html: `<span>${esc(m.text)}</span>` };
+  if (m.role === 'event' || m.kind === 'event') return { key, cls: 'event-row' + (/but the push failed|^Pull request: (?!https?:)/.test(m.text || '') ? ' event-bad' : ''), html: `<span>${esc(m.text)}</span>` };
   switch (m.kind) {
     case 'questions': return { key, cls: 'card-row', html: questionsCard(m, liveQuestions) };
     case 'agent_question': return { key, cls: 'card-row', html: agentQuestionCard(m) };
@@ -684,7 +684,9 @@ function resultActions(t, m, latest, lost) {
   // The tests were skipped because no node allowed commands; now one does, so they can run without writing the files again.
   const tests = t.status === 'done' && t.test_status === 'skipped' && t.plan && t.plan.test_command && t.exec_nodes
     ? '<button type="button" data-act="task-rerun" data-mode="failed" title="Runs the tests on these files, and fixes them if a test fails">Run the tests</button>' : '';
-  return `<div class="card-actions"><a href="/api/tasks/${t.id}/download" class="btn${lost ? '' : ' primary'}">Download .zip</a>${tests}${changes}${menu}<span class="hint">Want changes? Send a follow-up below; it builds on these files.</span></div>`;
+  // Work that went to a repository is reviewed there, so its pull request comes first.
+  const pull = t.pr ? `<a href="${esc(t.pr)}" target="_blank" rel="noopener" class="btn${lost ? '' : ' primary'}">Open pull request</a>` : '';
+  return `<div class="card-actions">${pull}<a href="/api/tasks/${t.id}/download" class="btn${pull || lost ? '' : ' primary'}">Download .zip</a>${tests}${changes}${menu}<span class="hint">Want changes? Send a follow-up below; it builds on these files.</span></div>`;
 }
 
 // Redo one subtask (tasks_redo.go).
