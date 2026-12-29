@@ -215,12 +215,11 @@ var (
 	betweenWords = rewriteWords("the this a an my our whole entire complete existing old current all of and both file document")
 	// All that may follow the file in the sentence. Anything else can make it about a part of the file, or about another
 	// thing: "replace guide.md with guide.txt in the links", "trim guide.md to 80 columns", "rewrite guide.md, section 2 only".
-	afterFile = rewriteWords("completely entirely fully anew afresh again from scratch much shorter please now and file document " +
-		"to one two three half a an few single page pages lines words its length size about at most " +
-		"english german french spanish italian dutch portuguese polish chinese japanese")
-	notWords = rewriteWords("not don't dont don’t never without instead avoid no cannot can't can’t rather")
+	afterFile = regexp.MustCompile(`^( file| document)?( and( the)? \S+\.\w+)*( completely| entirely| fully| anew| afresh| again| from scratch| much shorter| shorter| please| now)*` +
+		`( to (about |at most )?(half its (length|size)|(\d+|a|one|two|three) (single |few )?(pages?|lines|words)|english|german|french|spanish|italian|dutch|portuguese|polish|chinese|japanese))?( please)?$`)
+	notWords = rewriteWords("not never without instead avoid no cannot rather hardly barely hate nor neither unless if when")
 	// A later sentence that takes an order back.
-	takesBack   = regexp.MustCompile(`\b(actually|instead|after all|only|never ?mind|wait|stop|undo|rewrit\w*|scratch that)\b|^\W*(no|not|don['’]?t|do not)\b`)
+	takesBack   = regexp.MustCompile(`\b(actually|instead|after all|only|never ?mind|wait|stop|undo|rewrit\w*|scratch that)\b|\bi mean(t)?\b|^\W*(no|not|just|don['’]?t|do not)\b`)
 	nothingElse = regexp.MustCompile(`(?i)\b(nothing else|only (change|fix|edit|correct)|(change|fix|edit|correct) only|just (change|fix|edit|correct)|(leave|keep) (the rest|everything else|all else|the other)|(rest|everything else|other lines?) (as (it|they) (is|are)|unchanged|untouched))`)
 )
 
@@ -234,8 +233,8 @@ func rewriteWords(s string) map[string]bool {
 
 // asksRewrite says whether a request asks, in so many words, to write a whole file anew or to make it much shorter: "rewrite
 // notes.md", "write the README from scratch", not "rewrite the intro of notes.md" or "shorten the notes.md intro". The verb
-// has to be an order, with the file as all that it is about, and nothing later may take it back. It errs to no: then the file is changed in place, and a result
-// that lost most of it waits for the person.
+// has to be an order, with the file as all that it is about, and nothing later may take it back. It errs to no: then the file
+// is changed in place, and a result that lost most of it waits for the person.
 func asksRewrite(request, file string) bool {
 	request = quotedWords.ReplaceAllString(request, " _ ") // one word that fits nowhere
 	if nothingElse.MatchString(request) {
@@ -250,8 +249,15 @@ func asksRewrite(request, file string) bool {
 			stem = ""
 		}
 	}
-	asked := false
-	for _, sentence := range sentences(strings.ToLower(request)) {
+	asked, here := false, false // here: the order stands in this paragraph
+	for _, sentence := range sentences(paragraphs(strings.ToLower(request))) {
+		if strings.TrimSpace(sentence) == "" {
+			continue
+		}
+		if sentence == newParagraph {
+			here = false
+			continue
+		}
 		orders, about := false, false
 		var words []string
 		var ends []bool // a comma or the like follows
@@ -276,9 +282,7 @@ func asksRewrite(request, file string) bool {
 			}
 			rest := words[at+1:]
 			about = about || named
-			if !named || slices.ContainsFunc(rest, func(w string) bool {
-				return !afterFile[w] && (!strings.Contains(w, ".") || slices.Contains(rest, "to")) && strings.Trim(w, "0123456789") != ""
-			}) {
+			if !named || !afterFile.MatchString(strings.TrimRight(" "+strings.Join(rest, " "), " ")) {
 				continue
 			}
 			i := at - 1
@@ -288,12 +292,16 @@ func asksRewrite(request, file string) bool {
 			if i < 0 || !rewriteVerbs[words[i]] && !(freshVerbs[words[i]] && slices.ContainsFunc(rest, func(w string) bool { return freshWords[w] })) {
 				continue
 			}
-			if slices.ContainsFunc(words[:i], func(w string) bool { return notWords[w] }) || !isOrder(words[:i], ends[:i]) {
+			if slices.ContainsFunc(words[:i], func(w string) bool {
+				return notWords[w] || strings.HasSuffix(w, "n't") || strings.HasSuffix(w, "n’t")
+			}) || !isOrder(words[:i], ends[:i]) {
 				continue
 			}
 			orders = true
 		}
-		asked = orders || asked && !about && !takesBack.MatchString(sentence)
+		// What follows in the same paragraph can narrow the order ("Just the intro."), so it has to be the last thing there.
+		asked = orders || asked && !here && !about && !takesBack.MatchString(sentence)
+		here = here || orders
 	}
 	return asked
 }
@@ -318,8 +326,22 @@ func isOrder(before []string, ends []bool) bool {
 	return false
 }
 
-func sentences(s string) []string {
-	return regexp.MustCompile(`[.!?;]+\s|\n`).Split(s, -1)
+func sentences(s string) []string { return orderEnd.Split(s, -1) }
+
+const newParagraph = "\x00"
+
+var (
+	orderEnd  = regexp.MustCompile(`[.!?;…]+\s|\n`)
+	paraBreak = regexp.MustCompile(`\n\s*(\n\s*)+|\n\s*(?:[-*•]|\d+[.)])\s`) // an empty line, or the next point of a list
+)
+
+// paragraphs puts each paragraph on one line, whatever its line breaks, with newParagraph on a line between them.
+func paragraphs(s string) string {
+	var out []string
+	for _, p := range paraBreak.Split(strings.ReplaceAll(s, "\r", ""), -1) {
+		out = append(out, strings.Join(strings.Fields(p), " "))
+	}
+	return strings.Join(out, "\n"+newParagraph+"\n")
 }
 
 // cleanRewrites keeps of the plan's rewrite list the files that its subtasks write.

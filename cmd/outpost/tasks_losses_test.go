@@ -170,7 +170,7 @@ func TestALossThatWasAskedFor(t *testing.T) {
 		"the plan says so":     {Plan{Rewrite: []string{"guide.md"}}, 0, 1, "Fix a typo in guide.md"},
 		"nobody saw the plan":  {Plan{Rewrite: []string{"guide.md"}}, 1, 1, "Rewrite guide.md"},
 		"a schedule, unasked":  {Plan{Rewrite: []string{"guide.md"}}, 0, 1, "Tidy up the docs"},
-		"a schedule that asks": {Plan{Rewrite: []string{"guide.md"}}, 0, 0, "Write Guide.md anew. Use today's numbers"},
+		"a schedule that asks": {Plan{Rewrite: []string{"guide.md"}}, 0, 0, "Use today's numbers. Write Guide.md anew."},
 	} {
 		c := testController(t)
 		tk := agentTask(t, map[string]string{"guide.md": bigDoc(), "old.md": bigDoc()})
