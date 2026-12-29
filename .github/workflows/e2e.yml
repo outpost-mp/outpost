@@ -77,6 +77,10 @@ jobs:
         with:
           go-version-file: go.mod
       - run: sh testing/run_all.sh perf
+      # One process with every test in order. The builds run the tests split over several processes, so a test that only
+      # fails after another one shows here, on dev, before a promotion.
+      - if: always() && matrix.ref == 'dev'
+        run: go test -timeout 35m ./...
       - if: always()
         run: sh testing/run_all.sh fuzz
 
