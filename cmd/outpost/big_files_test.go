@@ -2,7 +2,10 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -207,5 +210,81 @@ func TestTheProjectsFilesShowThePlaceInABigOne(t *testing.T) {
 		if !strings.Contains(got, place) || !strings.Contains(got, "package main") || len(got) > 24000 {
 			t.Errorf("%s: %d bytes: %s", name, len(got), clipText(got, 1200))
 		}
+	}
+}
+
+// A worker that writes the whole file out all the same, as an instruction in the plan may ask it to, and is cut off, gets no
+// more room for that: it is asked for the lines that change.
+func TestACutOffAnswerIsNotRepeatedLonger(t *testing.T) {
+	for name, size := range map[string]int{"too long to write out": 400, "short enough, but it did not fit": 100} {
+		r := bigDocRig(t)
+		r.c.nodes["n1"].LoadPrefs = &ModelLoad{Ctx: 65536}
+		doc := strings.Repeat("Some line of the handbook, like all of the others.\n", size) + "A finished task can be downloaded as a zip.\n"
+		writeAt(t, filepath.Join(r.task.repoDir(), "docs/using-tasks.md"), doc)
+		r.spec.Instructions = "Output the complete docs/using-tasks.md with exactly one sentence changed. " + bigDocAsk
+		var room []int
+		r.c.inferStub = func(ctx context.Context, node string, spec InferenceSpec) (*InferenceOutput, error) {
+			room = append(room, spec.Params.MaxTokens)
+			if len(room) == 1 {
+				return &InferenceOutput{Text: "<<<FILE docs/using-tasks.md>>>\n" + doc[:3000], FinishReason: "length"}, nil
+			}
+			if p := spec.Messages[len(spec.Messages)-1].Content; !strings.Contains(p, "<<<EDIT docs/using-tasks.md>>>") || strings.Contains(p, "each one complete, and keep them compact") {
+				t.Errorf("%s: the second request does not ask for edits: %s", name, clipText(p[len(p)-1500:], 1500))
+			}
+			return &InferenceOutput{Text: bigDocEdit, FinishReason: "stop"}, nil
+		}
+		if err := r.c.runSubtask(shortCtx(t), r.task, r.spec, "n1"); err != nil {
+			t.Fatal(name, err)
+		}
+		if r.doc() != strings.Replace(doc, "as a zip.", "as a .zip file.", 1) || len(room) != 2 || room[1] > room[0] {
+			t.Errorf("%s: %d bytes, limits %v", name, len(r.doc()), room)
+		}
+	}
+}
+
+// A big file that is to be written anew is not held to edits.
+func TestABigFileCanBeWrittenAnew(t *testing.T) {
+	r := bigDocRig(t)
+	r.task.Plan.Rewrite = []string{"docs/using-tasks.md"}
+	r.c.inferStub = func(ctx context.Context, node string, spec InferenceSpec) (*InferenceOutput, error) {
+		if p := spec.Messages[len(spec.Messages)-1].Content; strings.Contains(p, "<<<EDIT docs/using-tasks.md>>>\n<<<OLD>>>\n(lines") || !strings.Contains(p, "is to be written anew") {
+			t.Errorf("asked for edits: %s", clipText(p, 2000))
+		}
+		return &InferenceOutput{Text: "<<<FILE docs/using-tasks.md>>>\n# New\n<<<END>>>", FinishReason: "stop"}, nil
+	}
+	if err := r.c.runSubtask(shortCtx(t), r.task, r.spec, "n1"); err != nil || r.doc() != "# New\n" {
+		t.Errorf("%v: %d bytes", err, len(r.doc()))
+	}
+}
+
+// Claude, writing the file itself after the nodes failed, is not paid for writing all of it out again.
+func TestClaudeIsNotPaidForAWholeBigFile(t *testing.T) {
+	var limits []int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			MaxTokens int `json:"max_tokens"`
+		}
+		json.NewDecoder(r.Body).Decode(&req)
+		limits = append(limits, req.MaxTokens)
+		text, stop := "<<<FILE docs/using-tasks.md>>>\n# Section 0\n", "max_tokens"
+		if len(limits) > 1 {
+			text, stop = bigDocEdit, "end_turn"
+		}
+		json.NewEncoder(w).Encode(map[string]any{"content": []any{map[string]any{"type": "text", "text": text}}, "stop_reason": stop, "usage": map[string]int{"input_tokens": 1, "output_tokens": 1}})
+	}))
+	defer srv.Close()
+	t.Setenv("OUTPOST_ANTHROPIC_URL", srv.URL)
+	c := &Controller{dataDir: t.TempDir()}
+	enc, _ := c.encrypt("sk-test")
+	c.settings = defaultSettings()
+	c.settings.AnthropicKeyEnc = enc
+	tk := agentTask(t, map[string]string{"docs/using-tasks.md": bigDoc()})
+	spec := PlanSubtask{ID: "s1", Title: "Change the sentence", Files: []string{"docs/using-tasks.md"}, Instructions: bigDocAsk}
+	tk.Plan.Subtasks, tk.Subtasks = []PlanSubtask{spec}, []*SubtaskState{{ID: "s1", Status: "running"}}
+	if err := c.plannerWritesSubtask(shortCtx(t), tk, spec); err != nil {
+		t.Fatal(err)
+	}
+	if got := textAt(filepath.Join(tk.repoDir(), "docs/using-tasks.md")); got != bigDocDone() || len(limits) != 2 || limits[0] != editOut || limits[1] != editOut {
+		t.Errorf("%d bytes, limits %v", len(got), limits)
 	}
 }

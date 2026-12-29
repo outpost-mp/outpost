@@ -587,6 +587,7 @@ func mayBeEmpty(f string) bool {
 func (c *Controller) generateSubtask(ctx context.Context, t *Task, spec PlanSubtask, node, extra string, primary bool) (*subtaskResult, error) {
 	ctxTokens := c.nodeCtx(node)
 	budget, maxOut := workerBudget(ctxTokens)
+	answer := min(wholeFileMax, maxOut*3) // the longest file it is asked to write out again
 	feedback := ""
 	ask, temp := spec.Files, 0.2
 	kept := map[string]string{} // files earlier answers finished
@@ -594,7 +595,7 @@ func (c *Controller) generateSubtask(ctx context.Context, t *Task, spec PlanSubt
 	short := map[string]bool{} // files whose new version was sent back for being much shorter
 	var lastErr error
 	for attempt := 1; attempt <= workerAttempts; attempt++ {
-		user, shown := c.subtaskPrompt(t, spec, budget-len(feedback), true)
+		user, shown := c.subtaskPrompt(t, spec, budget-len(feedback), answer, true)
 		t.mu.Lock()
 		plan := t.Plan
 		t.mu.Unlock()
@@ -661,16 +662,28 @@ func (c *Controller) generateSubtask(ctx context.Context, t *Task, spec PlanSubt
 				// Asking the same again would stop at the same place: keep the files it finished, ask only for the
 				// rest and give the answer as much room as the context allows.
 				lastErr = fmt.Errorf("the answer reached its length limit (%d tokens) before %s was complete: split the file, or load the model with a bigger context", maxOut, strings.Join(missing, ", "))
-				t.logf("warn", "%s: that answer was cut off at %d tokens before %s was complete; giving it more room.", spec.ID, maxOut, strings.Join(missing, ", "))
+				// More room is for new files. One that exists is changed in place from now on, which is short.
+				answer = 0
+				inPlace := !slices.ContainsFunc(missing, func(f string) bool { _, exists := shown[f]; return !exists || plan.rewrites(f) })
+				if inPlace {
+					t.logf("warn", "%s: that answer was cut off at %d tokens before %s was complete; asking for only the lines that change.", spec.ID, maxOut, strings.Join(missing, ", "))
+				} else {
+					t.logf("warn", "%s: that answer was cut off at %d tokens before %s was complete; giving it more room.", spec.ID, maxOut, strings.Join(missing, ", "))
+				}
 				feedback = "\n\nYour previous answer was too long and was cut off before these files were complete: " + strings.Join(missing, ", ") +
 					". Write only these files now, each one complete, and keep them compact."
 				if slices.ContainsFunc(missing, isTestFilePath) {
 					feedback += " Write far fewer tests: at most 6, one per thing the user asked for."
 				}
-				maxOut = min(maxOut*2, ctxTokens/2)
+				if !inPlace {
+					maxOut = min(maxOut*2, ctxTokens/2)
+				}
 				budget = (ctxTokens-maxOut)*3 - len(workerSystem) - 1500
 			}
-			if why != "" || slices.ContainsFunc(missing, func(f string) bool { return shown[f].edit }) {
+			if why != "" || slices.ContainsFunc(missing, func(f string) bool {
+				_, exists := shown[f]
+				return shown[f].edit || exists && resp.Cut && !plan.rewrites(f)
+			}) {
 				feedback = "\n\nYour previous answer had nothing usable for: " + strings.Join(missing, ", ") + "." + why + "\n\nWhat was usable is saved. Answer again for these files only."
 			}
 			if primary && attempt == 2 && len(kept) == 0 && c.strongerReady(t, spec, node) {
@@ -734,12 +747,12 @@ func answerSkeleton(files []string) string {
 // content of existing files the subtask changes (not wanted for reviews,
 // which see the new content anyway).
 func (c *Controller) subtaskPromptWith(t *Task, spec PlanSubtask, budget int, withCurrent bool) string {
-	prompt, _ := c.subtaskPrompt(t, spec, budget, withCurrent)
+	prompt, _ := c.subtaskPrompt(t, spec, budget, wholeFileMax, withCurrent)
 	return prompt
 }
 
-// subtaskPrompt also returns what the prompt shows of the files to change.
-func (c *Controller) subtaskPrompt(t *Task, spec PlanSubtask, budget int, withCurrent bool) (string, shownFiles) {
+// subtaskPrompt also returns what the prompt shows of the files to change. Those of more than answer bytes are changed in place.
+func (c *Controller) subtaskPrompt(t *Task, spec PlanSubtask, budget, answer int, withCurrent bool) (string, shownFiles) {
 	t.mu.Lock()
 	plan := t.Plan
 	t.mu.Unlock()
@@ -778,7 +791,7 @@ func (c *Controller) subtaskPrompt(t *Task, spec PlanSubtask, budget int, withCu
 	var shown shownFiles
 	if len(existing) > 0 && withCurrent {
 		var text string
-		text, shown = showFiles(t.repoDir(), existing, budget/2-b.Len(), wholeFileMax, spec.Title+"\n"+spec.Instructions+"\n"+roundRequestText(t)+"\n"+t.steeringText()+reports,
+		text, shown = showFiles(t.repoDir(), existing, budget/2-b.Len(), answer, t.askedPlan(), spec.Title+"\n"+spec.Instructions+"\n"+roundRequestText(t)+"\n"+t.steeringText()+reports,
 			"\nCurrent content of the existing files you are changing. Output each one complete, with your changes. Whatever the request does not ask to change must keep working as it does now: options and where they are given, defaults, names, output:\n")
 		b.WriteString(text)
 	}
@@ -1096,12 +1109,16 @@ func (c *Controller) plannerWritesSubtask(ctx context.Context, t *Task, spec Pla
 	if spec.Kind == "investigate" {
 		return c.investigate(ctx, t, spec, "")
 	}
-	user, shown := c.subtaskPrompt(t, spec, c.plannerBudget(t)/2, true)
+	user, shown := c.subtaskPrompt(t, spec, c.plannerBudget(t)/2, wholeFileMax, true)
 	user += "\n\nCurrent project files:\n" + repoSnapshot(t.repoDir(), c.plannerBudget(t)/2)
 	shown.seenIn(user)
 	got, short, feedback := map[string]string{}, map[string]bool{}, ""
+	maxOut := t.plannerOut(16000, cloudWriteOut)
+	if !slices.ContainsFunc(spec.Files, func(f string) bool { return !shown[f].edit }) {
+		maxOut = editOut // only edits are asked for: an answer that needs more is the whole file after all, and would be paid for nothing
+	}
 	for try := 1; ; try++ {
-		resp, err := c.plannerCall(ctx, t, llmRequest{System: plannerWriteSystem, User: user + feedback + shown.skeleton(spec.Files), MaxTokens: t.plannerOut(16000, cloudWriteOut), MinTokens: writeNeed, Temperature: 0.2, Label: "Writing " + spec.ID})
+		resp, err := c.plannerCall(ctx, t, llmRequest{System: plannerWriteSystem, User: user + feedback + shown.skeleton(spec.Files), MaxTokens: maxOut, MinTokens: writeNeed, Temperature: 0.2, Label: "Writing " + spec.ID})
 		if err != nil {
 			return err
 		}
