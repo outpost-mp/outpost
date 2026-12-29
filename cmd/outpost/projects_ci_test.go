@@ -202,7 +202,7 @@ func TestCIFailureLeavesAFollowUpAlone(t *testing.T) {
 		case strings.HasSuffix(r.URL.Path, "/check-runs"):
 			w.Write([]byte(`{"check_runs":[{"id":7,"name":"build","status":"completed","conclusion":"failure","app":{"slug":"github-actions"}}]}`))
 		case strings.HasSuffix(r.URL.Path, "/logs"): // GitHub is still sending the log: the person sends a follow-up
-			c.startFollowUp(task, "now add a dark mode", nil)
+			c.startFollowUp(task, "now add a dark mode", nil, false)
 			select {
 			case <-asked:
 			case <-time.After(testPatience):

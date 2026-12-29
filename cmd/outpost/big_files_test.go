@@ -307,11 +307,11 @@ func TestABigFileCanBeWrittenAnew(t *testing.T) {
 func TestAsksRewrite(t *testing.T) {
 	for request, want := range map[string]bool{
 		"Rewrite docs/guide.md": true,
-		"Please rewrite the whole of `docs/guide.md` for beginners.":        true,
+		"Please rewrite the whole of `docs/guide.md`. It is for beginners.": true,
 		"write guide.md from scratch":                                       true,
 		"Add a test. Then shorten the guide to one page.":                   true,
 		"Can you rewrite the whole guide.md file?":                          true,
-		"I want you to condense docs/guide.md, it is too long":              true,
+		"I want you to condense docs/guide.md. It is too long":              true,
 		"In guide.md there is too much. Rewrite guide.md.":                  true,
 		"- fix main.go\n- rewrite guide.md":                                 true,
 		"In guide.md everything is old, rewrite the whole file":             true,
@@ -328,6 +328,19 @@ func TestAsksRewrite(t *testing.T) {
 		"Fix the typo in line 3 rather than rewriting guide.md":             false,
 		"I don't want you to ever rewrite guide.md":                         false,
 		"Don't rewrite the whole file, just shorten the guide.md intro":     false,
+		"Rewrite ./docs/guide.md":                                           true,
+		"Let's rewrite both notes.md and guide.md":                          true,
+		"Translate guide.md to German":                                      true,
+		"Replace guide.md with guide.txt in the links":                      false,
+		"Replace guide.md and main.go references to v1 with v2":             false,
+		"Trim guide.md to 80 columns":                                       false,
+		"Summarize guide.md into SUMMARY.md":                                false,
+		"rewrite guide.md, section 2 only":                                  false,
+		"Rewrite guide.md - only the first paragraph":                       false,
+		"Make the guide and the code agree, shorter names are fine":         false,
+		"Rewrite guide.md\n\nActually just improve the intro of guide.md":   false,
+		"Rewrite guide.md\n\ndon't do it after all":                         false,
+		"Rewrite guide.md? No":                                              false,
 		"Rewrite guide.md? No, only fix the typo":                           false,
 		"rewrite this file":                                                 false,
 		bigDocAsk:                                                           false,
@@ -400,6 +413,8 @@ func TestWhoseWordsAskForARewrite(t *testing.T) {
 		"run again":          {[]TaskMessage{typo, second}, false, 1},
 		"the first is over":  {[]TaskMessage{rewrite, typo2}, false, 0},
 		"a planner's asking": {[]TaskMessage{typo, {Role: "user", Kind: "answers", Text: "Rewrite guide.md from scratch → No", Own: "No", LimitURLs: true, Round: 1}}, false, 0},
+		"taken back":         {[]TaskMessage{rewrite, {Role: "user", Kind: "steer", Text: "don't rewrite it after all", Round: 1}}, false, 0},
+		"an edited answer":   {[]TaskMessage{typo, {Role: "user", Kind: "answers", Text: "Rewrite guide.md from scratch", Mixed: true, Round: 1}}, false, 0},
 		"a chosen answer":    {[]TaskMessage{typo, {Role: "user", Kind: "answers", Text: "How? → Rewrite guide.md", Own: "Rewrite guide.md", LimitURLs: true, Round: 1}}, false, 1},
 	} {
 		tk := &Task{Prompt: "Rewrite guide.md", Round: 3, Messages: tc.msgs, MCPSteered: tc.mcp, Plan: &Plan{Rewrite: []string{"guide.md"}}}
@@ -412,11 +427,41 @@ func TestWhoseWordsAskForARewrite(t *testing.T) {
 // A schedule approves its own plan, so a big file that it deletes unasked waits for the person.
 func TestUnaskedDeletes(t *testing.T) {
 	r := bigDocRig(t)
-	p := &Plan{Delete: []string{"docs/using-tasks.md", "gone.md"}}
-	for ask, want := range map[string]int{"Update the docs": 1, "Remove docs that nobody needs": 0} {
-		r.task.Messages[0].Text = ask
-		if got := r.task.unaskedDeletesLocked(p); len(got) != want {
-			t.Errorf("%s: %v", ask, got)
+	for _, del := range []string{"docs/using-tasks.md", "docs"} {
+		p := &Plan{Delete: []string{del, "gone.md"}}
+		for ask, want := range map[string]int{"Update the docs": 1, "Clearly date the dropdown": 1, "Remove docs that nobody needs": 0} {
+			r.task.Messages[0].Text = ask
+			if got := r.task.unaskedDeletesLocked(p); len(got) != want {
+				t.Errorf("%s, %s: %v", del, ask, got)
+			}
+		}
+	}
+}
+
+// The last resort is a local planner that writes the file itself: the same rules hold for it, and passed tests say nothing
+// about what is gone (2,912 lines came back as 300, "Tests passed").
+func TestALocalPlannerThatTakesOverIsGuarded(t *testing.T) {
+	for name, ctxSize := range map[string]int{"seen in part": 16384, "seen whole": 262144} {
+		r := bigDocRig(t)
+		r.c.nodes["n1"].LoadPrefs = &ModelLoad{Ctx: ctxSize}
+		r.task.Planner, r.task.TestStatus = "node:n1", "passed"
+		r.task.Plan.Rewrite = []string{"docs/using-tasks.md"}
+		r.c.inferStub = func(ctx context.Context, node string, spec InferenceSpec) (*InferenceOutput, error) {
+			return &InferenceOutput{Text: "<<<FILE docs/using-tasks.md>>>\n# Using tasks\n" + strings.Repeat("Something made up.\n", 90) + "<<<END>>>", FinishReason: "stop"}, nil
+		}
+		err := r.c.plannerWritesSubtask(shortCtx(t), r.task, r.spec)
+		if r.doc() == bigDoc() {
+			if err == nil {
+				t.Errorf("%s: counts as done", name)
+			}
+			continue
+		}
+		if ctxSize == 16384 {
+			t.Errorf("%s: %d lines left", name, strings.Count(r.doc(), "\n"))
+		}
+		r.c.noteLosses(r.task)
+		if len(r.task.Losses) != 1 || !strings.Contains(resultText(r.task), "Look at this first") {
+			t.Errorf("%s: no word about it: %s", name, resultText(r.task))
 		}
 	}
 }

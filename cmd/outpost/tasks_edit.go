@@ -123,7 +123,8 @@ func (c *Controller) handleEditMessage(w http.ResponseWriter, r *http.Request) {
 	if idle {
 		newRound = round + 1
 	}
-	t.addMsgLocked(TaskMessage{Role: "user", Kind: old.Kind, Text: text, Images: old.Images, Edited: true, Round: newRound})
+	t.addMsgLocked(TaskMessage{Role: "user", Kind: old.Kind, Text: text, Images: old.Images, Edited: true, Round: newRound,
+		Mixed: old.LimitURLs || old.Mixed}) // a planner's question or a model's request is still in it
 	t.mu.Unlock()
 	t.logf("info", "Edited a message: %s", firstLine(text, 200))
 	c.replan(t, "Planning with the edited message.")

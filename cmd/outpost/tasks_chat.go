@@ -44,8 +44,10 @@ type TaskMessage struct {
 	// only AskURLs, the addresses in it that the person gave, set when the task was made (roundURLs).
 	LimitURLs bool     `json:"limit_urls,omitempty"`
 	AskURLs   []string `json:"ask_urls,omitempty"`
-	// Own: of a message with LimitURLs, the part that the person chose or wrote (ownWordsLocked).
-	Own string `json:"own,omitempty"`
+	// Own: of a message with LimitURLs or Mixed, the part that the person chose or wrote (ownWordsLocked).
+	// Mixed: not all of the text is the person's, though its links may be read.
+	Mixed bool   `json:"mixed,omitempty"`
+	Own   string `json:"own,omitempty"`
 }
 
 type Question struct {
@@ -437,7 +439,7 @@ func (c *Controller) takeTaskMessage(t *Task, status, text string, imgNames []st
 		t.logf("info", "Note from you: %s", firstLine(text, 200))
 	case "done", "failed", "cancelled", "interrupted":
 		marked()
-		c.startFollowUp(t, text, imgNames)
+		c.startFollowUp(t, text, imgNames, false)
 	default:
 		return "", false
 	}
@@ -445,7 +447,7 @@ func (c *Controller) takeTaskMessage(t *Task, status, text string, imgNames []st
 }
 
 // startFollowUp begins a new round on a finished task's files.
-func (c *Controller) startFollowUp(t *Task, text string, imgNames []string) {
+func (c *Controller) startFollowUp(t *Task, text string, imgNames []string, mixed bool) {
 	next, local := c.localAfter(t) // stopped before its node took over: the follow-up is not paid for either
 	t.mu.Lock()
 	if local {
@@ -458,7 +460,7 @@ func (c *Controller) startFollowUp(t *Task, text string, imgNames []string) {
 	t.TestStatus, t.TestOutput, t.FixRounds, t.Error, t.PausedFrom = "", "", 0, "", ""
 	t.BuildStatus, t.BuildOutput = "", ""
 	t.Declined = false
-	t.addMsgLocked(TaskMessage{Role: "user", Kind: "text", Text: text, Images: imgNames})
+	t.addMsgLocked(TaskMessage{Role: "user", Kind: "text", Text: text, Images: imgNames, Mixed: mixed})
 	t.mu.Unlock()
 	c.replan(t, "Planning the follow-up on the existing project.")
 }

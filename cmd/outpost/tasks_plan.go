@@ -360,9 +360,12 @@ func (c *Controller) planTask(ctx context.Context, t *Task) {
 	cp := *plan
 	shownBefore := t.planShownLocked() // checked before this plan joins the messages
 	t.addMsgLocked(TaskMessage{Role: "assistant", Kind: "plan", Plan: &cp, Text: strings.TrimSpace(plan.Note)})
-	unasked := t.unaskedDeletesLocked(plan)
-	if t.approvesItselfLocked() && len(unasked) > 0 {
-		t.addMsgLocked(TaskMessage{Role: "event", Kind: "event", Text: "Waiting for you: this plan deletes " + strings.Join(unasked, ", ") + ", and the request does not ask to delete anything."})
+	var unasked []string
+	if t.approvesItselfLocked() {
+		unasked = t.unaskedDeletesLocked(plan)
+	}
+	if len(unasked) > 0 {
+		t.addMsgLocked(TaskMessage{Role: "event", Kind: "event", Text: "Waiting for you: this plan deletes " + someOf(unasked) + ", and the request does not ask to delete anything."})
 	} else if t.approvesItselfLocked() {
 		now := time.Now()
 		t.Approved = &now
@@ -396,14 +399,18 @@ func (c *Controller) planTask(ctx context.Context, t *Task) {
 }
 
 // asksDelete: the request is about taking files away or moving their text.
-var asksDelete = regexp.MustCompile(`(?i)\b(delet|remov|drop|clean|clear|prun|purg|merg|mov|renam|split|replac|consolidat|combin|archiv|tid|get rid|throw)`)
+var asksDelete = regexp.MustCompile(`(?i)\b(delet(e|es|ing)|remov(e|es|ing)|clean(ing)? (up|out)|clean-?up|tidy(ing)? up|prun(e|ing)|purg(e|ing)|merg(e|ing)|mov(e|ing)|renam(e|ing)|split(ting)?|consolidat(e|ing)|archiv(e|ing)|get rid|throw (away|out))\b`)
 
 // unaskedDeletesLocked names the bigger files that a plan deletes though the person's request says nothing like it. t.mu is held.
 func (t *Task) unaskedDeletesLocked(p *Plan) (out []string) {
 	if len(p.Delete) == 0 || asksDelete.MatchString(t.ownWordsLocked()) {
 		return nil
 	}
-	for _, f := range p.Delete {
+	_, files, err := expandFileOps(t.repoDir(), p) // a folder counts as the files in it
+	if err != nil {
+		return nil // such a plan is refused before it runs
+	}
+	for _, f := range files {
 		p, err := safeJoin(t.repoDir(), f)
 		if err != nil {
 			continue

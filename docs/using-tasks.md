@@ -525,7 +525,7 @@ waits for you:
 
 What you did yourself is not held: after an **Undo**, a rewind or an edit by hand, the next result is compared with the file as you left it.
 
-To have a file written anew or made much shorter, say so and name it: "rewrite `notes.md`", "write the README from scratch",
+To have a file written anew or made much shorter, say so in a plain sentence of its own that names it: "rewrite `notes.md`", "write the README from scratch",
 "shorten the guide.md file". The plan's card then says *Writes `notes.md` anew*, the result is not held, and its text says how much went. A planner cannot
 decide this by itself, and approving a plan is not enough: without such words in your own request (they are looked for in English) the
 result waits for your yes. The same goes for a request that a model wrote, such as one from the project chat or over MCP. A scheduled task whose plan deletes a

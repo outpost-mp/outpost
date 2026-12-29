@@ -180,18 +180,16 @@ func (t *Task) ownWordsLocked() string {
 	var parts []string
 	round, any := 0, false
 	for _, m := range slices.Backward(t.Messages) {
-		if m.Role != "user" || m.Superseded || m.Kind != "text" && m.Kind != "answers" {
+		if m.Role != "user" || m.Superseded || m.Kind != "text" && m.Kind != "answers" && m.Kind != "steer" {
 			continue
 		}
 		if any && m.Round != round {
 			break
 		}
-		round, any = m.Round, true
-		if m.LimitURLs {
-			parts = append(parts, m.Own)
-		} else {
-			parts = append(parts, m.Text)
+		if m.Kind != "steer" {
+			round, any = m.Round, true
 		}
+		parts = append(parts, m.ownWords())
 	}
 	if !any {
 		return t.Prompt
@@ -200,16 +198,30 @@ func (t *Task) ownWordsLocked() string {
 	return strings.Join(parts, "\n\n")
 }
 
+// ownWords is the part of a message that the person wrote or chose.
+func (m TaskMessage) ownWords() string {
+	if m.LimitURLs || m.Mixed {
+		return m.Own
+	}
+	return m.Text
+}
+
 var (
 	quotedWords  = regexp.MustCompile("(?s)```.*?```|\"[^\"\\n]* [^\"\\n]*\"|`[^`\\n]* [^`\\n]*`|“[^”\\n]* [^”\\n]*”|‘[^’\\n]* [^’\\n]*’|(^|\\s)'[^'\\n]* [^'\\n]*'")
 	rewriteVerbs = rewriteWords("rewrite re-write replace redo regenerate recreate shorten condense summarize summarise trim shrink translate")
 	freshVerbs   = rewriteWords("write create make do") // with one of freshWords after the file
 	freshWords   = rewriteWords("scratch anew afresh shorter")
-	beforeVerb   = rewriteWords("please and then also just now completely fully") // or the start of the sentence, or "can you", "want you to"
-	betweenWords = rewriteWords("the this a an my our whole entire complete existing old current all of and file document")
-	afterFile    = rewriteWords("completely entirely fully anew afresh again to so as and into for but because since using with much shorter please now")
-	notWords     = rewriteWords("not don't dont don’t never without instead avoid no cannot can't can’t rather")
-	nothingElse  = regexp.MustCompile(`(?i)\b(nothing else|only (change|fix|edit|correct)|(change|fix|edit|correct) only|just (change|fix|edit|correct)|(leave|keep) (the rest|everything else|all else|the other)|(rest|everything else|other lines?) (as (it|they) (is|are)|unchanged|untouched))`)
+	beforeVerb   = rewriteWords("please and then also just now completely fully let's lets let’s") // or the start of the sentence, or "can you", "want you to"
+	betweenWords = rewriteWords("the this a an my our whole entire complete existing old current all of and both file document")
+	// All that may follow the file in the sentence. Anything else can make it about a part of the file, or about another
+	// thing: "replace guide.md with guide.txt in the links", "trim guide.md to 80 columns", "rewrite guide.md, section 2 only".
+	afterFile = rewriteWords("completely entirely fully anew afresh again from scratch much shorter please now and file document " +
+		"to one two three half a an few single page pages lines words its length size about at most " +
+		"english german french spanish italian dutch portuguese polish chinese japanese")
+	notWords = rewriteWords("not don't dont don’t never without instead avoid no cannot can't can’t rather")
+	// A later sentence that takes an order back.
+	takesBack   = regexp.MustCompile(`\b(actually|instead|after all|only|never ?mind|wait|stop|undo|rewrit\w*|scratch that)\b|^\W*(no|not|don['’]?t|do not)\b`)
+	nothingElse = regexp.MustCompile(`(?i)\b(nothing else|only (change|fix|edit|correct)|(change|fix|edit|correct) only|just (change|fix|edit|correct)|(leave|keep) (the rest|everything else|all else|the other)|(rest|everything else|other lines?) (as (it|they) (is|are)|unchanged|untouched))`)
 )
 
 func rewriteWords(s string) map[string]bool {
@@ -222,7 +234,7 @@ func rewriteWords(s string) map[string]bool {
 
 // asksRewrite says whether a request asks, in so many words, to write a whole file anew or to make it much shorter: "rewrite
 // notes.md", "write the README from scratch", not "rewrite the intro of notes.md" or "shorten the notes.md intro". The verb
-// has to be an order, with the file as all that it is about. It errs to no: then the file is changed in place, and a result
+// has to be an order, with the file as all that it is about, and nothing later may take it back. It errs to no: then the file is changed in place, and a result
 // that lost most of it waits for the person.
 func asksRewrite(request, file string) bool {
 	request = quotedWords.ReplaceAllString(request, " _ ") // one word that fits nowhere
@@ -238,11 +250,13 @@ func asksRewrite(request, file string) bool {
 			stem = ""
 		}
 	}
+	asked := false
 	for _, sentence := range sentences(strings.ToLower(request)) {
+		orders, about := false, false
 		var words []string
 		var ends []bool // a comma or the like follows
 		for _, w := range strings.Fields(sentence) {
-			bare := strings.TrimPrefix(strings.Trim(w, "`'\"“”‘’()[]*,:;.!?"), "./")
+			bare := strings.TrimRight(strings.TrimPrefix(strings.TrimLeft(w, "`'\"“”‘’()[]*,:;!?"), "./"), "`'\"“”‘’()[]*,:;.!?")
 			if bare == "" || bare == "-" || bare == "–" || bare == "—" || strings.Trim(bare, "0123456789") == "" && len(words) == 0 {
 				if len(ends) > 0 {
 					ends[len(ends)-1] = true
@@ -261,7 +275,10 @@ func asksRewrite(request, file string) bool {
 				at++ // "the guide.md file"
 			}
 			rest := words[at+1:]
-			if !named || len(rest) > 0 && !ends[at] && !afterFile[rest[0]] && !(rest[0] == "from" && len(rest) > 1 && rest[1] == "scratch") {
+			about = about || named
+			if !named || slices.ContainsFunc(rest, func(w string) bool {
+				return !afterFile[w] && (!strings.Contains(w, ".") || slices.Contains(rest, "to")) && strings.Trim(w, "0123456789") != ""
+			}) {
 				continue
 			}
 			i := at - 1
@@ -274,10 +291,11 @@ func asksRewrite(request, file string) bool {
 			if slices.ContainsFunc(words[:i], func(w string) bool { return notWords[w] }) || !isOrder(words[:i], ends[:i]) {
 				continue
 			}
-			return true
+			orders = true
 		}
+		asked = orders || asked && !about && !takesBack.MatchString(sentence)
 	}
-	return false
+	return asked
 }
 
 // isOrder says whether a verb after these words is something the person asks for: "Rewrite", "please rewrite", "I want you to

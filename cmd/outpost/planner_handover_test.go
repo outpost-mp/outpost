@@ -275,7 +275,7 @@ func TestHandOverWakesAndResumes(t *testing.T) {
 func TestFollowUpBeforeTheHandOver(t *testing.T) {
 	r := lifeRig(t, "cancelled")
 	r.task.Planner, r.task.AfterPlan = "claude", "auto"
-	r.c.startFollowUp(r.task, "add a CLI", nil)
+	r.c.startFollowUp(r.task, "add a CLI", nil, false)
 	r.task.mu.Lock()
 	defer r.task.mu.Unlock()
 	if r.task.Planner != "node:n1" || r.task.AfterPlan != "" {
