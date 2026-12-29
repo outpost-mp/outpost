@@ -76,8 +76,10 @@ func runWatcher(args []string) {
 	}
 	policy.Close()
 	var stopped atomic.Bool
+	var graceEnd atomic.Int64 // when the programs told to stop have had their time
 	go func() {
 		<-term
+		graceEnd.Store(time.Now().Add(watchGrace).UnixNano())
 		stopped.Store(true)
 		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
 		time.Sleep(watchGrace)
@@ -103,6 +105,9 @@ func runWatcher(args []string) {
 			break
 		}
 	}
+	if stopped.Load() {
+		waitForGroup(cmd.Process.Pid, time.Unix(0, graceEnd.Load()))
+	}
 	if !killLeftovers(watchLeftoversTimeout) {
 		fmt.Fprintln(os.Stderr, "outpost sandbox: a program this command started could not be stopped")
 	}
@@ -116,6 +121,21 @@ func runWatcher(args []string) {
 	}
 	_ = syscall.Kill(os.Getpid(), syscall.SIGKILL)
 	select {}
+}
+
+// waitForGroup gives the rest of a stopped command's process group until end to finish: a shell ends at the signal at
+// once, while the server it started may still be saving. Programs in a session of their own were not told to stop.
+func waitForGroup(pgid int, end time.Time) {
+	for ; time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		for { // an ended process counts as one of the group until it is collected
+			if pid, err := syscall.Wait4(-1, nil, syscall.WNOHANG, nil); pid <= 0 && err != syscall.EINTR {
+				break
+			}
+		}
+		if syscall.Kill(-pgid, 0) == syscall.ESRCH {
+			return
+		}
+	}
 }
 
 // killLeftovers ends every process below this one. False: some would not go in time.
