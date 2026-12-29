@@ -15,6 +15,9 @@ func rolloutRig(t *testing.T) *Controller {
 	rollbackIdleWait, rollbackAnswerWait, rollbackPause = 200*time.Millisecond, 100*time.Millisecond, 10*time.Millisecond
 	t.Cleanup(func() { rollbackIdleWait, rollbackAnswerWait, rollbackPause = idle, answer, pause })
 	t.Cleanup(func() { rolloutPoll, rolloutBackWait, rolloutCallWait = p, b, w })
+	bw := rolloutBusyWait
+	rolloutBusyWait = 200 * time.Millisecond
+	t.Cleanup(func() { rolloutBusyWait = bw })
 	c := &Controller{dataDir: t.TempDir(), jobs: map[string]*JobRec{},
 		releases: map[string]*Release{"linux-amd64": {Platform: "linux-amd64", Version: "9.9.9"}},
 		nodes:    map[string]*NodeRec{}}

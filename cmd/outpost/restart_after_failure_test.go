@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -149,5 +150,34 @@ func TestRefusedPasswordResetStopsNothing(t *testing.T) {
 	}
 	if strings.Contains(asked(), "stop") {
 		t.Errorf("the controller was stopped: %s", asked())
+	}
+}
+
+// The same for a restore: a dropped connection after the controller was stopped must not end the command there.
+func TestRestoreOutlivesADroppedConnection(t *testing.T) {
+	if data := os.Getenv("OUTPOST_RESTORE_CHILD"); data != "" {
+		if err := runRestore(filepath.Join(data, "missing-key.opb"), data, true, true, false); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	asked := fakeSystemctl(t, "kill -HUP $PPID; sleep 0.2")
+	data := t.TempDir()
+	if err := os.WriteFile(filepath.Join(data, "settings.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Create(filepath.Join(data, "missing-key.opb"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writeBackup(f, t.TempDir(), "a passphrase", false); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	cmd := exec.Command(os.Args[0], "-test.run=^TestRestoreOutlivesADroppedConnection$")
+	cmd.Env = append(os.Environ(), "OUTPOST_RESTORE_CHILD="+data, "OUTPOST_BACKUP_PASSPHRASE=a passphrase")
+	out, _ := cmd.CombinedOutput() // an empty backup may be refused; what counts is that the controller runs again
+	if !strings.Contains(asked(), "start outpost-controller") {
+		t.Errorf("systemctl was asked:\n%s%s", asked(), out)
 	}
 }

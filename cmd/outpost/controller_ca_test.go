@@ -456,9 +456,15 @@ func TestOneWordNameCoversOnlyItself(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		out, err := exec.Command("openssl", "verify", "-x509_strict", "-purpose", "sslserver", "-verify_hostname", name, "-CAfile", ca, write("c.crt", der)).CombinedOutput()
+		// No -verify_hostname: the openssl that macOS ships (LibreSSL) has no such option and only prints its usage.
+		// The certificate holds this one name, so the limits are what decide.
+		out, err := exec.Command("openssl", "verify", "-x509_strict", "-purpose", "sslserver", "-CAfile", ca, write("c.crt", der)).CombinedOutput()
 		if (err == nil) != want {
 			t.Errorf("openssl on %s: accepted %v, want %v: %s", name, err == nil, want, out)
+		}
+		// Refused must mean refused by the limits: a usage error fails too.
+		if !want && !bytes.Contains(out, []byte("subtree violation")) {
+			t.Errorf("openssl on %s: not refused for the name limits: %s", name, out)
 		}
 	}
 }
@@ -628,5 +634,32 @@ func TestSuggestedNamesAreOnesTheAuthorityMayVouchFor(t *testing.T) {
 	}
 	if code, msg := c.issueFromAuthority(names, false, false, time.Now()); code != 200 {
 		t.Fatalf("the suggested names %v are refused: %s", names, msg)
+	}
+}
+
+// On a machine called "nas", a certificate for media.nas was refused: everything under the machine's own name is shut out.
+func TestNameUnderTheMachinesOwnName(t *testing.T) {
+	a, err := newAuthority("nas", []string{"media.nas"}, nil, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := newTestCert(t).cert.PrivateKey.(crypto.Signer)
+	if _, err := a.issue(key.Public(), "nas", []string{"media.nas"}, nil, time.Now()); err != nil {
+		t.Errorf("the listed name: %v", err)
+	}
+	for _, bad := range []string{"nas", "other.nas"} {
+		if _, err := a.issue(key.Public(), "nas", []string{bad}, nil, time.Now()); err == nil {
+			t.Errorf("%s: only the listed name may be opened", bad)
+		}
+	}
+	// Both listed do not fit in one authority. That is said, instead of the advice to make a new one, and nothing changes.
+	c, _, _ := tlsTestController(t)
+	fp := c.fingerprintNow()
+	code, msg := c.issueFromAuthority([]string{"nas", "media.nas"}, true, false, time.Now())
+	if code != 400 || !strings.Contains(msg, "nas and media.nas do not fit") || c.fingerprintNow() != fp {
+		t.Errorf("%d %s", code, msg)
+	}
+	if _, err := newAuthority("box", []string{"local", "nas.local", "x.nas"}, nil, time.Now()); err != nil {
+		t.Errorf("home endings are open anyway: %v", err)
 	}
 }

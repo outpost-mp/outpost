@@ -3,9 +3,13 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
+
+	"outpost/internal/netguard"
 )
 
 // The last backup's result, with the folder it is in, is this controller's own.
@@ -216,5 +220,79 @@ func TestImportNeverWeakensTheSandbox(t *testing.T) {
 		if c.settings.Sandbox != tc.want {
 			t.Errorf("have %q, file %q: now %q, want %q", tc.have, tc.file, c.settings.Sandbox, tc.want)
 		}
+	}
+}
+
+// A switch that is off was left out of the file, so an import did not turn it off where it is on.
+func TestImportTurnsSwitchesOff(t *testing.T) {
+	from := &Controller{dataDir: t.TempDir(), settings: defaultSettings(), nodes: map[string]*NodeRec{}}
+	e, err := from.buildConfigExport()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(e)
+	var back configExport
+	if err := json.Unmarshal(b, &back); err != nil {
+		t.Fatal(err)
+	}
+	c := chatController(t)
+	// Every switch is on here, by reflection so that a new one is not forgotten.
+	turnOn := func(v reflect.Value) {
+		for i := range v.NumField() {
+			if v.Field(i).Kind() == reflect.Bool {
+				v.Field(i).SetBool(true)
+			}
+		}
+	}
+	turnOn(reflect.ValueOf(&c.settings).Elem())
+	turnOn(reflect.ValueOf(&c.settings.Notify).Elem())
+	defer netguard.SetOn(false)
+	if _, _, _, err := c.applyConfigImport(&back, ""); err != nil {
+		t.Fatal(err)
+	}
+	check := func(v reflect.Value, inNotify bool) {
+		for i := range v.NumField() {
+			if v.Field(i).Kind() != reflect.Bool {
+				continue
+			}
+			name, _, _ := strings.Cut(v.Type().Field(i).Tag.Get("json"), ",")
+			stays := exportedOnlyOn[name] || strings.HasSuffix(name, "_off") || !inNotify && importedSettingFields[name] == "keep"
+			if v.Field(i).Bool() != stays {
+				t.Errorf("%s: on is %v after the import, want %v", name, !stays, stays)
+			}
+		}
+	}
+	check(reflect.ValueOf(c.settings), false)
+	check(reflect.ValueOf(c.settings.Notify), true)
+}
+
+// The access token of one ntfy server was sent to the next one when only the address was changed.
+func TestNtfyTokenStaysWithItsServer(t *testing.T) {
+	c := chatController(t)
+	save := func(body string) {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		c.handleSaveSettings(rec, httptest.NewRequest("POST", "/api/settings", strings.NewReader(body)))
+		if rec.Code != 200 {
+			t.Fatalf("%d %s", rec.Code, rec.Body)
+		}
+	}
+	token := func() string { s, _ := c.decrypt(c.settings.Notify.NtfyTokenEnc); return s }
+	save(`{"notify":{"ntfy_url":"https://ntfy.example.local/one","ntfy_token":"tk_first"}}`)
+	save(`{"notify":{"ntfy_url":"https://NTFY.example.local/two","browser":true}}`)
+	if token() != "tk_first" {
+		t.Error("another topic on the same server lost the token")
+	}
+	save(`{"notify":{"ntfy_url":"https://other.example.local/two"}}`)
+	if token() != "" {
+		t.Error("the token goes to the new server")
+	}
+	save(`{"notify":{"ntfy_url":"https://third.example.local/two","ntfy_token":"tk_third"}}`)
+	if token() != "tk_third" {
+		t.Error("a token that came with the address was dropped")
+	}
+	save(`{"notify":{"browser":false}}`)
+	if token() != "tk_third" {
+		t.Error("a save without the address dropped the token")
 	}
 }

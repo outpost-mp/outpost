@@ -119,16 +119,16 @@ func TestChownTreeDoesNotLeaveTheFolder(t *testing.T) {
 	if err := os.WriteFile(victim, nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	_ = os.Symlink(victim, filepath.Join(dir, "file-link"))
-	_ = os.Symlink(outside, filepath.Join(dir, "dir-link"))
-	_ = os.WriteFile(filepath.Join(dir, "own"), nil, 0o644)
+	_ = os.Symlink(victim, filepath.Join(dir, "node.log"))
+	_ = os.Symlink(outside, filepath.Join(dir, "models"))
+	_ = os.WriteFile(filepath.Join(dir, "node.json"), nil, 0o644)
 	r, err := os.OpenRoot(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer r.Close()
 	chownTree(r, 12345, 12345)
-	if uid := fileUID(t, filepath.Join(dir, "own")); uid != 12345 {
+	if uid := fileUID(t, filepath.Join(dir, "node.json")); uid != 12345 {
 		t.Fatalf("file in the folder: owner %d", uid)
 	}
 	if uid := fileUID(t, dir); uid != 12345 {

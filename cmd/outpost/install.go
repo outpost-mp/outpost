@@ -21,6 +21,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -340,56 +341,74 @@ func checkControllerFlags(listen, advertise string, allowWrite []string) error {
 	return nil
 }
 
-func installController(args []string) (err error) {
+// controllerFlags is what `install controller` was asked for.
+type controllerFlags struct {
+	listen, data, advertise, restore, setupFrom string
+	partial, force, noService                   bool
+	allowWrite                                  pathList
+}
+
+// readControllerFlags reads the flags. What was not given comes from unit, the service that is installed now ("" for
+// none), also with --restore: the controller goes on where its nodes look for it, and with its data where it was. Only
+// --no-service leaves the installed service out of it, because it unpacks into a folder of its own.
+func readControllerFlags(args []string, unit string) (f controllerFlags, dataDefault string) {
 	fsf := flag.NewFlagSet("install controller", flag.ExitOnError)
-	listen := fsf.String("listen", ":8443", "address to listen on")
-	dataDefault := "/var/lib/outpost/controller"
+	fsf.StringVar(&f.listen, "listen", ":8443", "address to listen on")
+	dataDefault = "/var/lib/outpost/controller"
 	if restoreOnly(args) {
 		dataDefault = defaultDataDir("controller") // where `outpost controller` run by this account looks
 	}
-	data := fsf.String("data", dataDefault, "data directory")
-	advertise := fsf.String("advertise", "", "URL nodes use to reach the controller, e.g. https://192.0.2.10:8443")
-	restore := fsf.String("restore", "", "restore this backup file (.opb) into the data directory first")
-	partial := fsf.Bool("partial", false, "with --restore: bring back what can be read of a damaged backup")
-	force := fsf.Bool("force", false, "with --restore: overwrite an existing controller's data")
-	noService := fsf.Bool("no-service", false, "with --restore: only restore the data; do not install the program or the service (for tests and for restoring into a folder to inspect)")
-	setupFrom := fsf.String("setup-allow-from", "", "who may choose the first admin password: comma-separated CIDRs, or \"any\" (default: private/LAN addresses only)")
-	var allowWrite pathList
-	fsf.Var(&allowWrite, "allow-write", "a folder outside the data directory that the confined service may write, e.g. a backup folder (repeat for more; /mnt and /media are always writable)")
+	fsf.StringVar(&f.data, "data", dataDefault, "data directory")
+	fsf.StringVar(&f.advertise, "advertise", "", "URL nodes use to reach the controller, e.g. https://192.0.2.10:8443")
+	fsf.StringVar(&f.restore, "restore", "", "restore this backup file (.opb) into the data directory first")
+	fsf.BoolVar(&f.partial, "partial", false, "with --restore: bring back what can be read of a damaged backup")
+	fsf.BoolVar(&f.force, "force", false, "with --restore: overwrite an existing controller's data")
+	fsf.BoolVar(&f.noService, "no-service", false, "with --restore: only restore the data; do not install the program or the service (for tests and for restoring into a folder to inspect)")
+	fsf.StringVar(&f.setupFrom, "setup-allow-from", "", "who may choose the first admin password: comma-separated CIDRs, or \"any\" (default: private/LAN addresses only)")
+	fsf.Var(&f.allowWrite, "allow-write", "a folder outside the data directory that the confined service may write, e.g. a backup folder (repeat for more; /mnt and /media are always writable)")
 	_ = fsf.Parse(args)
-	if *restore == "" && runtime.GOOS == "linux" {
-		keepInstalledFlags(fsf, readUnit("controller"))
+	if !restoreOnly(args) {
+		keepInstalledFlags(fsf, unit)
 	}
+	return f, dataDefault
+}
 
-	if _, err := parseSetupAllow(*setupFrom); err != nil {
+func installController(args []string) (err error) {
+	unit := ""
+	if runtime.GOOS == "linux" {
+		unit = readUnit("controller")
+	}
+	f, dataDefault := readControllerFlags(args, unit)
+
+	if _, err := parseSetupAllow(f.setupFrom); err != nil {
 		return err
 	}
-	*data = installDataDir(*data, dataDefault)
-	if restoreOnly(args) && !*noService {
+	f.data = installDataDir(f.data, dataDefault)
+	if restoreOnly(args) && !f.noService {
 		return errors.New("--no-service was not read as a flag: put file names with spaces in quotes, and flags before anything else")
 	}
-	if *noService {
-		if *restore == "" {
+	if f.noService {
+		if f.restore == "" {
 			return errors.New("--no-service goes with --restore")
 		}
-		return runRestore(*restore, *data, *force, true, *partial)
+		return runRestore(f.restore, f.data, f.force, true, f.partial)
 	}
-	if err := unitFolderOK(*data, readUnit("controller")); err != nil {
+	if err := unitFolderOK(f.data, readUnit("controller")); err != nil {
 		return err
 	}
-	if err := checkControllerFlags(*listen, *advertise, allowWrite); err != nil {
+	if err := checkControllerFlags(f.listen, f.advertise, f.allowWrite); err != nil {
 		return err
 	}
 	if err := copySelfToBin(); err != nil {
 		return err
 	}
-	endOldRollbackIn(*data)
-	if err := os.MkdirAll(*data, 0o700); err != nil {
+	endOldRollbackIn(f.data)
+	if err := os.MkdirAll(f.data, 0o700); err != nil {
 		return err
 	}
-	if *restore != "" {
-		running := *force && controllerServiceRuns()
-		if err := runRestore(*restore, *data, *force, false, *partial); err != nil {
+	if f.restore != "" {
+		running := f.force && controllerServiceRuns()
+		if err := runRestore(f.restore, f.data, f.force, false, f.partial); err != nil {
 			return err
 		}
 		if running {
@@ -400,24 +419,24 @@ func installController(args []string) (err error) {
 			}()
 		}
 	}
-	for _, n := range healKeyFiles(*data) { // the start would do the same: do not refuse the install for it
+	for _, n := range healKeyFiles(f.data) { // the start would do the same: do not refuse the install for it
 		fmt.Println(n)
 	}
-	if _, _, err := loadOrCreateCert(*data); err != nil {
+	if _, _, err := loadOrCreateCert(f.data); err != nil {
 		return err
 	}
-	c := &Controller{dataDir: *data}
+	c := &Controller{dataDir: f.data}
 	if err := c.loadAdmin(false); err != nil {
 		return err
 	}
-	execArgs := []string{"controller", "--data", *data, "--listen", *listen}
-	if *setupFrom != "" {
-		execArgs = append(execArgs, "--setup-allow-from", *setupFrom)
+	execArgs := []string{"controller", "--data", f.data, "--listen", f.listen}
+	if f.setupFrom != "" {
+		execArgs = append(execArgs, "--setup-allow-from", f.setupFrom)
 	}
-	if *advertise != "" {
-		execArgs = append(execArgs, "--advertise", *advertise)
+	if f.advertise != "" {
+		execArgs = append(execArgs, "--advertise", f.advertise)
 	}
-	for _, w := range allowWrite {
+	for _, w := range f.allowWrite {
 		// The rule only applies to a folder that exists when the service starts, and the confined
 		// service could not make it afterwards.
 		if err := os.MkdirAll(w, 0o700); err != nil {
@@ -427,11 +446,11 @@ func installController(args []string) (err error) {
 	// Folders named by an earlier install stay writable. The list comes from the command line and the
 	// unit file only, never from settings.json: the confined service can write that file, and a folder
 	// taken from it would let a compromised controller widen its own confinement at the next install.
-	opts := unitOpts{Writable: mergePaths(allowWrite, unitWritable(readUnit("controller")))}
-	if b := savedBackupDir(*data); b != "" && !pathAllowedBy(b, *data, opts.Writable) {
+	opts := unitOpts{Writable: mergePaths(f.allowWrite, unitWritable(readUnit("controller")))}
+	if b := savedBackupDir(f.data); b != "" && !pathAllowedBy(b, f.data, opts.Writable) {
 		fmt.Printf("Scheduled backups go to %s, which the confined service may not write.\nIf that is the folder you chose, run this command again with --allow-write %s\n", b, systemdQuote(b))
 	}
-	_ = os.Remove(confinementFailedPath(*data)) // installing by hand is the way to try again
+	_ = os.Remove(confinementFailedPath(f.data)) // installing by hand is the way to try again
 	if err := confinementWorks(unitTextWith("controller", "Outpost controller", "root", "", execArgs, opts), installedBinary); err != nil {
 		opts.Unconfined = true
 		fmt.Printf("This machine cannot confine the service (%v), which happens in some containers.\n"+
@@ -445,9 +464,9 @@ func installController(args []string) (err error) {
 	if !opts.Unconfined {
 		fmt.Println("It is confined: it can write only its data folder, /mnt, /media and folders given with --allow-write.")
 	}
-	url := *advertise
+	url := f.advertise
 	if url == "" {
-		_, port, _ := net.SplitHostPort(*listen)
+		_, port, _ := net.SplitHostPort(f.listen)
 		host := "<this-machine's-IP>"
 		if ips := localIPs(); len(ips) > 0 {
 			host = ips[0].String()
@@ -523,6 +542,11 @@ func installNode(args []string) error {
 	if err := unitFolderOK(dir, unit); err != nil { // before the join code is used up
 		return err
 	}
+	if !kept && dir != saved {
+		if err := nodeFolderOK(dir, filepath.Join(u.HomeDir, ".outpost", "node"), "/var/lib/outpost/node"); err != nil {
+			return err
+		}
+	}
 	// The installer is root, and the account it installs for owns its home folder and, after a first
 	// install, the data folder. Everything below goes through os.Root, which refuses a link that leads
 	// out of the folder, so a planted link cannot make root create, overwrite or hand over a file elsewhere.
@@ -567,7 +591,9 @@ func installNode(args []string) error {
 		fmt.Printf("Using the existing node config in %s\n", dir)
 	}
 	// The service user owns its data so it can install updates without root.
-	chownTree(nd, uid, gid)
+	if left := chownTree(nd, uid, gid); len(left) > 0 {
+		fmt.Printf("Left as it is in %s, because it is not Outpost's: %s\n", dir, strings.Join(left, ", "))
+	}
 	if err := copySelfToBin(); err != nil {
 		return err
 	}
@@ -594,6 +620,10 @@ func installNode(args []string) error {
 }
 
 var askPassword = readPassword // tests replace it
+
+// killSignals end a command that a person started: Ctrl+C and Ctrl+\, a dropped SSH connection (SIGHUP, or SIGPIPE when
+// the output goes through another program), and kill.
+var killSignals = []os.Signal{os.Interrupt, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGPIPE, syscall.SIGQUIT}
 
 // runResetPassword sets a new admin password and restarts the service so it
 // takes effect. Existing browser sessions are signed out.
@@ -622,8 +652,8 @@ func runResetPassword(args []string) error {
 	}
 	// Stopped first: a controller that is told to stop still answers for some seconds, and when it saved an account in
 	// them (somebody signed in), the old password was back.
-	signal.Ignore(os.Interrupt) // Ctrl+C now would leave the controller stopped
-	defer signal.Reset(os.Interrupt)
+	signal.Ignore(killSignals...) // any of them now would leave the controller stopped
+	defer signal.Reset(killSignals...)
 	fmt.Println("Restarting the controller if it runs; this can take some seconds...")
 	stopped := stopControllerService()
 	err = save()
@@ -919,15 +949,24 @@ func writeRootFile(r *os.Root, name string, data []byte, mode os.FileMode) error
 	return err
 }
 
-// chownTree hands everything in r to the account. Links are not followed: a link is given away itself,
-// never what it points at, and the walk does not go through one.
-func chownTree(r *os.Root, uid, gid int) {
-	_ = fs.WalkDir(r.FS(), ".", func(p string, _ fs.DirEntry, err error) error {
+// chownTree hands the node's data folder to the account: the folder, and what is Outpost's in it (nodeOwnName). It
+// returns the names of the rest, which keeps its owner: with --data on a shared disk that is other people's. Links are
+// not followed: a link is given away itself, never what it points at, and the walk does not go through one.
+func chownTree(r *os.Root, uid, gid int) (left []string) {
+	_ = fs.WalkDir(r.FS(), ".", func(p string, d fs.DirEntry, err error) error {
+		if p != "." && !strings.Contains(p, "/") && !nodeOwnName(p) { // io/fs paths have "/" on every system
+			left = append(left, p)
+			if d != nil && d.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
+		}
 		if err == nil {
 			_ = r.Lchown(p, uid, gid)
 		}
 		return nil
 	})
+	return left
 }
 
 // openPeerPort lets other nodes reach this node's model-sharing port (8444).

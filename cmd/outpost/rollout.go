@@ -66,6 +66,7 @@ var (
 	rolloutModelWait = 20 * time.Minute       // for its model to be loaded again; a big one gets longer (reloadWait)
 	rolloutPoll      = 250 * time.Millisecond // in-memory reads only, so a short poll costs nothing
 	rolloutCallWait  = 3 * time.Minute        // for each check call
+	rolloutBusyWait  = 10 * time.Minute       // for the jobs on nodes that were busy at their turn, once the others are done
 
 	rollbackIdleWait   = 2 * time.Minute  // for the jobs on a node that is to go back; a busy node refuses
 	rollbackAnswerWait = 15 * time.Second // for the node to say that it restarts, or why it does not

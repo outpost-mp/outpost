@@ -250,12 +250,16 @@ const (
 // not get to.
 func (c *Controller) runWaves(run *rolloutRun, queue []string, size int) (stopped string, untouched int) {
 	var busy []string
-	for again := false; ; {
+	var until time.Time // when the busy nodes get their last chance
+	for last := false; ; {
 		if len(queue) == 0 {
-			if again || len(busy) == 0 {
+			if last || len(busy) == 0 {
 				return "", 0
 			}
-			again, queue, busy = true, busy, nil // a node with running jobs gets a second chance at the end
+			if until.IsZero() {
+				until = time.Now().Add(rolloutBusyWait)
+			}
+			queue, busy, last = c.waitBusy(run, busy, until) // a node with running jobs gets a second chance at the end
 		}
 		if v, held := c.putOnHold(run); held {
 			return fmt.Sprintf(wentBack, v), len(queue) + len(busy)
@@ -273,7 +277,7 @@ func (c *Controller) runWaves(run *rolloutRun, queue []string, size int) (stoppe
 		wave, held := c.holdBusyPools(wave)
 		infos, wereBusy, replaced := c.startWave(run, wave)
 		wereBusy = append(wereBusy, held...)
-		if again {
+		if last {
 			for _, id := range wereBusy {
 				run.left = append(run.left, c.nodeLabel(id)+" ("+errNodeBusy.Error()+")")
 			}
@@ -288,6 +292,39 @@ func (c *Controller) runWaves(run *rolloutRun, queue []string, size int) (stoppe
 		}
 		if replaced {
 			return stoppedReplaced, len(queue) + len(busy)
+		}
+	}
+}
+
+// waitBusy waits until some of the nodes that were busy at their turn have finished their jobs, and gives those and the
+// others. At until, or once the version is on hold, it gives them all: the last try then says of each why it stays.
+func (c *Controller) waitBusy(run *rolloutRun, busy []string, until time.Time) (idle, still []string, last bool) {
+	for said := false; ; time.Sleep(rolloutPoll) {
+		if _, held := c.putOnHold(run); held || !time.Now().Before(until) {
+			return busy, nil, true
+		}
+		idle, still = nil, nil
+		c.mu.Lock()
+		mains := c.poolMainsLocked()
+		pools, running := c.busyPoolsLocked(mains), c.runningByNodeLocked()
+		for _, id := range busy {
+			if running[id] > 0 || c.jobFilesComingLocked(id) || pools[mains[id]] {
+				still = append(still, id)
+			} else {
+				idle = append(idle, id)
+			}
+		}
+		c.mu.Unlock()
+		if len(idle) > 0 {
+			return idle, still, false
+		}
+		if !said {
+			said = true
+			names := c.nodeLabel(still[0])
+			if len(still) > 1 {
+				names += fmt.Sprintf(" and %d more", len(still)-1)
+			}
+			c.setWave("rolling", nil, len(still), fmt.Sprintf("Updated %d of %d; waiting for the jobs on %s to finish", run.passed, run.total, names))
 		}
 	}
 }
