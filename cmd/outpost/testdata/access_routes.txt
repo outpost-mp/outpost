@@ -106,6 +106,7 @@ account                  GET /api/memory
 admin                    GET /api/model-cleanup
 admin                    GET /api/model-shares
 account                  GET /api/models
+account                  GET /api/openapi.json
 account                  GET /api/node-history
 admin                    GET /api/nodes/{id}/events
 admin                    GET /api/nodes/{id}/load-options
