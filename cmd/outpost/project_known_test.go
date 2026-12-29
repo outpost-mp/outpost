@@ -217,9 +217,11 @@ func TestThreadQuestionGoesToTheOwner(t *testing.T) {
 func TestTaskQuestionsAreAnsweredTogetherOrNotAtAll(t *testing.T) {
 	c, p, main, th, _ := knownRig(t, "LINE: 1\nRISK: NO")
 	tk := gapTask(t, c, p, "k1", "", "awaiting_answers")
-	tk.ChatID = th.ID
 	q := Question{ID: "q1", Question: "Which store should the notes use?", Options: []string{"SQLite", "Postgres"}}
+	tk.mu.Lock() // the thread's first answer may still be looking at the project's tasks
+	tk.ChatID = th.ID
 	tk.Messages = []TaskMessage{{ID: "m1", Role: "assistant", Kind: "questions", Questions: []Question{q, {ID: "q2", Question: "Which colour should the header have?", Options: []string{"Red", "Blue"}}}}}
+	tk.mu.Unlock()
 	if c.answerTaskKnown(tk) || tk.Status != "awaiting_answers" {
 		t.Fatal("one of the two was never said")
 	}
@@ -258,7 +260,9 @@ func TestTaskQuestionsAreAnsweredTogetherOrNotAtAll(t *testing.T) {
 	}
 	// a plan is never approved for the owner
 	tk2 := gapTask(t, c, p, "k2", "", "awaiting_approval")
+	tk2.mu.Lock()
 	tk2.ChatID, tk2.Messages = th.ID, []TaskMessage{{ID: "m1", Role: "assistant", Kind: "plan", Plan: &Plan{Summary: "Uses SQLite."}}}
+	tk2.mu.Unlock()
 	if c.answerTaskKnown(tk2) {
 		t.Error("approved a plan")
 	}
