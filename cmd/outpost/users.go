@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/subtle"
 	"encoding/json"
@@ -414,6 +415,7 @@ func (c *Controller) updateUserLocking(r *http.Request, req userChange) (code in
 	}
 	if req.Role != nil {
 		if *req.Role != roleUser && *req.Role != roleAdmin {
+			*u = was // the name above is part of the same refused change
 			return 400, map[string]string{"error": "role must be admin or user"}, nil
 		}
 		u.Role = *req.Role
@@ -582,7 +584,10 @@ func (c *Controller) handleInviteAccept(w http.ResponseWriter, r *http.Request) 
 
 // ---- audit log ----
 
-const auditMax = 5 << 20
+const (
+	auditMax  = 5 << 20
+	auditPage = 200 // entries the page shows
+)
 
 type auditEntry struct {
 	T      time.Time `json:"t"`
@@ -677,12 +682,17 @@ func (c *Controller) flushAudit() {
 
 func (c *Controller) handleAudit(w http.ResponseWriter, r *http.Request) {
 	c.auditMu.Lock()
-	b, _ := os.ReadFile(filepath.Join(c.dataDir, "audit.log"))
+	p := filepath.Join(c.dataDir, "audit.log")
+	b, _ := os.ReadFile(p)
 	b = append(b, c.auditHeld...)
+	if bytes.Count(b, []byte("\n")) < auditPage { // just rolled over: the page goes on into the file before
+		old, _ := os.ReadFile(p + ".1")
+		b = append(old, b...)
+	}
 	c.auditMu.Unlock()
 	lines := strings.Split(strings.TrimSpace(string(b)), "\n")
 	out := []auditEntry{}
-	for i := len(lines) - 1; i >= 0 && len(out) < 200; i-- {
+	for i := len(lines) - 1; i >= 0 && len(out) < auditPage; i-- {
 		var e auditEntry
 		if json.Unmarshal([]byte(lines[i]), &e) == nil {
 			out = append(out, e)

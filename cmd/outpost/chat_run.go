@@ -497,7 +497,9 @@ func (r *codeRunner) report(run *CodeRun, out *ExecOutput, res *JobResult, node 
 			if old {
 				continue
 			}
-			r.keep(name, data)
+			if !r.keep(name, data) {
+				problems = append(problems, fmt.Sprintf("out/%s is too large to carry on: it will not be in out/ for the next run.", name))
+			}
 			broken := officeFileProblem(name, data)
 			if broken != "" {
 				problems = append(problems, fmt.Sprintf("out/%s would not open properly in Word, Excel or PowerPoint: %s. Fix the program and write the file again.", name, broken))
@@ -550,8 +552,10 @@ func (r *codeRunner) runInputs(file, code string) []FileEntry {
 	inputs = append(inputs, r.skillIn...)
 	inputs = append(inputs, r.earlierFiles()...)
 	names := make([]string, 0, len(r.carry))
-	for name := range r.carry {
-		names = append(names, name)
+	for name, data := range r.carry {
+		if data != nil {
+			names = append(names, name)
+		}
 	}
 	sort.Strings(names)
 	for _, name := range names {
@@ -567,11 +571,13 @@ func (r *codeRunner) setSkills(in []FileEntry) {
 	r.mu.Unlock()
 }
 
-// keep remembers a file a run wrote to out/ for the answer's next runs (replacing an older one of the same name).
-func (r *codeRunner) keep(name string, data []byte) {
+// keep remembers a file a run wrote to out/ for the answer's next runs (replacing an older one of the same name). It
+// reports false for one there is no room for: the next run then gets no version of it, rather than the one before, which
+// carry notes as a nil entry.
+func (r *codeRunner) keep(name string, data []byte) bool {
 	name = runFileName(name)
 	if strings.HasPrefix(name, ".") {
-		return
+		return true
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -580,9 +586,17 @@ func (r *codeRunner) keep(name string, data []byte) {
 	}
 	old := len(r.carry[name])
 	if r.carryBytes-old+len(data) > maxRunCarry {
-		return
+		r.loadMade()
+		if _, had := r.carry[name]; had || r.made[name] != nil {
+			r.carry[name], r.carryBytes = nil, r.carryBytes-old
+		}
+		return false
+	}
+	if data == nil {
+		data = []byte{}
 	}
 	r.carry[name], r.carryBytes = data, r.carryBytes-old+len(data)
+	return true
 }
 
 // runFileName makes the name of a file a program wrote safe to store and to send in a header. The name

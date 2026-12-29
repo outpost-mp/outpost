@@ -238,6 +238,7 @@ func (c *Controller) modelSavedNow(name string) {
 func (c *Controller) flushState() {
 	c.flushNodes()
 	c.flushNodeEvents()
+	c.flushShares()
 	c.files.flush()
 	c.clk.files.flush()
 	c.retryUnsaved()

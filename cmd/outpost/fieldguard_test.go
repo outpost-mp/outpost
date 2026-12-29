@@ -81,7 +81,7 @@ var controllerFieldGuard = map[string]string{
 
 	// Other locks of the Controller.
 	"auditHeld": gAudit, "auditDropped": gAudit,
-	"shares": gShare,
+	"shares": gShare, "sharesViewSaved": gShare, "sharesUnsaved": gShare,
 	"chats":  gChat,
 	"kvRecs": gKV, "kvStale": gKV,
 	"groups": gGroup,
