@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"net/http/httptest"
 	"path/filepath"
 	"strconv"
@@ -30,7 +31,10 @@ func newGitRounds(t *testing.T, own bool, guide string) *gitRounds {
 		g.branch = g.tk.GitBranch
 	} else {
 		g.tk.GitBranch, g.tk.GitBase, g.tk.repo = "", "", p.repoDir()
-		gitT(t, p.repoDir(), "pull", "-q", "origin", "dev")
+		// Outpost's own git, which leaves line ends alone on Windows too.
+		if _, err := c.git(context.Background(), p, p.repoDir(), "pull", "-q", "--ff-only", "origin", "dev"); err != nil {
+			t.Fatal(err)
+		}
 	}
 	g.tk.Plan = &Plan{}
 	prepare(t, c, g.tk)
@@ -222,5 +226,59 @@ func TestUndoOfAFileWrittenAnew(t *testing.T) {
 	g.round(3, "guide.md", short+"one more\n")
 	if g.held() || !strings.HasSuffix(g.pushed("guide.md"), "one more") {
 		t.Errorf("held back\n%s", taskEvents(g.tk))
+	}
+}
+
+// Tasks that share a branch: what a stopped one wrote is committed with the round of another, and others' work comes in on
+// top. Or another task changed the file later and is deleted by the time of the undo.
+func TestPutBackOnASharedBranch(t *testing.T) {
+	text := codeLines(0, 100)
+	for _, deleted := range []bool{false, true} {
+		g := newGitRounds(t, false, text)
+		if err := g.tk.writeFile("guide.md", "ours\n"+text); err != nil { // not committed yet
+			t.Fatal(err)
+		}
+		b := *g // the other task
+		b.tk = gapTask(t, g.c, g.p, "task_bbbbbb", "", "done")
+		b.tk.Plan, b.tk.repo = &Plan{}, g.p.repoDir()
+		if deleted {
+			g.finish()
+			b.round(1, "guide.md", "ours\n"+text+"by the other task\n")
+			g.c.deleteTaskNow(b.tk)
+		} else {
+			b.round(1, "b.txt", "b")
+			commitTo(t, g.seed, g.branch, "guide.md", "ours\n"+text+"theirs\n")
+			b.round(2, "b.txt", "b2")
+			g.round(2, "mine.txt", "x")
+		}
+		now := g.file("guide.md")
+		g.tk.mu.Lock()
+		g.tk.Status = "done"
+		g.tk.mu.Unlock()
+		if _, err := g.c.putBack(g.tk, 0); err == nil || !strings.Contains(err.Error(), "guide.md") || g.file("guide.md") != now {
+			t.Errorf("deleted %v: %v, the file has %q", deleted, err, g.file("guide.md")[len(g.file("guide.md"))-20:])
+		}
+	}
+}
+
+// A person merged the task's newest commit into a local one of theirs, as git pull does: only their own file is theirs.
+func TestPutBackAfterAPullByOthers(t *testing.T) {
+	g := newGitRounds(t, true, codeLines(0, 100))
+	g.round(1, "guide.md", "one\n"+codeLines(0, 100))
+	gitT(t, g.seed, "fetch", "-q", "origin")
+	gitT(t, g.seed, "checkout", "-q", "-B", "other", "origin/"+g.branch)
+	writeAt(t, filepath.Join(g.seed, "theirs.txt"), "theirs")
+	gitT(t, g.seed, "add", "-A")
+	gitT(t, g.seed, "commit", "-q", "-m", "local")
+	g.round(2, "guide.md", "two\n"+codeLines(0, 100))
+	gitT(t, g.seed, "fetch", "-q", "origin")
+	gitT(t, g.seed, "merge", "-q", "-m", "pull", "origin/"+g.branch)
+	gitT(t, g.seed, "push", "-q", "origin", "other:"+g.branch)
+	g.round(3, "mine.txt", "x")
+	if g.file("theirs.txt") != "theirs" {
+		t.Fatal("not merged")
+	}
+	if n, err := g.c.putBack(g.tk, 0); err != nil || n == 0 || g.file("theirs.txt") != "theirs" || g.file("guide.md") != codeLines(0, 100) {
+		t.Errorf("%d files, %v", n, err)
 	}
 }

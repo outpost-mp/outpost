@@ -104,23 +104,33 @@ func (c *Controller) othersChanged(t *Task, undo []keptRound, pick bool, done st
 	if p == nil {
 		return nil
 	}
-	ours, err := c.gitCommits(ctx, p, t, "--fixed-strings", "--grep=Outpost task "+t.ID+", round ", "HEAD")
+	// On a branch that the project's tasks share, a task's work can be committed with another one's round.
+	shared, grep := t.GitBranch == "", "--grep=Outpost task "
+	if !shared {
+		grep += t.ID + ", round "
+	}
+	ours, err := c.gitCommits(ctx, p, t, "--fixed-strings", grep, "HEAD")
 	if err != nil {
 		return cannot(err)
 	}
 	// Commits of others say little by their own clock, so what counts is what came on top of the round's own commit: the
-	// oldest one of this task from the time the round wrote the file.
+	// oldest one from the time the round wrote the file.
 	since := map[string][]string{} // that commit, "" when there is none -> files
 	for path, k := range first {
 		sha, at := "", k.m.Times[path]
 		for i := len(ours) - 1; i >= 0 && sha == ""; i-- {
-			if u := ours[i]; u.task == t.ID && u.round >= k.n && (at.IsZero() || u.at >= at.Unix()) {
+			u := ours[i]
+			if mine := u.task == t.ID && u.round >= k.n; mine && at.IsZero() || (mine || shared && u.task != "" && u.task != t.ID) && !at.IsZero() && u.at >= at.Unix() {
 				sha = u.sha
 			}
 		}
-		if sha != "" || t.GitBranch == "" && !at.IsZero() { // a task's own files that are not committed get no commits of others (updateTree)
+		if sha != "" || shared && !at.IsZero() { // a task's own files that are not committed get no commits of others (updateTree)
 			since[sha] = append(since[sha], path)
 		}
+	}
+	line, err := c.taskGit(ctx, p, t, "rev-list", "--first-parent", "HEAD")
+	if err != nil {
+		return cannot(err)
 	}
 	var lost []string
 	for sha, paths := range since {
@@ -128,15 +138,18 @@ func (c *Controller) othersChanged(t *Task, undo []keptRound, pick bool, done st
 		// request was squashed into the base branch (startOver).
 		args := []string{"--name-only", "--first-parent", "-m"}
 		if sha != "" {
-			line, err := c.taskGit(ctx, p, t, "rev-list", "--first-parent", "HEAD")
-			if err != nil {
-				return cannot(err)
-			}
-			if !strings.Contains(line, sha) { // it was merged into the base branch, and this branch went forward to that
-				args = []string{"--name-only", "--no-merges"}
+			// When others merged the task's commits into their own line and this branch went forward to that, such a merge
+			// shows the task's work as what it brought. Then the single commits are looked at.
+			for _, u := range ours {
+				if u.task != "" && !strings.Contains(line, u.sha) {
+					args = []string{"--name-only", "--no-merges"}
+				}
+				if u.sha == sha {
+					break
+				}
 			}
 			args = append(args, sha+"..HEAD")
-		} else { // committed with another task's round: only the time is known
+		} else { // not committed yet, or a while ago: only the time is known
 			args = append(args, "-n", "1000", "HEAD")
 		}
 		commits, err := c.gitCommits(ctx, p, t, args...)
@@ -145,8 +158,11 @@ func (c *Controller) othersChanged(t *Task, undo []keptRound, pick bool, done st
 		}
 		changed := map[string]int64{}
 		for _, k := range commits {
-			// The other tasks of a shared branch have kept copies, which laterWork looks at.
-			if k.task == t.ID || k.task != "" && t.GitBranch == "" {
+			if k.task == t.ID {
+				continue
+			}
+			// The other tasks of a shared branch have kept copies, which laterWork looks at, until they are deleted.
+			if mate := c.getTask(k.task); shared && mate != nil && mate.ProjectID == t.ProjectID && mate.GitBranch == "" {
 				continue
 			}
 			for _, f := range k.files {
@@ -211,10 +227,12 @@ func (c *Controller) onceCommitted(ctx context.Context, p *Project, t *Task, rel
 	s, err := c.taskGit(ctx, p, t, append([]string{"hash-object", "--"}, rels...)...)
 	oids := slices.DeleteFunc(strings.Split(s, "\n"), func(l string) bool { return !gitSHA.MatchString(l) }) // without warnings of git's
 	if err != nil || len(oids) != len(rels) {
+		log.Printf("task %s: could not look up the files put back: %v", t.ID, explainErr(err))
 		return nil
 	}
 	s, err = c.taskGit(ctx, p, t, append([]string{"--literal-pathspecs", "log", "-m", "--raw", "--no-abbrev", "--no-renames", "-z", "--format=", "HEAD", "--"}, rels...)...)
 	if err != nil {
+		log.Printf("task %s: could not look up the files put back: %v", t.ID, explainErr(err)) // they may be held as a loss once
 		return nil
 	}
 	had := map[string]bool{} // content and path
