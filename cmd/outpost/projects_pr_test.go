@@ -151,7 +151,7 @@ func TestProjectPullsMerge(t *testing.T) {
 	if got != actionDeclined || s.merged() != 0 {
 		t.Fatalf("no means no: %s", got)
 	}
-	for _, want := range []string{"Merge pull request #1 into main?", "o/r: outpost into main", "Checks: all passed", "squash", "no-always"} {
+	for _, want := range []string{"Merge pull request #1 into main?", "o/r: outpost into main", "Checks: all passed", "squash", "Always allow would cover green pull requests into main"} {
 		if !strings.Contains(card, want) {
 			t.Fatalf("card lacks %q: %s", want, card)
 		}

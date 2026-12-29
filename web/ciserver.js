@@ -20,3 +20,22 @@ async function pjCiServer(id) {
   };
   try { show(await api(`/api/projects/${encodeURIComponent(id)}/ci-server`)); } catch (e) { toast(e.message, 6000); }
 }
+
+// Project settings: what the project chat does without a card, because the owner chose "Always allow" on
+// one (projects_always.go). Removing a line brings the card back. Nothing is shown when there is none.
+async function pjAlways(id) {
+  const box = document.querySelector(`#modal-pj-settings [data-always="${id}"]`);
+  if (!box) return;
+  const url = `/api/projects/${encodeURIComponent(id)}/always`;
+  const show = (v) => {
+    box.innerHTML = !v.grants.length ? '' : `<h4 class="pj-h4">Always allowed in this project's chat</h4>
+      <p class="hint">Done without a card when your own message asks for it. Ask again brings the card back.</p>
+      <div class="list">${v.grants.map((g) => `<div><span>${esc(g.label)}</span><button type="button" class="small" data-grant="${esc(g.id)}">Ask again</button></div>`).join('')}</div>`;
+    box.querySelectorAll('[data-grant]').forEach((b) => {
+      b.onclick = async () => {
+        try { show(await api(`${url}/${encodeURIComponent(b.dataset.grant)}`, { method: 'DELETE' })); } catch (e) { toast(e.message, 6000); }
+      };
+    });
+  };
+  try { show(await api(url)); } catch (e) { toast(e.message, 6000); }
+}

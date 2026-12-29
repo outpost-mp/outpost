@@ -430,6 +430,8 @@ func (c *Controller) projectRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/projects/{id}/git", c.auth(c.handleConnectGit))
 	mux.HandleFunc("POST /api/projects/{id}/stash", c.auth(c.handleProjectStash))
 	mux.HandleFunc("POST /api/projects/{id}/draft-instructions", c.auth(c.handleDraftInstructions))
+	mux.HandleFunc("GET /api/projects/{id}/always", c.auth(c.handleAlways))
+	mux.HandleFunc("DELETE /api/projects/{id}/always/{grant}", c.auth(c.handleAlways))
 	mux.HandleFunc("GET /api/projects/{id}/ci-server", c.auth(c.handleCIServer))
 	mux.HandleFunc("POST /api/projects/{id}/ci-server", c.auth(c.handleCIServer))
 	mux.HandleFunc("POST /api/projects/{id}/pr-review", c.auth(c.handlePRReview))
