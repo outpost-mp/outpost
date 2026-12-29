@@ -49,6 +49,8 @@ func fitOutput(est func(maxOut int) float64, want, need int, room float64) (maxO
 // cutReason says why a paid model's answer stopped before its end.
 func cutReason(r *llmResponse) string {
 	switch {
+	case r.Looped:
+		return "it was stopped because it only repeated itself"
 	case r.StopReason == "model_context_window_exceeded":
 		return "the request and the answer together filled the model's context window"
 	case r.Afford > 0:

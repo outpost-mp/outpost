@@ -141,7 +141,7 @@ func callClaude(ctx context.Context, key, model string, req Request) (*Response,
 		u.CostUSD = UsageCost(model, u.InTokens, u.OutTokens, u.CacheWrite, u.CacheRead) + float64(u.WebSearches)*WebSearchUSD
 		return &u, err
 	}
-	modelMax := 0
+	modelMax, broke := 0, 0
 	for attempt := 0; attempt < maxTries; attempt++ {
 		orDiscard(req.Live).Reset()
 		hr, _ := http.NewRequestWithContext(ctx, "POST", anthropicBaseURL()+"/v1/messages", bytes.NewReader(b))
@@ -187,6 +187,10 @@ func callClaude(ctx context.Context, key, model string, req Request) (*Response,
 					return spent(errTooLong(client.Timeout)) // it would take as long again, and be paid for again
 				}
 				lastErr = serr
+				// What a broken answer had thought is not reported, and may be billed: it is not asked for over and over.
+				if broke++; broke >= maxBrokenTries {
+					return spent(serr)
+				}
 				if err := waitRetry(ctx, attempt); err != nil {
 					return spent(err)
 				}
@@ -285,6 +289,9 @@ func errTooLong(d time.Duration) error {
 
 // maxTries is how often a call that may work later (a busy or failing service) is sent.
 const maxTries = 6
+
+// maxBrokenTries is how often a Claude answer may break off part way before the call is given up.
+const maxBrokenTries = 3
 
 // waitRetry waits before the next try, longer each time, and not at all after the last one.
 func waitRetry(ctx context.Context, attempt int) error {

@@ -252,11 +252,15 @@ func callOpenRouter(ctx context.Context, key, model string, req Request) (*Respo
 	}
 	modelMax, afford := 0, 0
 	if m := OpenRouterModels.Get(model); m != nil {
-		switch {
-		case m.maxOut > 0 && req.MaxTokens > m.maxOut:
-			modelMax = m.maxOut
-		case m.maxOut == 0 && m.Ctx > 0 && req.MaxTokens > m.Ctx/2:
-			modelMax = m.Ctx / 2 // the context has to hold the request too
+		limit := req.MaxTokens
+		if m.maxOut > 0 {
+			limit = min(limit, m.maxOut)
+		}
+		if m.Ctx > 0 { // the context has to hold the request too: about three characters a token, and some to spare
+			limit = min(limit, max(m.Ctx-req.Size()/3-2000, min(4000, m.Ctx/4)))
+		}
+		if limit < req.MaxTokens {
+			modelMax = limit
 		}
 		if modelMax > 0 {
 			body["max_tokens"] = modelMax

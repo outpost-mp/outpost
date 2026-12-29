@@ -42,7 +42,8 @@ func (c *Controller) chatSearchBrief(ctx context.Context, chatID string, hist []
 	if !viaOR && c.anthropicKey() == "" {
 		return "", "Web search skipped: no Claude API key is saved (Settings, API keys)."
 	}
-	req := llmRequest{System: chatSearchSystem, User: searchConversation(hist), MaxTokens: cloudShortOut, Temperature: 0.2, Label: "Chat web search", WebSearch: true}
+	// Half a short answer: the brief is 300 words, and the call has only two minutes.
+	req := llmRequest{System: chatSearchSystem, User: searchConversation(hist), MaxTokens: cloudShortOut / 2, Temperature: 0.2, Label: "Chat web search", WebSearch: true}
 	provider := "claude"
 	if viaOR {
 		provider = "openrouter"
