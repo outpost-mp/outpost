@@ -192,9 +192,15 @@ def trusted(ca):
     with urllib.request.urlopen(U + "/api/setup", context=ssl.create_default_context(cadata=ca), timeout=10) as r:
         return r.status == 200
 
-def new_features(a, st, nid):
+def new_features(a, st, nid, pid):
     """Sets up on the new version what older ones do not have, as far as this build has it. Returns what to keep."""
     made = {}
+    # A project's own settings. Releases without them must leave them in project.json.
+    want = {"setup_command": "echo setup", "monthly_cap_usd": 7, "claude_model": "claude-sonnet-5-6"}
+    a.call("POST", f"/api/projects/{pid}", want)
+    have = project_settings(a, pid)
+    if all(have.get(k) == v for k, v in want.items()):
+        made["project"] = (pid, want)
     if a.has("GET", "/api/messaging"):
         a.call("POST", "/api/messaging/telegram/bot", {"token": TG_TOKEN})
         code = a.call("POST", "/api/messaging/telegram/link", {})
@@ -215,6 +221,9 @@ def new_features(a, st, nid):
         check(trusted(made["ca"]), "the issued certificate is refused with the authority's file")
     return made
 
+def project_settings(a, pid):
+    return next(p for p in a.call("GET", "/api/projects") if p["id"] == pid)
+
 def check_new_files(dir):
     """Hashes of the files only newer versions write; an older version must leave them alone."""
     out = {}
@@ -229,6 +238,10 @@ def check_new_files(dir):
 
 def features_back(a, st, made):
     """After the next update: the link still works, without old messages handled twice."""
+    if "project" in made:
+        pid, want = made["project"]
+        have = project_settings(a, pid)
+        check(all(have.get(k) == v for k, v in want.items()), f"the project's settings did not come through the rollback: {[have.get(k) for k in want]}")
     if "telegram" in made:
         until("the bot connected again", lambda: telegram(a).get("connected") and not telegram(a).get("error") and telegram(a).get("me"), 90)
         n = len(tg_sent)
@@ -577,7 +590,7 @@ def drill(old, new_bin, new_ver, results):
     step("write data on " + new_ver)
     chat(a, "drill: written by " + new_ver)
     a.call("POST", "/api/memory", {"text": "drill memory from " + new_ver})
-    made = new_features(a, st, nid)
+    made = new_features(a, st, nid, pid)
     newer = snapshot(a, st)
     if "ca" in made:  # the certificate was changed on purpose; everything else must be as it was
         before["fingerprint"] = newer["fingerprint"]
