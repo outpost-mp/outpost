@@ -12,6 +12,8 @@ var (
 	flushFile             = store.Flush
 	syncTree              = store.SyncTree
 	markPart              = store.MarkPart
+	markPartOf            = store.MarkPartOf
+	partVersion           = store.PartVersion
 	trimPart              = store.TrimPart
 	dropPart              = store.DropPart
 	syncDir               = store.SyncDir
