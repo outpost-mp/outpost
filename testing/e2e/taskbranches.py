@@ -51,12 +51,18 @@ async def main():
         await pg.evaluate("() => openModal('modal-newproj')")
         await pg.click("#np-git-show")
         boxes = lambda: pg.evaluate("() => ['np-push', 'np-pr', 'np-tasks'].map((i) => document.getElementById(i).checked)")
+        # A token ticks all three, until one of them was touched.
+        await pg.fill("#np-token", "tok"); assert await boxes() == [True, True, True]
+        await pg.fill("#np-token", ""); assert await boxes() == [False, False, False]
         await pg.check("#np-pr"); assert await boxes() == [True, True, True]
+        await pg.fill("#np-token", ""); assert await boxes() == [True, True, True]
         assert await pg.is_disabled("#np-branch")
         await pg.fill("#np-name", "e2e-branches"); await pg.fill("#np-url", "https://github.com/me/repo.git"); await pg.fill("#np-base", "dev")
         await shot("1-new-project", "#modal-newproj .modal")
         await pg.uncheck("#np-push"); assert await boxes() == [False, False, False]
         assert not await pg.is_disabled("#np-branch")
+        await pg.fill("#np-token", "tok"); assert await boxes() == [False, False, False]
+        await pg.fill("#np-token", "")
         await pg.check("#np-tasks"); assert await boxes() == [True, False, True]
         await pg.fill("#np-url", REMOTE)
         await pg.click("#np-go")

@@ -390,7 +390,8 @@ func (c *Controller) planTask(ctx context.Context, t *Task) {
 }
 
 // approvesItselfLocked says whether the first plan of a task a schedule started is approved without anyone:
-// not once somebody answered or steered it from outside the web UI. t.mu is held.
+// not once somebody answered or steered it from outside the web UI. HoldReason does not stop it: nobody is there to
+// click, and the pages are ones the saved request names (docs/access.md, Known choices). t.mu is held.
 func (t *Task) approvesItselfLocked() bool {
 	return t.Unattended && t.Round == 1 && !t.LinkAnswered && !t.MCPSteered
 }

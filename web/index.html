@@ -1465,7 +1465,7 @@
         <label for="np-setup">Setup command <span class="hint">(optional; fetches what the tests need)</span></label><input id="np-setup" placeholder="go mod download">
         <label for="np-test">Test command <span class="hint">(optional)</span></label><input id="np-test" placeholder="go test ./...">
         <label class="toggle"><input type="checkbox" id="np-push"> push each finished round to the branch</label>
-        <label class="toggle"><input type="checkbox" id="np-pr"> also open a GitHub pull request (needs an HTTPS token)</label>
+        <label class="toggle"><input type="checkbox" id="np-pr"> also open a pull request (GitHub, GitLab, Gitea or Forgejo; needs an HTTPS token)</label>
         <label class="toggle"><input type="checkbox" id="np-tasks"> give each task its own branch from the newest base branch, so tasks can work at the same time</label>
         </div>
         <div class="modal-foot"><button data-close>Cancel</button><button class="primary" id="np-go">Create project</button></div>

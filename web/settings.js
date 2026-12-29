@@ -518,7 +518,7 @@ function advisorOptions(cur) {
 // The list gives the same rough cost as the model picker (pickCost, planner.js); the line under it has the exact price of the one picked.
 function advisorCost() {
   const v = $('set-advisor').value, m = v.startsWith('claude:') && (settings.claude_models || []).find((x) => x.id === v.slice(7)), c = m && pickCost(m, true);
-  $('set-advisor-cost').textContent = c ? `A second opinion costs ${c}, more in a long chat. Price per million tokens: $${m.in} in, $${m.out} out.` : '';
+  $('set-advisor-cost').textContent = c ? `A second opinion costs ${c}, more in a long chat or when project files were opened. Price per million tokens: $${m.in} in, $${m.out} out.` : '';
 }
 $('set-advisor').addEventListener('change', advisorCost);
 $('set-advisor-save').onclick = () => saveSettings({ advisor: $('set-advisor').value }, 'Advisor saved');

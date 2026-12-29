@@ -139,8 +139,23 @@ func BeingRemoved(name string) bool { return strings.HasSuffix(name, goneSuffix)
 const partMark = ".ok"
 
 // MarkPart notes that the first n bytes of part are on disk. Call it with 0 before part is started anew.
-func MarkPart(part string, n int64) {
-	_ = writeAtomic(part+partMark, []byte(strconv.FormatInt(n, 10)), 0o600, false)
+func MarkPart(part string, n int64) { MarkPartOf(part, n, "") }
+
+// MarkPartOf is MarkPart that also notes which version of the source file the part comes from (an ETag or a date),
+// so a later run does not go on with another one. "" when the source names none.
+func MarkPartOf(part string, n int64, version string) {
+	s := strconv.FormatInt(n, 10)
+	if version != "" {
+		s += "\n" + version
+	}
+	_ = writeAtomic(part+partMark, []byte(s), 0o600, false)
+}
+
+// PartVersion is the version MarkPartOf noted for part, or "".
+func PartVersion(part string) string {
+	b, _ := os.ReadFile(part + partMark)
+	_, v, _ := strings.Cut(string(b), "\n")
+	return v
 }
 
 // TrimPart cuts part back to what MarkPart noted. A part without a note (from an older version) stays as it is.
@@ -150,7 +165,8 @@ func TrimPart(part string) {
 	if err != nil {
 		return
 	}
-	n, err := strconv.ParseInt(string(b), 10, 64)
+	size, _, _ := strings.Cut(string(b), "\n")
+	n, err := strconv.ParseInt(size, 10, 64)
 	if err != nil || n < 0 {
 		return
 	}
