@@ -120,7 +120,7 @@ type Task struct {
 	KeepOpen   bool       `json:"keep_open,omitempty"`   // reopened by hand: the 24 h auto-resolve of successful tasks leaves it alone
 	Status     string     `json:"status"`
 	PausedFrom string     `json:"paused_from,omitempty"`
-	CapKind    string     `json:"cap_kind,omitempty"` // while paused_cap: "" = this task's cap, "monthly" = the monthly cap (spend.go)
+	CapKind    string     `json:"cap_kind,omitempty"` // while paused_cap: "" = this task's cap, "monthly" = the monthly cap (spend.go), "project" = the project's (project_cap.go)
 	Planner    string     `json:"planner"`            // "claude", "openrouter" or "node:<id>"
 	// AfterPlan: a paid planner makes only the plan; "auto" or "node:<id>" takes over once it is approved
 	// (planner_handover.go). PlannedBy is who made the plan, after that.

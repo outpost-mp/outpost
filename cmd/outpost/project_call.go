@@ -40,10 +40,10 @@ func (c *Controller) projectComplete(ctx context.Context, p *Project, uid string
 				}
 				return estimateCost(model, req.Size(), n)
 			}
-			if limit, spent := c.monthlyCap(); limit > 0 {
+			if limit, spent, name := c.capFor(p.ID); limit > 0 {
 				maxOut, _, ok := fitOutput(estFor, req.MaxTokens, cloudDefaultNeed, limit-spent)
 				if !ok {
-					return nil, errors.New("this call would pass the monthly spending cap")
+					return nil, errors.New("this call would pass the " + name)
 				}
 				req.MaxTokens = maxOut
 			}

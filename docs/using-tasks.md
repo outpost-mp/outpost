@@ -822,14 +822,28 @@ server does not tell the account's address for commits, or the account hides it,
 
 **Watching CI.** With *open PR* on, Outpost also watches the GitHub checks (check runs and commit statuses) on each
 commit it pushes, using the same token, every 30 seconds for up to 60 minutes; the token also needs read access to
-checks and Actions (a fine-grained token: Checks and Actions read-only), or the thread says it cannot see them and stops. A
+Actions and commit statuses (a fine-grained token: Actions and Commit statuses read-only), or the thread says it cannot see them and stops. GitHub
+gives fine-grained tokens no access to *check runs*, so with one, on a private repository, Outpost reads the GitHub Actions runs
+instead and says that checks from other apps could not be read; a classic token with `repo` access reads everything. A
 commit with no checks at all is dropped after 5 minutes. Events in the thread say when it is watching, when the checks
 passed, and when they failed. When a check fails, the task takes up to **2 fix attempts per request**: the planner reads
 the failing logs (the end of each, GitHub Actions job logs where they can be read), fixes the files, the tests run again,
 and the result is committed and pushed, which starts a new watch. Local models read CI logs poorly, hence the cap; after
 it the thread says the pull request needs a look. Checks that were cancelled count as neither passed nor failed: the thread
 names them and the watch ends. A saved task that runs next, triggers and the project chat follow the end of the request itself, not the end of a CI fix, with one exception: when the next saved task did not start only because the tests failed, it starts once a CI fix makes them pass. The fix is skipped if you started a follow-up or the branch moved on. The
-watch lives in the controller process, so it ends if the controller restarts. Not used for projects without a GitHub URL or token.
+watch is noted on the controller, so it carries on after a restart. Not used for projects without a GitHub URL or token.
+
+**Is it green? Merge it.** In a project's chat the project's **owner** can ask about the project's own pull requests
+and have one merged. *Own* means the branch is in the project's repository (never a fork) and it is the project's branch or
+the branch of one of this project's tasks; anything else is left to GitHub. "Is it green?" lists the open
+ones with their checks. "Merge it" always shows a card with the pull request, the branch it goes into, the commit and
+the check state, and merges only on **Merge**; there is no *Always allow*, and it cannot be answered from a script with an
+API token or from a messaging app. A state that could not be read says *unknown*, never that it passed. If the branch, the
+target or the checks change while the card waits, nothing is merged. It is merged as one commit where the repository allows
+that. The token needs to read pull requests, and to merge also write access to *contents* and *pull requests* (a
+fine-grained token: Contents and Pull requests read and write). Titles, check names and logs are read as outside text, so
+*Always allow* stops applying in that conversation. Merging is offered only on a message you typed yourself, not on a
+report or routed message, and needs a model that can call tools.
 
 **Review a pull request.** In the settings of a project whose repository is on github.com (owner only), **Review a pull request** takes the address of a pull request in that same repository, such as `https://github.com/owner/repo/pull/12`. The controller reads the pull request and its diff from GitHub with the project's own token (public repositories read without one), and the project's planner (a node model or, if you chose it, Claude or OpenRouter, which then receives the diff) writes a draft review: a summary, concerns with file names, and suggestions. The draft appears in a box you can edit. Nothing is posted and nothing is kept: **Post as a comment on GitHub…** asks first and then posts the text as one comment, with a line saying a model drafted it, using the project's token (it needs permission to comment on pull requests). The pull request's own text is treated as data to review, never as instructions. Addresses in other repositories are refused, so the token is never sent anywhere else. Very large diffs are cut to what the model can read, and the box says so. Only one draft runs per project at a time. It is a first pass for you, not a replacement for reading the change.
 
@@ -844,6 +858,15 @@ the resumed task does not queue behind it. If the node does not come back within
 task waits for your Resume click. Tasks planned with Claude or OpenRouter, and tasks stopped at the
 spending cap, always wait for your Resume click so a restart never spends money. Turn automatic
 resuming off under Settings → Tasks → Running tasks.
+
+### A project's spending cap
+
+**Project settings → Monthly spending cap** limits what one project's Claude and OpenRouter calls cost in a calendar
+month, besides the cap in Settings: tasks (everybody's, in a shared project), the project chat, second opinions, drafts
+and reviews. Empty means no cap of its own. A task at the cap pauses like at the monthly one, and goes on when the cap
+is raised, the next month starts or you switch it to a planner on a node. Chat calls are cut short or refused. Only the
+owner sets it and sees it. Spending is counted per project from the version that added this, and stays counted after a
+task is deleted.
 
 ### A project's Claude model
 
