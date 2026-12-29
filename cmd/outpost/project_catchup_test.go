@@ -258,3 +258,14 @@ func TestSeenAfterTheClockWasAhead(t *testing.T) {
 		t.Errorf("saved %v", main.seenSaved)
 	}
 }
+
+// The light line about a thread the owner writes in is written again while they go on there; a catch-up under it stays.
+func TestCatchUpStaysOnARewrittenLine(t *testing.T) {
+	ch := &Chat{}
+	ch.addHeardLocked(&ChatMsg{ID: "h1", Heard: &HeardNote{Thread: "t"}})
+	ch.Messages[0].Catch = &CatchUp{Below: true, Post: &StatusPost{}}
+	ch.addHeardLocked(&ChatMsg{ID: "h2", Heard: &HeardNote{Thread: "t"}})
+	if len(ch.Messages) != 1 || ch.Messages[0].Catch == nil {
+		t.Errorf("%+v", ch.Messages)
+	}
+}

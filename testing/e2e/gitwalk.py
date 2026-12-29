@@ -1,7 +1,8 @@
 # A repository project from nothing to a merged pull request, against the stand-in GitHub (mock_github.py): a wrong
 # token is explained, the project is made in the dialog, its settings take a new token, a task ends with a pull
-# request, and the project chat merges it after a yes.
-import asyncio, os, shutil, subprocess
+# request, and the project chat merges it after a yes. A second pull request is merged with one click on a choice, which
+# shows what Outpost knows it does, not what the model says of it.
+import asyncio, json, os, shutil, subprocess, urllib.request
 from playwright.async_api import async_playwright
 from pwlaunch import launch, console_noise
 E = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
@@ -71,6 +72,25 @@ async def main():
         await pg.locator("button:text-is('Merge')").click()
         await pg.wait_for_selector(f"text=Merged pull request #{number} into main")
         assert "wordcount/core.py" in git(os.path.abspath(REPO), "ls-tree", "-r", "--name-only", "main")
+
+        # One more pull request from the same branch, merged by clicking a choice.
+        branch = next(x for x in await call("GET", "/api/projects") if x["id"] == pid).get("git_branch") or "outpost"
+        git(seed, "remote", "add", "up", os.path.abspath(REPO)); git(seed, "fetch", "-q", "up", "main"); git(seed, "checkout", "-q", "-B", branch, "up/main")
+        with open(seed + "/NOTES.md", "w") as f: f.write("notes\n")
+        git(seed, "add", "-A"); git(seed, "commit", "-q", "-m", "notes"); git(seed, "push", "-q", "-f", "up", branch)
+        req = urllib.request.Request("http://127.0.0.1:18710/gh/repos/octo/gitwalk/pulls", json.dumps({"head": branch, "base": "main", "title": "Add notes"}).encode(), {"Authorization": "Bearer good"})
+        number = json.load(urllib.request.urlopen(req))["number"]
+        await pg.locator("textarea:visible").first.fill(f"What next for #{number}?"); await pg.keyboard.press("Enter")
+        opt = pg.locator(f"#chat-msgs .ask-opt:has-text('Merge #{number} into main')")
+        await opt.wait_for()
+        does = await opt.inner_text()
+        assert f"Merges #{number}" in does and "Add notes" in does and "Checks: all passed" in does and "tidies" not in does, does
+        if os.environ.get("SHOTS"): await pg.screenshot(path=os.environ["SHOTS"] + "/click-merge.png")
+        await opt.click()
+        await pg.wait_for_selector(f"text=Merged pull request #{number} into main")
+        assert "on your click" in await pg.locator("#chat-msgs .chat-answer").last.inner_text()
+        assert "NOTES.md" in git(os.path.abspath(REPO), "ls-tree", "-r", "--name-only", "main")
+        if os.environ.get("SHOTS"): await pg.screenshot(path=os.environ["SHOTS"] + "/click-merged.png")
         await call("DELETE", "/api/projects/" + pid)
         assert not errors, errors
         shutil.rmtree(seed, ignore_errors=True)

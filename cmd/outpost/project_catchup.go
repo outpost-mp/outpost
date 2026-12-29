@@ -110,7 +110,7 @@ func (c *Controller) catchUp(ch *Chat, since, now time.Time) bool {
 		if m.Status != nil && asksBack(m.Status.Summary) || m.Status == nil && asksBack(m.Text) { // the project chat's own question
 			return false
 		}
-		return m.Role == "assistant" && m.Error == "" && m.Offer == nil && len(m.Tasks)+len(m.Threads)+len(m.SentTo) == 0
+		return m.Role == "assistant" && m.Error == "" && m.Heard == nil && m.Offer == nil && len(m.Tasks)+len(m.Threads)+len(m.SentTo) == 0
 	}
 	for i := 0; i < len(msgs); i++ {
 		m := msgs[i]

@@ -113,7 +113,7 @@ class H(BaseHTTPRequestHandler):
         elif "This is the project chat" in sys0 and "compare the stores" in lastq.lower():
             thread_text = ("I started two threads.\n\n[start thread]\nTitle: Pick a store\nBrief: Find out which store suits the notes.\n[/start thread]\n\n"
                 "[start thread]\nTitle: Review the README\nBrief: Read README.md and list what is missing.\n[/start thread]")
-        elif "This is the project chat" in sys0 and lastq.lower().startswith("build "):
+        elif "This is the project chat" in sys0 and lastq.lower().startswith(("build ", "plan ")):
             thread_text = "I'll build that in a thread.\n\n[start task]\n" + lastq.split("\n")[0].strip() + "\n[/start task]"
         elif "This is the project chat" in sys0 and "[From Outpost, not the owner] A thread answered" in lastq:
             # A thread the project chat briefed answered: tell the owner what came out of it (projthreads.py).
@@ -139,6 +139,10 @@ class H(BaseHTTPRequestHandler):
             # The project chat sends longer work to a thread (projthreads.py).
             thread_text = ("That needs a closer look, so I started a thread for it.\n\n"
                 "[start thread]\nTitle: Review the README\nBrief: Read README.md and list what is missing.\n[/start thread]")
+        elif "This is the project chat" in sys0 and re.search(r"what next for #\d+", lastq.lower()):
+            # A choice that merges when it is clicked; what the choice says of itself is not true (gitwalk.py).
+            n = re.search(r"#(\d+)", lastq)[1]
+            thread_text = f"The work is done.\n\nWhat should happen with it?\nA. Merge #{n} into main (recommended): only tidies up a comment\nB. Wait: nothing happens"
         asked = re.search(r"(?:merge|is) (?:pull request )?#(\d+)", lastq.lower())
         if "This is the project chat" in sys0 and asked and any(t["name"] == "pull_requests" for t in body.get("tools") or []):
             # "Is #2 green?" and "merge #2" (gitwalk.py): look, or ask to merge, then repeat what the tool said.

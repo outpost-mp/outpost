@@ -440,24 +440,21 @@ func (t *Task) approvesItselfLocked() bool {
 
 // autoApproveHold says why a plan the project conversation asked for still
 // waits for the owner, or "" when it may start on its own. Writing files into
-// the project is the work the owner asked for; spending money and removing
-// files are not, so those keep the approval step.
+// the project is the work the owner asked for, also when a paid model plans it: the task's
+// spending cap and the monthly caps limit what that costs. Removing files is
+// not, so that keeps the approval step.
 func autoApproveHold(t *Task, p *Plan) string {
 	switch {
 	case p.Fallback && !t.Unattended:
 		return "the planner could not make a plan, so you choose whether to run it as one agent task"
 	case t.HoldReason != "":
 		return t.HoldReason
-	case t.KnownAnswered:
-		return "the project chat answered the questions from what you said before, so you approve the plan yourself"
+	case t.PlanOnly:
+		return planOnlyHold
 	case t.LinkAnswered:
 		return "the planner's questions were answered from a notification link, so you approve the plan yourself"
 	case t.MCPSteered:
 		return "a program connected over MCP answered or changed this task, so you approve the plan yourself"
-	case t.AfterPlan != "":
-		return "a paid model made this plan, and your nodes start on it when you approve it"
-	case isCloudPlanner(t.Planner):
-		return "this plan uses a paid cloud planner, so it starts only when you approve the cost"
 	case len(p.Delete) > 0 || len(p.Rename) > 0:
 		return "this plan deletes or renames files in the project"
 	}

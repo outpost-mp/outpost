@@ -1,0 +1,10 @@
+---
+title: Clicks, plans and threads in the project chat follow the owner
+status: Built (this PR); untested with real models, a real GitHub or Gitea and on the real cluster
+size: M
+release: 1.0
+e2e: gitwalk.py, askcards.py, threadfile.py
+---
+Owner's decisions of 2026-12-29. **A click is an order** (`cmd/outpost/project_click.go`): when an answer in a project chat or a thread ends with a choice that orders a merge or a workflow ("Merge #14 into dev", "Run checks.yml on dev stage=smoke"), Outpost looks it up on the server before the answer is saved (`AskAct`) and the button shows those facts in place of the model's explanation. The click carries the message it answers; the server copies the stored act onto the owner's message (`ChatMsg.Order`) only for a signed-in person at the web UI, the chat's latest question and the exact choice, and does it without a model (`clickAtOnce`), through the same functions as the tools. The key of an act covers the repository, number, target branch and commit, or the server, workflow file as it was, branch and inputs. A mismatch, checks that are not green, a rule of the repository that is not met, or a second run of the same click shows the usual card. **Plans** (`project_plan_only.go`): work the project chat plans starts by itself, also with Claude or OpenRouter, within the task's cap and the monthly caps, and also when the project chat answered the planner's questions from what the owner had said. It waits when the owner asked for a plan (English words, or the model's "Plan only" mark), when it deletes or renames files, and when outside text was read. The plan follows the model choice of the message (`plannerOfChoice`). **Threads are heard** (`project_note.go`): what the owner writes in a thread shows in the project chat as one line, without a model call and without marking it new; the answer is left out of the model's copy when it holds outside text.
+
+Untested: real models writing such choices (a choice in other words works as before, with a card).

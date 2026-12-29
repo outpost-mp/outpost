@@ -261,8 +261,12 @@ func (c *Controller) postWhenFree(chatID string, make func() *ChatMsg) {
 		}
 		if ch.Busy == "" {
 			m.ID, m.Role, m.At = newID("m"), "assistant", time.Now()
-			ch.Messages = append(ch.Messages, *m)
-			ch.Updated = m.At
+			if m.Heard != nil {
+				ch.addHeardLocked(m) // nothing new for the owner: the chat keeps its place
+			} else {
+				ch.Messages = append(ch.Messages, *m)
+				ch.Updated = m.At
+			}
 			ch.saveLocked()
 			ch.mu.Unlock()
 			taskLive.changed("chat_" + chatID)

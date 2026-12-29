@@ -139,7 +139,8 @@ func (c *Controller) markByHand(r *http.Request) func(*ChatMsg) {
 }
 
 // markPicked is markByHand for a click on a question card's choice: a model wrote those words, so they never stand for
-// the person's own order (an "always allow" still asks with its card), and an address in them is not the person's.
+// the person's own order as typed words do. What a click allows is looked up by Outpost instead (project_click.go).
+// An address in such a choice is not the person's.
 func (c *Controller) markPicked(r *http.Request, picked bool) func(*ChatMsg) {
 	if !picked {
 		return c.markByHand(r)
@@ -156,7 +157,8 @@ func (c *Controller) markPicked(r *http.Request, picked bool) func(*ChatMsg) {
 // askedMessage is the message this answer is to, as it was when the answer began.
 type askedMessage struct {
 	id, text string
-	ours     bool // typed by a person at the web UI
+	ours     bool     // typed by a person at the web UI
+	order    []AskAct // what the choice they clicked allows (project_click.go)
 }
 
 func (c *Controller) askedMessage(chatID string) askedMessage {
@@ -168,7 +170,7 @@ func (c *Controller) askedMessage(chatID string) askedMessage {
 	defer ch.mu.Unlock()
 	for i := len(ch.Messages) - 1; i >= 0; i-- {
 		if m := ch.Messages[i]; m.Role == "user" {
-			return askedMessage{id: m.ID, text: m.Text, ours: m.ByHand && !m.notWritten()}
+			return askedMessage{id: m.ID, text: m.Text, ours: m.ByHand && !m.notWritten(), order: m.Order}
 		}
 	}
 	return askedMessage{}
@@ -189,7 +191,7 @@ func (c *Controller) doneFor(chatID, msgID string) []string {
 	return nil
 }
 
-func (c *Controller) markDone(chatID, msgID, what string) {
+func (c *Controller) markDone(chatID, msgID string, what ...string) {
 	ch := c.getChat(chatID)
 	if ch == nil {
 		return
@@ -197,7 +199,7 @@ func (c *Controller) markDone(chatID, msgID, what string) {
 	ch.mu.Lock()
 	defer ch.mu.Unlock()
 	if i := ch.msgIndex(msgID); i >= 0 {
-		ch.Messages[i].Done = append(ch.Messages[i].Done, what)
+		ch.Messages[i].Done = append(ch.Messages[i].Done, what...)
 		ch.saveLocked()
 	}
 }

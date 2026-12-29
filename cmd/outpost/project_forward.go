@@ -41,7 +41,7 @@ func ownExchange(msgs []ChatMsg) []int {
 			out = append(out, i)
 			continue
 		}
-		if len(out) == 0 || m.Known != nil {
+		if len(out) == 0 || m.Known != nil || m.Heard != nil {
 			continue
 		}
 		if len(m.Threads)+len(m.Tasks) > 0 || m.Error != "" || !asksBack(m.Text) {

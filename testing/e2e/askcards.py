@@ -64,8 +64,8 @@ async def main():
         msgs = (await pg.evaluate("(id) => fetch('/api/chats/' + id).then((r) => r.json())", th))["messages"]
         assert [m["text"] for m in msgs if m["role"] == "user"][-1] == "SQLite", msgs
         assert msgs[0]["fwd"][0]["text"] == "Compare the stores and review the README", "the owner's words went along"
-        # a task: its questions, then its plan
-        await say("Build a word counter, ask me first")
+        # a task: its questions, then its plan, which waits because the owner asked for a plan
+        await say("Plan a word counter, ask me first")
         await pg.wait_for_selector("#chat-msgs [data-ask-act=send]")
         last = pg.locator("#chat-msgs .ask-card").last
         assert await last.locator(".ask-opt.on").count() == 3, "what the planner recommends is picked"
@@ -74,12 +74,13 @@ async def main():
         await pg.click("#chat-msgs [data-ask-act=send]")
         await pg.wait_for_selector("#chat-msgs [data-ask-act=approve]")
         assert await pg.locator("#chat-msgs .ask-card").last.locator(".ask-opt").count() == 0, "a plan has a button of its own"
+        assert "You asked for a plan" in await pg.locator("#chat-msgs .ask-card").last.inner_text()
         await pg.screenshot(path=OUT + "plan.png")
         await pg.click("#chat-msgs [data-ask-act=approve]")
         await pg.wait_for_function("() => [...document.querySelectorAll('#chat-msgs .ask-card.done')].some((c) => c.innerText.includes('Approved'))")
         # the phone: list, thread, back
         await ph.click("#pj-threads-btn")
-        await ph.click("#pj-threads .pj-conv-row:has-text('Build a word counter') .pj-row-main")
+        await ph.click("#pj-threads .pj-conv-row:has-text('Plan a word counter') .pj-row-main")
         await ph.wait_for_selector("#pj-up:not(.hidden)")
         assert await ph.locator("#chat-title").is_visible() and await ph.get_attribute("#chat-text", "placeholder") == "Reply in this thread…"
         await ph.screenshot(path=OUT + "phone-thread.png")

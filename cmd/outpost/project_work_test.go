@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -102,7 +103,7 @@ func TestHandOverKeepsTheOwnersWords(t *testing.T) {
 	}
 }
 
-// What the owner writes in a thread is known to the project chat from its list, and nothing is posted there.
+// What the owner writes in a thread is known to the project chat from its list, and is told there in one line, with no answer.
 func TestProjectChatKnowsWhatTheOwnerWroteInAThread(t *testing.T) {
 	setThreadReportTimes(t, time.Hour, 0)
 	c, p, main, ths, _ := projectWithThreads(t, "Look at the roof")
@@ -122,8 +123,8 @@ func TestProjectChatKnowsWhatTheOwnerWroteInAThread(t *testing.T) {
 	}
 	main.mu.Lock()
 	defer main.mu.Unlock()
-	if len(main.Messages) != n {
-		t.Errorf("the project chat has %d messages, not %d", len(main.Messages), n)
+	if len(main.Messages) != n+1 || main.Messages[n].Heard == nil {
+		t.Errorf("the project chat has %d messages, not %d and a line", len(main.Messages), n)
 	}
 }
 
@@ -402,5 +403,33 @@ func TestChosenTaskIsReportedOnce(t *testing.T) {
 	}
 	if post := c.statusPostFor(main.ID, items); post.Items[0].State != "failed" {
 		t.Errorf("a failed task reads %+v", post.Items[0])
+	}
+}
+
+func TestPinIsForThreadsAndEndsWithResolve(t *testing.T) {
+	c, _, main, ths, _ := projectWithThreads(t, "A")
+	m := http.NewServeMux()
+	m.HandleFunc("POST /api/chats/{id}/meta", c.handleChatMeta)
+	if w := chatDo(m, "POST", "/api/chats/"+main.ID+"/meta", `{"pinned":true}`); w.Code != 400 {
+		t.Errorf("the project chat: %d", w.Code)
+	}
+	for _, x := range []struct {
+		body             string
+		pinned, resolved bool
+	}{{`{"pinned":true}`, true, false}, {`{"resolved":true}`, false, true}, {`{"pinned":true}`, true, false}, {`{"pinned":false}`, false, false}} {
+		w := chatDo(m, "POST", "/api/chats/"+ths[0].ID+"/meta", x.body)
+		if th := c.getChat(ths[0].ID); w.Code != 200 || th.Pinned != x.pinned || th.Resolved != x.resolved {
+			t.Errorf("%s: %d pinned %v resolved %v", x.body, w.Code, th.Pinned, th.Resolved)
+		}
+	}
+}
+
+func TestFeedNamesTheFilesATaskWrote(t *testing.T) {
+	tk := &Task{ID: "x"}
+	for i := range maxFeedFiles + 3 {
+		tk.touch(fmt.Sprintf("f%d.go", i))
+	}
+	if f := tk.feedLocked(); len(f.Files) != maxFeedFiles || f.FilesN != maxFeedFiles+3 || f.Files[0] != "f0.go" {
+		t.Errorf("%+v", f)
 	}
 }

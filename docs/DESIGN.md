@@ -54,8 +54,10 @@ All of these exist in `web/style.css`. Reuse them. Do not add a one-off style fo
 | Status | `pill('state')` from `app.js`, never a hand-written span |
 | Count in the sidebar | `.badge` (`.badge.warn` for attention, `.badge.upd` for updates) |
 | Hint text under a field | `.hint` or `.sub` (muted, 12 px) |
-| Question from a thread or task | `askCard` in `web/askcard.js`: lettered choices, one click when there is one question; a plan or several questions have a button of their own; answered it folds to the choice |
+| Question from a thread or task | `askCard` in `web/askcard.js`: lettered choices, one click when there is one question; a plan or several questions have a button of their own; answered it folds to the choice. What a click merges or starts is told in `--ink` from Outpost's own data, never in the model's words |
 | Thread under an answer | a light line (`pjThreadCards`): curve, state icon, title, moving dots while it works. No box around it |
+| What the person wrote in a thread, in the project chat | `pjHeard`: one light line with a link to the thread, no buttons |
+| File beside a thread | `web/filebeside.js`: the file takes the room beside the conversation, which stays usable; under 480 px of room it covers the page |
 | Empty state, whole page | a dashed card with one bold line and one muted line saying what to do next |
 | Empty state, inside a list | muted text: "No tasks yet." |
 | Primary action in a list | blue only on the one row Outpost recommends (Add a model, Suggested); plain buttons on the rest |

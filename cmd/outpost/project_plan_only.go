@@ -1,0 +1,114 @@
+package main
+
+// Work that the project chat plans by itself starts by itself (autoApproveHold in tasks_plan.go). When the owner asked
+// for a plan, the plan is what they get: it waits until they approve it. Their words say so (asksForPlan), or the
+// model that wrote the task marks it, which also covers languages the words do not.
+
+import (
+	"regexp"
+	"slices"
+	"strings"
+)
+
+const (
+	planOnlyHold = "you asked for a plan, so nothing is built until you approve it"
+	planOnlyHint = ` When the owner asks for a plan and not yet for the work, start the task all the same with "Plan only" as its first line: its plan then waits for their approval.`
+)
+
+var (
+	planOnlyRe = regexp.MustCompile(`(?i)^[\s*_\[]*plan only[\s*_\].:]*(?:\n|$)`)
+	askPlanRe  = regexp.MustCompile(`(?i)(?:^|[.!?;:,\n]\s*|\b(?:please|pls|you|we|let'?s|let’s|to|then|and|just|only|first|now|ok|okay) )plan (?:it|this|that|these|out|how|what|the|for|a|an|my|our|your|some|adding|changing|first|before)\b` +
+		`|\b(?:make|write|draft|create|give me|show me|send me|come up with|propose|prepare|put together|work out|i need|i want|i'd like|i’d like) (?:me |up )?(?:(?:a|an|the|your|just|only|first|short|quick|detailed|rough|full|step-by-step|implementation|build|project|work) )*plan\b` +
+		`|\b(?:just|only) (?:a |the )?plan(?:ning)?\b|\bplan only\b|\bplan(?:ning)? first\b` +
+		`|\b(?:do not|don'?t|don’t) (?:build|implement|code|write|start|change|do) (?:it|this|that|any|anything|the)\b|\bwithout (?:building|implementing|starting|changing) (?:it|this|that|any|anything)\b`)
+	// askWorkRe: the plan is a step on the way or something that exists, and the work is asked for too.
+	askWorkRe = regexp.MustCompile(`(?i)\bplan (?:it |this |that |out )?(?:and|then|, then) (?:then )?(?:build|do|implement|make|run|start|write|code|fix)\b|\b(?:and|then) (?:build|implement|start|run|do) (?:it|that|this)\b`)
+)
+
+// asksForPlan reports whether the owner's words ask for a plan and not, or not yet, for the work.
+func asksForPlan(text string) bool {
+	text = knownFenceRe.ReplaceAllString(text, "\n") // quoted code asks for nothing
+	m := askPlanRe.FindString(text)
+	return m != "" && (!askWorkRe.MatchString(text) || strings.Contains(strings.ToLower(m), "without") || dontRe.MatchString(text))
+}
+
+var dontRe = regexp.MustCompile(`(?i)\b(?:do not|don'?t|don’t) (?:build|implement|code|write|start|change|do)\b`)
+
+// planOnly takes the mark off a task's text.
+func planOnly(prompt string) (string, bool) {
+	if loc := planOnlyRe.FindStringIndex(prompt); loc != nil && strings.TrimSpace(prompt[loc[1]:]) != "" {
+		return strings.TrimSpace(prompt[loc[1]:]), true
+	}
+	return prompt, false
+}
+
+// goAheadRe: the owner says yes to the work itself, after a plan was asked for.
+var goAheadRe = regexp.MustCompile(`(?i)\b(?:build|implement|start|do|make|run|write) (?:it|that|this|them)\b|\bgo ahead\b|\bstart (?:now|building|working)\b`)
+
+// ownerAsksPlan looks at what the owner last asked in a chat, in a thread also at what was passed on to it. An answer
+// to a question belongs to the request before it: "just plan it", "which store?", "SQLite" still asks for a plan.
+func (c *Controller) ownerAsksPlan(chatID string) bool {
+	ch := c.getChat(chatID)
+	if ch == nil {
+		return false
+	}
+	ch.mu.Lock()
+	defer ch.mu.Unlock()
+	return asksForPlanIn(ch.Messages)
+}
+
+func asksForPlanIn(msgs []ChatMsg) bool {
+	found := false
+	for i := len(msgs) - 1; i >= 0; i-- {
+		m := msgs[i]
+		if m.Role != "user" {
+			if found && m.Known == nil && m.Heard == nil && !asksBack(m.Text) {
+				return false // answered: what is before it is another request
+			}
+			continue
+		}
+		if m.Auto != "" || len(m.Tasks) > 0 {
+			continue // a report is no new request: the one before it still stands
+		}
+		found = true
+		texts := []string{m.Text}
+		if m.From != "" {
+			texts = nil
+			for _, f := range m.Fwd {
+				texts = append(texts, f.Text)
+			}
+		}
+		if slices.ContainsFunc(texts, asksForPlan) {
+			return true
+		}
+		if m.From != "" || slices.ContainsFunc(texts, goAheadRe.MatchString) {
+			return false
+		}
+	}
+	return false
+}
+
+// plannerOfChoice is who plans the work that an answer starts, by the model choice of that answer: "" is the project's
+// planner. A person who picked their own node, or Auto among the nodes, gets no paid plan that starts by itself. A paid
+// model that was picked is the caller's (offerScope.pick).
+func (c *Controller) plannerOfChoice(chatID string) string {
+	ch := c.getChat(chatID)
+	if ch == nil {
+		return ""
+	}
+	ch.mu.Lock()
+	pref := firstNonEmpty(ch.answerNode, ch.Node)
+	ch.mu.Unlock()
+	switch {
+	case pref == "auto" || strings.HasPrefix(pref, chatModelPref):
+		return "auto"
+	case pref == "" || projectOnlyNode(pref) || pref == chatResearch:
+		return ""
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.nodes[pref] == nil {
+		return "auto" // removed since
+	}
+	return "node:" + pref
+}

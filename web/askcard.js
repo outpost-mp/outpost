@@ -23,8 +23,10 @@ function askChosen(a, q) { // what is picked now: at first what the planner reco
   return all[q.id] || (all[q.id] = new Set(q.recommended || []));
 }
 function askOption(a, q, o, k, state) {
-  const [name, why] = askSplit(o), rec = (q.recommended || []).includes(o), on = state === 'live' && !askQuick(a) && askChosen(a, q).has(o);
-  const inner = `<span class="ask-l" aria-hidden="true">${askLetter(k)}</span><span class="ask-o"><span class="ask-n" dir="auto">${esc(name)}${rec ? '<span class="ask-rec">Recommended</span>' : ''}</span>${why ? `<span class="ask-w" dir="auto">${esc(why)}</span>` : ''}</span>`;
+  // What a click merges or starts is told by Outpost from its own data, not by the model that wrote the choice.
+  const does = (a.acts || []).filter((x) => x.option === k).map((x) => x.does).join(' ');
+  const [name, said] = askSplit(o), why = does || said, rec = (q.recommended || []).includes(o), on = state === 'live' && !askQuick(a) && askChosen(a, q).has(o);
+  const inner = `<span class="ask-l" aria-hidden="true">${askLetter(k)}</span><span class="ask-o"><span class="ask-n" dir="auto">${esc(name)}${rec ? '<span class="ask-rec">Recommended</span>' : ''}</span>${why ? `<span class="ask-w${does ? ' ask-does' : ''}" dir="auto">${esc(why)}</span>` : ''}</span>`;
   if (state !== 'live') return `<div class="ask-opt still">${inner}</div>`;
   return `<button type="button" class="ask-opt${on ? ' on' : ''}" ${askQuick(a) ? '' : `aria-pressed="${on}"`} data-ask-opt="${k}" data-q="${esc(q.id)}" ${askBusy ? 'disabled' : ''}>${inner}</button>`;
 }
@@ -94,7 +96,7 @@ async function askSend(card, a, what) {
     if (d.kind === 'plan') await post(`/api/tasks/${d.task}/approve`, { seen: d.msg });
     else if (d.kind === 'questions') await post(`/api/tasks/${d.task}/answers`, Object.assign({ seen: d.msg }, what));
     else if (d.kind === 'agent') await post(`/api/tasks/${d.task}/agent-answer`, { id: d.msg, answer: what.text });
-    else await askPost(d.chat, { text: what.text, pick: !!what.pick, card: askChange.has(key) || (!!chatCur && d.chat !== chatCur.id) }, 'ask-' + d.msg, askChange.has(key));
+    else await askPost(d.chat, { text: what.text, pick: !!what.pick, asks: d.msg, card: askChange.has(key) || (!!chatCur && d.chat !== chatCur.id) }, 'ask-' + d.msg, askChange.has(key));
     delete askPicks[key]; askSay.delete(key); askChange.delete(key);
   } catch (e) { toast(e.message, 6000); }
   askBusy = '';

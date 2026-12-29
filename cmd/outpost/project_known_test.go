@@ -241,8 +241,8 @@ func TestTaskQuestionsAreAnsweredTogetherOrNotAtAll(t *testing.T) {
 	if got.Known == nil || got.Own != "SQLite" || !strings.Contains(got.Text, "The project chat gave these answers") {
 		t.Fatalf("%+v", got)
 	}
-	if autoApproveHold(tk, &Plan{}) == "" {
-		t.Error("the plan that follows starts on its own")
+	if autoApproveHold(tk, &Plan{}) != "" {
+		t.Error("the plan that follows waits")
 	}
 	waitChatIdle(t, main, n+1)
 	if a := cardOf(t, c, main, n); a == nil || a.Kind != "questions" || a.Known == nil {
