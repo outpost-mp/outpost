@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -34,6 +35,31 @@ var (
 var ciWatching sync.Map // task id -> sha
 
 var errCIUnreadable = errors.New("GitHub would not show the checks (the token may need read access to Actions and commit statuses)")
+
+// errCILimited is GitHub asking for a pause (a rate limit), which it also answers with 403: nothing is
+// wrong with the token, so the watch goes on.
+type errCILimited struct{ wait time.Duration }
+
+func (e errCILimited) Error() string { return "GitHub's rate limit is reached, so it asks to wait" }
+
+// githubLimit tells a rate limit from a refusal by what GitHub sends with it.
+func githubLimit(status int, h http.Header, body []byte) (time.Duration, bool) {
+	if status != 403 && status != 429 {
+		return 0, false
+	}
+	retry := h.Get("Retry-After")
+	spent := h.Get("X-RateLimit-Remaining") == "0"
+	if status == 403 && retry == "" && !spent && !strings.Contains(strings.ToLower(string(body)), "rate limit") {
+		return 0, false
+	}
+	wait := time.Minute // what GitHub asks for when it names no time
+	if n, err := strconv.Atoi(retry); err == nil && n > 0 {
+		wait = time.Duration(n) * time.Second
+	} else if at, err := strconv.ParseInt(h.Get("X-RateLimit-Reset"), 10, 64); err == nil && spent {
+		wait = time.Until(time.Unix(at, 0))
+	}
+	return min(max(wait, time.Second), 15*time.Minute), true
+}
 
 type ciFailure struct {
 	Name string
@@ -69,6 +95,9 @@ func ciGet(ctx context.Context, token, rawURL string, out any) error {
 	}
 	defer resp.Body.Close()
 	b, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	if wait, limited := githubLimit(resp.StatusCode, resp.Header, b); limited {
+		return errCILimited{wait}
+	}
 	if resp.StatusCode == 401 || resp.StatusCode == 403 || resp.StatusCode == 404 {
 		return errCIUnreadable
 	}
@@ -378,7 +407,12 @@ func (c *Controller) watchCIFrom(t *Task, p *Project, sha string, round int, sta
 			note("warn", "CI: the checks on %s did not finish within %d minutes; stopped watching.", short, int(ciDeadline.Minutes()))
 			return
 		}
-		time.Sleep(ciPoll)
+		pause := ciPoll
+		var limited errCILimited
+		if errors.As(err, &limited) {
+			pause = max(pause, limited.wait)
+		}
+		time.Sleep(pause)
 	}
 }
 

@@ -75,6 +75,10 @@ func (h githubHost) api(ctx context.Context, method, path string, in, out any) (
 	}
 	defer resp.Body.Close()
 	b, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	if _, limited := githubLimit(resp.StatusCode, resp.Header, b); limited {
+		// Not the token's fault: 429 whatever GitHub sent, so no caller takes it for a refusal.
+		return http.StatusTooManyRequests, "", errCILimited{}
+	}
 	if resp.StatusCode/100 != 2 {
 		var e struct {
 			Message string `json:"message"`

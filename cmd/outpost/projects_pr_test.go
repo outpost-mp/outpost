@@ -357,3 +357,32 @@ func TestProjectPullsThroughTheProjectChat(t *testing.T) {
 		}
 	})
 }
+
+// GitHub answers a rate limit with 403 too: that is a pause, not a token that may not read.
+func TestCIRateLimitIsNotARefusal(t *testing.T) {
+	ciPoll = 10 * time.Millisecond
+	t.Cleanup(func() { ciPoll = 30 * time.Second })
+	var calls sync.Map
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, seen := calls.LoadOrStore(r.URL.Path, true); !seen && strings.HasSuffix(r.URL.Path, "/check-runs") {
+			w.Header().Set("Retry-After", "1")
+			w.WriteHeader(403)
+			return
+		}
+		if strings.HasSuffix(r.URL.Path, "/check-runs") {
+			fmt.Fprint(w, `{"check_runs":[{"id":1,"name":"build","status":"completed","conclusion":"success"}]}`)
+			return
+		}
+		fmt.Fprint(w, `{"statuses":[]}`)
+	}))
+	t.Cleanup(srv.Close)
+	t.Setenv("OUTPOST_GITHUB_API", srv.URL)
+	c, p, task := ciProject(t)
+	c.watchCI(task, p, "abc", 1)
+	if !hasEvent(task, "passed") || hasEvent(task, "Not watching") || hasEvent(task, "could not read") {
+		t.Fatalf("events: %+v", task.Messages)
+	}
+	if _, limited := githubLimit(403, http.Header{}, []byte(`{"message":"Resource not accessible"}`)); limited {
+		t.Fatal("a refusal is not a limit")
+	}
+}
