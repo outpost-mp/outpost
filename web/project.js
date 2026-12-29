@@ -901,7 +901,7 @@ let pjSetWas = null; // what the settings dialog showed when it was opened
 function pjSetFields(id) {
   const f = (k) => $('pj-set-body').querySelector(`[data-pf=${k}]`);
   const o = { instructions: $('pj-edit-instr').value, review: f('review').checked, fix_rounds: +f('fix_rounds').value, test_minutes: +f('test_minutes').value, node_label: f('node_label').value };
-  if (f('git_push')) { o.git_push = f('git_push').checked; o.git_pr = f('git_pr').checked; }
+  if (f('git_push')) { o.git_push = f('git_push').checked; o.git_pr = f('git_pr').checked; o.git_base = f('git_base').value.trim(); }
   if (pjIsOwner(projectById(id) || {})) Object.assign(o, { name: $('pj-edit-name').value.trim(), planner: f('planner').value, test_command: f('test_command').value, format_command: f('format_command').value, agent_commands: f('agent_commands').value });
   return o;
 }
@@ -931,6 +931,7 @@ function openPjSettings(id = pageArg, focus) {
     <label>Nodes <span class="hint">(tasks run only on nodes with this label; empty = any node)</span></label><input data-pf="node_label" data-id="${esc(p.id)}" value="${esc(p.node_label || '')}" placeholder="any label">
     <label class="toggle"><input type="checkbox" data-pf="review" data-id="${esc(p.id)}" ${p.review === false ? '' : 'checked'}> peer review</label>
     ${p.git_url && pjIsOwner(p) ? `<h4 class="pj-h4">Git</h4><p class="hint"><code>${esc(p.git_url)}</code> → branch <code>${esc(p.git_branch)}</code>${p.last_push ? ' · last push ' + ago(p.last_push) : ''}${p.last_pr ? ` · <a href="${esc(p.last_pr)}" target="_blank" rel="noopener">last pull request</a>` : ''}</p>
+    <label for="pj-set-base">Base branch <span class="hint">(work starts from it and pull requests go to it; empty = the repository's default branch)</span></label><input id="pj-set-base" data-pf="git_base" data-id="${esc(p.id)}" value="${esc(p.git_base || '')}" placeholder="the repository's default branch" autocomplete="off" spellcheck="false">
     <label class="toggle"><input type="checkbox" data-pf="git_push" data-id="${esc(p.id)}" ${p.git_push ? 'checked' : ''}> push each finished round to the branch</label>
     <label class="toggle"><input type="checkbox" data-pf="git_pr" data-id="${esc(p.id)}" ${p.git_pr ? 'checked' : ''}> also open a GitHub pull request</label>
     ${/^https:\/\/(www\.)?github\.com\//i.test(p.git_url) ? `<h4 class="pj-h4">Review a pull request</h4><p class="hint">Paste a pull request from this repository. The project's planner reads the changes and writes a draft review here: a model on your cluster, or Claude or OpenRouter if you chose one (then the changes are sent to that service). Nothing is posted to GitHub unless you press Post, and the draft is not kept anywhere.</p>
@@ -941,7 +942,8 @@ function openPjSettings(id = pageArg, focus) {
     <div class="hidden" data-cg="${esc(p.id)}">
       <p class="hint">The repository is cloned, and this project's current files are laid over it as changes on the working branch. Nothing is pushed until you turn that on.</p>
       <label>Git URL <span class="hint">(https://… or ssh://… or git@host:path)</span></label><input data-pf="cg_url" data-id="${esc(p.id)}" placeholder="https://github.com/me/repo.git" autocomplete="off">
-      <label>Branch to commit to <span class="hint">(created if missing; default outpost)</span></label><input data-pf="cg_branch" data-id="${esc(p.id)}" placeholder="outpost">
+      <label>Base branch <span class="hint">(work starts from it and pull requests go to it; empty = the repository's default branch)</span></label><input data-pf="cg_base" data-id="${esc(p.id)}" placeholder="for example dev" autocomplete="off" spellcheck="false">
+      <label>Branch to commit to <span class="hint">(made from the base branch if missing; default outpost)</span></label><input data-pf="cg_branch" data-id="${esc(p.id)}" placeholder="outpost">
       <label>HTTPS token <span class="hint">(optional; stored encrypted)</span></label><input data-pf="cg_token" data-id="${esc(p.id)}" type="password" autocomplete="off">
       <label>or SSH private key <span class="hint">(optional; stored encrypted)</span></label><textarea rows="3" data-pf="cg_key" data-id="${esc(p.id)}" autocomplete="off"></textarea>
       <label class="toggle"><input type="checkbox" data-pf="cg_push" data-id="${esc(p.id)}"> push each finished round to the branch</label>
@@ -1048,7 +1050,7 @@ async function projectAction(act, el) {
     if (!url) { toast('Give the repository URL', 4000); return; }
     el.disabled = true; toast('Cloning the repository…', 3000);
     try {
-      await post(`/api/projects/${id}/git`, { git_url: url, git_branch: f('cg_branch').value.trim(), git_token: f('cg_token').value, git_ssh_key: f('cg_key').value, git_push: f('cg_push').checked, git_pr: f('cg_pr').checked });
+      await post(`/api/projects/${id}/git`, { git_url: url, git_base: f('cg_base').value.trim(), git_branch: f('cg_branch').value.trim(), git_token: f('cg_token').value, git_ssh_key: f('cg_key').value, git_push: f('cg_push').checked, git_pr: f('cg_pr').checked });
     } catch (x) { el.disabled = false; toast(x.message, 6000); return; }
     toast('Connected to the repository', 4000);
     if (el.isConnected && pjSetDirty(id)) el.closest('[data-cg]').innerHTML = `<p class="hint">Connected to <code>${esc(url)}</code>.</p>`; // the dialog stays while something in it is not saved
@@ -1063,9 +1065,11 @@ async function projectAction(act, el) {
     const long = 'instructions' in body && pjRulesLong(body.instructions);
     if (long) { toast(long, 6000); $('pj-edit-instr').focus(); return; }
     if ('instructions' in body) body.was_instructions = was.saved || '';
-    if (Object.keys(body).length && !await saveText(`/api/projects/${id}`, body, 'was_instructions')) return; // looks at the newer text first: the dialog stays
+    const r = Object.keys(body).length ? await saveText(`/api/projects/${id}`, body, 'was_instructions') : {};
+    if (!r) return; // looks at the newer text first: the dialog stays
+    if ('git_base' in body && r.git_base) body.git_base = r.git_base; // an empty box took the repository's default branch
     const pj = projectById(id); if (pj) { Object.assign(pj, body); delete pj.was_instructions; }
-    toast('Saved'); if (el.isConnected) closeModal('modal-pj-settings'); renderSidePins(); renderProjects(); renderSideTasks();
+    toast(r.note ? 'Saved. ' + r.note : 'Saved', r.note ? 8000 : undefined); if (el.isConnected) closeModal('modal-pj-settings'); renderSidePins(); renderProjects(); renderSideTasks();
   } else if (act === 'project-suggest') {
     const add = el.dataset.do === 'add', sid = el.dataset.sid, note = el.closest('.note'), pj = projectById(id) || {};
     const s = (pj.suggestions || []).find((x) => x.id === sid), plus = (t) => ((t || '').trim() + '\n' + (s ? s.text : '')).trim(); // as the controller adds it
@@ -1165,7 +1169,7 @@ async function projPageAction(act, el) {
 }
 
 // The git fields stay out of sight until asked for: most projects start as an empty folder. One that still holds something is shown.
-function npGit(ask) { const on = ask || ['np-url', 'np-branch', 'np-token', 'np-key', 'np-test'].some((i) => $(i).value.trim()); $('np-git').classList.toggle('hidden', !on); $('np-git-show').classList.toggle('hidden', on); $('np-git-show').setAttribute('aria-expanded', String(on)); if (ask) $('np-url').focus(); }
+function npGit(ask) { const on = ask || ['np-url', 'np-base', 'np-branch', 'np-token', 'np-key', 'np-test'].some((i) => $(i).value.trim()); $('np-git').classList.toggle('hidden', !on); $('np-git-show').classList.toggle('hidden', on); $('np-git-show').setAttribute('aria-expanded', String(on)); if (ask) $('np-url').focus(); }
 $('np-git-show').onclick = () => npGit(true);
 // Context for a new project: files and folders that are uploaded to it once it exists (its Artifacts, as a drop on the project's pane does).
 let npFiles = [];
@@ -1186,11 +1190,11 @@ $('np-go').onclick = async () => {
   const goal = $('np-goal').value.trim(), long = pjRulesLong(goal);
   if (long) { err.textContent = long; err.classList.remove('hidden'); $('np-goal').focus(); return; }
   // A clone can take minutes. What is typed for another project meanwhile stays, and who went elsewhere is left there.
-  const boxes = ['np-name', 'np-goal', 'np-url', 'np-branch', 'np-token', 'np-key', 'np-test'], files = [...npFiles];
+  const boxes = ['np-name', 'np-goal', 'np-url', 'np-base', 'np-branch', 'np-token', 'np-key', 'np-test'], files = [...npFiles];
   const typed = () => JSON.stringify([...boxes.map((i) => $(i).value), $('np-push').checked, $('np-pr').checked]), sent = typed();
   $('np-go').disabled = true; $('np-go').textContent = $('np-url').value.trim() ? 'Cloning…' : 'Creating…';
   try {
-    const r = await post('/api/projects', { name: $('np-name').value, git_url: $('np-url').value.trim(), git_branch: $('np-branch').value.trim(), git_token: $('np-token').value, git_ssh_key: $('np-key').value,
+    const r = await post('/api/projects', { name: $('np-name').value, git_url: $('np-url').value.trim(), git_base: $('np-base').value.trim(), git_branch: $('np-branch').value.trim(), git_token: $('np-token').value, git_ssh_key: $('np-key').value,
       test_command: $('np-test').value, git_push: $('np-push').checked, git_pr: $('np-pr').checked });
     // The project exists from here on: what could not be added to it is said, and the project still opens.
     let left = '';

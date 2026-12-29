@@ -54,6 +54,7 @@ GET /api/me
 GET /api/me/connectors
 GET /api/memory
 GET /api/models
+GET /api/openapi.json
 GET /api/node-history
 GET /api/messaging
 POST /api/messaging/{app}/confirm

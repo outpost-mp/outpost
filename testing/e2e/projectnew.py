@@ -33,6 +33,30 @@ async def main():
         await pg.wait_for_timeout(1200)
         assert await pg.get_attribute("#pj-mode [data-mode=task]", "aria-pressed") == "true"
         assert await pg.locator("#nt-project").is_hidden()
+        # The base branch goes with a repository: from the new-project dialog, and from the settings, where the answer is shown.
+        sent = []
+        async def fake(route):
+            r = route.request
+            if r.method != "POST": return await route.continue_()
+            sent.append(r.post_data_json)
+            if r.url.endswith("/api/projects"): return await route.fulfill(status=400, json={"error": "the repository has no branch called nope to use as the base branch"})
+            await route.fulfill(json={"ok": True, "git_base": "main", "note": "New work now starts from main, and pull requests go to it."})
+        await pg.route("**/api/projects", fake); await pg.route(f"**/api/projects/{pid}", fake)
+        await pg.goto(U + "/#/projects")
+        await pg.evaluate("() => openModal('modal-newproj')")
+        await pg.click("#np-git-show")
+        await pg.fill("#np-name", "Shed"); await pg.fill("#np-url", "https://example.local/a.git"); await pg.fill("#np-base", " nope ")
+        await pg.click("#np-go")
+        await pg.wait_for_selector("#np-err:not(.hidden)")
+        assert "no branch called nope" in await pg.inner_text("#np-err") and sent[-1]["git_base"] == "nope", sent
+        await pg.evaluate("() => closeModal('modal-newproj')")
+        await pg.evaluate("(p) => { Object.assign(projectById(p), {git_url: 'https://example.local/a.git', git_branch: 'outpost', git_base: 'dev'}); openPjSettings(p); }", pid)
+        assert await pg.input_value("#pj-set-base") == "dev"
+        await pg.fill("#pj-set-base", "")
+        await pg.click("#pj-set-body [data-act=project-save]")
+        await pg.wait_for_selector("text=New work now starts from main")
+        assert sent[-1] == {"git_base": ""}, sent[-1]
+        await pg.unroute("**/api/projects"); await pg.unroute(f"**/api/projects/{pid}")
         await pg.evaluate(f"() => fetch('/api/projects/{pid}', {{method:'DELETE'}})")
         assert not errors, errors
         print("projectnew ok")
