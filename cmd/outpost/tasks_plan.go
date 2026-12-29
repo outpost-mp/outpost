@@ -36,7 +36,7 @@ Only if needed (leave these empty otherwise):
 - setup_command: only if something must be installed or built before the tests run. It runs on a fresh copy of the project on the test node, right before test_command, in the same shell, every round, and the network is open for it when the command itself names an installer (pip install, npm install, go mod download, cargo fetch). It cannot use sudo or apt and can only write inside the project folder, so install into the project, not the system. For Python use uv, which Outpost installs on a node by itself when a command starts with it: "uv venv && uv pip install -r requirements.txt", and then run the tests with .venv/bin/python (for example ".venv/bin/python -m pytest -q"). Use uv only when the project has third-party Python packages; a standard-library project needs no setup. Put the installer in setup_command itself, not inside a script it calls.
 - build_command and artifacts: if the project produces something to ship (a binary, a package, a bundle), a command that builds it from the project root (for example "sh build.sh") and the glob patterns of the files it produces (for example ["dist/*"]; one * matches within a directory, there is no **). The build runs after the tests pass.
 - delete and rename: to remove files, list them in "delete"; to move or rename a file, add {"from": "old/path", "to": "new/path"} to "rename" (its content moves with it; a subtask may then change the file at its new path).
-- rewrite: the existing files that the request asks to write anew from scratch or to cut down to much less, and that a subtask writes. Leave it empty for every other change: a result that loses most of a file not listed here is held back.
+- rewrite: only the existing files that the request itself asks to write anew from scratch or to cut down to much less, and that a subtask writes. Leave it empty when part of a file changes, and for every other change: a result that loses most of a file not listed here is held back.
 - preview_page: if the project has a web page, its HTML file (for example "index.html") so it can be screenshotted and checked. For a server app that needs running first, set preview_command (starts it, e.g. "python3 app.py") and preview_url (where it listens, e.g. "http://127.0.0.1:8000").
 
 Follow-up requests on an existing project include its current files. Plan only the files to add or change; a subtask that changes an existing file lists it, and its worker gets the file's current content and changes it. A worker is not shown all of a long file (over about 10 KB), only the places its instructions point at, and changes just those: for such a file, quote in the instructions the exact lines, names or headings where the change goes, and never ask for the complete file. Keep the summary describing the whole project, and keep test_command running the whole test suite, and keep build_command and artifacts unless the build changes.
@@ -329,6 +329,7 @@ func (c *Controller) planTask(ctx context.Context, t *Task) {
 		c.replan(t, "Planning again with your note.")
 		return
 	}
+	plan.Rewrite = t.askedRewritesLocked(plan.Rewrite) // so the plan card says what will happen
 	t.Plan = plan
 	renamed := "" // for the Usage page: saved once t.mu is free, and before this run counts as ended or the next one starts
 	if t.Title == "" && plan.Title != "" {
@@ -943,6 +944,10 @@ func planInCommand(p *Plan) string {
 func roundRequestText(t *Task) string {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	return t.roundRequestLocked()
+}
+
+func (t *Task) roundRequestLocked() string {
 	var parts []string
 	for _, m := range t.Messages {
 		if m.Round == t.Round && !m.Superseded && m.Role == "user" && (m.Kind == "text" || m.Kind == "answers") && strings.TrimSpace(m.Text) != "" {

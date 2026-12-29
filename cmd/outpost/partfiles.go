@@ -86,10 +86,10 @@ func showFiles(repo string, files []string, room, answer int, plan *Plan, hint, 
 	}
 	var whole, edit strings.Builder
 	for _, f := range order {
-		if sf := shown[f]; sf.edit && plan.rewrites(f) {
+		if sf := shown[f]; sf.edit && !sf.part && plan.rewrites(f) {
 			sf.edit = false
 			shown[f] = sf
-			whole.WriteString("(" + f + " is to be written anew: output all of its new content, whatever is shown of the old one.)\n")
+			whole.WriteString("(" + f + " is to be written anew: output all of its new content.)\n")
 		}
 		if shown[f].edit {
 			edit.WriteString(texts[f])
@@ -273,7 +273,7 @@ func (s shownFiles) take(resp *llmResponse, asked []string, plan *Plan, short ma
 		old, exists := s[f]
 		switch {
 		case !slices.Contains(asked, f):
-		case exists && old.part && !plan.rewrites(f):
+		case exists && old.part: // whatever the plan says
 			wrong[f] = "you were not shown all of " + f + ", so a complete version of it cannot be used: the rest would be lost. Write edit blocks for the lines that change"
 		case exists && !short[f] && !plan.rewrites(f) && shrinks(old.text, b.Content):
 			short[f] = true

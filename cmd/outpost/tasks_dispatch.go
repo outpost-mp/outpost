@@ -628,7 +628,8 @@ func (c *Controller) generateSubtask(ctx context.Context, t *Task, spec PlanSubt
 			continue
 		}
 		got := maps.Clone(kept)
-		wrong := shown.take(resp, spec.Files, t.askedPlan(), short, got)
+		asked := t.askedPlan()
+		wrong := shown.take(resp, spec.Files, asked, short, got)
 		var missing []string
 		for _, f := range spec.Files {
 			if text, ok := got[f]; strings.TrimSpace(text) == "" && !(ok && mayBeEmpty(f)) {
@@ -664,7 +665,7 @@ func (c *Controller) generateSubtask(ctx context.Context, t *Task, spec PlanSubt
 				lastErr = fmt.Errorf("the answer reached its length limit (%d tokens) before %s was complete: split the file, or load the model with a bigger context", maxOut, strings.Join(missing, ", "))
 				// More room is for new files. One that exists is changed in place from now on, which is short.
 				answer = 0
-				inPlace := !slices.ContainsFunc(missing, func(f string) bool { _, exists := shown[f]; return !exists || plan.rewrites(f) })
+				inPlace := !slices.ContainsFunc(missing, func(f string) bool { sf, exists := shown[f]; return !exists || !sf.part && asked.rewrites(f) })
 				if inPlace {
 					t.logf("warn", "%s: that answer was cut off at %d tokens before %s was complete; asking for only the lines that change.", spec.ID, maxOut, strings.Join(missing, ", "))
 				} else {
@@ -681,8 +682,8 @@ func (c *Controller) generateSubtask(ctx context.Context, t *Task, spec PlanSubt
 				budget = (ctxTokens-maxOut)*3 - len(workerSystem) - 1500
 			}
 			if why != "" || slices.ContainsFunc(missing, func(f string) bool {
-				_, exists := shown[f]
-				return shown[f].edit || exists && resp.Cut && !plan.rewrites(f)
+				sf, exists := shown[f]
+				return sf.edit || exists && resp.Cut && !asked.rewrites(f)
 			}) {
 				feedback = "\n\nYour previous answer had nothing usable for: " + strings.Join(missing, ", ") + "." + why + "\n\nWhat was usable is saved. Answer again for these files only."
 			}

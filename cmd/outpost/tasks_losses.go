@@ -5,7 +5,8 @@ package main
 // Whatever went wrong on the way (a model that saw half a file, one that left out what it thought was not needed), a
 // result that has lost most of an existing file, when nobody asked for that, is not committed or pushed by itself. The
 // task says how much is gone and waits for its owner, who commits it all the same (handleCommitHeld), undoes the
-// request, or asks for a change. Asked for is what the plan says under "rewrite" and "delete". A file counts when most
+// request, or asks for a change. Asked for is what the plan says under "delete", and
+// under "rewrite" when the request itself says so (askedPlan). A file counts when most
 // of its lines and most of its words are gone from it and did not go to another file of the same change, so moving code
 // to a new file, indenting a file anew or renaming something all over it does not count.
 
@@ -21,6 +22,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -145,24 +147,93 @@ func (p *Plan) rewrites(rel string) bool {
 	return p != nil && slices.ContainsFunc(p.Rewrite, func(f string) bool { return shortRel(f) == shortRel(rel) })
 }
 
-// askedPlan is the plan with only those files under "rewrite" that a person can have meant. A plan that started without
-// anyone seeing it does not decide that by itself: one from the project chat has none, and a scheduled task's only the
-// files that its request names.
+// askedPlan is the plan with only those files under "rewrite" that the person's own request asks to write anew. What a
+// planner puts there is a guess: a weak one listed a handbook in which one sentence was to change. A task that the project
+// chat started has none, because its request is a model's words.
 func (t *Task) askedPlan() *Plan {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	chat, alone := t.SelfStarted > 0 && t.SelfStarted == t.Round, t.approvesItselfLocked()
-	if t.Plan == nil || len(t.Plan.Rewrite) == 0 || !chat && !alone {
+	if t.Plan == nil || len(t.Plan.Rewrite) == 0 {
 		return t.Plan
 	}
 	p := *t.Plan
-	p.Rewrite = nil
-	for _, f := range t.Plan.Rewrite {
-		if !chat && strings.Contains(strings.ToLower(t.Prompt), strings.ToLower(path.Base(f))) {
-			p.Rewrite = append(p.Rewrite, f)
+	p.Rewrite = t.askedRewritesLocked(t.Plan.Rewrite)
+	return &p
+}
+
+func (t *Task) askedRewritesLocked(files []string) (out []string) {
+	if t.SelfStarted > 0 && t.SelfStarted == t.Round {
+		return nil
+	}
+	request := t.roundRequestLocked()
+	for _, f := range files {
+		if asksRewrite(request, f) {
+			out = append(out, f)
 		}
 	}
-	return &p
+	return out
+}
+
+var (
+	quotedWords  = regexp.MustCompile("\"[^\"\\n]* [^\"\\n]*\"|`[^`\\n]* [^`\\n]*`|“[^”\\n]* [^”\\n]*”")
+	rewriteVerbs = rewriteWords("rewrite re-write rewriting overwrite replace redo regenerate recreate shorten condense summarize summarise trim shrink reduce cut translate convert empty clear")
+	freshWords   = rewriteWords("scratch anew afresh")
+	partOfWords  = rewriteWords("in of from inside within at on to with for by section line lines sentence paragraph heading word words table") // it is about a part of the file
+	wholeWords   = rewriteWords("all whole entire entirety")
+	notWords     = rewriteWords("not don't dont never without instead avoid no cannot can't")
+	nothingElse  = regexp.MustCompile(`(?i)\b(nothing else|only change|change only|(leave|keep) (the rest|everything else|all else|the other)|(rest|everything else|other lines?) (as (it|they) (is|are)|unchanged|untouched))`)
+)
+
+func rewriteWords(s string) map[string]bool {
+	m := map[string]bool{}
+	for _, w := range strings.Fields(s) {
+		m[w] = true
+	}
+	return m
+}
+
+// asksRewrite says whether a request asks, in so many words, to write a whole file anew or to make it much shorter: "rewrite
+// notes.md", "write the README from scratch", not "rewrite the intro of notes.md". It errs to no: then the file is changed in
+// place, and a result that lost most of it waits for the person.
+func asksRewrite(request, file string) bool {
+	request = quotedWords.ReplaceAllString(request, " ")
+	if nothingElse.MatchString(request) {
+		return false
+	}
+	file = strings.ToLower(shortRel(file))
+	base := path.Base(file)
+	stem := strings.TrimSuffix(base, path.Ext(base))
+	for _, sentence := range sentences(strings.ToLower(request)) {
+		words := strings.Fields(sentence)
+		for i, w := range words {
+			words[i] = strings.TrimPrefix(strings.Trim(w, "`'\"“”‘’()[]*,:;.!?"), "./")
+		}
+		fresh := slices.ContainsFunc(words, func(w string) bool { return freshWords[w] })
+		for at, w := range words {
+			named := w == file || w == base || len(stem) >= 4 && w == stem ||
+				(w == "file" || w == "document") && at > 0 && (words[at-1] == "the" || words[at-1] == "this" || wholeWords[words[at-1]])
+			if !named {
+				continue
+			}
+			// Back from the file to the verb: nothing between them may make it a part of the file.
+			for i := at - 1; i >= max(0, at-6); i-- {
+				if w := words[i]; rewriteVerbs[w] || fresh && (w == "write" || w == "create" || w == "make" || w == "do") {
+					if !slices.ContainsFunc(words[max(0, i-3):i], func(w string) bool { return notWords[w] }) {
+						return true
+					}
+					break
+				} else if partOfWords[w] && !(w == "of" && i > 0 && wholeWords[words[i-1]]) {
+					break
+				}
+			}
+		}
+	}
+	return false
+}
+
+// sentences splits a text where a sentence or a line ends; the dot in a file's name is not an end.
+func sentences(s string) []string {
+	return regexp.MustCompile(`[.!?;]+\s|\n`).Split(s, -1)
 }
 
 // cleanRewrites keeps of the plan's rewrite list the files that its subtasks write.
@@ -304,15 +375,20 @@ func (c *Controller) uncommitted(ctx context.Context, p *Project, t *Task, plan 
 // findLosses looks at what the task is about to hand over: against the last commit in a project that is linked to git
 // (which has what an earlier request held back too), else against the files as the request found them.
 func (c *Controller) findLosses(ctx context.Context, t *Task) ([]FileLoss, error) {
+	losses, _, err := c.sortLosses(ctx, t)
+	return losses, err
+}
+
+// sortLosses also returns the files that lost most of what they had because the request asks for it.
+func (c *Controller) sortLosses(ctx context.Context, t *Task) (losses, asked []FileLoss, err error) {
 	plan := t.askedPlan()
 	t.mu.Lock()
 	okd, wanted := maps.Clone(t.LossOK), maps.Clone(t.Wanted)
 	t.mu.Unlock()
 	var files []changedFile
 	if p := c.getProject(t.ProjectID); p != nil && p.GitURL != "" {
-		var err error
 		if files, err = c.uncommitted(ctx, p, t, plan); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		// What a person wanted as it was (an edit by hand, an undo) and is not committed yet: the result is measured
 		// against that, not against the longer file in the last commit.
@@ -330,9 +406,19 @@ func (c *Controller) findLosses(ctx context.Context, t *Task) ([]FileLoss, error
 	} else {
 		files = t.roundChanges(plan)
 	}
-	losses := slices.DeleteFunc(lossesIn(files), func(l FileLoss) bool { return plan.rewrites(l.Path) || okd[l.Path] == l.Sum })
-	slices.SortFunc(losses, func(a, b FileLoss) int { return strings.Compare(a.Path, b.Path) })
-	return losses, nil
+	for _, l := range lossesIn(files) {
+		switch {
+		case okd[l.Path] == l.Sum:
+		case plan.rewrites(l.Path):
+			asked = append(asked, l)
+		default:
+			losses = append(losses, l)
+		}
+	}
+	byPath := func(a, b FileLoss) int { return strings.Compare(a.Path, b.Path) }
+	slices.SortFunc(losses, byPath)
+	slices.SortFunc(asked, byPath)
+	return losses, asked, nil
 }
 
 // lossText says what is gone.
@@ -352,16 +438,19 @@ func lossText(losses []FileLoss) string {
 func (c *Controller) noteLosses(t *Task) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	losses, err := c.findLosses(ctx, t)
+	losses, asked, err := c.sortLosses(ctx, t)
 	if err != nil {
 		t.logf("warn", "Could not look at what the change removes: %v", err) // the commit looks again, and does not go on without
 	}
 	p := c.getProject(t.ProjectID)
 	t.mu.Lock()
-	t.Losses, t.Held = losses, len(losses) > 0 && p != nil && p.GitURL != ""
+	t.Losses, t.Cuts, t.Held = losses, asked, len(losses) > 0 && p != nil && p.GitURL != ""
 	t.mu.Unlock()
 	if len(losses) > 0 {
 		t.logf("warn", "Most of a file is gone: %s.", lossText(losses))
+	}
+	if len(asked) > 0 {
+		t.logf("info", "Written anew, as the request asks: %s.", lossText(asked))
 	}
 }
 

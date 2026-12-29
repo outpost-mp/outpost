@@ -603,8 +603,11 @@ func resultText(t *Task) string {
 		extra = append(extra, "Cloud model cost so far "+fmtUSD(t.CostUSD))
 	}
 	s += " " + strings.Join(extra, " · ") + "."
+	if len(t.Cuts) > 0 {
+		s += " Written anew, as you asked: " + lossText(t.Cuts) + "."
+	}
 	if len(t.Losses) > 0 {
-		s += " Look at this first: " + lossText(t.Losses) + ", and the plan did not say so."
+		s += " Look at this first: " + lossText(t.Losses) + ", and your request did not ask for that."
 	}
 	return s
 }

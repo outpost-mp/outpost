@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -242,18 +243,89 @@ func TestACutOffAnswerIsNotRepeatedLonger(t *testing.T) {
 	}
 }
 
-// A big file that is to be written anew is not held to edits.
-func TestABigFileCanBeWrittenAnew(t *testing.T) {
-	r := bigDocRig(t)
-	r.task.Plan.Rewrite = []string{"docs/using-tasks.md"}
-	r.c.inferStub = func(ctx context.Context, node string, spec InferenceSpec) (*InferenceOutput, error) {
-		if p := spec.Messages[len(spec.Messages)-1].Content; strings.Contains(p, "<<<EDIT docs/using-tasks.md>>>\n<<<OLD>>>\n(lines") || !strings.Contains(p, "is to be written anew") {
-			t.Errorf("asked for edits: %s", clipText(p, 2000))
-		}
-		return &InferenceOutput{Text: "<<<FILE docs/using-tasks.md>>>\n# New\n<<<END>>>", FinishReason: "stop"}, nil
+// A plan that wrongly says a file is to be written anew switches no guard off: this one came from a local planner, was
+// approved through the API, and left 73 of 818 lines.
+func TestAPlanCannotExcuseALoss(t *testing.T) {
+	for name, ctxSize := range map[string]int{"seen in part": 16384, "seen whole": 262144} {
+		t.Run(name, func(t *testing.T) {
+			r := bigDocRig(t)
+			r.c.nodes["n1"].LoadPrefs = &ModelLoad{Ctx: ctxSize}
+			r.task.Plan.Rewrite = []string{"docs/using-tasks.md"}
+			var limits []int
+			r.c.inferStub = func(ctx context.Context, node string, spec InferenceSpec) (*InferenceOutput, error) {
+				limits = append(limits, spec.Params.MaxTokens)
+				if len(limits) == 1 {
+					return &InferenceOutput{Text: "<<<FILE docs/using-tasks.md>>>\n# Using", FinishReason: "length"}, nil
+				}
+				return &InferenceOutput{Text: "<<<FILE docs/using-tasks.md>>>\n# Using tasks\n" + strings.Repeat("Something made up.\n", 72) + "<<<END>>>", FinishReason: "stop"}, nil
+			}
+			err := r.c.runSubtask(shortCtx(t), r.task, r.spec, "n1")
+			if ctxSize == 16384 && (err == nil || r.doc() != bigDoc()) {
+				t.Errorf("%v: %d lines", err, strings.Count(r.doc(), "\n"))
+			}
+			if slices.Max(limits) > limits[0] {
+				t.Errorf("a cut-off answer got more room: %v", limits)
+			}
+			if r.doc() == bigDoc() {
+				return
+			}
+			r.c.noteLosses(r.task) // the model insisted: a person looks
+			if len(r.task.Losses) != 1 || !strings.Contains(resultText(r.task), "Look at this first: docs/using-tasks.md lost 821") {
+				t.Errorf("no word about it: %s", resultText(r.task))
+			}
+		})
 	}
-	if err := r.c.runSubtask(shortCtx(t), r.task, r.spec, "n1"); err != nil || r.doc() != "# New\n" {
-		t.Errorf("%v: %d bytes", err, len(r.doc()))
+}
+
+// A big file that the request asks to write anew is not held to edits, by a model that is shown all of it.
+func TestABigFileCanBeWrittenAnew(t *testing.T) {
+	for _, ctxSize := range []int{16384, 262144} {
+		r := bigDocRig(t)
+		r.c.nodes["n1"].LoadPrefs = &ModelLoad{Ctx: ctxSize}
+		r.task.Plan.Rewrite = []string{"docs/using-tasks.md"}
+		r.task.Messages[0].Text = "Rewrite docs/using-tasks.md from scratch, much shorter."
+		r.c.inferStub = func(ctx context.Context, node string, spec InferenceSpec) (*InferenceOutput, error) {
+			return &InferenceOutput{Text: "<<<FILE docs/using-tasks.md>>>\n# New\n<<<END>>>", FinishReason: "stop"}, nil
+		}
+		err := r.c.runSubtask(shortCtx(t), r.task, r.spec, "n1")
+		if ctxSize == 16384 {
+			if err == nil || r.doc() != bigDoc() {
+				t.Errorf("a model that saw a part wrote it anew: %v", err)
+			}
+			continue
+		}
+		if err != nil || r.doc() != "# New\n" {
+			t.Errorf("%v: %d bytes", err, len(r.doc()))
+		}
+		r.c.noteLosses(r.task)
+		if len(r.task.Losses) != 0 || !strings.Contains(resultText(r.task), "Written anew, as you asked: docs/using-tasks.md lost 821") {
+			t.Errorf("result: %s", resultText(r.task))
+		}
+	}
+}
+
+func TestAsksRewrite(t *testing.T) {
+	for request, want := range map[string]bool{
+		"Rewrite docs/guide.md": true,
+		"Please rewrite the whole of `docs/guide.md` for beginners.":        true,
+		"write guide.md from scratch":                                       true,
+		"Add a test. Then shorten the guide to one page.":                   true,
+		"rewrite this file":                                                 true,
+		bigDocAsk:                                                           false,
+		"Change one sentence in guide.md, change nothing else.":             false,
+		"Rewrite the sentence about zip in guide.md":                        false,
+		"Rewrite the intro of docs/guide.md":                                false,
+		"Rewrite docs/guide.md but leave the rest unchanged":                false,
+		"Do not rewrite guide.md":                                           false,
+		"In guide.md replace \"rewrite guide.md\" by \"edit guide.md now\"": false,
+		"Rewrite other.md. Fix the typo in guide.md.":                       false,
+		"Replace the word cat with dog in guide.md":                         false,
+		"Fix guide.md without rewriting the file":                           false,
+		"Improve guide.md":                                                  false,
+	} {
+		if got := asksRewrite(request, "docs/guide.md"); got != want {
+			t.Errorf("%q: %v", request, got)
+		}
 	}
 }
 
