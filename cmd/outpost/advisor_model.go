@@ -181,6 +181,7 @@ func (c *Controller) advisePaid(ctx context.Context, choice string, a adviceAsk)
 		}
 		return estimateCost(model, req.Size(), n)
 	}
+	project := c.spendProject(a.id)
 	if limit, spent, name := c.capFor(a.id); limit > 0 {
 		maxOut, _, ok := fitOutput(estFor, req.MaxTokens, cloudDefaultNeed, limit-spent)
 		if !ok {
@@ -204,10 +205,10 @@ func (c *Controller) advisePaid(ctx context.Context, choice string, a adviceAsk)
 	}
 	if err != nil {
 		if resp != nil { // the try broke off after it had used tokens
-			_ = c.recordSpendFor(provider, a.id, a.title, c.spendPlannerLabel(provider, model, model), resp, a.uid)
+			_ = c.recordSpendIn(project, provider, a.id, a.title, c.spendPlannerLabel(provider, model, model), resp, a.uid)
 		}
 		return nil, err
 	}
-	_ = c.recordSpendFor(provider, a.id, a.title, c.spendPlannerLabel(provider, model, model), resp, a.uid)
+	_ = c.recordSpendIn(project, provider, a.id, a.title, c.spendPlannerLabel(provider, model, model), resp, a.uid)
 	return &advice{Text: resp.Text, Model: advisorName(choice), Cost: resp.CostUSD}, nil
 }

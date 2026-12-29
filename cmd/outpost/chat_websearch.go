@@ -48,6 +48,7 @@ func (c *Controller) chatSearchBrief(ctx context.Context, chatID string, hist []
 		provider = "openrouter"
 		_ = openRouterCatalog().Refresh(ctx, c.openRouterKey(), false)
 	}
+	project := c.spendProject("chat_" + chatID)
 	if limit, spent, _ := c.capFor("chat_" + chatID); limit > 0 {
 		maxOut, _, ok := fitOutput(func(n int) float64 {
 			if viaOR {
@@ -71,14 +72,14 @@ func (c *Controller) chatSearchBrief(ctx context.Context, chatID string, hist []
 	}
 	if err != nil {
 		if resp != nil { // the try broke off after it had used tokens
-			_ = c.recordSpendFor(provider, "chat_"+chatID, "Chat web search", c.spendPlannerLabel(provider, model, orModel), resp)
+			_ = c.recordSpendIn(project, provider, "chat_"+chatID, "Chat web search", c.spendPlannerLabel(provider, model, orModel), resp)
 		}
 		if errors.Is(ctx.Err(), context.Canceled) {
 			return "", ""
 		}
 		return "", "Web search failed: " + searchClip(err.Error(), 200)
 	}
-	if serr := c.recordSpendFor(provider, "chat_"+chatID, "Chat web search", c.spendPlannerLabel(provider, model, orModel), resp); serr != nil {
+	if serr := c.recordSpendIn(project, provider, "chat_"+chatID, "Chat web search", c.spendPlannerLabel(provider, model, orModel), resp); serr != nil {
 		_ = serr // the ledger is best effort here; the answer is still useful
 	}
 	text := strings.TrimSpace(resp.Text)

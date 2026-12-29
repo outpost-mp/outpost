@@ -9,7 +9,8 @@ import (
 )
 
 // spendProject is the project a paid call belongs to, "" for none. id is what the call is booked under: a project, a
-// task or a chat, with or without the prefix that says what was done for it.
+// task or a chat, with or without the prefix that says what was done for it. Ask before the call: what is deleted
+// while it runs is not found afterwards.
 func (c *Controller) spendProject(id string) string {
 	ids := []string{id}
 	for _, prefix := range []string{"projchat_", "projdraft_", "prreview_", "opinion_", "chat_"} {
@@ -19,8 +20,9 @@ func (c *Controller) spendProject(id string) string {
 	}
 	for _, id := range ids {
 		c.mu.Lock()
-		p, t, ch := c.projects[id], c.tasks[id], c.chats[id]
+		p, t := c.projects[id], c.tasks[id]
 		c.mu.Unlock()
+		ch := c.getChat(id)
 		switch {
 		case p != nil:
 			return p.ID

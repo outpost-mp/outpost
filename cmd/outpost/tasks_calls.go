@@ -225,9 +225,9 @@ func (c *Controller) pauseForCap(ctx context.Context, t *Task, est float64, kind
 		defer tm.Stop()
 		nextMonth = tm.C
 	} else if kind == "project" {
-		limit, spent := c.projectCap(c.spendProject(t.ID))
-		c.notifyTask(t, "cap", fmt.Sprintf("Paused at the project's monthly cap: %s of %s spent this month. Raise it in the project's settings or switch to a local planner.", fmtUSD(spent), fmtUSD(limit)))
-		t.logf("warn", "Paused: the next cloud model call (about %s) would pass the project's %s monthly cap (spent %s this month). Raise it in the project's settings, switch to a local planner, or wait for next month.", fmtUSD(est), fmtUSD(limit), fmtUSD(spent))
+		// No amounts: the task may belong to a member of a shared project, and the cap is the owner's to see.
+		c.notifyTask(t, "cap", "Paused at the project's monthly cap. The project's owner can raise it in the project's settings; or switch to a local planner.")
+		t.logf("warn", "Paused: the next cloud model call (about %s) would pass the project's monthly cap. The project's owner can raise it in the project's settings; or switch to a local planner, or wait for next month.", fmtUSD(est))
 		tm := time.NewTicker(time.Minute)
 		defer tm.Stop()
 		nextMonth = tm.C
@@ -282,6 +282,17 @@ func (t *Task) capKindLocked() string {
 		}
 	}
 	return shown
+}
+
+// waitsAtLocked: one of the task's calls waits at a cap of this kind, also when another one is what it shows. t.mu
+// must be held.
+func (t *Task) waitsAtLocked(kind string) bool {
+	for _, k := range t.capWaiting {
+		if k == kind {
+			return true
+		}
+	}
+	return false
 }
 
 // passResume hands a Resume on to the task's other calls that wait at a cap. Two can wait at once (a subtask being
