@@ -33,6 +33,9 @@ func TestWhichNodeGetsASubtask(t *testing.T) {
 		{"normal: speed breaks ties", "normal", []nodeScore{n("a", 2, 4), n("b", 2, 10), n("c", 2, 6)}, "b"},
 		{"normal: a much faster one a tier down", "normal", []nodeScore{n("a", 3, 1), n("b", 2, 10)}, "b"},
 		{"normal: not a little faster", "normal", []nodeScore{n("a", 3, 5), n("b", 2, 10)}, "a"},
+		{"normal: over three times as fast", "normal", []nodeScore{n("a", 3, 3.3), n("b", 2, 10)}, "b"},
+		{"normal: under three times as fast", "normal", []nodeScore{n("a", 3, 3.4), n("b", 2, 10)}, "a"},
+		{"normal: never two tiers down", "normal", []nodeScore{n("a", 3, 0.1), n("b", 1, 100)}, "a"},
 		{"normal: then by id", "normal", []nodeScore{n("b", 2, 5), n("a", 2, 5), n("c", 2, 5)}, "a"},
 		{"none free", "normal", nil, ""},
 	} {

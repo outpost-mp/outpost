@@ -381,6 +381,18 @@ func TestFolderModelsOffered(t *testing.T) {
 // trialFixture: node "a" runs llama.cpp b300 on trial, with a model loaded; the others stay on b200.
 func trialFixture(t *testing.T, answer *JobResult) *Controller {
 	t.Helper()
+	return trialFixtureCalls(t, func(c *Controller, _ int) *JobResult { // c.mu is held
+		if answer.Status == "unloaded" {
+			c.liveLocked("a").hb = &Heartbeat{}
+		}
+		return answer
+	})
+}
+
+// trialFixtureCalls is trialFixture with an answer for each check call (1, 2, ...). It may change what the node reports.
+func trialFixtureCalls(t *testing.T, answer func(c *Controller, call int) *JobResult) *Controller {
+	t.Helper()
+	calls := 0
 	c, g := loadFixture(t)
 	c.jobs = map[string]*JobRec{}
 	g.hello(func(h *Hello) { h.Runtime = &RuntimeInfo{Build: "b300", Variant: h.Runtime.Variant} })
@@ -392,11 +404,10 @@ func trialFixture(t *testing.T, answer *JobResult) *Controller {
 		json.Unmarshal(b, &job)
 		c.mu.Lock()
 		defer c.mu.Unlock()
-		if answer.Status == "unloaded" {
-			c.liveLocked("a").hb = &Heartbeat{}
-		}
+		calls++
+		res := answer(c, calls)
 		if j := c.jobs[job.JobID]; j != nil && j.wait != nil {
-			j.wait <- answer
+			j.wait <- res
 		}
 	}
 	return c

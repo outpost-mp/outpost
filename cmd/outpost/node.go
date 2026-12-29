@@ -13,6 +13,7 @@ import (
 	"io"
 	"io/fs"
 	"log"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -74,7 +75,9 @@ type Node struct {
 	hbSeconds   int
 	jobs        map[string]context.CancelFunc
 	wsLastUsed  map[string]time.Time
-	wsInUse     map[string]int // workspaces a running command is in: the janitor leaves these alone
+	wsInUse     map[string]int           // workspaces a running command is in: the janitor leaves these alone
+	wsClosing   map[string]chan struct{} // workspaces the janitor is deleting; closed when it is done (holdWorkspace waits)
+	wsMeasured  func(id string)          // tests only: called once the janitor has measured a workspace, before it claims it
 	conn        *websocket.Conn
 	connMu      sync.Mutex
 	helloMu     sync.Mutex     // held while a hello is built and sent: one that was begun earlier must not arrive last
@@ -1309,12 +1312,50 @@ func (n *Node) sweepWorkRoot() int64 {
 func (n *Node) workspaceJanitor() {
 	for range time.Tick(time.Minute) {
 		for _, id := range n.idleWorkspaces(time.Now()) {
-			if slices.Contains(n.idleWorkspaces(time.Now()), id) { // deleting the ones before it can take a while: not one that is used again
-				n.closeWorkspace(id, "ttl")
-			}
+			n.closeIdleWorkspace(id, time.Now)
 		}
 		n.expireCacheScopes()
 	}
+}
+
+// closeIdleWorkspace deletes a workspace that nobody used for workspaceTTL. Measuring a big one takes a while, so whether
+// it is still idle is asked after that, in the same locked step that keeps commands out until it is gone.
+func (n *Node) closeIdleWorkspace(id string, now func() time.Time) {
+	if !validWSID(id) {
+		return
+	}
+	dir := n.wsDir(id)
+	size := dirSize(dir)
+	if n.wsMeasured != nil {
+		n.wsMeasured(id)
+	}
+	gone := make(chan struct{})
+	n.mu.Lock()
+	last, listed := n.wsLastUsed[id]
+	if !listed || n.wsInUse[id] > 0 || n.wsClosing[id] != nil || now().Sub(last) <= workspaceTTL {
+		n.mu.Unlock()
+		return // used again, or closed by the controller meanwhile
+	}
+	if n.wsClosing == nil {
+		n.wsClosing = map[string]chan struct{}{}
+	}
+	n.wsClosing[id] = gone
+	delete(n.wsLastUsed, id)
+	n.mu.Unlock()
+	n.dropArtifacts(strings.TrimPrefix(id, "ws_")) // first: a file that is going is not served any more
+	err := deleteTree(dir)
+	n.mu.Lock()
+	delete(n.wsClosing, id)
+	if err != nil {
+		n.wsLastUsed[id] = time.Now() // something is left: tried again later
+	}
+	n.mu.Unlock()
+	close(gone)
+	if err != nil {
+		log.Printf("cleanup of %s failed: %v", id, explainErr(err))
+		return
+	}
+	_ = n.send("ws.closed", WSClosed{WorkspaceID: id, Reason: "ttl", BytesFreed: size})
 }
 
 // idleWorkspaces lists the workspaces nobody used for workspaceTTL. One with a command still
@@ -1333,9 +1374,16 @@ func (n *Node) idleWorkspaces(now time.Time) []string {
 
 // holdWorkspace marks a workspace as in use by a running command; the returned function ends
 // that and starts the idle time again, so files left for the controller to fetch get the full
-// workspaceTTL from the end of the command.
+// workspaceTTL from the end of the command. Hold a workspace before making its folder: one that the janitor is just
+// deleting is waited for here, and then begins empty.
 func (n *Node) holdWorkspace(id string) (release func()) {
 	n.mu.Lock()
+	for n.wsClosing[id] != nil {
+		gone := n.wsClosing[id]
+		n.mu.Unlock()
+		<-gone
+		n.mu.Lock()
+	}
 	if n.wsInUse == nil {
 		n.wsInUse = map[string]int{}
 	}
@@ -1607,12 +1655,12 @@ func (n *Node) runAccepted(ctx context.Context, cancel context.CancelFunc, jd Jo
 		return
 	}
 
+	releaseWS = n.holdWorkspace(wsID)
 	dir := n.wsDir(wsID)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		fail(errf("disk_full", true, "%v", err))
 		return
 	}
-	releaseWS = n.holdWorkspace(wsID)
 
 	if e := n.writeInputs(ctx, dir, jd.JobID, jd.Inputs); e != nil {
 		if res.Status = stoppedStatus(ctx); res.Status != "" { // cancelled, or out of time: no fault of the files
@@ -1647,8 +1695,8 @@ func (n *Node) runAccepted(ctx context.Context, cancel context.CancelFunc, jd Jo
 		}
 		spec.Argv = append([]string{selfExe, spec.Self}, spec.Argv...)
 	}
-	if _, err := exec.LookPath(spec.Argv[0]); err != nil {
-		fail(errf("exec_not_found", false, "%s is not installed on this node: install it there, or pick a node that has it", spec.Argv[0]))
+	if e := findCommand(dir, spec.Argv[0]); e != nil {
+		fail(e)
 		return
 	}
 
@@ -1697,22 +1745,29 @@ func (n *Node) runAccepted(ctx context.Context, cancel context.CancelFunc, jd Jo
 	cmd.Stdout = io.MultiWriter(stdoutTail, sw.writer("stdout"))
 	cmd.Stderr = io.MultiWriter(stderrTail, sw.writer("stderr"))
 
+	// Out of time is a command that was still running at its limit. By the clock alone, one that ended in time counted as
+	// such when its last output took long to send: that goes over the network, and Wait waits for it too.
+	var cut atomic.Bool
+	if end := cmd.Cancel; end != nil {
+		cmd.Cancel = func() error { cut.Store(true); return end() }
+	}
+	stopped := func() bool { return cut.Load() || errors.Is(ctx.Err(), context.Canceled) }
 	runErr := cmd.Start()
 	if runErr == nil {
 		release := sandboxAttach(cmd, mode)
 		runErr = cmd.Wait()
-		release(ctx.Err() != nil)
+		release(stopped())
 		if errors.Is(runErr, exec.ErrWaitDelay) {
 			log.Printf("job %s: the command did not end in time; a program it started may still run", jd.JobID)
 		}
 	}
 	if mode != sandboxOff {
 		killProcGroup(cmd) // nothing a sandboxed job started may outlive it
-	} else if ctx.Err() != nil {
+	} else if stopped() {
 		endProcGroup(cmd, stopGrace) // a command that was stopped leaves nothing running either; one that ended by itself may
 	}
 	cleanShared()
-	if mode == sandboxOff && ctx.Err() == nil && cmd.ProcessState != nil { // in the sandbox its watcher says this
+	if mode == sandboxOff && !stopped() && cmd.ProcessState != nil { // in the sandbox its watcher says this
 		if sig, ok := strings.CutPrefix(cmd.ProcessState.String(), "signal: "); ok {
 			fmt.Fprintf(cmd.Stderr, "\noutpost: %s\n", sandbox.SignalText(sig))
 		}
@@ -1729,7 +1784,7 @@ func (n *Node) runAccepted(ctx context.Context, cancel context.CancelFunc, jd Jo
 		out.SandboxDenied = looksSandboxDenied(out.ExitCode, out.StdoutTail, out.StderrTail)
 	}
 	switch {
-	case errors.Is(ctx.Err(), context.DeadlineExceeded):
+	case errors.Is(ctx.Err(), context.DeadlineExceeded) && (cut.Load() || cmd.ProcessState == nil):
 		res.Status = "timed_out"
 	case errors.Is(ctx.Err(), context.Canceled):
 		res.Status = "cancelled"
@@ -1755,6 +1810,26 @@ func (n *Node) runAccepted(ctx context.Context, cancel context.CancelFunc, jd Jo
 		}
 	}
 	finish()
+}
+
+// findCommand says why a job's command cannot be run, or nil. A name with a folder in it, such as ./build.sh, is a file
+// of the job, looked for where the command will run; a plain name is a program of this node.
+func findCommand(dir, name string) *ErrInfo {
+	if filepath.IsAbs(name) || filepath.Base(name) == name {
+		if _, err := exec.LookPath(name); err != nil {
+			return errf("exec_not_found", false, "%s is not installed on this node: install it there, or pick a node that has it", name)
+		}
+		return nil
+	}
+	p := filepath.Join(dir, name)
+	_, err := exec.LookPath(p)
+	if err == nil {
+		return nil
+	}
+	if _, err := os.Stat(p); err == nil {
+		return errf("exec_not_found", false, "%s is not marked as a program: make it executable, or start it with the program that reads it, such as sh %s", name, name)
+	}
+	return errf("exec_not_found", false, "%s is not in the job's folder", name)
 }
 
 // tailBuf keeps the last tailMax bytes written.
@@ -1804,6 +1879,7 @@ type streamer struct {
 	seq    int
 	cur    string
 	buf    []byte
+	half   map[string][]byte // stream -> the begun character it had written when another stream took over
 	tok    int
 	done   chan struct{}
 	closed sync.Once
@@ -1841,10 +1917,18 @@ func (w streamWriter) Write(p []byte) (int, error) {
 		return len(p), nil
 	}
 	s.mu.Lock()
-	if s.cur != w.stream && len(s.buf) > 0 {
-		s.flushLocked()
+	if s.cur != w.stream {
+		s.flushPartLocked()
+		if len(s.buf) > 0 {
+			if s.half == nil {
+				s.half = map[string][]byte{}
+			}
+			s.half[s.cur] = slices.Clone(s.buf)
+		}
+		s.buf = append(s.buf[:0], s.half[w.stream]...)
+		delete(s.half, w.stream)
+		s.cur = w.stream
 	}
-	s.cur = w.stream
 	s.buf = append(s.buf, p...)
 	if len(s.buf) >= 16<<10 {
 		s.flushPartLocked()
@@ -1891,6 +1975,10 @@ func (s *streamer) close() {
 		close(s.done)
 		s.mu.Lock()
 		s.flushLocked()
+		for _, stream := range slices.Sorted(maps.Keys(s.half)) { // never finished: shown as far as it came
+			s.cur, s.buf = stream, s.half[stream]
+			s.flushLocked()
+		}
 		s.mu.Unlock()
 	})
 }

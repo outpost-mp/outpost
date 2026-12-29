@@ -279,6 +279,7 @@ type Controller struct {
 	lastBackup    *backupCheck         // the newest scheduled backup, read back after writing
 	storage       storageState         // disk use and clean-up (storage.go)
 	stash         stashStore           // the Stash: resources chats and tasks can search (stash.go)
+	holdNo        int                  // counts the versions left by a node (unholdRollback)
 	rollout       *rolloutState        // the last one-node-first update (rollout.go)
 	everything    *everythingState     // the last Update everything run (update_everything.go)
 	restartHook   func(*Release) error // tests: replaces the controller install and restart
