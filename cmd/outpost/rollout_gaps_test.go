@@ -116,7 +116,7 @@ func TestRolloutLeavesASystemAloneThatNothingTried(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if r := waitRollout(t, c); r.State != "done" || !strings.Contains(r.Text, "node-a passed the check on v9.9.9; 1 other node updated after that.") || strings.Contains(r.Text, "Not updated") {
+	if r := waitRollout(t, c); r.State != "done" || !strings.Contains(r.Text, "node-a passed the check on v9.9.9; 1 other node updated after that.") || !strings.Contains(r.Text, "Not updated: windows-amd64") {
 		t.Errorf("%s: %s", r.State, r.Text)
 	}
 	c.mu.Lock()

@@ -322,7 +322,7 @@ func TestNightlyBackupWithoutAnUnreadableFile(t *testing.T) {
 	}
 	dir := t.TempDir()
 	for i := range backupKeep {
-		writeAt(t, filepath.Join(dir, fmt.Sprintf("outpost-backup-2020010%d-030000.opb", i+1)), "old")
+		writeAt(t, filepath.Join(dir, fmt.Sprintf("outpost-backup-2020010%d-030000", i+1)+ownerMark(t, c)), "old")
 	}
 	c.settings.BackupEnabled, c.settings.BackupDir, c.settings.BackupPassEnc = true, dir, enc
 	if err := c.runScheduledBackup(); err != nil {
@@ -400,7 +400,7 @@ func TestLinkedFolderIsToldOnceNotEveryNight(t *testing.T) {
 	out := t.TempDir()
 	c.settings = Settings{BackupEnabled: true, BackupDir: out, BackupPassEnc: enc, Notify: NotifySettings{WebhookURL: srv.URL}}
 	for i := 2; i < 12; i++ {
-		os.WriteFile(filepath.Join(out, "outpost-backup-"+time.Now().Add(-time.Duration(i)*24*time.Hour).Format("20060102-150405")+".opb"), nil, 0o600)
+		os.WriteFile(filepath.Join(out, "outpost-backup-"+time.Now().Add(-time.Duration(i)*24*time.Hour).Format("20060102-150405")+ownerMark(t, c)), nil, 0o600)
 	}
 	copies := func() []string {
 		fs, _ := filepath.Glob(filepath.Join(out, "outpost-backup-*.opb"))
@@ -419,7 +419,7 @@ func TestLinkedFolderIsToldOnceNotEveryNight(t *testing.T) {
 			t.Errorf("night %d: %d copies are kept", night, len(fs))
 		}
 		if night == 1 { // a day goes by
-			old := filepath.Join(out, "outpost-backup-"+time.Now().Add(-24*time.Hour).Format("20060102-150405")+".opb")
+			old := filepath.Join(out, "outpost-backup-"+time.Now().Add(-24*time.Hour).Format("20060102-150405")+ownerMark(t, c))
 			if err := os.Rename(fs[len(fs)-1], old); err != nil {
 				t.Fatal(err)
 			}
@@ -442,7 +442,7 @@ func TestLinkedFolderIsToldOnceNotEveryNight(t *testing.T) {
 			t.Errorf("after a restart: %+v", b)
 		}
 		fs := copies()
-		if err := os.Rename(fs[len(fs)-1], filepath.Join(out, "outpost-backup-"+time.Now().Add(-24*time.Hour-time.Duration(night)*time.Second).Format("20060102-150405")+".opb")); err != nil {
+		if err := os.Rename(fs[len(fs)-1], filepath.Join(out, "outpost-backup-"+time.Now().Add(-24*time.Hour-time.Duration(night)*time.Second).Format("20060102-150405")+ownerMark(t, c))); err != nil {
 			t.Fatal(err)
 		}
 		if err := c.runScheduledBackup(); err != nil {

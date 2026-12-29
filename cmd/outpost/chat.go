@@ -571,6 +571,9 @@ func (c *Controller) handleNewChat(w http.ResponseWriter, r *http.Request) {
 	}
 	ch.NetOpen = req.NetOpen && c.ownNetMode() == ownNetChat
 	ch.Agent = agentChatFrom(r.Context())
+	if validNeed(req.Need) && !req.Command {
+		ch.needOverride = req.Need
+	}
 	if req.Instructions != nil { // the person's own instructions are not copied in: chatSystemPromptIn adds them to every chat
 		ch.Instructions = clipChatInstructions(*req.Instructions)
 	}

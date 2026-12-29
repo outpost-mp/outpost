@@ -338,3 +338,21 @@ func TestBestAllSkipsANodeAnAutomaticLoadHasClaimed(t *testing.T) {
 		t.Errorf("apply: %s", rec.Body)
 	}
 }
+
+// The Unload button on a node whose model an "Always ready" role keeps loaded: the model came back at the next look.
+func TestUnloadedModelIsNotKeptReadyAgain(t *testing.T) {
+	c := lineupCtl(t, "n")
+	c.liveLocked("n").hb = &Heartbeat{LoadedModel: model7b, InferenceRdy: true}
+	sent := quietNode(t, c, "n")
+	r := httptest.NewRequest("POST", "/x", nil)
+	r.SetPathValue("id", "n")
+	w := httptest.NewRecorder()
+	c.handleUnloadModel(w, r)
+	if w.Code != 200 {
+		t.Fatal(w.Code, w.Body)
+	}
+	<-sent
+	if !c.isTurnedDown("n", model7b) {
+		t.Error("the lineup would load it again")
+	}
+}

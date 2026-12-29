@@ -661,22 +661,22 @@ function chatPromptCard(p) {
   const size = bytes(p.bytes), where = `<b>${esc(p.node_name)}</b>`;
   if (p.state === 'action') { // a chat tool wants to change the cluster (cluster_tools.go): yes, no or always
     const yes = { start_task: 'Start task', load_model: 'Load it', unload_model: 'Unload it', save_skill: 'Save skill', make_image: 'Make it', make_3d_model: 'Make it', ssh_run: 'Run it', api_request: 'Send it', merge_pull_request: 'Merge' }[p.kind] || 'Do it';
-    return `<div class="chat-prompt"><b>${esc(p.title)}</b>${p.what ? `<div class="act-what">${esc(p.what)}</div>` : ''}${p.quote ? `<div class="act-what act-quote">${esc(p.quote)}</div>` : ''}${p.note ? `<div class="act-note">${esc(p.note)}</div>` : ''}${(p.removals || []).length ? `<div class="list">${p.removals.map((r) => `<div><span>${esc(r.label || r.name)} <span class="pill">${esc(r.kind)}</span></span><span class="gone">remove ${bytes(r.bytes)}${r.restorable ? ' · can be copied back' : ''}</span></div>`).join('')}</div>` : ''}
+    return `<div class="chat-prompt" data-card="${esc(p.id || '')}"><b>${esc(p.title)}</b>${p.what ? `<div class="act-what">${esc(p.what)}</div>` : ''}${p.quote ? `<div class="act-what act-quote">${esc(p.quote)}</div>` : ''}${p.note ? `<div class="act-note">${esc(p.note)}</div>` : ''}${(p.removals || []).length ? `<div class="list">${p.removals.map((r) => `<div><span>${esc(r.label || r.name)} <span class="pill">${esc(r.kind)}</span></span><span class="gone">remove ${bytes(r.bytes)}${r.restorable ? ' · can be copied back' : ''}</span></div>`).join('')}</div>` : ''}
       <div class="status">Waiting <span id="chat-prompt-left">${p.seconds}</span> s for your OK, then skipping</div>
       <div class="btns"><button class="btn p" data-prompt="yes">${yes}</button><button class="btn" data-prompt="no">Skip</button>${p.no_always ? '' : '<button class="btn" data-prompt="always" title="Do this and stop asking for this kind of action. You can undo it under Settings → Defaults.">Always allow</button>'}</div></div>`;
   }
   if (p.state === 'allow') {
     const what = { vision: 'read images', coding: 'write code' }[p.need] || 'answer this';
-    return `<div class="chat-prompt"><b>This needs a model that can ${esc(what)}.</b><div class="tag">Nothing loaded right now suits it. ${esc(p.label)} (${size}) fits on ${where}${p.download ? ' and would download first' : ' and is already there'}; it would replace what is loaded there. Chat may only do that on nodes you allow (Model control in the node\'s details).</div>
+    return `<div class="chat-prompt" data-card="${esc(p.id || '')}"><b>This needs a model that can ${esc(what)}.</b><div class="tag">Nothing loaded right now suits it. ${esc(p.label)} (${size}) fits on ${where}${p.download ? ' and would download first' : ' and is already there'}; it would replace what is loaded there. Chat may only do that on nodes you allow (Model control in the node\'s details).</div>
       <div class="status">Waiting <span id="chat-prompt-left">${p.seconds}</span> s for your OK, then answering with the loaded model</div>
       <div class="btns"><button class="btn p" data-prompt="allow_node">Allow on ${where}, and answer</button><button class="btn" data-prompt="allow_all">Allow on every node</button><button class="btn" data-prompt="${p.loaded ? 'loaded' : 'cancel'}">${p.loaded ? 'Not now, use the loaded model' : 'Not now'}</button></div></div>`;
   }
-  if (p.state !== 'ask') return `<div class="chat-prompt"><div class="status">${esc(p.text || 'Loading…')}</div>${p.loaded ? '<div class="tag">The loaded model answers if this fails.</div>' : ''}</div>`;
+  if (p.state !== 'ask') return `<div class="chat-prompt" data-card="${esc(p.id || '')}"><div class="status">${esc(p.text || 'Loading…')}</div>${p.loaded ? '<div class="tag">The loaded model answers if this fails.</div>' : ''}</div>`;
   const rm = (p.removals || []).length;
   const title = rm ? `Make room for ${esc(p.label)} (${size}) on ${where}?` : `Download ${esc(p.label)} (${size}) to ${where}?`;
   const list = rm ? `<div class="list">${p.removals.map((r) => `<div><span>${esc(r.label || r.name)} <span class="pill">${esc(r.kind)}</span></span><span class="gone">remove ${bytes(r.bytes)}${r.restorable ? ' · can be copied back' : ''}</span></div>`).join('')}</div>` : '';
   const what = p.auto_go ? `Starting in <span id="chat-prompt-left">${p.seconds}</span> s unless you cancel` : `Waiting <span id="chat-prompt-left">${p.seconds}</span> s for your OK, then answering with the loaded model`;
-  return `<div class="chat-prompt"><b>${title}</b><div class="tag">Needed for a ${esc(p.need)} message${rm ? '. Removed models are not kept.' : ''}</div>${list}<div class="status">${what}</div><div class="btns"><button class="btn p" data-prompt="go">${rm ? 'Do it now' : 'Download now'}</button>${p.loaded ? `<button class="btn" data-prompt="loaded">Use loaded model instead</button>` : ''}<button class="btn" data-prompt="cancel">Cancel</button></div></div>`;
+  return `<div class="chat-prompt" data-card="${esc(p.id || '')}"><b>${title}</b><div class="tag">Needed for a ${esc(p.need)} message${rm ? '. Removed models are not kept.' : ''}</div>${list}<div class="status">${what}</div><div class="btns"><button class="btn p" data-prompt="go">${rm ? 'Do it now' : 'Download now'}</button>${p.loaded ? `<button class="btn" data-prompt="loaded">Use loaded model instead</button>` : ''}<button class="btn" data-prompt="cancel">Cancel</button></div></div>`;
 }
 const chatPromptLeft = (p) => Math.max(0, p.seconds - Math.floor((Date.now() - chatPromptAt) / 1000));
 function chatPromptTick() {
@@ -1162,7 +1162,7 @@ async function chatAct(t) {
       if (chatCur && chatCur.id === chat) { chatEditing = id; chatTyped.edit = { id, v: text }; chatRender(); }
     }
   }
-  else if ((el = b('prompt'))) await chatDo('prompt', { action: el.dataset.prompt, id: (chatCur.prompt && chatCur.prompt.id) || '' });
+  else if ((el = b('prompt'))) await chatDo('prompt', { action: el.dataset.prompt, id: el.closest('[data-card]').dataset.card }); // the card that was tapped, not the one open by now
   else if (b('continue')) await chatDo('messages', { text: 'Please continue from exactly where you stopped.', ...chatNodeBody(), images: [], docs: [] });
   else if ((el = b('regen'))) await chatDo('regenerate', { msg_id: el.dataset.regen });
   else if ((el = b('opinion'))) await chatDo('opinion', { msg_id: el.dataset.opinion, stop: el.dataset.stop === '1' });

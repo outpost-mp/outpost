@@ -506,7 +506,9 @@ func (s *statSampler) sample() Heartbeat {
 		var total, idle uint64
 		for i, f := range fields[1:] {
 			v, _ := strconv.ParseUint(f, 10, 64)
-			total += v
+			if i < 8 { // guest and guest_nice, after these, are counted in user and nice already
+				total += v
+			}
 			if i == 3 || i == 4 { // idle + iowait
 				idle += v
 			}

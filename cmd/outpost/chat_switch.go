@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -148,7 +149,7 @@ type chatSwitchState struct {
 	used     map[string]time.Time   // node|model: last use or load
 	removals map[string][]time.Time // node: removals made for chat
 	switched map[string]time.Time   // node: last switch made for chat
-	prompts  map[string]chan string // chat id: the user's answer to the open prompt
+	prompts  map[string]openCard    // chat id: the open card, waiting for an answer
 }
 
 func (s *chatSwitchState) touch(node, model string) {
@@ -743,14 +744,23 @@ func (c *Controller) loadFallbackAfter(ctx context.Context, chatID, need string,
 	}
 }
 
+// openCard is the card a chat waits on: its ID and where the answer goes.
+type openCard struct {
+	id  string
+	ans chan string
+}
+
 // askChat shows the prompt and waits for go, loaded or cancel, or the timer.
 func (c *Controller) askChat(ctx context.Context, chatID string, p *ChatPrompt, wait time.Duration) string {
 	ans := make(chan string, 1)
+	if p.ID == "" {
+		p.ID = newID("card") // comes back with the answer, so a late tap on an older card answers nothing
+	}
 	c.chatSw.mu.Lock()
 	if c.chatSw.prompts == nil {
-		c.chatSw.prompts = map[string]chan string{}
+		c.chatSw.prompts = map[string]openCard{}
 	}
-	c.chatSw.prompts[chatID] = ans
+	c.chatSw.prompts[chatID] = openCard{p.ID, ans}
 	c.chatSw.mu.Unlock()
 	defer func() {
 		if p := recover(); p != nil { // running after a fault (crash.go)
@@ -878,16 +888,24 @@ func (c *Controller) runChatLoad(ctx context.Context, plan *chatLoadPlan) error 
 		c.recordLoad(plan)
 		return nil
 	}
+	// Nothing is removed before the new model is known to be there to get.
+	if plan.Ctx <= 0 { // a second copy comes with its context, of a model the nodes already run
+		ectx, ecancel := context.WithTimeout(ctx, c.chatLoadLimit(plan.Model))
+		defer ecancel()
+		if err := c.ensureInLibrary(ectx, plan.Model); err != nil {
+			return err
+		}
+	}
+	if len(plan.Removals) > 0 {
+		if err := c.sourceStillHas(ctx, plan); err != nil {
+			return fmt.Errorf("nothing was removed: %w", err)
+		}
+	}
 	if err := c.removeForRoom(ctx, plan); err != nil {
 		return err
 	}
 	lctx, cancel := context.WithTimeout(ctx, c.chatLoadLimit(plan.Model))
 	defer cancel()
-	if plan.Ctx <= 0 { // a second copy comes with its context, of a model the nodes already run
-		if err := c.ensureInLibrary(lctx, plan.Model); err != nil {
-			return err
-		}
-	}
 	ml := ModelLoad{Name: plan.Model, Ctx: plan.Ctx}
 	if plan.borrow {
 		ml.Loan = &TaskLoan{Task: loanRequest}
@@ -901,17 +919,106 @@ func (c *Controller) runChatLoad(ctx context.Context, plan *chatLoadPlan) error 
 	return nil
 }
 
+// gaveWay is a load that did not go ahead for a reason that says nothing about the model on that node: it changed
+// meanwhile, or a server did not answer just now. To noTurn it is like a person's change (errChangedByHand).
+type gaveWay struct{ error }
+
+func (g gaveWay) Is(target error) bool { return target == errChangedByHand }
+func (g gaveWay) Unwrap() error        { return g.error }
+
+// sourceStillHas asks, before anything is removed for it, whether the new model can be had: a library record can be
+// years old. A model the controller holds, or one the node can copy from another node, needs no asking.
+func (c *Controller) sourceStillHas(ctx context.Context, plan *chatLoadPlan) error {
+	peers := len(c.pickPeers(plan.Node, plan.Model)) > 0 // the nodes a copy would really come from
+	c.mu.Lock()
+	m := c.models[plan.Model]
+	if m == nil {
+		c.mu.Unlock()
+		return nil
+	}
+	if peers {
+		// copyFromPeers copies only files it can check
+		peers = len(m.Files) > 0 && !slices.ContainsFunc(m.Files, func(f ModelFile) bool { return len(f.SHA256) != 64 })
+	}
+	off, share, direct, repo, files := m.Offline, m.Share, m.Storage == "direct", m.Repo, slices.Clone(m.HFFiles)
+	format := m.Format
+	c.mu.Unlock()
+	switch {
+	case off:
+		return gaveWay{fmt.Errorf("%s is kept in the network folder %s, which is not responding", plan.Model, c.shareName(share))}
+	case !direct || format != "" || peers:
+		return nil
+	case repo == "":
+		return gaveWay{fmt.Errorf("%s has no download address, and no node it can be copied from is connected", plan.Model)}
+	}
+	base := c.modelBase()
+	token := c.hfTokenFor(base)
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	for _, f := range files {
+		req, err := http.NewRequestWithContext(ctx, "HEAD", hfURLAt(base, repo, f), nil)
+		if err != nil {
+			return err
+		}
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			return gaveWay{fmt.Errorf("%s cannot be downloaded now: %s: %w", plan.Model, srcName(base), hideAddr(err))}
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			err = fmt.Errorf("%s cannot be downloaded now: %s: %s for %s", plan.Model, srcName(base), httpSays(resp.StatusCode), f)
+			if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
+				return gaveWay{err}
+			}
+			return err
+		}
+	}
+	return nil
+}
+
+// mayStillRemoveLocked says why a planned removal must not happen any more: the removals before it, and a card a person
+// had open, can take minutes. c.mu must be held.
+func (c *Controller) mayStillRemoveLocked(ctx context.Context, node, model string) error {
+	if note, ok := ctx.Value(sinceHandKey{}).(planNote); ok && c.peekLiveLocked(node).hand != note.hand {
+		return errChangedByHand
+	}
+	m, n := c.models[model], c.nodes[node]
+	switch {
+	case c.peekLiveLocked(node).hb != nil && c.peekLiveLocked(node).hb.LoadedModel == model:
+		return gaveWay{fmt.Errorf("%s is loaded there by now, so it was not removed", model)}
+	case m != nil && m.Pinned, n != nil && n.keptModels()[model]:
+		return gaveWay{fmt.Errorf("%s is to be kept by now, so it was not removed", model)}
+	}
+	return nil
+}
+
 // removeForRoom removes the models a plan names from its node's disk, one at a time.
 func (c *Controller) removeForRoom(ctx context.Context, plan *chatLoadPlan) error {
+	// All of them first: one that may not go leaves too little room, and the others would have gone for nothing.
+	c.mu.Lock()
 	for _, r := range plan.Removals {
-		c.setNodeOp(plan.Node, OpStatus{Op: "model.remove", Target: r.Name, State: "removing"})
+		if err := c.mayStillRemoveLocked(ctx, plan.Node, r.Name); err != nil {
+			c.mu.Unlock()
+			return err
+		}
+	}
+	c.mu.Unlock()
+	for _, r := range plan.Removals {
 		c.mu.Lock()
-		nc := c.peekLiveLocked(plan.Node).conn
+		nc, not := c.peekLiveLocked(plan.Node).conn, c.mayStillRemoveLocked(ctx, plan.Node, r.Name)
 		c.mu.Unlock()
+		if not != nil {
+			return not
+		}
 		if nc == nil {
 			return errors.New(msgNodeOffline)
 		}
+		c.setNodeOp(plan.Node, OpStatus{Op: "model.remove", Target: r.Name, State: "removing"}) // before the send: the node's answer comes after it
 		if err := nc.send("model.remove", ModelRemove{Name: r.Name}); err != nil {
+			c.setNodeOp(plan.Node, OpStatus{Op: "model.remove", Target: r.Name, State: "failed", Error: explainErr(err)})
 			return err
 		}
 		if err := c.waitNodeOp(ctx, plan.Node, "model.remove", r.Name, chatRemoveTimeout); err != nil {
@@ -923,7 +1030,7 @@ func (c *Controller) removeForRoom(ctx context.Context, plan *chatLoadPlan) erro
 	return nil
 }
 
-// handleChatPrompt answers the open prompt: {"action": "go" | "loaded" | "cancel"}.
+// handleChatPrompt answers the open card: {"action": "go" | "loaded" | "cancel" | …, "id": the card's}.
 func (c *Controller) handleChatPrompt(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Action string `json:"action"`
@@ -948,7 +1055,7 @@ func (c *Controller) handleChatPrompt(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, 403, map[string]string{"error": "this question is for a person: answer it in the web UI (an API token can only answer no)"})
 			return
 		}
-		// The answer must name the card it is for.
+		// Only an action card takes these.
 		ch := c.getChat(r.PathValue("id"))
 		var cur *ChatPrompt
 		if ch != nil {
@@ -971,14 +1078,19 @@ func (c *Controller) handleChatPrompt(w http.ResponseWriter, r *http.Request) {
 	}
 	id := r.PathValue("id")
 	c.chatSw.mu.Lock()
-	ans := c.chatSw.prompts[id]
+	card, waiting := c.chatSw.prompts[id]
 	c.chatSw.mu.Unlock()
-	if ans == nil {
+	if !waiting {
 		writeJSON(w, 409, map[string]string{"error": "nothing is waiting for an answer: it may have timed out, so ask again"})
 		return
 	}
+	// The answer must be for this card. Only turning a load down (loaded, cancel) may leave the card unnamed.
+	if req.ID != card.id && !(req.ID == "" && (action == "loaded" || action == "cancel")) {
+		writeJSON(w, 409, map[string]string{"error": "that question is no longer waiting (it may have timed out)"})
+		return
+	}
 	select {
-	case ans <- action:
+	case card.ans <- action:
 	default: // two tabs, or two devices: the first answer is the one that counts
 		writeJSON(w, 409, map[string]string{"error": "this question was already answered"})
 		return
