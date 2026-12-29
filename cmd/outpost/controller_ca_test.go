@@ -456,9 +456,15 @@ func TestOneWordNameCoversOnlyItself(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		out, err := exec.Command("openssl", "verify", "-x509_strict", "-purpose", "sslserver", "-verify_hostname", name, "-CAfile", ca, write("c.crt", der)).CombinedOutput()
+		// No -verify_hostname: the openssl that macOS ships (LibreSSL) has no such option and only prints its usage.
+		// The certificate holds this one name, so the limits are what decide.
+		out, err := exec.Command("openssl", "verify", "-x509_strict", "-purpose", "sslserver", "-CAfile", ca, write("c.crt", der)).CombinedOutput()
 		if (err == nil) != want {
 			t.Errorf("openssl on %s: accepted %v, want %v: %s", name, err == nil, want, out)
+		}
+		// Refused must mean refused by the limits: a usage error fails too.
+		if !want && !bytes.Contains(out, []byte("subtree violation")) {
+			t.Errorf("openssl on %s: not refused for the name limits: %s", name, out)
 		}
 	}
 }
