@@ -275,8 +275,8 @@ func chooseNodeSteered(difficulty string, free, all []nodeScore, waited time.Dur
 			return a.ID < b.ID
 		})
 	}
-	// Normal: tier counts most, speed breaks ties and can lift a fast node over a
-	// slow one a tier up only by less than one tier's worth.
+	// Normal: tier counts most and speed breaks ties. Speed is worth up to 1.5 tiers, on purpose more than one and less
+	// than two: a node beats one a tier up that has less than a third of its speed, and never one two tiers up.
 	maxSpeed := 0.0
 	for _, n := range free {
 		if n.Speed > maxSpeed {

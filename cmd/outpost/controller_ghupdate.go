@@ -260,7 +260,7 @@ func (c *Controller) checkGitHub(ctx context.Context) (string, error) {
 	c.mu.Lock()
 	if c.ghState.Busy != "" {
 		c.mu.Unlock()
-		return "", errors.New("a check is already running: wait for it to finish")
+		return "", errCheckRunning
 	}
 	c.ghRuns++
 	run := c.ghRuns
@@ -291,6 +291,8 @@ func (c *Controller) checkGitHub(ctx context.Context) (string, error) {
 	}
 	return latest, err
 }
+
+var errCheckRunning = errors.New("a check is already running: wait for it to finish")
 
 // fetchFailed is what went wrong with the downloads of one check; down is one that lost the connection, or nil.
 type fetchFailed struct {
@@ -530,18 +532,30 @@ func (c *Controller) ghLoop() {
 		c.mu.Unlock()
 		// A rollout is not disturbed by a newer release (fetchReleaseAsset): the check comes right after it.
 		if !rolling && ghCheckDue(time.Since(last), c.ghInterval(), unreached) {
-			unreached = false
-			if check, auto := c.ghEnabled(); check {
-				_, err := c.checkGitHub(context.Background())
-				unreached = netguard.Unreachable(err)
-				if err == nil && auto && c.ghBranch() == "" {
-					c.autoInstall()
-				}
+			var checked bool
+			if checked, unreached = c.ghPeriodic(); checked {
+				last = time.Now()
 			}
-			last = time.Now()
 		}
 		time.Sleep(time.Minute)
 	}
+}
+
+// ghPeriodic is one periodic check. checked is false when it did not come to one, and is due again in a minute: somebody
+// else's check was running, which installs nothing by itself, or the source was changed in the middle of it.
+func (c *Controller) ghPeriodic() (checked, unreached bool) {
+	check, auto := c.ghEnabled()
+	if !check {
+		return true, false
+	}
+	_, err := c.checkGitHub(context.Background())
+	if errors.Is(err, errCheckRunning) || errors.Is(err, errSourceChanged) {
+		return false, false
+	}
+	if err == nil && auto && c.ghBranch() == "" {
+		c.autoInstall()
+	}
+	return true, netguard.Unreachable(err)
 }
 
 // tasksBusy is true while a task is working (activeStatus: planning, running,
@@ -727,6 +741,7 @@ func (c *Controller) waitRolloutEnd() (state, text string) {
 
 // holdAfterRollbackLocked stops auto-install from re-applying the version that was just left.
 func (c *Controller) holdAfterRollbackLocked(from string) {
+	c.holdNo++
 	if from != "" && c.rollout.running() {
 		c.rollout.wentBack = from // no further wave starts (putOnHold): the hold itself may be on this version already
 	}

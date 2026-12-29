@@ -19,6 +19,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"maps"
@@ -385,9 +386,28 @@ func (c *Controller) settledNotify(build, why string) {
 	go c.deliverNotification("update_failed", "llama.cpp "+build+" was not adopted", fmt.Sprintf("The trial of llama.cpp %s failed: %s. Nodes stay on the settled build and %s is not tried again.", build, why, build), "")
 }
 
+// trialRetryWait is the time between two short calls when one ran out of time, and trialReportWait how long the node's
+// next status report is waited for after a failed one.
+var (
+	trialRetryWait  = 5 * time.Minute
+	trialReportWait = 30 * time.Second
+)
+
 // proveTrial runs after a model loaded on node id: when the node runs the trial build, one short call must
-// answer before the build counts as proven.
+// answer before the build counts as proven. A call that ran out of time is made again, twice: the node may be busy or
+// slow. After that the trial stays open, which keeps the build from the other nodes without holding it back for good.
 func (c *Controller) proveTrial(id string) {
+	for try := 1; !c.proveTrialOnce(id); try++ {
+		if try == 3 {
+			log.Printf("%s: the llama.cpp build on trial there did not answer a short call in time, three times; its trial stays open", c.nodeLabel(id))
+			return
+		}
+		time.Sleep(trialRetryWait)
+	}
+}
+
+// proveTrialOnce is one try of proveTrial. It returns false when the call ran out of time.
+func (c *Controller) proveTrialOnce(id string) (done bool) {
 	variant := ""
 	c.mu.Lock()
 	if n := c.nodes[id]; n != nil && n.Hello != nil && n.Hello.Runtime != nil {
@@ -396,9 +416,10 @@ func (c *Controller) proveTrial(id string) {
 	c.mu.Unlock()
 	trial := c.settledTrialOf(id, variant)
 	if trial == "" {
-		return
+		return true
 	}
 	deadline := time.Now().Add(3 * time.Minute)
+	model, crashes := "", 0
 	for {
 		c.mu.Lock()
 		hb := c.peekLiveLocked(id).hb
@@ -408,16 +429,17 @@ func (c *Controller) proveTrial(id string) {
 		}
 		c.mu.Unlock()
 		if on != trial {
-			return // the node is not on the trial build (an older load): nothing to prove
+			return true // the node is not on the trial build (an older load): nothing to prove
 		}
 		if hb != nil && hb.Engine != "" {
-			return // an attached server answers there, not this llama.cpp build: nothing to prove
+			return true // an attached server answers there, not this llama.cpp build: nothing to prove
 		}
 		if hb != nil && hb.InferenceRdy && hb.LoadedModel != "" {
+			model, crashes = hb.LoadedModel, hb.ServerCrashes
 			break
 		}
 		if time.Now().After(deadline) {
-			return
+			return true
 		}
 		time.Sleep(time.Second)
 	}
@@ -425,14 +447,14 @@ func (c *Controller) proveTrial(id string) {
 	defer cancel()
 	spec := InferenceSpec{Messages: []ChatMessage{{Role: "user", Content: "Reply with the single word OK."}}, Params: InferenceParams{MaxTokens: 16}}
 	if _, err := c.runInferenceJob(ctx, id, spec, "llama.cpp trial check", rolloutCallWait); err != nil {
-		c.mu.Lock()
-		hb := c.peekLiveLocked(id).hb
-		c.mu.Unlock()
-		if hb == nil || !hb.InferenceRdy || hb.LoadedModel == "" {
-			return // the model was unloaded or the node went away meanwhile: not the build's fault, the trial stays open
+		if timedOut(err) {
+			return false
+		}
+		if c.trialBlameless(id, model, crashes, err) {
+			return true // the trial stays open: the node's next load tries again
 		}
 		c.settledFailNode(id, variant, trial, "a short model call failed: "+err.Error())
-		return
+		return true
 	}
 	label := c.nodeLabel(id) // before the settled lock, as in settledTarget
 	rc := c.rtCache
@@ -443,6 +465,32 @@ func (c *Controller) proveTrial(id string) {
 		c.settledSaveLocked()
 		log.Printf("llama.cpp %s loaded a model and answered on %s; the other nodes follow in about a day", trial, label)
 	}
+	return true
+}
+
+// trialBlameless says whether a failed trial call says nothing about the build: the node went away, takes no work now,
+// or its model was unloaded or replaced meanwhile. model and crashes are from the node's report before the call.
+func (c *Controller) trialBlameless(id, model string, crashes int, err error) bool {
+	var e *ErrInfo
+	coded := errors.As(err, &e)
+	if coded && slices.Contains([]string{"lost", "send_failed", "busy", "model_missing"}, e.Code) || c.wentAway(id) != nil || c.isYielding(id) {
+		return true
+	}
+	look := func() *Heartbeat {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		return c.peekLiveLocked(id).hb
+	}
+	hb := look()
+	if coded && e.Code == "inference_unavailable" { // no model, or its server ended: only the node's next report tells which
+		for failed := time.Now(); (hb == nil || !hb.recv.After(failed)) && time.Since(failed) < trialReportWait; hb = look() {
+			time.Sleep(100 * time.Millisecond)
+		}
+		if hb != nil && hb.ServerCrashes > crashes {
+			return crashOfNoRoom(hb.LastCrash)
+		}
+	}
+	return hb == nil || hb.Paused || hb.GPUYielding || !hb.InferenceRdy || hb.LoadedModel != model
 }
 
 // settledView is what the web UI shows about the settled build.
