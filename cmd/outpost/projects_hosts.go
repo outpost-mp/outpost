@@ -216,8 +216,18 @@ func (h repoHost) refused(code int, body string) error {
 			kindGitea:  "the write:repository scope",
 		}[h.src.Kind] + ")"
 	}
-	return errors.New(msg)
+	return hostRefused{code, msg}
 }
+
+// hostRefused is an answer of the server that is no: asking again gives the same one, except after 403 (too many
+// requests), 429 and the server's own faults.
+type hostRefused struct {
+	code int
+	msg  string
+}
+
+func (e hostRefused) Error() string { return e.msg }
+func (e hostRefused) passes() bool  { return e.code == 403 || e.code == 429 || e.code >= 500 }
 
 // pullsAPI is where the server's pull requests are, which GitLab calls merge requests.
 func (h repoHost) pullsAPI() string {
@@ -337,26 +347,29 @@ func (h repoHost) findPull(ctx context.Context, head string) string {
 // pullFacts is what became of a pull request.
 type pullFacts struct {
 	Merged   bool
+	Closed   bool   // without being merged
 	Head     string // the newest commit in it
 	MergedAs string // the commit that brought it into the base branch
 	Base     string
 	Link     string
 }
 
+var errNotItsPull = errors.New("that is not a pull request of this repository")
+
 // pullFacts looks up a pull request by its address, which must be one of this repository's.
 func (h repoHost) pullFacts(ctx context.Context, link string) (pullFacts, error) {
 	n, err := strconv.Atoi(link[strings.LastIndexByte(link, '/')+1:])
 	if err != nil || !strings.EqualFold(link, h.link(pullAnswer{Number: n, IID: n})) {
-		return pullFacts{}, errors.New("that is not a pull request of this repository")
+		return pullFacts{}, errNotItsPull
 	}
 	var a pullAnswer
 	if err := h.get(ctx, h.pullsAPI()+"/"+strconv.Itoa(n), &a); err != nil {
 		return pullFacts{}, err
 	}
 	if h.src.Kind == kindGitLab { // without a merge commit it was squashed, or its commits were put on top as they are
-		return pullFacts{Merged: a.State == "merged", Head: a.SHA, MergedAs: firstNonEmpty(a.Commit, a.Squash, a.SHA), Base: a.Target, Link: link}, nil
+		return pullFacts{Merged: a.State == "merged", Closed: a.State == "closed", Head: a.SHA, MergedAs: firstNonEmpty(a.Commit, a.Squash, a.SHA), Base: a.Target, Link: link}, nil
 	}
-	return pullFacts{Merged: a.Merged, Head: a.Head.SHA, MergedAs: a.Commit, Base: a.Base.Ref, Link: link}, nil
+	return pullFacts{Merged: a.Merged, Closed: a.State == "closed" && !a.Merged, Head: a.Head.SHA, MergedAs: a.Commit, Base: a.Base.Ref, Link: link}, nil
 }
 
 var (

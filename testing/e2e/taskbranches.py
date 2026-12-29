@@ -134,6 +134,44 @@ async def main():
             await pg.wait_for_timeout(400)
         assert t["git_branch"] == branches[0] and "later.txt" in [f["path"] for f in t["files"]]
 
+        # Two requests for the same files: the second waits, says for whom, and goes on when the first is done. A third is
+        # started at once with the card's button.
+        same = [(await call("POST", "/api/tasks", {"prompt": "Build a word counter CLI.", "project": pid, "review": False}))["id"] for _ in range(3)]
+        first, waits, now, end = None, set(), False, time.time() + 240
+        while True:
+            ts = [await call("GET", "/api/tasks/" + i) for i in same]
+            for t in ts:
+                assert t["status"] != "failed", t.get("error")
+                if t["status"] == "awaiting_answers": await call("POST", f"/api/tasks/{t['id']}/answers", {"answers": {}, "note": "Pick what is usual."})
+                for m in t["messages"]:
+                    if m.get("pending"): await call("POST", f"/api/tasks/{t['id']}/agent-answer", {"id": m["id"], "answer": "Yes"})
+                if t.get("file_wait"): waits.add(t["id"]); assert t["status"] == "queued" and "wordcount/core.py" in t["file_wait"]["files"], t
+            if all(t["status"] == "awaiting_approval" for t in ts):
+                for t in ts: await call("POST", f"/api/tasks/{t['id']}/approve", {})
+            if not now and len(waits) == 2:
+                first = next(t["id"] for t in ts if t["id"] not in waits); third = next(t["id"] for t in ts if t.get("file_wait"))
+                await pg.goto(U + "/#/tasks/" + third)
+                card = pg.locator(".card-msg", has_text="Waiting for another task")
+                await card.wait_for(timeout=15000)
+                assert await card.locator("a").count() == 1 and "wordcount/core.py" in await card.inner_text()
+                await shot("4-same-files")
+                await card.locator("[data-act=task-start-now]").click(); await card.wait_for(state="detached", timeout=20000)
+                now = True
+            if all(t["status"] == "done" for t in ts): break
+            assert time.time() < end, [t["status"] for t in ts]
+            await pg.wait_for_timeout(150)
+        assert now, "nothing waited"
+        said = {t["id"]: " ".join(m["text"] for m in t["messages"] if m["kind"] == "event") for t in ts}
+        assert "Waiting for the task" not in said[first] and "You started it without waiting" in said[third], said
+        assert any("The files are free" in said[i] for i in same if i not in (first, third)), said
+        # With pull requests the wait goes on until the other one's is merged (the rig has no GitHub: the answer is given one).
+        async def with_wait(route):
+            r = await route.fetch(); j = await r.json()
+            j.update(status="queued", file_wait={"task": first, "title": "Word Counter", "files": ["wordcount/cli.py", "README.md"], "pr": "https://github.com/me/repo/pull/12"}); await route.fulfill(json=j)
+        await pg.route(f"**/api/tasks/{third}", with_wait); await pg.reload()
+        await pg.wait_for_selector(".card-msg.warn a[href$='/pull/12']"); await shot("5-same-files-pr")
+        await pg.unroute(f"**/api/tasks/{third}")
+
         await pg.evaluate("(p) => { Object.assign(projectById(p), {git_url: 'https://github.com/me/repo.git'}); openPjSettings(p); }", pid)
         s = lambda k: pg.is_checked(f"#pj-set-body [data-pf={k}]")
         assert await s("git_tasks") and await s("git_push") and not await s("git_pr")

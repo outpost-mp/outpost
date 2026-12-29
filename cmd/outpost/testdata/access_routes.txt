@@ -400,6 +400,7 @@ own:task                 POST /api/tasks/{id}/resume
 own:task                 POST /api/tasks/{id}/rewind
 own:task                 POST /api/tasks/{id}/send-now
 own:task,owner/session   POST /api/tasks/{id}/shares
+own:task                 POST /api/tasks/{id}/start-now
 own:task                 POST /api/tasks/{id}/subtasks/{sid}/bestof
 own:task                 POST /api/tasks/{id}/subtasks/{sid}/redo
 own:task                 POST /api/tasks/{id}/undo

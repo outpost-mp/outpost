@@ -977,6 +977,7 @@ function statusWord(t) {
   if (resuming(t)) return 'Resuming';
   if (t.status === 'done' && (t.held || t.needs_you)) return 'Look at the result';
   if (t.status === 'done' && t.test_status === 'failing') return 'Done, tests fail';
+  if (t.file_wait) return 'Waiting for another task';
   return STATUS_WORDS[t.status] || label(t.status);
 }
 function taskTone(t) {

@@ -57,7 +57,8 @@ func (t *Task) summaryLocked() taskSummary {
 	switch {
 	case t.Status == "interrupted" && t.AutoResume:
 		s.NeedsYou = false // resuming on its own
-	case t.Status == "awaiting_answers" || t.Status == "awaiting_approval" || t.Status == "paused_cap" || t.Status == "interrupted" || t.waitsHeldLocked():
+	case t.Status == "awaiting_answers" || t.Status == "awaiting_approval" || t.Status == "paused_cap" || t.Status == "interrupted" || t.waitsHeldLocked(),
+		t.Status == "queued" && t.FileWait != nil && t.FileWait.PR != "": // a pull request to merge
 		s.NeedsYou = true
 	default:
 		s.NeedsYou = t.hasPendingAsk()
