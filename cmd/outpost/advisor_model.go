@@ -210,5 +210,12 @@ func (c *Controller) advisePaid(ctx context.Context, choice string, a adviceAsk)
 		return nil, err
 	}
 	_ = c.recordSpendIn(project, provider, a.id, a.title, c.spendPlannerLabel(provider, model, model), resp, a.uid)
-	return &advice{Text: resp.Text, Model: advisorName(choice), Cost: resp.CostUSD}, nil
+	if strings.TrimSpace(resp.Text) == "" {
+		return nil, fmt.Errorf("%s gave no advice: %s", advisorName(choice), paidEmptyReason(resp))
+	}
+	text := resp.Text
+	if resp.Cut {
+		text += "\n(Cut off: " + cutReason(resp) + ".)"
+	}
+	return &advice{Text: text, Model: advisorName(choice), Cost: resp.CostUSD}, nil
 }

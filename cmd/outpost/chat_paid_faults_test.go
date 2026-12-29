@@ -22,7 +22,7 @@ func TestPaidEmptyAnswerSaysWhy(t *testing.T) {
 		c, p, pc, _ := projectWebRig(t, false, "!unused", "!unused")
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			b, _ := io.ReadAll(r.Body)
-			if !strings.Contains(string(b), `"max_tokens":32000`) {
+			if !strings.Contains(string(b), `"max_tokens":64000`) {
 				t.Errorf("limit: %.200s", b)
 			}
 			io.WriteString(w, `{"content":`+tc.reply+`,"stop_reason":"`+tc.stop+`","usage":{"input_tokens":10,"output_tokens":2}}`)

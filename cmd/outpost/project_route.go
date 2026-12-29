@@ -169,6 +169,8 @@ const emptyAnswerError = "the model sent an empty answer; try again or pick anot
 // paidEmptyReason says why a paid model's answer has nothing in it, from what the provider reported.
 func paidEmptyReason(r *llmResponse) string {
 	switch {
+	case r.StopReason == "model_context_window_exceeded" || r.Cut && (r.Afford > 0 || r.ModelMax > 0):
+		return "the model wrote nothing that could be used: " + cutReason(r) + "; ask for something smaller"
 	case r.Cut && r.Limit > 0:
 		return fmt.Sprintf("the model used up its limit of %d tokens (cut down to stay under the spending cap), thinking included, before it wrote anything; raise the cap, or ask for something smaller", r.Limit)
 	case r.Cut:

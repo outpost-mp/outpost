@@ -233,15 +233,20 @@ func (c *Controller) planTask(ctx context.Context, t *Task) {
 				lastErr = &parseError{errors.New("it kept repeating the same lines; keep the instructions short and write nothing twice")}
 				continue
 			}
+			if t.cloudPlanner() && refused(resp) {
+				lastErr = &parseError{fmt.Errorf("the model refused to answer (%s); put the request differently or pick another planner", resp.StopReason)}
+				break // the same request would be refused again, and be paid for again
+			}
 			if resp.Cut && t.cloudPlanner() {
-				lastErr = &parseError{errors.New("it reached the length limit before the end; use fewer subtasks and shorter instructions")}
-				if raised || resp.ModelMax > 0 {
-					break // cut at the higher limit too: another paid try would end the same way
+				lastErr = &parseError{fmt.Errorf("the plan was cut off before its end: %s; ask for less at a time", cutReason(resp))}
+				// Only a spending cap can have held this call under what the model writes: then one more try is worth
+				// paying for, with clearly more room, and the task pauses if the cap has none.
+				capped := resp.ModelMax == 0 && resp.Afford == 0 && resp.Limit < planOut && resp.StopReason != "model_context_window_exceeded"
+				if raised || !capped {
+					break // another paid try would end the same way
 				}
-				// The same limit again would cut it again. The retry is only worth paying for with clearly more room, so
-				// under a cap that does not allow that the task pauses.
-				raised, planOut = true, cloudPlanRetryOut
-				planMin = min(cloudPlanRetryOut, max(planNeed, resp.Limit*3/2))
+				raised = true
+				planMin = min(planOut, max(planNeed, resp.Limit*3/2))
 				continue
 			}
 			if resp.Cut {

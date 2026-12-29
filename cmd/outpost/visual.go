@@ -589,6 +589,12 @@ func (c *Controller) reviewShots(ctx context.Context, t *Task, plan *Plan, shots
 		return nil, "", err
 	}
 	if len(resp.FileBlocks())+len(resp.EditBlocks()) == 0 {
+		switch {
+		case resp.Cut:
+			return nil, "", fmt.Errorf("the review's answer was cut off before it changed anything: %s", cutReason(resp))
+		case t.cloudPlanner() && (refused(resp) || strings.TrimSpace(resp.Text) == ""):
+			return nil, "", errors.New(paidEmptyReason(resp))
+		}
 		return nil, "the screenshots look right.", nil
 	}
 	note := "layout problems"

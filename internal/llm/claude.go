@@ -38,6 +38,7 @@ type Response struct {
 	StopReason    string // why the provider says the answer ended ("end_turn", "refusal", "content_filter" ...)
 	Limit         int    // the max_tokens a task's cloud call was sent with
 	ModelMax      int    // the model's own output limit, when it was below what was asked for and the call was cut to it
+	Afford        int    // OpenRouter: the output the account's credit paid for, when the call was cut to that
 	Looped        bool   // it was stopped because it only repeated itself; Cut is set too
 	InTokens      int
 	OutTokens     int
@@ -121,9 +122,9 @@ func callClaude(ctx context.Context, key, model string, req Request) (*Response,
 		body["tools"] = claudeTools(req.Tools)
 	}
 	// No temperature: Claude models from Opus 4.7 and Sonnet 5 on answer 400 to any value but the default.
-	if req.Live != nil {
-		body["stream"] = true
-	}
+	// Always streamed, also with nobody watching: a long answer that is waited for in one piece can lose its
+	// connection, and is then sent, and paid for, again.
+	body["stream"] = true
 	b, _ := json.Marshal(body)
 	client := &http.Client{Timeout: longAnswerTimeout(req.MaxTokens)}
 	start := time.Now()
@@ -140,17 +141,21 @@ func callClaude(ctx context.Context, key, model string, req Request) (*Response,
 		u.CostUSD = UsageCost(model, u.InTokens, u.OutTokens, u.CacheWrite, u.CacheRead) + float64(u.WebSearches)*WebSearchUSD
 		return &u, err
 	}
-	modelMax := 0
+	modelMax, broke := 0, 0
 	for attempt := 0; attempt < maxTries; attempt++ {
 		orDiscard(req.Live).Reset()
 		hr, _ := http.NewRequestWithContext(ctx, "POST", anthropicBaseURL()+"/v1/messages", bytes.NewReader(b))
 		hr.Header.Set("x-api-key", key)
 		hr.Header.Set("anthropic-version", "2023-06-01")
 		hr.Header.Set("content-type", "application/json")
+		tried := time.Now()
 		resp, err := client.Do(hr)
 		if err != nil {
 			if ctx.Err() != nil {
 				return spent(ctx.Err())
+			}
+			if time.Since(tried) >= client.Timeout {
+				return spent(errTooLong(client.Timeout))
 			}
 			lastErr = err
 		} else {
@@ -178,7 +183,14 @@ func callClaude(ctx context.Context, key, model string, req Request) (*Response,
 				if ctx.Err() != nil {
 					return spent(ctx.Err())
 				}
+				if time.Since(tried) >= client.Timeout {
+					return spent(errTooLong(client.Timeout)) // it would take as long again, and be paid for again
+				}
 				lastErr = serr
+				// What a broken answer had thought is not reported, and may be billed: it is not asked for over and over.
+				if broke++; broke >= maxBrokenTries {
+					return spent(serr)
+				}
 				if err := waitRetry(ctx, attempt); err != nil {
 					return spent(err)
 				}
@@ -223,7 +235,7 @@ func callClaude(ctx context.Context, key, model string, req Request) (*Response,
 						calls = append(calls, ToolCall{ID: c.ID, Name: c.Name, Args: args})
 					}
 				}
-				r := &Response{Text: text.String(), Cut: out.StopReason == "max_tokens", StopReason: out.StopReason, Calls: calls, InTokens: out.Usage.In, OutTokens: out.Usage.Out,
+				r := &Response{Text: text.String(), Cut: cutStop(out.StopReason), StopReason: out.StopReason, Calls: calls, InTokens: out.Usage.In, OutTokens: out.Usage.Out,
 					CacheRead: out.Usage.CacheR, CacheWrite: out.Usage.CacheW, Model: model,
 					ModelMax: modelMax, WebSearches: out.Usage.Server.Searches, ElapsedSecond: time.Since(start).Seconds()}
 				r.CostUSD = UsageCost(model, r.InTokens, r.OutTokens, r.CacheWrite, r.CacheRead) + float64(r.WebSearches)*WebSearchUSD
@@ -257,14 +269,29 @@ var tooManyTokens = regexp.MustCompile(`max_tokens: \d+ > (\d+), which is the ma
 // longAnswerTimeout is how long one try may take: a long answer is still arriving after ten minutes, and cutting it off
 // would send it, and pay for it, again.
 func longAnswerTimeout(maxTokens int) time.Duration {
+	if maxTokens > 64000 {
+		return 90 * time.Minute
+	}
 	if maxTokens > 16000 {
 		return 30 * time.Minute
 	}
 	return 10 * time.Minute
 }
 
+// cutStop: the answer stopped because there was no more room for it.
+func cutStop(reason string) bool {
+	return reason == "max_tokens" || reason == "model_context_window_exceeded"
+}
+
+func errTooLong(d time.Duration) error {
+	return fmt.Errorf("the answer was still not complete after %d minutes, so the call was stopped; ask for less at a time", int(d.Minutes()))
+}
+
 // maxTries is how often a call that may work later (a busy or failing service) is sent.
 const maxTries = 6
+
+// maxBrokenTries is how often a Claude answer may break off part way before the call is given up.
+const maxBrokenTries = 3
 
 // waitRetry waits before the next try, longer each time, and not at all after the last one.
 func waitRetry(ctx context.Context, attempt int) error {
@@ -524,7 +551,7 @@ func readClaudeStream(body io.Reader, live Sink) (*Response, error) {
 			}
 		case "message_delta":
 			r.OutTokens = ev.Usage.Out
-			r.Cut, r.StopReason = ev.Delta.StopReason == "max_tokens", ev.Delta.StopReason
+			r.Cut, r.StopReason = cutStop(ev.Delta.StopReason), ev.Delta.StopReason
 			if n := ev.Usage.Server.Searches; n > r.WebSearches {
 				r.WebSearches = n // web searches cost money too; the count arrives with the final usage
 			}
