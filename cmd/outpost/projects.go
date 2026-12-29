@@ -88,7 +88,7 @@ type Project struct {
 	// Git. GitURL empty = a plain folder project.
 	GitURL      string `json:"git_url,omitempty"`
 	GitBranch   string `json:"git_branch,omitempty"` // branch each round is committed to
-	GitBase     string `json:"git_base,omitempty"`   // the remote's default branch, found at clone time
+	GitBase     string `json:"git_base,omitempty"`   // the branch new work starts from and pull requests go to: chosen, else the remote's default branch, found at clone time
 	GitUser     string `json:"git_user,omitempty"`   // HTTPS user name; default x-access-token
 	GitTokenEnc string `json:"git_token_enc,omitempty"`
 	GitKeyEnc   string `json:"git_ssh_key_enc,omitempty"`
@@ -379,6 +379,7 @@ type projectReq struct {
 	WasInstr      *string `json:"was_instructions"` // the text the person started from (writeTextChanged)
 	GitURL        string  `json:"git_url"`
 	GitBranch     *string `json:"git_branch"`
+	GitBase       *string `json:"git_base"` // "" is the remote's default branch
 	GitUser       *string `json:"git_user"`
 	GitToken      *string `json:"git_token"`   // "" keeps the stored one; "-" removes it
 	GitSSHKey     *string `json:"git_ssh_key"` // same
@@ -424,6 +425,9 @@ func (c *Controller) applyProjectReq(p *Project, req projectReq) error {
 	}
 	if req.GitBranch != nil {
 		p.GitBranch = strings.TrimSpace(*req.GitBranch)
+	}
+	if req.GitBase != nil {
+		p.GitBase = strings.TrimSpace(*req.GitBase)
 	}
 	if req.GitUser != nil {
 		p.GitUser = strings.TrimSpace(*req.GitUser)
@@ -514,6 +518,26 @@ func (c *Controller) handleUpdateProject(w http.ResponseWriter, r *http.Request)
 		writeJSON(w, 400, map[string]string{"error": msgBadRequest})
 		return
 	}
+	// The base branch is looked up on the remote first, which can take a while: before any lock, and before anything is applied.
+	p.mu.Lock()
+	wasBase, hasGit := p.GitBase, p.GitURL != ""
+	p.mu.Unlock()
+	if req.GitBase != nil && c.projectAccess(c.me(r).ID, p) == "owner" {
+		base := strings.TrimSpace(*req.GitBase)
+		switch {
+		case !hasGit:
+			req.GitBase = nil // a plain folder has none
+		case base == wasBase:
+			req.GitBase = nil
+		default:
+			found, err := c.findBase(r.Context(), p, base)
+			if err != nil {
+				writeJSON(w, 400, map[string]string{"error": err.Error()})
+				return
+			}
+			req.GitBase = &found
+		}
+	}
 	c.textMu.Lock() // two people saving at once: the second one is compared with what the first one saved
 	defer c.textMu.Unlock()
 	p.mu.Lock()
@@ -521,7 +545,7 @@ func (c *Controller) handleUpdateProject(w http.ResponseWriter, r *http.Request)
 	oldTest, oldFormat := p.TestCommand, p.FormatCommand
 	p.mu.Unlock()
 	if c.projectAccess(c.me(r).ID, p) != "owner" { // people it is shared with may change the settings, not the name, git, pin or the commands every task runs on the owner's nodes
-		if (strings.TrimSpace(req.Name) != "" && strings.TrimSpace(req.Name) != oldName) || req.GitURL != "" || req.GitBranch != nil || req.GitUser != nil ||
+		if (strings.TrimSpace(req.Name) != "" && strings.TrimSpace(req.Name) != oldName) || req.GitURL != "" || req.GitBranch != nil || req.GitBase != nil || req.GitUser != nil ||
 			req.GitToken != nil || req.GitSSHKey != nil || req.GitPush != nil || req.GitPR != nil || req.Pinned != nil ||
 			(req.AgentCommands != nil && normAgentCommands(*req.AgentCommands) != oldAgent) ||
 			(req.TestCommand != nil && strings.TrimSpace(*req.TestCommand) != oldTest) ||
@@ -580,7 +604,18 @@ func (c *Controller) handleUpdateProject(w http.ResponseWriter, r *http.Request)
 		}
 		c.projectEvent(p, "planner", "Planner changed to "+newPlanner)
 	}
-	writeJSON(w, 200, map[string]bool{"ok": true})
+	note := ""
+	if req.GitBase != nil && *req.GitBase != wasBase {
+		note = "Pull requests now go to " + *req.GitBase + ". The working branch stays as it is, because it has work of its own or a task is using it."
+		if c.moveToBase(r.Context(), p, wasBase, *req.GitBase) {
+			note = "New work now starts from " + *req.GitBase + ", and pull requests go to it."
+		}
+		c.projectEvent(p, "git", "Base branch changed to "+*req.GitBase)
+	}
+	p.mu.Lock()
+	base := p.GitBase
+	p.mu.Unlock()
+	writeJSON(w, 200, map[string]any{"ok": true, "note": note, "git_base": base})
 }
 
 // moveAll renames each folder that exists to its new place; when one fails, those already moved go back.

@@ -1457,7 +1457,8 @@
         <button type="button" class="link-btn" id="np-git-show" aria-expanded="false" aria-controls="np-git">Start from a git repository instead… <span class="hint">(adds URL, branch, token, tests, push)</span></button>
         <div id="np-git" class="hidden">
         <label for="np-url">Git URL <span class="hint">(optional; https://… or ssh://… or git@host:path)</span></label><input id="np-url" placeholder="https://github.com/me/repo.git" autocomplete="off">
-        <label for="np-branch">Branch to commit to <span class="hint">(created if missing; default outpost)</span></label><input id="np-branch" placeholder="outpost">
+        <label for="np-base">Base branch <span class="hint">(work starts from it and pull requests go to it; empty = the repository's default branch)</span></label><input id="np-base" placeholder="for example dev" autocomplete="off" spellcheck="false">
+        <label for="np-branch">Branch to commit to <span class="hint">(made from the base branch if missing; default outpost)</span></label><input id="np-branch" placeholder="outpost" autocomplete="off" spellcheck="false">
         <label for="np-token">HTTPS token <span class="hint">(optional; stored encrypted)</span></label><input id="np-token" type="password" autocomplete="off">
         <label for="np-key">or SSH private key <span class="hint">(optional; stored encrypted)</span></label><textarea id="np-key" rows="3" autocomplete="off"></textarea>
         <label for="np-test">Test command <span class="hint">(optional)</span></label><input id="np-test" placeholder="go test ./...">
