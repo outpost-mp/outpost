@@ -39,12 +39,12 @@ func (c *Controller) weeklyText(now time.Time) string {
 	for _, t := range tasks {
 		t.mu.Lock()
 		switch {
-		case t.Ended != nil && t.Ended.After(since) && t.Status == "done":
+		case t.Ended != nil && t.Ended.After(since) && t.Status == "done" && !t.Held:
 			done++
 		case t.Ended != nil && t.Ended.After(since) && t.Status == "failed":
 			failed++
 		case !owns(adminID, t.Owner): // it waits for its own owner, not for the admin this goes to
-		case t.Status == "awaiting_answers" || t.Status == "awaiting_approval" || t.Status == "paused_cap" || t.Status == "interrupted":
+		case t.Status == "awaiting_answers" || t.Status == "awaiting_approval" || t.Status == "paused_cap" || t.Status == "interrupted" || t.waitsHeldLocked():
 			waiting++
 		}
 		if t.Ended != nil && t.Ended.After(since) {

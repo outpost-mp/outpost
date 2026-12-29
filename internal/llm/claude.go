@@ -288,6 +288,63 @@ func waitRetry(ctx context.Context, attempt int) error {
 //	<<<END>>>
 const FileFormatHelp = "Write each file in exactly this format, with nothing else between files:\n<<<FILE path/relative/to/project>>>\n(complete file content)\n<<<END>>>\nDo not wrap files in markdown code fences. Always output complete files, never diffs or placeholders like \"rest unchanged\"."
 
+// Changes in a file that is too long to write out again are returned as:
+//
+//	<<<EDIT path/to/file>>>
+//	<<<OLD>>>
+//	...lines that are in the file now...
+//	<<<NEW>>>
+//	...what takes their place...
+//	<<<END>>>
+const EditFormatHelp = "To change part of a file and keep the rest as it is, write an edit block:\n<<<EDIT path/relative/to/project>>>\n<<<OLD>>>\n(the lines to replace, copied exactly from the file)\n<<<NEW>>>\n(the lines that take their place)\n<<<END>>>\nThe text under <<<OLD>>> must be in the file exactly once: add a line before or after it if it is not. Keep it short, and use one block for each place you change. To add lines, repeat the line they go after in both parts."
+
+// EditBlock is one replacement in a file.
+type EditBlock struct {
+	Path     string
+	Old, New string
+}
+
+// blockStart is where the next block of an answer begins.
+var blockStart = regexp.MustCompile(`(?m)^<<<(EDIT|FILE) `)
+
+// EditBlocks are the edits in the answer. One that is not complete (no text to put in, no end marker) is left out.
+func (r *Response) EditBlocks() []EditBlock {
+	var out []EditBlock
+	rest := r.Text
+	for {
+		_, after, ok := strings.Cut(rest, "<<<EDIT ")
+		if !ok {
+			return out
+		}
+		block := after
+		if at := blockStart.FindStringIndex(after); at != nil {
+			block, rest = after[:at[0]], after[at[0]:]
+		} else {
+			rest = ""
+		}
+		path, body, _ := strings.Cut(block, ">>>")
+		end := strings.LastIndex(body, "<<<END>>>") // the last one: the text itself may have the marker in it
+		if path = strings.TrimSpace(path); end < 0 || path == "" {
+			continue
+		}
+		parts := strings.Split(body[:end], "<<<OLD>>>")[1:]
+		for i, part := range parts { // a model may put several changes of a file in one block
+			if from, to, ok := strings.Cut(part, "<<<NEW>>>"); ok {
+				if i < len(parts)-1 { // each change with an end marker of its own
+					to = strings.TrimSuffix(strings.TrimRight(to, "\r\n"), "<<<END>>>")
+				}
+				out = append(out, EditBlock{Path: path, Old: blockLines(from), New: blockLines(to)})
+			}
+		}
+	}
+}
+
+// blockLines is the text between two marker lines, without the line ends that belong to the markers.
+func blockLines(s string) string {
+	s = strings.TrimPrefix(strings.TrimPrefix(s, "\r"), "\n")
+	return strings.TrimSuffix(strings.TrimSuffix(s, "\n"), "\r")
+}
+
 type FileBlock struct {
 	Path    string
 	Content string

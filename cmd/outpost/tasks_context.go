@@ -17,7 +17,7 @@ import (
 
 // promptWasCut says whether subtaskPromptWith had to cut or leave out file content.
 func promptWasCut(prompt string) bool {
-	return strings.Contains(prompt, "…(truncated)") || strings.Contains(prompt, "(omitted to fit the context window)")
+	return strings.Contains(prompt, partMark) || strings.Contains(prompt, "…(truncated)") || strings.Contains(prompt, "(omitted to fit the context window)")
 }
 
 // existingFilesWarning is the plan-time version: it sums the files the subtask
@@ -158,12 +158,22 @@ func (c *Controller) roomyNodes(t *Task, spec PlanSubtask, free, all []nodeScore
 	return slices.DeleteFunc(slices.Clone(free), func(n nodeScore) bool { return n.Tier <= best && !fits(n) })
 }
 
-// warnContextCut logs the warning once per subtask in this run.
-func (c *Controller) warnContextCut(t *Task, seen map[string]bool, spec PlanSubtask, node string, ctxTokens int) {
+// warnContextCut says once per subtask in this run that the node was not shown everything.
+func (c *Controller) warnContextCut(t *Task, seen map[string]bool, spec PlanSubtask, shown shownFiles, node string, ctxTokens int) {
 	if seen[spec.ID] {
 		return
 	}
 	seen[spec.ID] = true
+	var parts []string
+	for _, f := range spec.Files {
+		if shown[f].part {
+			parts = append(parts, fmt.Sprintf("%s (%d KB)", f, len(shown[f].text)/1024+1))
+		}
+	}
+	if len(parts) > 0 {
+		t.logf("info", "%s: %s is too big for %s's context window (%d tokens), so it sees the places that matter and changes only those. The rest of the file stays as it is.", spec.ID, someOf(parts), c.nodeLabel(node), ctxTokens)
+		return
+	}
 	t.logf("warn", "%s: some file content was cut to fit %s's context window (%d tokens), so the result may be incomplete. Load the model with a bigger context on the Nodes page, or Redo this subtask on a bigger node.", spec.ID, c.nodeLabel(node), ctxTokens)
 }
 
@@ -184,7 +194,7 @@ func (c *Controller) warnPlanFit(t *Task, plan *Plan) {
 	budget, _ := workerBudget(biggest)
 	for _, s := range plan.Subtasks {
 		if w := existingFilesWarning(t.repoDir(), s, budget); w != "" {
-			t.logf("warn", "%s. Load the model with a bigger context on the Nodes page, or expect it to be cut.", w)
+			t.logf("info", "%s. The worker is shown the places that matter and changes only those; with a bigger context (Nodes page) it would see all of them.", w)
 		}
 	}
 }

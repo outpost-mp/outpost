@@ -16,6 +16,7 @@ type (
 	ToolDef      = llm.ToolDef
 	WireToolCall = llm.WireToolCall
 	orCatalog    = llm.ORCatalog
+	editBlock    = llm.EditBlock
 )
 
 const (
@@ -23,6 +24,7 @@ const (
 	webSearchUSD    = llm.WebSearchUSD
 	webSearchUses   = llm.WebSearchUses
 	fileFormatHelp  = llm.FileFormatHelp
+	editFormatHelp  = llm.EditFormatHelp
 )
 
 var (

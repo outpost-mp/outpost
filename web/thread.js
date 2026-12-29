@@ -235,7 +235,7 @@ $('thread').addEventListener('input', (e) => {
 
 function renderTask(t) {
   setHTML('tv-title', esc(t.title || firstWords(t.prompt)));
-  setHTML('tv-status', `${statusIcon(taskIconKey({ ...t, needs_you: (['awaiting_answers', 'awaiting_approval', 'paused_cap', 'interrupted'].includes(t.status) && !resuming(t)) || (t.messages || []).some((m) => m.pending) }))}${esc(statusWord(t))}`);
+  setHTML('tv-status', `${statusIcon(taskIconKey({ ...t, needs_you: (['awaiting_answers', 'awaiting_approval', 'paused_cap', 'interrupted'].includes(t.status) && !resuming(t)) || (t.status === 'done' && t.held) || (t.messages || []).some((m) => m.pending) }))}${esc(statusWord(t))}`);
   $('tv-status').className = 'status-chip';
   setHTML('tv-git', t.pr ? prChip(t.pr, `Pull request from ${t.git_branch} to ${t.git_base}`) : '');
   setHTML('tv-spend', t.planner === 'claude' || t.planner === 'openrouter' || t.cost_usd > 0 ? spendMeter(t) : '');
@@ -568,10 +568,11 @@ function planCard(t, m, live) {
 }
 // Files the plan removes or moves (fileops.go), shown before approval.
 function fileOpsNote(p) {
-  const del = p.delete || [], ren = p.rename || [];
-  if (!del.length && !ren.length) return '';
+  const del = p.delete || [], ren = p.rename || [], anew = p.rewrite || [];
+  if (!del.length && !ren.length && !anew.length) return '';
   const parts = [];
   if (ren.length) parts.push(`Moves ${ren.map((r) => `<code>${esc(r.from)}</code> → <code>${esc(r.to)}</code>`).join(', ')}`);
+  if (anew.length) parts.push(`Writes ${anew.map((f) => `<code>${esc(f)}</code>`).join(', ')} anew`);
   if (del.length) parts.push(`Deletes ${del.map((f) => `<code>${esc(f)}</code>`).join(', ')}`);
   return `<p class="card-note fileops">${parts.join('. ')}. Undo on this request puts them back.</p>`;
 }
@@ -648,19 +649,31 @@ function artifactsBlock(t) {
 function resultCard(t, m) {
   const latest = m.round === (t.round || 1);
   const files = (m.files || []).map((f) => `<a href="#" data-act="view-file" data-path="${esc(f)}">${esc(f)}</a>`).join('');
-  const tone = /tests still fail/.test(m.text) ? 'warn' : 'good';
-  return `<div class="card-msg result ${tone}"><div class="card-head">${tone === 'good' ? 'Finished' : 'Finished with failing tests'}</div><p>${esc(m.text)}</p>${statsLine(m.stats, m.text)}
+  const lost = latest && t.status === 'done' && (t.losses || []).length > 0;
+  const failing = /tests still fail/.test(m.text), tone = failing || lost ? 'warn' : 'good';
+  const head = lost ? (t.held ? 'Not committed yet: most of a file is gone' : 'Finished, but most of a file is gone') : failing ? 'Finished with failing tests' : 'Finished';
+  return `<div class="card-msg result ${tone}"><div class="card-head">${head}</div>${lost ? lossBlock(t, m) : ''}<p>${esc(lost ? m.text.replace(/ Look at this first: .*$/s, '') : m.text)}</p>${statsLine(m.stats, m.text)}
     ${files ? `<details class="changed-files"><summary class="hint">${(m.files || []).length} file${(m.files || []).length === 1 ? '' : 's'} ${m.round > 1 ? 'changed in this request' : 'written'}</summary><div class="changed">${files}</div></details>` : ''}
     ${latest ? artifactsBlock(t) : ''}
     ${latest && t.test_output && t.test_status !== 'passed' ? `<details class="testout"><summary>Last test output</summary><pre class="out">${esc(t.test_output)}</pre></details>` : ''}
-    ${resultActions(t, m, latest)}</div>`;
+    ${resultActions(t, m, latest, lost)}</div>`;
+}
+
+// Files that lost most of what they had though nobody asked for it (tasks_losses.go). Held: nothing is committed until a person decides.
+function lossBlock(t, m) {
+  const n = (x) => Number(x || 0).toLocaleString('en-US');
+  const rows = t.losses.slice(0, 5).map((l) => `<li><code>${esc(l.path)}</code> ${l.lines > 1 ? `lost ${n(l.gone)} of its ${n(l.lines)} lines` : 'was replaced'} <span class="muted">(${bytes(l.before)} before, ${bytes(l.after)} now)</span></li>`).join('');
+  const more = t.losses.length > 5 ? `<li>${t.losses.length - 5} more</li>` : '';
+  const undo = (taskRounds || []).some((r) => r.round === m.round && r.undoable);
+  return `<div class="loss"><ul>${rows}${more}</ul><p>The plan did not say so, so this may be a mistake.${t.held ? ' Nothing is committed or pushed until you decide.' : ''}</p>
+    <div class="card-actions"><button type="button" class="primary" data-act="show-changes" data-round="${m.round}">Show changes</button>${undo ? `<button type="button" data-act="task-undo-last" data-round="${m.round}">Undo this request</button>` : ''}${t.held ? '<button type="button" data-act="task-commit-held">Commit it anyway</button>' : ''}</div></div>`;
 }
 
 // Two visible actions, Download .zip and Show changes; patches and the coding-assistant hand-off sit under More.
-function resultActions(t, m, latest) {
+function resultActions(t, m, latest, lost) {
   const hasRound = (taskRounds || []).some((r) => r.round === m.round);
   const more = [];
-  const changes = hasRound ? `<button type="button" data-act="show-changes" data-round="${m.round}">Show changes</button>` : '';
+  const changes = hasRound && !lost ? `<button type="button" data-act="show-changes" data-round="${m.round}">Show changes</button>` : '';
   if (hasRound) more.push(`<a href="/api/tasks/${t.id}/patch?round=${m.round}" title="This request's changes as a git diff (git apply)">.patch for this request</a>`);
   if (latest) {
     more.push(`<a href="/api/tasks/${t.id}/handoff" title="The files plus HANDOFF.md and instruction files for Claude Code, Codex, Gemini CLI, GitHub Copilot and Cursor">Hand off to a coding assistant</a>`);
@@ -671,7 +684,7 @@ function resultActions(t, m, latest) {
   // The tests were skipped because no node allowed commands; now one does, so they can run without writing the files again.
   const tests = t.status === 'done' && t.test_status === 'skipped' && t.plan && t.plan.test_command && t.exec_nodes
     ? '<button type="button" data-act="task-rerun" data-mode="failed" title="Runs the tests on these files, and fixes them if a test fails">Run the tests</button>' : '';
-  return `<div class="card-actions"><a href="/api/tasks/${t.id}/download" class="btn primary">Download .zip</a>${tests}${changes}${menu}<span class="hint">Want changes? Send a follow-up below; it builds on these files.</span></div>`;
+  return `<div class="card-actions"><a href="/api/tasks/${t.id}/download" class="btn${lost ? '' : ' primary'}">Download .zip</a>${tests}${changes}${menu}<span class="hint">Want changes? Send a follow-up below; it builds on these files.</span></div>`;
 }
 
 // Redo one subtask (tasks_redo.go).
@@ -1156,6 +1169,12 @@ async function taskAction(act, el) {
         await post(`/api/tasks/${changesTask}/rewind`, { round: changesRound, files_only: only }); closeModal('modal-changes'); toast('Rewound'); break;
       }
       case 'undo-round': if (!await askConfirm('Put the files back as they were before this request?')) return; await post(`/api/tasks/${changesTask}/undo?round=${changesRound}`); closeModal('modal-changes'); toast('Round undone'); break;
+      case 'task-undo-last': if (!await askConfirm('Put the files back as they were before this request?')) return; await post(`/api/tasks/${id}/undo?round=${el.dataset.round}`); toast('Request undone'); await loadRounds(); break;
+      case 'task-commit-held': {
+        const seen = ((taskDetail && taskDetail.losses) || []).map((l) => l.sum);
+        if (!await askConfirm('Commit this result as it is? What is gone from the files stays in the repository\'s history.')) return;
+        await post(`/api/tasks/${id}/commit`, { seen }); toast('Committing'); break;
+      }
       case 'task-files': if (taskDetail) openTaskFiles(taskDetail); return;
     }
   } catch (e) { toast(e.message, 4000); }

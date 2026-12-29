@@ -594,7 +594,11 @@ func resultText(t *Task) string {
 	if t.CostUSD > 0 {
 		extra = append(extra, "Cloud model cost so far "+fmtUSD(t.CostUSD))
 	}
-	return s + " " + strings.Join(extra, " · ") + "."
+	s += " " + strings.Join(extra, " · ") + "."
+	if len(t.Losses) > 0 {
+		s += " Look at this first: " + lossText(t.Losses) + ", and the plan did not say so."
+	}
+	return s
 }
 
 func sortedCopy(in []string) []string {

@@ -1,0 +1,395 @@
+package main
+
+// A last look at what a finished request took away.
+//
+// Whatever went wrong on the way (a model that saw half a file, one that left out what it thought was not needed), a
+// result that has lost most of an existing file, when nobody asked for that, is not committed or pushed by itself. The
+// task says how much is gone and waits for its owner, who commits it all the same (handleCommitHeld), undoes the
+// request, or asks for a change. Asked for is what the plan says under "rewrite" and "delete". A file counts when most
+// of its lines and most of its words are gone from it and did not go to another file of the same change, so moving code
+// to a new file, indenting a file anew or renaming something all over it does not count.
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+)
+
+// FileLoss is one file that lost most of what it had.
+type FileLoss struct {
+	Path   string `json:"path"`
+	Lines  int    `json:"lines"`  // lines it had, without empty ones
+	Gone   int    `json:"gone"`   // how many of them are gone
+	Before int    `json:"before"` // bytes
+	After  int    `json:"after"`
+	Sum    string `json:"sum"` // of what it has now: what a person agrees to is this, not a later version
+}
+
+func (l FileLoss) String() string {
+	if l.Lines < 2 { // one long line
+		return fmt.Sprintf("%s went from %s to %s", l.Path, humanBytes(int64(l.Before)), humanBytes(int64(l.After)))
+	}
+	return fmt.Sprintf("%s lost %s of its %s lines", l.Path, commaInt(l.Gone), commaInt(l.Lines))
+}
+
+func contentSum(s string) string {
+	h := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(h[:16])
+}
+
+// changedFile is one file of a change. before is "" for a new one.
+type changedFile struct{ path, before, after string }
+
+// tally counts the items of a list.
+func tally(items []string) map[string]int {
+	n := map[string]int{}
+	for _, s := range items {
+		n[s]++
+	}
+	return n
+}
+
+func trimmedLines(s string) []string {
+	var out []string
+	for _, l := range strings.Split(s, "\n") {
+		if l = strings.TrimSpace(l); l != "" {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
+// goneFrom counts the items of was that neither has has, nor moved: what other files of the change gained.
+func goneFrom(was []string, has, moved map[string]int) (gone int) {
+	used := map[string]int{}
+	for _, s := range was {
+		if used[s]++; used[s] > has[s]+moved[s] {
+			gone++
+		}
+	}
+	return gone
+}
+
+// linesGone says how many of a text's lines, without the empty ones, are not in its new version.
+func linesGone(before, after string) (gone, total int) {
+	was := trimmedLines(before)
+	return goneFrom(was, tally(trimmedLines(after)), nil), len(was)
+}
+
+// lossesIn finds the files that lost most of what they had.
+func lossesIn(files []changedFile) (out []FileLoss) {
+	gained := func(items func(string) []string, except int) map[string]int {
+		n := map[string]int{}
+		for i, f := range files {
+			if i == except {
+				continue
+			}
+			had := tally(items(f.before))
+			for s, k := range tally(items(f.after)) {
+				if k > had[s] {
+					n[s] += k - had[s]
+				}
+			}
+		}
+		return n
+	}
+	for i, f := range files {
+		if isSmall(f.before) {
+			continue
+		}
+		loss := FileLoss{Path: f.path, Before: len(f.before), After: len(f.after), Sum: contentSum(f.after)}
+		if bytesLookBinary([]byte(f.before)) {
+			if bytesLookBinary([]byte(f.after)) {
+				continue
+			}
+			out = append(out, loss) // a picture or a program with text written over it
+			continue
+		}
+		loss.Gone, loss.Lines = linesGone(f.before, f.after)
+		if loss.Gone*2 <= loss.Lines {
+			continue
+		}
+		was := trimmedLines(f.before)
+		if goneFrom(was, tally(trimmedLines(f.after)), gained(trimmedLines, i))*2 <= len(was) {
+			continue // moved to other files
+		}
+		words := wordsIn(f.before)
+		if goneFrom(words, tally(wordsIn(f.after)), gained(wordsIn, i))*2 <= len(words) {
+			continue // worded or named anew
+		}
+		out = append(out, loss)
+	}
+	return out
+}
+
+// rewrites says whether the plan names the file as one the request asks to write anew.
+func (p *Plan) rewrites(rel string) bool {
+	return p != nil && slices.ContainsFunc(p.Rewrite, func(f string) bool { return shortRel(f) == shortRel(rel) })
+}
+
+// cleanRewrites keeps of the plan's rewrite list the files that its subtasks write.
+func (p *Plan) cleanRewrites(owner map[string]string) {
+	var out []string
+	for _, f := range p.Rewrite {
+		if f = cleanRel(f); owner[f] != "" && !slices.Contains(out, f) {
+			out = append(out, f)
+		}
+	}
+	p.Rewrite = out
+}
+
+// renamedTo is where the plan moved a file, "" when it did not.
+func (p *Plan) renamedTo(rel string) string {
+	if p == nil {
+		return ""
+	}
+	for _, r := range p.Rename {
+		from := strings.TrimSuffix(shortRel(r.From), "/")
+		if rel == from {
+			return shortRel(r.To)
+		}
+		if rest, ok := strings.CutPrefix(rel, from+"/"); ok {
+			return shortRel(r.To) + "/" + rest
+		}
+	}
+	return ""
+}
+
+// maxLossRead is the longest file that is compared.
+const maxLossRead = 8 << 20
+
+func (t *Task) contentNow(rel string) (string, bool) {
+	p, err := safeJoin(t.repoDir(), rel)
+	if err != nil {
+		return "", false
+	}
+	st, err := os.Stat(p)
+	if err != nil || !st.Mode().IsRegular() || st.Size() > maxLossRead {
+		return "", false
+	}
+	b, err := os.ReadFile(p)
+	return string(b), err == nil
+}
+
+// changedSince pairs a file's old text with what is there now. A file that is gone was deleted by the plan or a person,
+// which is not a loss; one that the plan moved is compared at its new place.
+func (t *Task) changedSince(plan *Plan, rel, before string) (changedFile, bool) {
+	if after, ok := t.contentNow(rel); ok {
+		return changedFile{rel, before, after}, true
+	}
+	if to := plan.renamedTo(rel); to != "" {
+		if after, ok := t.contentNow(to); ok {
+			return changedFile{to, before, after}, true
+		}
+	}
+	return changedFile{}, false
+}
+
+// roundChanges are the files the current request changed, by the copies kept of them.
+func (t *Task) roundChanges(plan *Plan) (out []changedFile) {
+	t.mu.Lock()
+	dir := t.roundDir(max(t.Round, 1))
+	t.mu.Unlock()
+	snapMu.Lock()
+	m := readManifest(dir)
+	snapMu.Unlock()
+	for rel, kind := range m.Files {
+		before := ""
+		if kind != "added" {
+			b, err := os.ReadFile(filepath.Join(dir, "orig", filepath.FromSlash(rel)))
+			if err != nil {
+				continue
+			}
+			before = string(b)
+		}
+		if f, ok := t.changedSince(plan, rel, before); ok {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// uncommitted are the files that the next commit would change.
+func (c *Controller) uncommitted(ctx context.Context, p *Project, t *Task, plan *Plan) (out []changedFile, err error) {
+	run := func(args ...string) (string, error) { return c.taskGit(ctx, p, t, args...) }
+	if _, err := run("rev-parse", "--verify", "--quiet", "HEAD^{commit}"); err != nil {
+		return nil, nil // the first commit takes nothing away
+	}
+	list, err := run("diff", "--name-status", "--no-renames", "--no-ext-diff", "-z", "HEAD")
+	if err != nil {
+		return nil, err
+	}
+	fields := strings.Split(list, "\x00")
+	for i := 0; i+1 < len(fields); i += 2 {
+		status, rel := fields[i][strings.LastIndexByte(fields[i], '\n')+1:], fields[i+1] // a warning of git's may stand before the first
+		if status == "A" {
+			if f, ok := t.changedSince(plan, rel, ""); ok {
+				out = append(out, f)
+			}
+			continue
+		}
+		size, err := run("cat-file", "-s", "HEAD:"+rel)
+		if err != nil {
+			continue // a submodule: not a file
+		}
+		var n int64
+		if fmt.Sscan(size, &n); n > maxLossRead {
+			continue
+		}
+		before, err := run("cat-file", "blob", "HEAD:"+rel)
+		if err != nil {
+			return nil, err
+		}
+		if f, ok := t.changedSince(plan, rel, before); ok {
+			out = append(out, f)
+		}
+	}
+	list, err = run("ls-files", "--others", "--exclude-standard", "-z")
+	if err != nil {
+		return nil, err
+	}
+	for _, rel := range strings.Split(list, "\x00") {
+		if rel == "" {
+			continue
+		}
+		if f, ok := t.changedSince(plan, rel, ""); ok {
+			out = append(out, f)
+		}
+	}
+	return out, nil
+}
+
+// findLosses looks at what the task is about to hand over: against the last commit in a project that is linked to git
+// (which has what an earlier request held back too), else against the files as the request found them.
+func (c *Controller) findLosses(ctx context.Context, t *Task) ([]FileLoss, error) {
+	t.mu.Lock()
+	plan, okd := t.Plan, t.LossOK
+	if t.SelfStarted > 0 && t.SelfStarted == t.Round && plan != nil { // nobody saw what the planner says was asked for
+		cp := *plan
+		cp.Rewrite, plan = nil, &cp
+	}
+	t.mu.Unlock()
+	var files []changedFile
+	if p := c.getProject(t.ProjectID); p != nil && p.GitURL != "" {
+		var err error
+		if files, err = c.uncommitted(ctx, p, t, plan); err != nil {
+			return nil, err
+		}
+	} else {
+		files = t.roundChanges(plan)
+	}
+	losses := slices.DeleteFunc(lossesIn(files), func(l FileLoss) bool { return plan.rewrites(l.Path) || okd[l.Path] == l.Sum })
+	slices.SortFunc(losses, func(a, b FileLoss) int { return strings.Compare(a.Path, b.Path) })
+	return losses, nil
+}
+
+// lossText says what is gone.
+func lossText(losses []FileLoss) string {
+	var out []string
+	for i, l := range losses {
+		if i == 5 {
+			out = append(out, countOf(len(losses)-i, "more file"))
+			break
+		}
+		out = append(out, l.String())
+	}
+	return strings.Join(out, ", ")
+}
+
+// noteLosses keeps what the finished request lost with the task, for its result text and the page.
+func (c *Controller) noteLosses(t *Task) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	losses, err := c.findLosses(ctx, t)
+	if err != nil {
+		t.logf("warn", "Could not look at what the change removes: %v", err) // the commit looks again, and does not go on without
+	}
+	t.mu.Lock()
+	t.Losses, t.Held = losses, false
+	t.mu.Unlock()
+	if len(losses) > 0 {
+		t.logf("warn", "Most of a file is gone: %s.", lossText(losses))
+	}
+}
+
+// holdLosses is asked before a commit. It says whether the commit has to wait for a person, and says so on the task.
+func (c *Controller) holdLosses(ctx context.Context, t *Task) (held bool, err error) {
+	losses, err := c.findLosses(ctx, t)
+	if err != nil {
+		return false, err
+	}
+	t.mu.Lock()
+	t.Losses, t.Held = losses, len(losses) > 0
+	t.saveLocked()
+	t.mu.Unlock()
+	return len(losses) > 0, nil
+}
+
+// acceptedLocked notes that a person wants the file as it is. t.mu is held.
+func (t *Task) acceptedLocked(rel, sum string) {
+	if t.LossOK == nil {
+		t.LossOK = map[string]string{}
+	}
+	t.LossOK[shortRel(rel)] = sum
+}
+
+// waitsHeldLocked says whether the result waits for a person before it is committed. t.mu is held.
+func (t *Task) waitsHeldLocked() bool { return t.Status == "done" && t.Held }
+
+// handleCommitHeld: POST /api/tasks/{id}/commit {"seen": ["<sum>", …]} commits a result that waits because most of a file
+// is gone. seen are the versions on the person's screen; without it, the ones the task waits with.
+func (c *Controller) handleCommitHeld(w http.ResponseWriter, r *http.Request) {
+	t := c.getTask(r.PathValue("id"))
+	if t == nil {
+		writeJSON(w, 404, map[string]string{"error": gone("task")})
+		return
+	}
+	var req struct {
+		Seen []string `json:"seen"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&req); err != nil && err != io.EOF {
+		writeJSON(w, 400, map[string]string{"error": msgBadRequest})
+		return
+	}
+	p := c.getProject(t.ProjectID)
+	t.mu.Lock()
+	waits := t.Status == "done" && t.Held && p != nil
+	losses := t.Losses
+	t.mu.Unlock()
+	if !waits {
+		writeJSON(w, 409, map[string]string{"error": "nothing of this task waits to be committed"})
+		return
+	}
+	for _, l := range losses {
+		if req.Seen != nil && !slices.Contains(req.Seen, l.Sum) {
+			writeJSON(w, 409, map[string]string{"error": "the files have changed since you opened this: look at the changes again"})
+			return
+		}
+	}
+	release, err := c.holdProject(t)
+	if err != nil {
+		writeFilesErr(w, err)
+		return
+	}
+	t.mu.Lock()
+	for _, l := range losses {
+		t.acceptedLocked(l.Path, l.Sum)
+	}
+	t.addMsgLocked(TaskMessage{Role: "event", Kind: "event", Text: "You chose to commit it: " + lossText(losses) + "."})
+	t.saveLocked()
+	t.mu.Unlock()
+	go func() {
+		defer release()
+		c.exportRound(t, p)
+	}()
+	writeJSON(w, 200, map[string]bool{"ok": true})
+}

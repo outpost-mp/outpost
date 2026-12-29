@@ -43,6 +43,7 @@ type Plan struct {
 	Subtasks     []PlanSubtask `json:"subtasks"`
 	Delete       []string      `json:"delete,omitempty"`      // files to remove this round (fileops.go)
 	Rename       []PlanRename  `json:"rename,omitempty"`      // files to move this round
+	Rewrite      []string      `json:"rewrite,omitempty"`     // existing files the request asks to write anew or make much shorter (tasks_losses.go)
 	Note         string        `json:"note,omitempty"`        // a sentence or two to the user, shown with the plan
 	Assumptions  []Assumption  `json:"assumptions,omitempty"` // design choices the planner made instead of asking; the plan card lets the user change them
 	// Visual checks (visual.go): what to screenshot after the work.
@@ -197,6 +198,14 @@ type Task struct {
 	// its first plan starts on its own unless something needs the owner
 	// (autoApproveHold in tasks_plan.go).
 	FromChat bool `json:"from_chat,omitempty"`
+	// SelfStarted: the round whose plan started like that, so that no person has seen it.
+	SelfStarted int `json:"self_started,omitempty"`
+	// Losses: files that lost most of what they had in the finished request, though nobody asked for it. Held: the result
+	// is not committed because of them and waits for a person. LossOK: path to the version a person said yes to
+	// (tasks_losses.go).
+	Losses []FileLoss        `json:"losses,omitempty"`
+	Held   bool              `json:"held,omitempty"`
+	LossOK map[string]string `json:"loss_ok,omitempty"`
 	// HoldReason: the plan waits for the owner for this reason even when it could start on its own (the
 	// answer that asked for the task read web pages or other outside text; tasks_plan.go autoApproveHold).
 	HoldReason string `json:"hold_reason,omitempty"`

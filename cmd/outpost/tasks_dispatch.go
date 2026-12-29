@@ -5,6 +5,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -590,9 +591,10 @@ func (c *Controller) generateSubtask(ctx context.Context, t *Task, spec PlanSubt
 	ask, temp := spec.Files, 0.2
 	kept := map[string]string{} // files earlier answers finished
 	cutWarned := map[string]bool{}
+	short := map[string]bool{} // files whose new version was sent back for being much shorter
 	var lastErr error
 	for attempt := 1; attempt <= workerAttempts; attempt++ {
-		user := c.subtaskPromptWith(t, spec, budget-len(feedback), true)
+		user, shown := c.subtaskPrompt(t, spec, budget-len(feedback), true)
 		t.mu.Lock()
 		plan := t.Plan
 		t.mu.Unlock()
@@ -600,9 +602,9 @@ func (c *Controller) generateSubtask(ctx context.Context, t *Task, spec PlanSubt
 		// model's context, and a bigger context would not change it.
 		cut := promptWasCut(user)
 		user += restOfProject(t.repoDir(), plan, spec, budget-len(feedback)-len(user))
-		user += deletedText(t, budget-len(feedback)-len(user)) + feedback + answerSkeleton(ask)
+		user += deletedText(t, budget-len(feedback)-len(user)) + feedback + shown.skeleton(ask)
 		if attempt == 1 && cut {
-			c.warnContextCut(t, cutWarned, spec, node, ctxTokens)
+			c.warnContextCut(t, cutWarned, spec, shown, node, ctxTokens)
 		}
 		label := fmt.Sprintf("%s · %s%s (attempt %d)", t.Title, spec.ID, extra, attempt)
 		t.logf("info", "%s: %s → %s (attempt %d)", spec.ID, spec.Title, c.nodeLabel(node), attempt)
@@ -625,9 +627,7 @@ func (c *Controller) generateSubtask(ctx context.Context, t *Task, spec PlanSubt
 			continue
 		}
 		got := maps.Clone(kept)
-		for _, b := range resp.FileBlocks() {
-			got[strings.TrimPrefix(b.Path, "./")] = b.Content
-		}
+		wrong := shown.take(resp, spec.Files, plan, short, got)
 		var missing []string
 		for _, f := range spec.Files {
 			if text, ok := got[f]; strings.TrimSpace(text) == "" && !(ok && mayBeEmpty(f)) {
@@ -637,7 +637,18 @@ func (c *Controller) generateSubtask(ctx context.Context, t *Task, spec PlanSubt
 		}
 		if len(missing) > 0 {
 			lastErr = fmt.Errorf("missing %s", strings.Join(missing, ", "))
-			t.logf("warn", "%s: the answer had no %s; asking for the rest.", spec.ID, strings.Join(missing, ", "))
+			why := "" // for the model: what was wrong with what the answer had for them
+			for _, f := range missing {
+				if w := wrong[f]; w != "" {
+					lastErr = fmt.Errorf("the changes for %s could not be used: %s", f, firstLine(w, 200))
+					why += "\n\nWhat you wrote for " + f + " was not used: " + w + "."
+				}
+			}
+			if why == "" {
+				t.logf("warn", "%s: the answer had no %s; asking for the rest.", spec.ID, strings.Join(missing, ", "))
+			} else {
+				t.logf("warn", "%s: %v; asking again.", spec.ID, lastErr)
+			}
 			feedback = "\n\nYour previous answer did not include complete content for: " + strings.Join(missing, ", ") +
 				". The other files are saved. Output only these missing files, using the <<<FILE path>>> ... <<<END>>> format."
 			kept, ask = got, missing
@@ -658,6 +669,9 @@ func (c *Controller) generateSubtask(ctx context.Context, t *Task, spec PlanSubt
 				}
 				maxOut = min(maxOut*2, ctxTokens/2)
 				budget = (ctxTokens-maxOut)*3 - len(workerSystem) - 1500
+			}
+			if why != "" || slices.ContainsFunc(missing, func(f string) bool { return shown[f].edit }) {
+				feedback = "\n\nYour previous answer had nothing usable for: " + strings.Join(missing, ", ") + "." + why + "\n\nWhat was usable is saved. Answer again for these files only."
 			}
 			if primary && attempt == 2 && len(kept) == 0 && c.strongerReady(t, spec, node) {
 				return nil, fmt.Errorf("%w (%v)", errTooWeak, lastErr)
@@ -720,6 +734,12 @@ func answerSkeleton(files []string) string {
 // content of existing files the subtask changes (not wanted for reviews,
 // which see the new content anyway).
 func (c *Controller) subtaskPromptWith(t *Task, spec PlanSubtask, budget int, withCurrent bool) string {
+	prompt, _ := c.subtaskPrompt(t, spec, budget, withCurrent)
+	return prompt
+}
+
+// subtaskPrompt also returns what the prompt shows of the files to change.
+func (c *Controller) subtaskPrompt(t *Task, spec PlanSubtask, budget int, withCurrent bool) (string, shownFiles) {
 	t.mu.Lock()
 	plan := t.Plan
 	t.mu.Unlock()
@@ -754,23 +774,15 @@ func (c *Controller) subtaskPromptWith(t *Task, spec PlanSubtask, budget int, wi
 			existing = append(existing, f)
 		}
 	}
+	reports := c.dependencyReports(t, spec)
+	var shown shownFiles
 	if len(existing) > 0 && withCurrent {
-		b.WriteString("\nCurrent content of the existing files you are changing. Output each one complete, with your changes. Whatever the request does not ask to change must keep working as it does now: options and where they are given, defaults, names, output:\n")
-		for _, f := range existing {
-			data, _ := os.ReadFile(filepath.Join(t.repoDir(), filepath.FromSlash(f)))
-			s := string(data)
-			if room := budget/2 - b.Len(); len(s) > room {
-				if room < 200 {
-					room = 200
-				}
-				if len(s) > room {
-					s = s[:cutRune(s, room)] + "\n…(truncated)\n"
-				}
-			}
-			fmt.Fprintf(&b, "<<<FILE %s>>>\n%s<<<END>>>\n", f, s)
-		}
+		var text string
+		text, shown = showFiles(t.repoDir(), existing, budget/2-b.Len(), wholeFileMax, spec.Title+"\n"+spec.Instructions+"\n"+roundRequestText(t)+"\n"+t.steeringText()+reports,
+			"\nCurrent content of the existing files you are changing. Output each one complete, with your changes. Whatever the request does not ask to change must keep working as it does now: options and where they are given, defaults, names, output:\n")
+		b.WriteString(text)
 	}
-	b.WriteString(c.dependencyReports(t, spec))
+	b.WriteString(reports)
 	// Dependencies' files, trimmed to fit the worker's context window.
 	var depFiles []string
 	for _, d := range spec.DependsOn {
@@ -805,7 +817,7 @@ func (c *Controller) subtaskPromptWith(t *Task, spec PlanSubtask, budget int, wi
 			remaining -= len(s) + len(f) + 30
 		}
 	}
-	return b.String()
+	return b.String(), shown
 }
 
 // restOfProject shows a worker the project's files that are neither its own nor its dependencies', as far as room goes. The
@@ -1077,22 +1089,43 @@ func (c *Controller) plannerWritesSubtask(ctx context.Context, t *Task, spec Pla
 	if spec.Kind == "investigate" {
 		return c.investigate(ctx, t, spec, "")
 	}
-	user := c.subtaskPromptWith(t, spec, c.plannerBudget(t)/2, true) + "\n\nCurrent project files:\n" + repoSnapshot(t.repoDir(), c.plannerBudget(t)/2) + answerSkeleton(spec.Files)
-	resp, err := c.plannerCall(ctx, t, llmRequest{System: plannerWriteSystem, User: user, MaxTokens: t.plannerOut(16000, cloudWriteOut), MinTokens: writeNeed, Temperature: 0.2, Label: "Writing " + spec.ID})
-	if err != nil {
-		return err
-	}
-	got := map[string]string{}
-	for _, b := range resp.FileBlocks() {
-		got[strings.TrimPrefix(b.Path, "./")] = b.Content
-	}
-	for _, f := range spec.Files {
-		if text, ok := got[f]; strings.TrimSpace(text) == "" && !(ok && mayBeEmpty(f)) {
-			if resp.Cut {
-				return fmt.Errorf("the planner's answer reached its length limit before %s was complete", f)
-			}
-			return fmt.Errorf("the planner did not write %s", f)
+	user, shown := c.subtaskPrompt(t, spec, c.plannerBudget(t)/2, true)
+	user += "\n\nCurrent project files:\n" + repoSnapshot(t.repoDir(), c.plannerBudget(t)/2)
+	shown.seenIn(user)
+	t.mu.Lock()
+	plan := t.Plan
+	t.mu.Unlock()
+	got, short, feedback := map[string]string{}, map[string]bool{}, ""
+	for try := 1; ; try++ {
+		resp, err := c.plannerCall(ctx, t, llmRequest{System: plannerWriteSystem, User: user + feedback + shown.skeleton(spec.Files), MaxTokens: t.plannerOut(16000, cloudWriteOut), MinTokens: writeNeed, Temperature: 0.2, Label: "Writing " + spec.ID})
+		if err != nil {
+			return err
 		}
+		wrong := shown.take(resp, spec.Files, plan, short, got)
+		var lost error
+		feedback = ""
+		for _, f := range spec.Files {
+			if text, ok := got[f]; strings.TrimSpace(text) != "" || ok && mayBeEmpty(f) {
+				continue
+			}
+			switch {
+			case wrong[f] != "":
+				lost = cmp.Or(lost, fmt.Errorf("the planner's changes for %s could not be used: %s", f, firstLine(wrong[f], 200)))
+				feedback += "\n\nWhat you wrote for " + f + " was not used: " + wrong[f] + "."
+			case resp.Cut:
+				lost = cmp.Or(lost, fmt.Errorf("the planner's answer reached its length limit before %s was complete", f))
+			default:
+				lost = cmp.Or(lost, fmt.Errorf("the planner did not write %s", f))
+			}
+		}
+		if lost == nil {
+			break
+		}
+		if feedback == "" || try == 2 { // only an answer that can be put right is worth a second call
+			return lost
+		}
+		t.logf("warn", "%s: %v; asking again.", spec.ID, lost)
+		feedback = "\n\nYour previous answer could not be used." + feedback
 	}
 	if ctx.Err() != nil {
 		return errCancelled // the answer came after Stop: nothing of a stopped run is written any more
