@@ -59,14 +59,14 @@ func (c *Controller) host(ctx context.Context, p *Project) (codeHost, error) {
 	return forgeHost{h}, nil
 }
 
-// unreadable is a refused look at the checks or the pull requests, with what the token needs.
-type unreadable struct {
+// refusedLook is a refused look at the checks or the pull requests, with what the token needs.
+type refusedLook struct {
 	msg string
 	as  error
 }
 
-func (e unreadable) Error() string        { return e.msg }
-func (e unreadable) Is(target error) bool { return target == e.as }
+func (e refusedLook) Error() string        { return e.msg }
+func (e refusedLook) Is(target error) bool { return target == e.as }
 
 // read is get, with a refusal as the error that the callers of codeHost know.
 func (h forgeHost) read(ctx context.Context, rawURL string, as error, out any) error {
@@ -75,7 +75,7 @@ func (h forgeHost) read(ctx context.Context, rawURL string, as error, out any) e
 	case err != nil:
 		return err
 	case code == 401 || code == 403 || code == 404:
-		return unreadable{h.refused(code, oneLine(body)).Error(), as}
+		return refusedLook{h.refused(code, oneLine(body)).Error(), as}
 	case code != 200:
 		return fmt.Errorf("%s answered %s", h.Label(), httpSays(code))
 	}
@@ -122,7 +122,7 @@ func (h forgeHost) Pull(ctx context.Context, n int) (hostPull, error) {
 		case code == 404:
 			return hostPull{}, errNoPull
 		case code == 401 || code == 403:
-			return hostPull{}, unreadable{h.refused(code, oneLine(body)).Error(), errPullUnreadable}
+			return hostPull{}, refusedLook{h.refused(code, oneLine(body)).Error(), errPullUnreadable}
 		case code != 200:
 			return hostPull{}, fmt.Errorf("%s answered %s", h.Label(), httpSays(code))
 		}
