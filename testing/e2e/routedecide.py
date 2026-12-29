@@ -71,7 +71,9 @@ async def main():
         unsure = say(cid, "Routing sample: maybe this is about the README")
         until("the second pick", lambda: len(picks(cid)) >= 2)
         assert "(55% sure" in picks(cid)[-1], picks(cid)
-        assert len(unsure.get("tasks") or []) == 1 and not unsure.get("threads"), f"below 80% the chat model's task must stand: {unsure}"
+        own = unsure.get("threads") or []
+        assert len(own) == 1 and own != [th], f"below 80% the chat model's task must stand, in a thread of its own: {unsure}"
+        assert any(m.get("tasks") for m in call("GET", "/api/chats/" + own[0])["messages"]), "that thread has no task"
         assert len(thread_msgs(th)) == before, "an unsure pick reached the thread"
 
         async with async_playwright() as p:

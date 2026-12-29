@@ -26,7 +26,10 @@ import (
 
 // threadReportWindow is how long answers of threads that finish close together are collected into one
 // message to the project chat.
-var threadReportWindow = 20 * time.Second
+var threadReportWindow = 8 * time.Second
+
+// threadNeedsWindow is the same for a thread that waits for the owner: only long enough for a second question to join.
+const threadNeedsWindow = 2 * time.Second
 
 const (
 	threadFrom       = "project chat" // ChatMsg.From of a message the project chat sent into a thread
@@ -196,14 +199,19 @@ func (c *Controller) findThread(p *Project, uid, ref string) (*Chat, error) {
 // sendToThreads sends each follow-up into its thread. It returns the threads reached and a note for
 // the answer about those that could not be (shown to the owner, so the model's claim is checked).
 func (c *Controller) sendToThreads(p *Project, parentID, uid string, sends []toThreadBlock, outside bool) (ids []string, note string) {
-	own := make([][]string, len(sends))
+	msgs := make([]ChatMsg, len(sends))
 	files := make([]threadFiles, len(sends))
 	par, answeredBy, person := c.getChat(parentID), "", ""
-	if par != nil {
+	if par == nil {
+		return nil, "the project chat is gone"
+	} else {
 		par.mu.Lock()
 		parent := par.ParentID
 		for i, s := range sends {
-			own[i] = par.ownURLsIn(s.message)
+			m := ChatMsg{Role: "user", From: threadFrom, Outside: outside}
+			m.handOver(forwarded(par.Messages), s.message, false)
+			m.OwnURLs = par.ownURLsIn(m.Text)
+			msgs[i] = m
 			files[i] = filesForThread(par.Messages, s.message)
 		}
 		answeredBy, person = firstNonEmpty(par.answerNode, par.Node), par.Owner
@@ -219,7 +227,8 @@ func (c *Controller) sendToThreads(p *Project, parentID, uid string, sends []toT
 			notes = append(notes, "Not sent: "+err.Error())
 			continue
 		}
-		msg := ChatMsg{ID: newID("m"), Role: "user", Text: s.message, From: threadFrom, OwnURLs: own[i], Outside: outside, At: time.Now()}
+		msg := msgs[i]
+		msg.ID, msg.At = newID("m"), time.Now()
 		if files[i].any() {
 			th.mu.Lock()
 			node, title, deleted := th.Node, th.Title, th.deleted
@@ -299,7 +308,7 @@ func (c *Controller) deliverQueued(th *Chat) (done bool) {
 		if (len(msg.Docs) > 0 || len(msg.Images) > 0) && !filesAllowed(msg.filesFrom, to) {
 			th.dropMsgFiles(msg)
 			msg.Docs, msg.Images = nil, nil
-			msg.Text += "\n\n(The files attached to the owner's message were not passed on: this thread now uses a paid model that did not answer it.)"
+			msg.addNote("(The files attached to the owner's message were not passed on: this thread now uses a paid model that did not answer it.)")
 		}
 		th.Messages = append(th.Messages, msg)
 		c.beginAnswerLocked(th, nil, 0) // unlocks th.mu
@@ -323,12 +332,13 @@ func (c *Controller) deliverQueued(th *Chat) (done bool) {
 	return done
 }
 
-// routedFromProjectChat reports whether the owner's latest own request in a thread (not counting
-// messages Outpost wrote after a task finished) was sent by the project chat. ch.mu is held.
-func routedFromProjectChat(msgs []ChatMsg) bool {
+// reportsUp reports whether the project chat hears about the answer a thread just gave: the project chat asked for it,
+// it is about work that ended (a task or research, whoever started it), or the owner answered its card there. What the owner asks in the thread itself, and
+// reads there, is not repeated. ch.mu is held.
+func reportsUp(msgs []ChatMsg) bool {
 	for i := len(msgs) - 1; i >= 0; i-- {
-		if m := msgs[i]; m.Role == "user" && m.Auto == "" {
-			return m.From == threadFrom
+		if m := msgs[i]; m.Role == "user" {
+			return m.Auto != "" || m.From == threadFrom || m.Card
 		}
 	}
 	return false
@@ -353,6 +363,8 @@ type threadReport struct {
 	id, title, text, errText string
 	outside                  bool  // the thread's answer used outside text
 	task                     *Task // set for a task the project chat started; text is its digest
+	needs                    bool  // a task of the thread waits for the owner: told without a model (threadTaskNeeds)
+	worked                   bool  // the thread started a task: file work, whose next step the project chat may start
 }
 
 // threadAnswered notes that a thread answered something the project chat sent it. The project chat
@@ -363,9 +375,56 @@ func (c *Controller) threadAnswered(th *Chat, msg ChatMsg) {
 	}
 	th.mu.Lock()
 	r := threadReport{id: th.ID, title: th.Title, text: msg.Text, errText: msg.Error, outside: msg.Outside || recentOutsideLocked(th)}
-	parent := th.ParentID
+	parent, pid, uid, researching := th.ParentID, th.ProjectID, th.Owner, th.projRes
 	th.mu.Unlock()
+	if msg.Error != "" && !researching && c.retryThread(th, msg) {
+		return
+	}
+	if researching {
+		return // the answer only said that research starts: its end is the news
+	}
+	if p := c.getProject(pid); p != nil {
+		w := c.threadWorks(p, uid)[r.id]
+		if w.working && !w.needs && r.errText == "" {
+			return // the same for a task: the thread answers again when it ends (taskFinishedToChat)
+		}
+		r.worked = w.any
+	}
 	c.addReport(parent, r)
+}
+
+// threadRetryWait is how long a thread whose answer failed waits for its second try: a node that dropped out is often
+// back, or another one free, by then.
+var threadRetryWait = 10 * time.Second
+
+// retryThread gives an answer that failed before it said anything one more try, before the project chat is told: most
+// such failures are a node that went away. It is false when the message had its second try or cost money.
+func (c *Controller) retryThread(th *Chat, msg ChatMsg) bool {
+	if msg.Cost > 0 || msg.Text != "" || msg.Partial != "" || msg.Error == "stopped" || msg.Question != "" || msg.Research != nil { // research is no plain answer
+		return false
+	}
+	still := func() bool { // the failed answer is the last message, to one the project chat sent. th.mu is held.
+		n := len(th.Messages)
+		return n > 1 && !th.deleted && th.Busy == "" && th.Messages[n-1].ID == msg.ID && th.Messages[n-2].From != ""
+	}
+	th.mu.Lock()
+	if !still() || th.Messages[len(th.Messages)-2].Retried {
+		th.mu.Unlock()
+		return false
+	}
+	th.Messages[len(th.Messages)-2].Retried = true
+	th.saveLocked()
+	th.mu.Unlock()
+	time.AfterFunc(threadRetryWait, func() {
+		th.mu.Lock()
+		if !still() { // the owner wrote, or asked again
+			th.mu.Unlock()
+			return
+		}
+		th.Messages = th.Messages[:len(th.Messages)-1]
+		c.beginAnswerLocked(th, nil, 0)
+	})
+	return true
 }
 
 // addReport puts one finished thread or task into its project chat's batch, starting the batch's timer.
@@ -380,11 +439,17 @@ func (c *Controller) addReport(parent string, r threadReport) {
 	replaced := false
 	for i := range b.items {
 		if b.items[i].id == r.id {
-			b.items[i], replaced = r, true
+			if !r.needs || b.items[i].needs { // an answer already says more than that something waits
+				b.items[i] = r
+			}
+			replaced = true
 		}
 	}
 	if !replaced {
 		b.items = append(b.items, r)
+	}
+	if r.needs { // the person is waited for: tell them now, not when the window ends
+		time.AfterFunc(min(threadNeedsWindow, threadReportWindow), func() { c.flushThreadReports(parent) })
 	}
 	threadReports.Unlock()
 }
@@ -426,16 +491,23 @@ func (c *Controller) flushThreadReports(parent string) {
 	delete(threadReports.m, parent)
 	threadReports.Unlock()
 	post = c.statusPostFor(parent, items)
+	if allNeeds(items) {
+		c.postStatus(parent, items)
+		return
+	}
 	label, text := threadReportText(items)
 	outside := false
 	for _, it := range items {
 		outside = outside || it.outside
 	}
 	if post != nil {
+		outside = outside || post.outside
 		label = post.Label
 		text += post.modelNote()
 	}
-	c.continueProjectStatus(parent, label, text, outside, post)
+	if !c.continueProjectStatus(parent, label, text, outside, post) {
+		c.postStatus(parent, items) // the model had its turns without the owner, but the result is still told
+	}
 }
 
 // threadReportText is what the project chat is told, and the label the owner sees for it.
@@ -444,11 +516,12 @@ func threadReportText(items []threadReport) (label, text string) {
 	if len(items) == 1 && items[0].task != nil {
 		return items[0].title, items[0].text // a lone task reads as it did before batching
 	}
-	tasks := 0
+	tasks, worked := 0, false
 	for _, it := range items {
 		if it.task != nil {
 			tasks++
 		}
+		worked = worked || it.worked
 	}
 	threads := len(items) - tasks
 	switch {
@@ -469,13 +542,15 @@ func threadReportText(items []threadReport) (label, text string) {
 			body := strings.TrimSuffix(strings.TrimSpace(it.text), continueAsk)
 			body = strings.TrimPrefix(strings.TrimSpace(body), "[From Outpost, not the owner] ")
 			fmt.Fprintf(&sb, "\n%s\n", clip(body, per))
+		case it.needs:
+			fmt.Fprintf(&sb, "\nThread %q (%s) waits for the owner: a task in it has a question or a plan to approve.\n", it.title, it.id)
 		case it.errText != "":
 			fmt.Fprintf(&sb, "\nThread %q (%s) could not answer: %s\n", it.title, it.id, clip(it.errText, 400))
 		default:
 			fmt.Fprintf(&sb, "\nThread %q (%s) answered:\n%s\n", it.title, it.id, clip(strings.TrimSpace(it.text), per))
 		}
 	}
-	if tasks > 0 {
+	if tasks > 0 || worked {
 		sb.WriteString("\n" + continueAsk + " Report what the threads found; do not start tasks for them that the owner has not asked for.")
 	} else {
 		sb.WriteString("\nTell the owner briefly what came out of it (they can open each thread for the full answer). Send a thread a follow-up with [to thread] only if one is clearly needed; ask the owner only if a real decision is left. Do not start tasks or promise file changes that the owner has not asked for; report what the thread found.")
@@ -500,10 +575,10 @@ func (c *Controller) threadTranscript(p *Project, uid, ref string) string {
 	if err != nil {
 		return "error: " + err.Error()
 	}
-	needs := c.threadsNeedingOwner(p, uid)
+	works := c.threadWorks(p, uid)
 	th.mu.Lock()
 	var b strings.Builder
-	state := threadStateLocked(th, needs[th.ID])
+	state := threadStateLocked(th, works[th.ID])
 	fmt.Fprintf(&b, "Thread %q (%s) [%s], %d messages.\n", th.Title, th.ID, state, len(th.Messages))
 	msgs := th.Messages
 	if len(msgs) > threadReadMsgs {
@@ -575,42 +650,23 @@ func (c *Controller) threadTasksText(p *Project, uid, chatID string) string {
 	return b.String()
 }
 
-// threadsNeedingOwner maps thread id to true for threads that started a task now waiting on the owner.
-func (c *Controller) threadsNeedingOwner(p *Project, uid string) map[string]bool {
-	out := map[string]bool{}
-	c.mu.Lock()
-	var list []*Task
-	for _, t := range c.tasks {
-		if t.ProjectID == p.ID && t.ChatID != "" && owns(uid, t.Owner) {
-			list = append(list, t)
-		}
-	}
-	c.mu.Unlock()
-	for _, t := range list {
-		t.mu.Lock()
-		if t.summaryLocked().NeedsYou {
-			out[t.ChatID] = true
-		}
-		t.mu.Unlock()
-	}
-	return out
-}
-
-// threadStateLocked is working, "waiting on the owner" (the last answer ends with a question, or a
+// threadStateLocked is working (answering, or a task it started works), "waiting on the owner" (the last answer ends with a question, or a
 // task the thread started needs the owner) or answered. th.mu is held.
-func threadStateLocked(th *Chat, taskNeeds bool) string {
-	if th.Busy != "" {
+func threadStateLocked(th *Chat, w threadWork) string {
+	switch {
+	case th.Busy != "":
 		return "working"
-	}
-	if taskNeeds {
+	case w.needs:
 		return "waiting on the owner"
+	case w.working:
+		return "working"
 	}
 	for i := len(th.Messages) - 1; i >= 0; i-- {
 		m := th.Messages[i]
 		if m.Role != "assistant" || m.Error != "" || m.Text == "" {
 			continue
 		}
-		if strings.HasSuffix(strings.TrimRight(strings.TrimSpace(m.Text), "*_` )\""), "?") {
+		if asksBack(m.Text) {
 			return "waiting on the owner"
 		}
 		break

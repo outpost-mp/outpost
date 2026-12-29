@@ -41,29 +41,26 @@ async def main():
             await pg.fill("#chat-text", "build a replacement to hermes ai")
             await pg.keyboard.press("Enter")
             # The lookup chip, then the live lanes with a Stop button.
-            # The project chat keeps one line for the research; a click opens it in the pane, where the lanes are live.
-            await pg.wait_for_selector(".rs-line", timeout=60000)
-            await pg.click(".rs-line >> nth=0")
-            await pg.wait_for_selector("#pj-rs .rs-lane.rs-working", timeout=60000)
-            assert "/research" in pg.url
-            assert "How does the Hermes AI agent framework work" in await pg.inner_text("#pj-rs .pj-rs-q")
+            # The project chat gives the research a thread of its own; there the lanes are live, with a Stop button.
+            th = await (await pg.wait_for_selector("#chat-msgs .pj-thline", timeout=60000)).get_attribute("data-thread")
+            home = U + "/#/projects/" + p["id"] + "/chats/" + th
+            await pg.goto(home)
+            await pg.wait_for_selector("#chat-msgs .rs-lane.rs-working", timeout=60000)
+            assert "How does the Hermes AI agent framework work" in await pg.inner_text("#chat-title")
             assert await pg.locator("#chat-stop:not(.hidden)").count() == 1
-            await pg.wait_for_selector("#pj-rs .rs-lane.rs-done", timeout=60000)
-            # The research label carries the curve and a segment bar, with no count beside it.
-            assert await pg.locator("#chat-msgs .pj-lab .pj-curve").count() >= 1
-            assert await pg.locator("#chat-msgs .pj-lab .pj-segs i").count() >= 1
-            assert await pg.locator("#chat-msgs .pj-lab .pj-cnt").count() == 0
+            await pg.wait_for_selector("#chat-msgs .rs-lane.rs-done", timeout=60000)
             await pg.screenshot(path=S + "lanes-light.png")
             await pg.wait_for_selector(".pj-rs-saved", timeout=180000)
             await pg.wait_for_timeout(600)
             saved = await pg.inner_text(".pj-rs-saved")
             assert "Research - How does the Hermes AI agent framework work" in saved, saved
-            # #307: once the research is saved the lead carries on and may start another run, so take the report, not the last answer
-            await pg.click("#chat-msgs .rs-line >> nth=0")
-            await pg.wait_for_selector("#pj-rs:has-text('Short answer')")
-            text = await pg.inner_text("#pj-rs")
+            text = await pg.inner_text("#chat-msgs")
             assert "Short answer" in text and "example.org" in text, text
             await pg.screenshot(path=S + "report-light.png", full_page=False)
+            # The stub asks for the same research again when it reads the report: that is not started twice.
+            await pg.wait_for_timeout(12000)
+            chats = await pg.evaluate("(p) => fetch('/api/chats?project=' + p).then((r) => r.json())", p["id"])
+            assert [c["id"] for c in chats if c.get("parent_id")] == [th], chats
             st = api("/api/projects/" + p["id"] + "/stash", {})
             res = api("/api/stash/" + st["id"])
             names = [r["name"] for r in res.get("resources", [])]
@@ -76,12 +73,7 @@ async def main():
                 for ck in await ctx.cookies(): await c2.add_cookies([ck])
                 p2 = await c2.new_page()
                 p2.on("pageerror", lambda e: None if console_noise(str(e)) else errs.append(str(e)))
-                await p2.goto(U + "/#/projects/" + p["id"]); await p2.wait_for_selector(".pj-rs-saved")
-                if vp["width"] < 900:  # too narrow for a pane: the research stays in the conversation
-                    await p2.click(".pj-answer .rs-rec summary"); await p2.wait_for_timeout(500)
-                    await p2.locator(".pj-rs-q").first.scroll_into_view_if_needed()
-                else:
-                    await p2.click("#chat-msgs .rs-line >> nth=0"); await p2.wait_for_selector("#pj-rs:has-text('Short answer')")
+                await p2.goto(home); await p2.wait_for_selector(".pj-rs-saved")
                 await p2.screenshot(path=S + name)
                 await c2.close()
             assert not errs, errs

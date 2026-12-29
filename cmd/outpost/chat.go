@@ -32,10 +32,12 @@ type ChatMsg struct {
 	Text string `json:"text"`
 	// ByHand: sent from the web UI by a signed-in person. Done: merges and starts made on this message
 	// (projects_always.go).
-	ByHand bool      `json:"by_hand,omitempty"`
-	Done   []string  `json:"done,omitempty"`
-	Images []string  `json:"images,omitempty"` // user: screenshots saved with the chat (chat_images.go)
-	Docs   []DocInfo `json:"docs,omitempty"`   // user: documents read into text (chat_docs.go)
+	ByHand bool `json:"by_hand,omitempty"`
+	// Retried: the project chat's message whose answer failed was given one more try (retryThread).
+	Retried bool      `json:"retried,omitempty"`
+	Done    []string  `json:"done,omitempty"`
+	Images  []string  `json:"images,omitempty"` // user: screenshots saved with the chat (chat_images.go)
+	Docs    []DocInfo `json:"docs,omitempty"`   // user: documents read into text (chat_docs.go)
 	// Outside: the text of this message came from, or an answer that read, text from outside the cluster (web
 	// pages, link documents, files of a cloned project). Messages a marked answer sends to threads, and thread
 	// reports, carry it so the next turn also asks before starting work (chatOutside).
@@ -112,8 +114,17 @@ type ChatMsg struct {
 	// Status is the grouped list on an Outpost message about threads and tasks the project chat
 	// started (needs you, done, still working; project_status_post.go).
 	Status *StatusPost `json:"status,omitempty"`
+	Ask    *AskCard    `json:"ask,omitempty"` // for the page only: a question with choices that ends the answer (chatForPage)
 	// From marks a user message the project chat sent into a thread on the owner's behalf ("project chat"; project_threads_coord.go).
 	From string `json:"from,omitempty"`
+	// Fwd are the owner's own messages in such a message, and Coord what the project chat added to them; Text has both,
+	// for the model (project_forward.go).
+	Fwd   []FwdMsg `json:"fwd,omitempty"`
+	Coord string   `json:"coord,omitempty"`
+	// Also are Outpost's own lines in it, such as files that were not passed on (addNote).
+	Also string `json:"also,omitempty"`
+	// Card: the owner answered this thread's question on its card in the project chat, so the project chat hears what came of it (reportsUp).
+	Card bool `json:"card,omitempty"`
 	// OwnURLs are the addresses in such a message that the person had typed in the project chat (pageKey form, set by
 	// ownURLsIn). The message is not the person's words, but these links are theirs, so an answer may open them.
 	OwnURLs []string `json:"own_urls,omitempty"`
@@ -152,6 +163,9 @@ type Chat struct {
 	// Archived chats leave the sidebar and the project lists; "Archived chats" in the sidebar filter shows them.
 	// Sending a message to one brings it back (see chatArchive in groups.go).
 	Archived bool `json:"archived,omitempty"`
+	// Resolved: the person is done with this project thread. It moves to the end of the Threads pane until something new
+	// happens in it.
+	Resolved bool `json:"resolved,omitempty"`
 	// Instructions are this chat's standing rules, added to the system prompt.
 	Instructions string `json:"instructions,omitempty"`
 	Busy         string `json:"busy,omitempty"` // "" | waiting | answering (not saved meaningfully; reset at load)
@@ -392,13 +406,14 @@ func (c *Controller) handleListChats(w http.ResponseWriter, r *http.Request) {
 	writeJSONGzip(w, r, 200, list)
 }
 
-// markWaitingThreads adds "waiting": true to the threads of a project that wait on the owner (the last
-// answer ends with a question, or a task the thread started needs them), for the Threads pane.
+// markWaitingThreads adds to the threads of a project what the Threads pane and the thread cards show: "state" (needs,
+// working, failed, done), "line" (what it is doing, what it asks, or what came out of it), and "waiting": true when it
+// waits on the owner (the last answer ends with a question, or a task the thread started needs them).
 func (c *Controller) markWaitingThreads(p *Project, uid string, list []map[string]any) {
-	needs := c.threadsNeedingOwner(p, uid)
+	works, now := c.threadWorks(p, uid), time.Now()
 	for _, m := range list {
 		id, _ := m["id"].(string)
-		if m["parent_id"] == nil || m["busy"] != "" {
+		if m["parent_id"] == nil {
 			continue
 		}
 		c.chatMu.Lock()
@@ -408,7 +423,9 @@ func (c *Controller) markWaitingThreads(p *Project, uid string, list []map[strin
 			continue
 		}
 		ch.mu.Lock()
-		if threadStateLocked(ch, needs[id]) == "waiting on the owner" {
+		state, line := threadLineLocked(ch, works[id], now)
+		m["state"], m["line"] = state, line
+		if state == "needs" {
 			m["waiting"] = true
 		}
 		ch.mu.Unlock()
@@ -438,7 +455,10 @@ func (c *Controller) chatSummariesArch(uid, filter string, archived bool) []map[
 				if ch.ParentID != "" {
 					m["parent_id"] = ch.ParentID
 				}
-				if p := c.getProject(ch.ProjectID); p != nil && p.mainChatID() == ch.ID {
+				if ch.Resolved {
+					m["resolved"] = true
+				}
+				if p := c.getProject(ch.ProjectID); p != nil && p.mainChatFor(uid) == ch.ID {
 					m["main"] = true
 				}
 			}
@@ -458,9 +478,7 @@ func (c *Controller) handleGetChat(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 404, map[string]string{"error": gone("chat")})
 		return
 	}
-	ch.mu.Lock()
-	b, _ := json.Marshal(ch)
-	ch.mu.Unlock()
+	b := c.chatForPage(ch)
 	writeBytesGzip(w, r, 200, b) // a long chat is megabytes, and read again after every answer
 }
 
@@ -481,6 +499,8 @@ type chatReq struct {
 	ProjectID    string   `json:"project_id"` // new chats only: a conversation of this project (chat_project.go)
 	ParentID     string   `json:"parent_id"`  // new chats only: a thread of this project chat (project_threads.go)
 	Command      bool     `json:"command"`    // new chats only: Text is a slash command; run it and keep the result, no model answers (chat_commands.go)
+	Pick         bool     `json:"pick"`       // Text is a choice a model wrote, clicked on a question card (project_ask.go)
+	Card         bool     `json:"card"`       // Text answers a thread on its card in the project chat (ChatMsg.Card)
 	Skill        string   `json:"skill"`      // a skill picked for this message (skills_chat.go)
 }
 
@@ -653,7 +673,7 @@ func (c *Controller) handleChatSend(w http.ResponseWriter, r *http.Request) {
 		ch.needOverride = req.Need
 	}
 	ch.mu.Unlock()
-	if err := c.startChatReplyPicked(ch, req.Text, imgs, docs, req.ReplyTo, sk, req.Node, req.Once, c.markByHand(r)); err != nil {
+	if err := c.startChatReplyPicked(ch, req.Text, imgs, docs, req.ReplyTo, sk, req.Node, req.Once, c.markPicked(r, req.Pick), func(m *ChatMsg) { m.Card = req.Card }); err != nil {
 		code := 507
 		if errors.Is(err, errChatBusy) {
 			code = 409
@@ -798,7 +818,7 @@ func (c *Controller) beginAnswerLocked(ch *Chat, alts []ChatAlt, ver int) {
 		ch.mu.Unlock()
 		taskLive.changed("chat_" + ch.ID)
 	})
-	ch.Updated, ch.Busy, ch.Ahead, ch.cancel, ch.Archived = time.Now(), "waiting", 0, cancel, false // an answer brings an archived chat back
+	ch.Updated, ch.Busy, ch.Ahead, ch.cancel, ch.Archived, ch.Resolved = time.Now(), "waiting", 0, cancel, false, false // an answer brings an archived chat or a resolved thread back
 	hist := chatHistoryDocs(ch.Messages, ch.imageURI, ch.docText)
 	var proj *Project // set for a conversation of a project that still exists (chat_project.go)
 	if ch.ProjectID != "" {
@@ -930,6 +950,8 @@ func (c *Controller) beginAnswerLocked(ch *Chat, alts []ChatAlt, ver int) {
 			}
 		} else if direct {
 			msg, routed = c.routeAtOnce(ctx, proj, ch)
+		} else if proj != nil && pref == chatResearch && len(alts) == 0 {
+			msg, routed = c.researchAtOnce(proj, ch)
 		}
 		switch {
 		case routed:
@@ -979,6 +1001,7 @@ func (c *Controller) beginAnswerLocked(ch *Chat, alts []ChatAlt, ver int) {
 		var askCtx context.Context
 		ch.mu.Lock()
 		msg.ID, msg.At, msg.Alts, msg.Ver = newID("m"), time.Now(), alts, ver
+		foldReport(ch.Messages, &msg)
 		ch.Messages = append(ch.Messages, msg)
 		ch.PendingAlts, ch.PendingVer = nil, 0 // they are on the answer now
 		ch.Updated, ch.Busy, ch.Ahead, ch.RunOn, ch.cancel, ch.Reading = time.Now(), "", 0, "", nil, nil
@@ -986,7 +1009,7 @@ func (c *Controller) beginAnswerLocked(ch *Chat, alts []ChatAlt, ver int) {
 		if msg.research != "" && proj != nil {
 			c.beginProjectResearchLocked(ch, proj, msg.research) // keeps the chat busy until the report is in
 		}
-		report := ch.ParentID != "" && routedFromProjectChat(ch.Messages)
+		report := ch.ParentID != "" && reportsUp(ch.Messages)
 		if ask != nil && !ch.deleted {
 			askCtx, ch.cancelAsk = context.WithCancel(ctx) // in one step with Busy, so that the next message always finds it
 		}
@@ -1073,7 +1096,9 @@ func chatHistoryDocs(msgs []ChatMsg, load func(string) string, doc func(DocInfo)
 		}
 		text += runsSummary(m.Runs)
 		out = append(out, ChatMessage{Role: m.Role, Content: text, Images: imgOf[i], typed: typed, quote: quote, codeDoc: codeDoc, carried: m.Role == "user" && (len(m.Docs) > 0 || len(m.Images) > 0 || m.notWritten()), auto: m.Role == "user" && (m.Auto != "" || m.From != ""), ownURLs: m.OwnURLs, notOwnURLs: m.NotOwnURLs})
-		if m.Role == "user" && len(m.Tasks) > 0 {
+		if m.Role == "user" && len(m.Threads) > 0 {
+			out = append(out, ChatMessage{Role: "assistant", Content: "(A thread works on this; its result is reported below.)"})
+		} else if m.Role == "user" && len(m.Tasks) > 0 {
 			// The message was run as a task, not answered: say so, so the turns still alternate.
 			out = append(out, ChatMessage{Role: "assistant", Content: "(Started as a task; its plan and result are shown to the user below this message.)"})
 		}

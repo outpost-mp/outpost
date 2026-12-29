@@ -3,7 +3,7 @@
 # choice, and the smaller ones. Slow and refused answers are stubbed with page.route. Every check runs; all failures are listed.
 import asyncio, json, os, sys, time
 from playwright.async_api import async_playwright
-from pwlaunch import launch, permissions, console_noise, BROWSER
+from pwlaunch import launch, permissions, console_noise, BROWSER, pick_mode
 E = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
 U = "https://127.0.0.1:18460"
 pw = open(E + "pw.txt").read().strip()
@@ -226,9 +226,9 @@ async def edit_once(pg, a, b):  # CHAT-15
 async def task_mode_button(pg, a, b):  # CHAT-17
     await go(pg, a); await busy(pg); await pg.fill("#chat-text", "do this")
     assert await pg.inner_text("#chat-send") == "Queue"
-    await pg.click("#pj-mode [data-mode=task]"); await pg.fill("#chat-text", "do this now")
+    await pick_mode(pg, "task"); await pg.fill("#chat-text", "do this now")
     assert await pg.inner_text("#chat-send") == "Start task" and await pg.is_enabled("#chat-send"), "Task mode says " + await pg.inner_text("#chat-send")
-    await pg.click("#pj-mode [data-mode=ask]"); assert await pg.inner_text("#chat-send") == "Queue"
+    await pick_mode(pg, "ask"); assert await pg.inner_text("#chat-send") == "Queue"
     await busy(pg, False)
 
 @check

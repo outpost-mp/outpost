@@ -192,7 +192,7 @@ func TestProjectChatSendsToThread(t *testing.T) {
 	th.mu.Lock()
 	sent := th.Messages[2]
 	th.mu.Unlock()
-	if sent.Role != "user" || sent.From != threadFrom || sent.Text != "also check the LICENSE" {
+	if sent.Role != "user" || sent.From != threadFrom || sent.Coord != "also check the LICENSE" {
 		t.Fatalf("follow-up %+v", sent)
 	}
 	main.mu.Lock()
@@ -275,7 +275,7 @@ func TestThreadReportText(t *testing.T) {
 	}
 }
 
-func TestRoutedFromProjectChat(t *testing.T) {
+func TestReportsUp(t *testing.T) {
 	u := func(from, auto string) ChatMsg { return ChatMsg{Role: "user", From: from, Auto: auto} }
 	a := ChatMsg{Role: "assistant"}
 	for _, c := range []struct {
@@ -283,11 +283,12 @@ func TestRoutedFromProjectChat(t *testing.T) {
 		want bool
 	}{
 		{[]ChatMsg{u(threadFrom, ""), a}, true},
-		{[]ChatMsg{u(threadFrom, ""), a, u("", "Task finished"), a}, true}, // a task's report keeps the routing
-		{[]ChatMsg{u(threadFrom, ""), a, u("", ""), a}, false},             // the owner took over
+		{[]ChatMsg{u(threadFrom, ""), a, u("", "Task finished"), a}, true},
+		{[]ChatMsg{u(threadFrom, ""), a, u("", ""), a}, false}, // the owner took over
 		{[]ChatMsg{u("", ""), a}, false},
+		{[]ChatMsg{u("", ""), a, u("", "Task finished"), a}, true}, // work that ended is told whoever started it
 	} {
-		if got := routedFromProjectChat(c.msgs); got != c.want {
+		if got := reportsUp(c.msgs); got != c.want {
 			t.Fatalf("%+v: %v", c.msgs, got)
 		}
 	}

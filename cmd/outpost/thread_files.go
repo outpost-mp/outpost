@@ -36,7 +36,7 @@ func filesForThread(msgs []ChatMsg, brief string) threadFiles {
 	var f threadFiles
 	last := -1
 	for i := len(msgs) - 1; i >= 0; i-- {
-		if msgs[i].Role == "user" && len(msgs[i].Tasks) == 0 {
+		if msgs[i].Role == "user" && len(msgs[i].Tasks)+len(msgs[i].Threads) == 0 {
 			last = i
 			break
 		}
@@ -45,12 +45,14 @@ func filesForThread(msgs []ChatMsg, brief string) threadFiles {
 		return f
 	}
 	seen := map[string]bool{}
-	if m := msgs[last]; m.Auto == "" && m.From == "" { // not a report Outpost wrote
-		for _, d := range m.Docs {
-			f.docs = append(f.docs, d)
-			seen[strings.ToLower(d.Name)] = true
+	for _, i := range ownExchange(msgs) { // none when it is a report Outpost wrote
+		for _, d := range msgs[i].Docs {
+			if name := strings.ToLower(d.Name); !seen[name] || i == last {
+				f.docs = append(f.docs, d)
+				seen[name] = true
+			}
 		}
-		f.images = append(f.images, m.Images...)
+		f.images = append(f.images, msgs[i].Images...)
 	}
 	lower := strings.ToLower(brief)
 	wantPictures := len(f.images) == 0 && pictureWordRe.MatchString(brief)

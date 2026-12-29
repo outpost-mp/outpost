@@ -18,8 +18,6 @@ import (
 	"time"
 )
 
-const threadTaskWaits = "A task it started is waiting on you."
-
 const statusAskRecent = 24 * time.Hour // finished work older than this is not on the list
 
 const threadsOrTasks = `(?:all\s+)?(?:of\s+)?(?:the|my|our|your)?\s*(?:other\s+)?(?:threads?|tasks?|threads? and tasks?|tasks? and threads?)`
@@ -145,48 +143,30 @@ func (c *Controller) statusNow(p *Project, uid, only string) *StatusPost {
 		outside bool
 	}
 	var rows []row
-	needs, prs := c.threadsNeedingOwner(p, uid), c.threadTaskPRs(p.ID)
-	now := time.Now()
+	works, now := c.threadWorks(p, uid), time.Now()
+	listed := map[string]bool{}
 	for _, th := range c.projectThreads(p, uid) {
 		th.mu.Lock()
 		r := row{StatusItem{Kind: "thread", ID: th.ID, Title: th.Title}, th.Updated, false}
-		last := ChatMsg{}
+		r.State, r.Line = threadLineLocked(th, works[th.ID], now)
+		if r.State == "needs" {
+			if r.Ask = works[th.ID].ask; !works[th.ID].needs {
+				r.Ask = askOfAnswer(lastAnswerLocked(th))
+			}
+		}
 		for i := len(th.Messages) - 1; i >= 0; i-- {
 			if m := th.Messages[i]; m.Role == "assistant" {
-				last = m
+				r.outside = m.Outside
 				break
 			}
 		}
-		state := threadStateLocked(th, needs[th.ID])
-		if last.Error != "" && state != "working" && !needs[th.ID] {
-			state = "answered" // the question it goes by is older than the answer that failed
-		}
-		switch state {
-		case "working":
-			r.State, r.Line = "working", threadDoingLocked(th, now)
-		case "waiting on the owner":
-			r.State, r.Line = "needs", lastQuestion(last.Text)
-			if needs[th.ID] {
-				r.Line = threadTaskWaits
-			}
-		default:
-			r.State, r.Line = "done", statusLine(last.Text)
-			switch {
-			case last.Error == "stopped":
-				r.Line = "Stopped."
-			case last.Error != "":
-				r.State, r.Line = "failed", "Could not answer: "+clip(last.Error, statusLineLen)
-			case last.ID == "":
-				r.Line = "No answer yet."
-			}
-		}
-		r.outside = last.Outside
-		skip := th.Archived || only != "" && th.ID != only
+		skip := th.Archived || only == "" && th.Resolved || only != "" && th.ID != only
 		th.mu.Unlock()
 		if skip {
 			continue
 		}
-		r.PRs = addPRs(nil, prs[r.ID]...)
+		r.PRs = addPRs(nil, works[r.ID].prs...)
+		listed[r.ID] = true
 		rows = append(rows, r)
 	}
 	for _, t := range c.projectTasks(p, uid) {
@@ -197,7 +177,7 @@ func (c *Controller) statusNow(p *Project, uid, only string) *StatusPost {
 			at = *t.Ended
 		}
 		t.mu.Unlock()
-		if s.Resolved || only != "" && from != only {
+		if s.Resolved || only != "" && from != only || only == "" && listed[from] { // a thread's line says what its tasks do
 			continue
 		}
 		rows = append(rows, row{taskStatusItem(t), at, false})

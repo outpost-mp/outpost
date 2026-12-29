@@ -294,11 +294,11 @@ func (c *Controller) routeQuestionFor(p *Project, ch *Chat) (state, owner string
 		last         string
 		at           time.Time
 	}
-	needs := c.threadsNeedingOwner(p, uid)
+	works := c.threadWorks(p, uid)
 	var rows []row
 	for _, th := range c.projectThreads(p, uid) {
 		th.mu.Lock()
-		r := row{ch: th, title: th.Title, state: threadStateLocked(th, needs[th.ID]), at: th.Updated}
+		r := row{ch: th, title: th.Title, state: threadStateLocked(th, works[th.ID]), at: th.Updated}
 		for i := len(th.Messages) - 1; i >= 0; i-- {
 			if m := th.Messages[i]; m.Role == "assistant" && m.Error == "" && m.Text != "" {
 				r.last = m.Text

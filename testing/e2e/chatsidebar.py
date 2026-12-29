@@ -4,7 +4,7 @@
 # chosen in the Threads list opens in the pane; on a phone it opens in the main view.
 import asyncio, json, os, ssl, urllib.request, http.cookiejar
 from playwright.async_api import async_playwright
-from pwlaunch import launch, console_noise
+from pwlaunch import launch, console_noise, pick_mode
 E = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
 S = E + "shots/chatsidebar/"
 os.makedirs(S, exist_ok=True)
@@ -66,11 +66,11 @@ async def main():
             await pg.wait_for_function("(p) => location.hash.startsWith('#/projects/' + p + '/chats/')", arg=pid, timeout=10000)
             await pg.wait_for_selector("#pj-main, .pj-main #chat-main", timeout=10000)
             await pg.wait_for_function("() => chatCur && chatCur.project_id", timeout=10000)
-            assert await pg.locator("#pj-mode").is_visible(), "the project composer has Ask | Task | Research"
+            assert not await pg.locator("#pj-mode").is_visible(), "a project decides that itself; the + menu has Task and Research"
             if not await pg.locator("#pj-wrap.panel-open").count(): await pg.click("#pj-threads-btn")
             await pg.wait_for_selector("#pj-threads .pj-conv-row")
             n = await pg.locator("#pj-threads .pj-conv-row").count()
-            assert n == 2, "the moved chat and the other conversation: %d" % n
+            assert n == 1, "the moved chat is a row, the project chat is not: %d" % n
             if not phone: await pg.screenshot(path=S + "project-conversations-%s.png" % scheme)
             # a second, new conversation
             await pg.click("[data-act=proj-conv-new]")
@@ -88,7 +88,7 @@ async def main():
             await idle(pg)
             second = await pg.evaluate("chatCur.id")
             if not await pg.locator("#pj-wrap.panel-open").count(): await pg.click("#pj-threads-btn")
-            await pg.wait_for_function("() => document.querySelectorAll('#pj-threads .pj-conv-row').length >= 3", timeout=10000)
+            await pg.wait_for_function("() => document.querySelectorAll('#pj-threads .pj-conv-row').length >= 2", timeout=10000)
             # switch between them
             async def pane():
                 # on a wide window a clicked conversation opens in the pane (chat view moved there): go back to the list first
@@ -96,7 +96,7 @@ async def main():
                 if not await pg.locator("#pj-wrap.panel-open").count(): await pg.click("#pj-threads-btn")
                 await pg.wait_for_selector("#pj-threads .pj-conv-row")
             await pane()
-            await pg.click("#pj-threads .pj-conv-row:has-text('Project question one') .pj-row-main")
+            await pg.evaluate("pjHome()")  # the project chat has no row
             await pg.wait_for_function("() => chatCur && chatCur.title.startsWith('Project question one')", timeout=10000)
             assert "Second conversation" not in await pg.inner_text("#chat-msgs")
             await pane()
@@ -107,18 +107,21 @@ async def main():
             await pg.wait_for_function("(id) => chatCur && chatCur.id === id", arg=second, timeout=10000)
             assert "Second conversation" in await pg.inner_text("#chat-msgs")
             # Task: start a task from the text; the card is under the message
-            await pg.click("#pj-mode [data-mode=task]")
+            await pick_mode(pg, "task")
             assert (await pg.inner_text("#chat-send")).strip() == "Start task"
             await pg.fill("#chat-text", "Write hello.py that prints hello")
             await pg.click("#chat-send")
             await pg.wait_for_selector("#chat-msgs .pj-tline", timeout=30000)
-            await pg.click("#pj-mode [data-mode=ask]")
+            await pick_mode(pg, "ask")
             await pg.screenshot(path=S + "project-task-card-%s.png" % scheme)
-            # remove it from the project: it shows in the sidebar again
+            # the task got a thread of its own, so this chat stays with the project; the moved one has none and can leave:
+            # it shows in the sidebar again
+            await pg.evaluate("([p, c]) => { location.hash = '#/projects/' + p + '/chats/' + c; }", [pid, plain])
+            await pg.wait_for_function("(id) => chatCur && chatCur.id === id", arg=plain, timeout=10000)
             await pg.click("#chat-more"); await menu(pg, "Remove from project")
-            await pg.wait_for_function("(id) => chatWant !== id", arg=second, timeout=10000)
+            await pg.wait_for_function("(id) => chatWant !== id", arg=plain, timeout=10000)
             if not phone:
-                await pg.wait_for_selector("#side-tasks .side-chat:has-text('Second conversation')", timeout=10000)
+                await pg.wait_for_selector("#side-tasks .side-chat:has-text('Plain question')", timeout=10000)
             await ctx.close()
         await b.close()
     assert not errs, errs

@@ -97,6 +97,20 @@ class H(BaseHTTPRequestHandler):
         if "This is a thread of the project chat" in sys0:
             # A thread (projthreads.py): answer the brief in full.
             thread_text = "I read the README. It is missing an install section and a usage example."
+            if "which store" in first0.lower():  # ends with a question and its choices: a card (askcards.py)
+                thread_text = ("I looked at both. The data fits in one file today.\n\nWhich store should the notes use?\n"
+                    "A. SQLite (recommended): one file, no server to run\nB. Postgres: a server, for many people at once")
+                if "sqlite" in lastq.lower() and "a. sqlite" not in lastq.lower()[-200:]:
+                    thread_text = "SQLite it is. The notes go into notes.db."
+        elif "This is the project chat" in sys0 and "[From Outpost, not the owner] 2 threads answered" in lastq:
+            # One line for each thread: Outpost puts them into a grouped list (askcards.py).
+            thread_text = ("Both are back, and one needs a choice from you.\n\n- Pick a store: compared SQLite and Postgres for the notes.\n"
+                "- Review the README: it is missing an install section and a usage example.")
+        elif "This is the project chat" in sys0 and "compare the stores" in lastq.lower():
+            thread_text = ("I started two threads.\n\n[start thread]\nTitle: Pick a store\nBrief: Find out which store suits the notes.\n[/start thread]\n\n"
+                "[start thread]\nTitle: Review the README\nBrief: Read README.md and list what is missing.\n[/start thread]")
+        elif "This is the project chat" in sys0 and lastq.lower().startswith("build "):
+            thread_text = "I'll build that in a thread.\n\n[start task]\n" + lastq.split("\n")[0].strip() + "\n[/start task]"
         elif "This is the project chat" in sys0 and "[From Outpost, not the owner] A thread answered" in lastq:
             # A thread the project chat briefed answered: tell the owner what came out of it (projthreads.py).
             thread_text = "The README thread finished: it says the README is missing an install section."

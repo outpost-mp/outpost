@@ -488,20 +488,18 @@ func TestProjectChatCloudPlanner(t *testing.T) {
 	ch.mu.Lock()
 	a := ch.Messages[2]
 	ch.mu.Unlock()
-	if a.Text != "Starting it." || len(a.Tasks) != 1 || !strings.HasPrefix(a.Node, "Claude") || a.Error != "" {
+	if a.Text != "Starting it." || len(a.Threads) != 1 || !strings.HasPrefix(a.Node, "Claude") || a.Error != "" {
 		t.Fatalf("answer %+v", a)
 	}
-	c.mu.Lock()
-	tk := c.tasks[a.Tasks[0]]
-	c.mu.Unlock()
-	if tk == nil || tk.ChatID != ch.ID || tk.ProjectID != p.ID || !tk.FromChat {
+	tk := threadTask(t, c, a.Threads[0])
+	if c.getChat(tk.ChatID).ParentID != ch.ID || tk.ProjectID != p.ID || !tk.FromChat {
 		t.Fatalf("task %+v", tk)
 	}
 	if len(bodies()) < 1 || !strings.Contains(systemText(bodies()[0]), "[start task]") {
 		t.Fatal("the cloud planner did not get the project text")
 	}
 	v := c.projectChatViewFor(p, p.Owner)
-	if len(v.Messages) != 3 || v.Messages[2].Tasks[0] != tk.ID || v.Busy {
+	if len(v.Messages) != 3 || v.Messages[2].Threads[0] != tk.ChatID || v.Busy {
 		t.Fatalf("view %+v", v)
 	}
 	// Wait for the task's own planning calls to settle before the temp folder goes.

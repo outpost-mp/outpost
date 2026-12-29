@@ -68,7 +68,7 @@ func TestProjectChatStartsThread(t *testing.T) {
 	th.mu.Lock()
 	parent, title, pid, first := th.ParentID, th.Title, th.ProjectID, th.Messages[0]
 	th.mu.Unlock()
-	if parent != id || title != "Review the repo" || pid != "proj_t" || first.Role != "user" || first.Text != "Read the files and list what is missing." {
+	if parent != id || title != "Review the repo" || pid != "proj_t" || first.Role != "user" || first.Coord != "Read the files and list what is missing." {
 		t.Fatalf("thread parent %q title %q project %q first %+v", parent, title, pid, first)
 	}
 	mu.Lock()
@@ -76,7 +76,7 @@ func TestProjectChatStartsThread(t *testing.T) {
 	for _, s := range specs {
 		last := s.Messages[len(s.Messages)-1].Content
 		switch {
-		case strings.Contains(last, "Read the files and list") && !strings.Contains(last, "[start thread]"):
+		case strings.Contains(last, "Read the files and list") && strings.Contains(last, fwdNotesTag):
 			threadSys = s.Messages[0].Content
 		case strings.Contains(last, "[start thread]"):
 			mainSys = s.Messages[0].Content

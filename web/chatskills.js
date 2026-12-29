@@ -101,7 +101,10 @@ async function chatAddLink() {
 function skillMenuClose() { $('chat-plus-menu').classList.add('hidden'); $('chat-plus').setAttribute('aria-expanded', 'false'); }
 function skillMenuRender() {
   const run = $('chat-run').classList.contains('on'), net = $('chat-net').classList.contains('on');
-  setHTML('chat-plus-menu', `<button type="button" role="menuitem" data-sk-menu="attach"><span aria-hidden="true"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-clip"/></svg></span> Attach images or documents</button>
+  // In a project the message box has no switch: the project chat decides what a message needs, and here it can be said outright.
+  const how = chatProject ? `<button type="button" role="menuitem" data-sk-menu="mode-task" title="Run this message as a task${chatIsThread() ? '' : ' in a thread of its own'}: planned, built on nodes and tested">${statusIcon('done')} Start as a task</button>
+    <button type="button" role="menuitem" data-sk-menu="mode-research" title="Splits the question, searches the web on several nodes and writes a report with sources"><span aria-hidden="true"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-search"/></svg></span> Research</button><hr>` : '';
+  setHTML('chat-plus-menu', `${how}<button type="button" role="menuitem" data-sk-menu="attach"><span aria-hidden="true"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-clip"/></svg></span> Attach images or documents</button>
     <button type="button" role="menuitem" data-sk-menu="link"><span aria-hidden="true"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-link"/></svg></span> Add from link</button>
     <button type="button" role="menuitemcheckbox" data-sk-menu="run" aria-checked="${run}"><span aria-hidden="true">▶</span> Run code${run ? ' <span class="muted">· on</span>' : ''}</button>
     ${$('chat-net').dataset.avail ? `<button type="button" role="menuitemcheckbox" data-sk-menu="net" aria-checked="${net}" title="Lets programs the model runs in this chat use the internet. Web search, connectors and tasks work without it."><span aria-hidden="true">⛨</span> Internet for code${net ? ' <span class="muted">· on</span>' : ' <span class="muted">· off</span>'}</button>` : ''}
@@ -122,6 +125,7 @@ $('chat-plus-menu').addEventListener('click', (e) => {
   skillMenuClose(); $('chat-plus').focus({ preventScroll: true });
   const k = b.dataset.skMenu;
   if (k === 'attach') { if (typeof pjMode !== 'undefined' && pjMode === 'task') $('nt-files').click(); else $('chat-attach').click(); } // Task mode attaches files to the task
+  else if (k.startsWith('mode-')) pjModeSet(k.slice(5));
   else if (k === 'link') chatAddLink();
   else if (k === 'run') $('chat-run').click();
   else if (k === 'net') $('chat-net').click();
@@ -137,7 +141,7 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('chat
 // Chips next to ＋: the chosen skill and Run code when it is on. Also the suggestion under the text.
 function skillRender() {
   const run = $('chat-run').classList.contains('on');
-  setHTML('chat-chips', (chatUserSkill ? `<button type="button" class="chat-pill on" data-sk-chip="uskill" title="Remove" aria-label="Skill ${esc(chatUserSkill.name)} on. Remove">${skillIcon(chatUserSkill)} ${esc(chatUserSkill.name)} ✕</button>` : '') + (chatSkill ? `<button type="button" class="chat-pill on" data-sk-chip="skill" title="Remove" aria-label="${SKILLS[chatSkill].name} skill on. Remove">${SKILLS[chatSkill].icon} ${SKILLS[chatSkill].name} ✕</button>` : '')
+  setHTML('chat-chips', (chatProject && pjMode !== 'ask' ? `<button type="button" class="chat-pill on" data-sk-chip="mode" title="Remove" aria-label="${pjMode === 'task' ? 'Task' : 'Research'} on. Remove">${pjMode === 'task' ? 'Task' : 'Research'} ✕</button>` : '') + (chatUserSkill ? `<button type="button" class="chat-pill on" data-sk-chip="uskill" title="Remove" aria-label="Skill ${esc(chatUserSkill.name)} on. Remove">${skillIcon(chatUserSkill)} ${esc(chatUserSkill.name)} ✕</button>` : '') + (chatSkill ? `<button type="button" class="chat-pill on" data-sk-chip="skill" title="Remove" aria-label="${SKILLS[chatSkill].name} skill on. Remove">${SKILLS[chatSkill].icon} ${SKILLS[chatSkill].name} ✕</button>` : '')
     + (run ? '<button type="button" class="chat-pill on" data-sk-chip="run" title="Turn off" aria-label="Run code on. Turn off">▶<span class="hide-ph"> Run code</span> ✕</button>' : '')
     + ($('chat-net').dataset.avail && $('chat-net').classList.contains('on') ? '<button type="button" class="chat-pill on hide-ph" data-sk-chip="net" title="Block again" aria-label="Internet for code on. Block again">⛨<span class="hide-ph"> Internet for code</span> ✕</button>' : '')
     + shChatChips() + (typeof cnChips === 'function' ? cnChips() : ''));
@@ -264,7 +268,7 @@ $('chat-text').addEventListener('input', skillRender);
 $('chat-text').addEventListener('input', () => { if (userSkills === null && $('chat-text').value.startsWith('/')) userSkillsLoad().then(() => { if (typeof cmdMenuRender === 'function') cmdMenuRender(); }); });
 $('chat-text').closest('.chat-compose').addEventListener('click', (e) => {
   const chip = e.target.closest('[data-sk-chip]');
-  if (chip) { if (chip.dataset.skChip === 'run') $('chat-run').click(); else if (chip.dataset.skChip === 'net') $('chat-net').click(); else if (chip.dataset.skChip === 'stash') shChatSet(shChatIds().filter((x) => x !== chip.dataset.id)); else if (chip.dataset.skChip === 'connector') cnSet(cnChatIds().filter((x) => x !== chip.dataset.id)); else if (chip.dataset.skChip === 'uskill') chatUserSkillSet(null); else skillSet(null); return; }
+  if (chip) { if (chip.dataset.skChip === 'mode') pjModeSet('ask'); else if (chip.dataset.skChip === 'run') $('chat-run').click(); else if (chip.dataset.skChip === 'net') $('chat-net').click(); else if (chip.dataset.skChip === 'stash') shChatSet(shChatIds().filter((x) => x !== chip.dataset.id)); else if (chip.dataset.skChip === 'connector') cnSet(cnChatIds().filter((x) => x !== chip.dataset.id)); else if (chip.dataset.skChip === 'uskill') chatUserSkillSet(null); else skillSet(null); return; }
   const sug = e.target.closest('[data-sk-sug]');
   if (sug) {
     if (sug.dataset.skSug === 'no') { skillDismissed = $('chat-text').value; skillRender(); return; }

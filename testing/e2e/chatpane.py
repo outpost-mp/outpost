@@ -50,7 +50,7 @@ async def main():
         if not await pg.locator("#pj-wrap.panel-open").count():
             await pg.click("#pj-threads-btn")
         await pg.wait_for_selector(f"#pj-threads .pj-conv-row[data-chat='{th}'] .pj-row-main")
-        assert await pg.locator(f"#pj-threads .pj-conv-row[data-chat='{main_id}'][data-main]").count() == 1
+        assert await pg.locator(f"#pj-threads .pj-conv-row[data-chat='{main_id}']").count() == 0  # the project chat is beside the list, not in it
         await pg.click(f"#pj-threads .pj-conv-row[data-chat='{th}'] .pj-row-main")
         await until(pg, f"location.hash === '#/projects/{pid}/pane/{th}'")
         fr = pg.frame_locator("#pj-frame")
@@ -107,10 +107,10 @@ async def main():
         await pg.click("#pj-pane-full")
         await until(pg, f"location.hash === '#/projects/{pid}/chats/{th}'")
         await until(pg, f"chatCur && chatCur.id === '{th}'")
-        # the project chat's row opens it in the main view, not in the pane
-        if not await pg.locator("#pj-wrap.panel-open").count(): await pg.click("#pj-threads-btn")
-        await pg.click(f"#pj-threads .pj-conv-row[data-chat='{main_id}'] .pj-row-main")
-        await until(pg, f"location.hash === '#/projects/{pid}/chats/{main_id}'")
+        # the way back on top of the thread opens the project chat in the main view
+        await pg.click("#pj-up")
+        await until(pg, f"location.hash === '#/projects/{pid}'")
+        await until(pg, f"chatCur && chatCur.id === '{main_id}'")
         # a narrow window: the pane address falls back to the main view
         await pg.set_viewport_size({"width": 700, "height": 900})
         # A fresh load: a reload right after changing only the hash races the app's own redirect (WebKit hung there).

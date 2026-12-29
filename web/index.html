@@ -263,11 +263,11 @@
           <div class="task-bar pj-bar">
             <div class="task-bar-main">
               <button class="icon-btn task-menu" id="pj-menu" aria-label="Show tasks and menu">☰</button>
-              <span class="pj-title"><h2 aria-level="1"><button type="button" class="pj-name-btn" id="pj-name-btn" aria-haspopup="menu" aria-expanded="false"><span aria-hidden="true">▤</span> <span id="pj-name" dir="auto"></span><span class="pj-caret" aria-hidden="true">⌄</span></button></h2></span>
+              <button type="button" class="link-btn pj-up hidden" id="pj-up"></button><span class="pj-title"><h2 aria-level="1"><button type="button" class="pj-name-btn" id="pj-name-btn" aria-haspopup="menu" aria-expanded="false"><span aria-hidden="true">▤</span> <span id="pj-name" dir="auto"></span><span class="pj-caret" aria-hidden="true">⌄</span></button></h2></span>
               <span class="pj-sub" id="pj-sub"></span>
             </div>
             <div class="task-bar-tools">
-              <button class="small pj-tb" id="pj-threads-btn" aria-controls="pj-panel" aria-expanded="false" title="Show the project's tasks and artifacts">Threads <span class="badge pj-badge hidden" id="pj-threads-n"></span></button>
+              <button class="small pj-tb" id="pj-threads-btn" aria-controls="pj-panel" aria-expanded="false" title="Show the project's threads and artifacts"><span id="pj-threads-w">Threads</span> <span class="badge pj-badge hidden" id="pj-threads-n"></span></button>
             </div>
           </div>
           <div class="pj-conv" id="pj-conv"></div>
@@ -281,7 +281,7 @@
             <a class="icon-btn pj-full hidden" id="pj-pane-full" title="Open this task as a full page" aria-label="Open this task as a full page">↗</a>
             <button class="icon-btn" id="pj-panel-close" aria-label="Close the project pane">✕</button>
           </div>
-          <div class="pj-find" id="pj-find"><input type="search" id="pj-find-in" placeholder="Search threads" aria-label="Search this project's threads and chats" autocomplete="off" spellcheck="false"></div>
+          <div class="pj-find" id="pj-find"><input type="search" id="pj-find-in" placeholder="Search threads" aria-label="Search this project's threads" autocomplete="off" spellcheck="false"><button type="button" class="icon-btn" data-act="proj-conv-new" title="Start a thread yourself, beside the project chat" aria-label="New thread">＋</button></div>
           <div class="pj-panel-b" id="pj-threads" role="tabpanel" aria-labelledby="pj-tab-threads"></div>
           <div class="pj-panel-b hidden" id="pj-context" role="tabpanel" aria-labelledby="pj-tab-context"></div>
           <div class="pj-panel-b pj-rs hidden" id="pj-rs" aria-label="Research"></div>
@@ -309,6 +309,7 @@
           <div class="chat-dock">
             <div class="chat-col">
               <div class="chat-compose">
+                <div class="pj-work hidden" id="pj-work"></div>
                 <div class="pj-starts hidden" id="pj-starts"></div>
                 <div id="chat-skill"></div>
                 <div class="chat-suggest hidden" id="chat-suggest"></div>
@@ -524,7 +525,7 @@
 
     <section data-page="projects" class="hidden">
       <div class="section-head page-head"><h2 aria-level="1">Projects</h2><span class="spacer"></span><button class="primary" data-act="proj-new">＋ New project</button></div>
-      <p class="hint">Files and chats that belong together. Every task starts from the project's current files, and one task works in a project at a time.</p>
+      <p class="hint">Files and chats that belong together. You talk to the project chat; it hands the work to threads and tells you what came out of it.</p>
       <div id="projects-filter" class="nf hidden"><input id="pj-q" type="search" placeholder="Filter projects" aria-label="Filter projects" autocomplete="off"><button class="chip on" data-pjchip="all">All</button><button class="chip" data-pjchip="waiting">Needs you</button><button class="chip" data-pjchip="working">Working</button></div>
       <div id="projects-list"></div>
     </section>
@@ -1771,6 +1772,7 @@
 <script src="ciserver.js"></script>
 <script src="project.js"></script>
 <script src="chat.js"></script>
+<script src="askcard.js"></script>
 <script src="thread.js"></script>
 <script src="files.js"></script>
 <script src="fileview.js"></script>

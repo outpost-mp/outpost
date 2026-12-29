@@ -297,6 +297,8 @@ func (c *Controller) handleChatMeta(w http.ResponseWriter, r *http.Request) {
 		Project *string `json:"project_id"`
 		// Archived hides the chat from the sidebar (a chat in a project cannot be archived).
 		Archived *bool `json:"archived"`
+		// Resolved moves a project thread to the Resolved group of the Threads pane, and back.
+		Resolved *bool `json:"resolved"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&req); err != nil {
 		writeJSON(w, 400, map[string]string{"error": msgBadRequest})
@@ -340,6 +342,11 @@ func (c *Controller) handleChatMeta(w http.ResponseWriter, r *http.Request) {
 	}
 	movedFrom := ""
 	ch.mu.Lock()
+	if req.Resolved != nil && *req.Resolved && ch.ParentID == "" {
+		ch.mu.Unlock()
+		writeJSON(w, 400, map[string]string{"error": "only a thread can be resolved"})
+		return
+	}
 	if req.Archived != nil && *req.Archived {
 		toProject := ch.ProjectID != ""
 		if req.Project != nil {
@@ -357,6 +364,9 @@ func (c *Controller) handleChatMeta(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Archived != nil {
 		ch.Archived = *req.Archived
+	}
+	if req.Resolved != nil {
+		ch.Resolved = *req.Resolved
 	}
 	if req.Group != nil {
 		ch.GroupID = *req.Group
