@@ -390,7 +390,9 @@ func (c *Controller) runScheduledBackup() error {
 		return err
 	}
 	for _, p := range failed { // one is enough to look at
-		os.Remove(p)
+		if p != as { // names have whole seconds: a second failure within one has just taken the older one's name
+			os.Remove(p)
+		}
 	}
 	bc.File = filepath.Base(as)
 	c.recordBackup(bc)
