@@ -1375,8 +1375,10 @@ func (c *Controller) msgAwait(l msgLink) {
 			ch.mu.Lock()
 			busy, title := ch.Busy, ch.Title
 			var last ChatMsg
-			if n := len(ch.Messages); n > 0 {
-				last = ch.Messages[n-1]
+			for i := len(ch.Messages) - 1; i >= 0; i-- {
+				if last = ch.Messages[i]; last.Heard == nil { // a line about a thread is no answer
+					break
+				}
 			}
 			prompt := ""
 			if p := ch.Prompt; p != nil && (p.State == "ask" || p.State == "allow" || p.State == "action") {

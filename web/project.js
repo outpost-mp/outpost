@@ -302,7 +302,7 @@ function pjTaskLine(t, f) {
   const href = pjTaskHref(t);
   const act = t.needs_you ? `<a class="pj-open btn small primary" href="${href}">${t.status === 'awaiting_approval' ? 'Review plan' : t.status === 'awaiting_answers' ? 'Answer' : 'Open'}</a>` : '';
   return `<div class="pj-tline pj-lab dn ${t.resolved ? 'resolved' : ''}"><span class="pj-curve" aria-hidden="true"></span>${statusIcon(taskIconKey(t))}<a class="pj-ttitle" href="${href}">${esc(t.title)}</a>
-    <span class="pj-tmeta ${tone === 'needs' ? 'needs' : tone === 'bad' ? 'bad' : ''}">${esc(pjTaskMeta(t, !(WORKING.includes(t.status) && f && (f.subtasks || []).length)))}</span>${WORKING.includes(t.status) ? pjBar(f && (f.subtasks || []).length ? f.subtasks : ['work']) : ''}${act}</div>${pjSteps(t, f)}`;
+    <span class="pj-tmeta ${tone === 'needs' ? 'needs' : tone === 'bad' ? 'bad' : ''}">${esc(pjTaskMeta(t, !(WORKING.includes(t.status) && f && (f.subtasks || []).length)))}</span>${WORKING.includes(t.status) ? pjBar(f && (f.subtasks || []).length ? f.subtasks : ['work']) : ''}${act}</div>${pjSteps(t, f)}${pjFileChips(t, f)}`;
 }
 function pjTaskCards(ids) {
   if (!(ids || []).length) return '';
@@ -351,6 +351,11 @@ function pjThreadCards(ids, sent) {
     return `<div class="pj-tline pj-thline pj-lab dn ${paneChatSide === id ? 'open' : ''}" data-thread="${esc(id)}"><span class="pj-curve" aria-hidden="true"></span>${pjThreadIcon(c)}${(sent || []).includes(id) ? '<span class="pj-tmeta">Sent to</span>' : ''}<a class="pj-ttitle" href="${pjThreadHref(id)}" title="${esc((c && c.line) || 'Open the thread')}">${esc(c ? c.title : 'Thread')}</a>${more}</div>`;
   }).join('');
   return `<div class="pj-cards-under">${html}</div>`;
+}
+// What the person wrote in a thread, as one light line: the thread answered it there.
+function pjHeard(m) {
+  const h = m.heard, said = (h.said || []).at(-1) || '';
+  return `<div class="chat-answer pj-heard" data-mid="${esc(m.id)}"><span class="pj-curve" aria-hidden="true"></span><span class="pj-heard-t"><span class="muted">You wrote in</span> <a href="${pjThreadHref(h.thread)}">${esc(h.title || 'Thread')}</a><span class="muted">: <q dir="auto">${esc(cut(said, 90))}</q></span>${h.did ? `<span class="pj-heard-d" dir="auto">${esc(h.did)}</span>` : ''}</span></div>`;
 }
 const pjThreadHref = (id) => (pjWide() ? `#/projects/${esc(chatProject || pageArg)}/pane/${esc(id)}` : `#/projects/${esc(chatProject || pageArg)}/chats/${esc(id)}`);
 // Where a thread stands: the controller says it (needs, working, failed, done), with a line about it.
@@ -661,8 +666,8 @@ function pjConvRow(c, feed = {}) {
 function pjGroups(p) {
   const feed = {}; ((pjData && pjDataFor === p.id && pjData.feed) || []).forEach((f) => { feed[f.id] = f; });
   const threads = (pjConvsFor === p.id ? pjConvs : []).filter(pjIsThread), ids = new Set(threads.map((c) => c.id));
-  const groups = { waiting: [], working: [], idle: [], resolved: [] };
-  threads.forEach((c) => groups[pjThreadGroup(c)].push({ c, at: c.updated, text: fold([c.title, c.line, ...pjThreadTasks(c.id).map((t) => t.title)].join(' ')), html: () => pjConvRow(c, feed) }));
+  const groups = { pinned: [], waiting: [], working: [], idle: [], resolved: [] };
+  threads.forEach((c) => groups[pjListGroup(c)].push({ c, at: c.updated, text: fold([c.title, c.line, ...pjThreadTasks(c.id).map((t) => t.title)].join(' ')), html: () => pjConvRow(c, feed) }));
   projectTasks(p.id).filter((t) => !ids.has(t.chat_id)).forEach((t) => groups[projectGroup(t)].push({ t, at: t.updated, text: pjTaskText(t, feed[t.id]), html: () => pjRow(t, feed[t.id]) }));
   Object.values(groups).forEach((g) => g.sort((x, y) => new Date(y.at) - new Date(x.at)));
   return groups;
@@ -712,7 +717,7 @@ function renderPjPanel(p) {
     return `<section class="pj-sec resolved"><div class="pj-sec-h"><button class="small" data-act="proj-res-back">‹ Back</button><b>Resolved</b><span class="pj-n">· ${g.length}</span></div>${g.slice(0, PJ_RES_MAX).map((r) => r.html()).join('')}${g.length > PJ_RES_MAX ? `<p class="pj-none">Showing the newest ${PJ_RES_MAX}. Search above to find older ones.</p>` : ''}</section>`;
   }
   if (q) { // a search shows matches in every group, Resolved open
-    const body = sec('waiting', 'Needs you') + sec('working', 'Working') + sec('idle', 'Idle') + sec('resolved', 'Resolved');
+    const body = sec('pinned', 'Pinned') + sec('waiting', 'Needs you') + sec('working', 'Working') + sec('idle', 'Idle') + sec('resolved', 'Resolved');
     return body || `<p class="pj-none">Nothing matches “${esc(pjQuery.trim())}”.</p>`;
   }
   const shown = arts.slice(0, PJ_ARTS_ROW);
@@ -723,6 +728,7 @@ function renderPjPanel(p) {
     : `<section class="pj-sec arts"><div class="pj-sec-h"><b>Artifacts</b><span class="pj-n">${got ? '· 0' : ''}</span>${up}</div><p class="pj-none">${got ? `Screenshots, builds, result files, files you upload, pull requests and the project's ${pjIsOwner(p) ? '<button class="link-btn" data-act="proj-stash">searchable files</button>' : 'searchable files'} show here.` : 'Loading…'}</p></section>`;
   const none = n ? '' : `<div class="pj-none pj-th-empty"><div class="pj-th-icons" aria-hidden="true">${statusIcon('work')}${statusIcon('needs')}${statusIcon('done')}</div><p>The project chat gives each piece of work a thread. They show up here, with what they are doing and anything waiting on you.</p></div>`;
   return `${artsSec}
+    ${sec('pinned', 'Pinned')}
     ${sec('waiting', 'Needs you')}
     ${sec('working', 'Working')}
     ${sec('idle', 'Idle', groups.idle.length > 1 && !pjFolded.has('idle') ? '<span class="spacer"></span><button class="link-btn" data-act="proj-resolve-all">Resolve all</button>' : '')}
@@ -842,6 +848,7 @@ function pjPaneChrome() {
   $('pj-wrap').classList.toggle('pane-task', inSub);
   $('pj-wrap').classList.toggle('pane-chat', inChat);
   pjFrame(inChat ? paneChatSide : '');
+  pjStepButtons();
   $('pj-tabs').classList.toggle('hidden', inSub);
   $('pj-find').classList.toggle('hidden', inSub || pjTabNow() !== 'threads');
   $('pj-pane-back').classList.toggle('hidden', !inSub);
@@ -994,6 +1001,7 @@ $('pj-frame').addEventListener('load', (e) => {
 // The frame says where it goes: a new thread got its id, or a link in it leads somewhere else.
 window.addEventListener('message', (e) => {
   if (e.origin !== location.origin || !e.data || !e.data.outpost || e.source !== $('pj-frame').contentWindow) return;
+  if (threadViewMessage(e.data)) return; // a file to show beside it, or the next thread (filebeside.js, threadstep.js)
   if (e.data.esc) { if (page === 'project' && paneChatSide && !document.querySelector('.overlay:not(.hidden), .menu[open], .ctx-menu:not(.hidden)')) location.hash = '#/projects/' + pageArg; return; }
   if (e.data.thread && page === 'project' && paneChatSide === 'new') {
     $('pj-frame').dataset.chat = pageArg + '/' + e.data.thread; // already showing it: no reload

@@ -62,6 +62,8 @@ func (s *pullStub) serve(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintf(w, "[%s,%s,%s,%s]", own, task, stranger, fork)
 	case p == "/pulls/1":
 		fmt.Fprint(w, own)
+	case p == "/pulls/2":
+		fmt.Fprint(w, task)
 	case p == "/pulls/3":
 		fmt.Fprint(w, stranger)
 	case p == "/pulls/1/merge" && r.Method == "PUT":

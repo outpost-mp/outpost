@@ -57,7 +57,7 @@ function fvEntry(a) {
   const media = a.querySelector('img, video'), file = fvName(a);
   const kind = media ? (media.tagName === 'VIDEO' ? 'video' : 'img') : fvKind(file);
   const name = /\.\w{1,6}$/.test(file) ? file : (a.getAttribute('title') || file);
-  return { a, url: a.dataset.viewSrc || a.getAttribute('href'), dl: a.dataset.viewDl || a.getAttribute('href'), name, file, kind };
+  return { a, url: a.dataset.viewSrc || a.getAttribute('href'), dl: a.dataset.viewDl || a.getAttribute('href'), name, file, kind: a.dataset.viewKind || kind, path: a.dataset.viewPath || name };
 }
 
 function fvOpen(a) {
@@ -65,6 +65,11 @@ function fvOpen(a) {
   fv.list = [...scope.querySelectorAll('a[href]')].filter((x) => fvLink(x) && (x === a || x.offsetParent !== null)).map(fvEntry);
   fv.i = fv.list.findIndex((e) => e.a === a);
   if (fv.i < 0) { fv.list = [fvEntry(a)]; fv.i = 0; }
+  if (fvBesideOpen(a)) return; // beside the thread it was opened from (filebeside.js)
+  fvStart();
+}
+
+function fvStart() {
   fv.back = document.activeElement;
   if (!fv.el) {
     fv.el = document.createElement('div');
@@ -73,7 +78,7 @@ function fvOpen(a) {
     fv.el.setAttribute('role', 'dialog');
     fv.el.setAttribute('aria-modal', 'true');
     fv.el.setAttribute('aria-label', 'File viewer');
-    fv.el.innerHTML = `<div class="fv-bar"><span class="fv-name" dir="auto"></span><span class="fv-n"></span><span class="spacer"></span>
+    fv.el.innerHTML = `<div class="fv-bar"><span class="fv-name" dir="auto"></span><span class="fv-n"></span><span class="spacer"></span>${FV_TOOLS}
       <a class="fv-btn fv-dl" download data-no-view>Download</a><a class="fv-btn fv-tab" target="_blank" rel="noopener" data-no-view>Open in new tab</a>
       <button class="fv-btn fv-x" type="button" aria-label="Close" title="Close (Esc)">✕</button></div>
       <button class="fv-nav fv-prev" type="button" aria-label="Previous file" title="Previous (←)">‹</button>
@@ -123,7 +128,7 @@ async function fvShow() {
   dl.href = e.dl; dl.setAttribute('download', e.file);
   fv.el.querySelector('.fv-tab').href = e.url;
   fv.el.querySelectorAll('.fv-nav').forEach((b) => { b.hidden = fv.list.length < 2; });
-  stage.textContent = ''; stage._h = null;
+  stage.textContent = ''; stage._h = null; fvToolsReset();
   if (e.kind === 'img' || e.kind === 'video' || e.kind === 'audio') {
     const m = document.createElement(e.kind);
     m.src = e.url;
@@ -138,7 +143,7 @@ async function fvShow() {
     return;
   }
   if (seq !== fv.seq || !fv.el) return; // another file was picked meanwhile
-  const { text, cut } = got;
+  const { text, cut } = got; fv.text = text.includes('\u0000') ? '' : text;
   const more = cut ? `<p class="hint">Showing the first ${bytes(FV_MAX)}. Download the file for the rest.</p>` : '';
   if (text.includes('\u0000')) {
     setHTML(stage, '<div class="fv-page"><p class="muted">A binary file, so there is nothing to read here. Use Download to save it.</p></div>');
@@ -149,7 +154,7 @@ async function fvShow() {
     const [h, ...body] = rows.slice(0, 1000);
     const capped = rows.length > 1000 ? '<p class="hint">Showing the first 1000 rows. Download the file for all of them.</p>' : '';
     setHTML(stage, `<div class="fv-page"><div class="fb-table fv-table"><table><thead><tr>${(h || []).map((c) => `<th>${esc(c)}</th>`).join('')}</tr></thead><tbody>${body.map((r) => `<tr>${r.map((c) => `<td title="${esc(c)}">${esc(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>${capped}${more}</div>`);
-    fvReadable(stage.querySelector('.fv-table'), e.name);
+    fvReadable(stage.querySelector('.fv-table'), e.name); fvToolsReady();
     return;
   }
   let shown = text, path = e.file;
@@ -158,7 +163,7 @@ async function fvShow() {
     if (!/\.json$/i.test(path)) path += '.json';
   }
   setHTML(stage, `<div class="fv-page">${more}<pre class="out code fv-code">${numbered(shown, path)}</pre></div>`);
-  fvReadable(stage.querySelector('.fv-code'), e.name);
+  fvReadable(stage.querySelector('.fv-code'), e.name); fvToolsReady();
 }
 
 // The part that scrolls takes the focus, so Page Down, End and the arrows move the text. Not when a button the person chose
@@ -194,6 +199,7 @@ function fvStep(d) {
 
 function fvClose() {
   if (!fv.el) return;
+  fvToolsReset(); fvBeside('');
   fv.el.remove();
   fv.el = null;
   fv.list = [];
@@ -214,11 +220,15 @@ document.addEventListener('click', (e) => {
 document.addEventListener('keydown', (e) => {
   if (!fv.el || loginFor !== null) return; // under the sign-in page it takes no keys
   if (e.altKey || e.ctrlKey || e.metaKey) return; // the browser's own: Alt+← is Back
+  const out = fv.side && !fv.el.contains(e.target) && e.target !== document.body; // beside a thread the rest of the page keeps its keys
+  if (out && e.key !== 'Escape' || e.target.classList.contains('fv-find') && e.key !== 'Escape' && e.key !== 'Tab') return;
+  if (out && document.querySelector('.overlay:not(.hidden), .menu[open], .ctx-menu:not(.hidden)')) return;
   if (e.key === 'Escape') { e.preventDefault(); fvClose(); }
   else if (e.key === 'ArrowLeft' && !/^(VIDEO|AUDIO)$/.test(document.activeElement && document.activeElement.tagName)) fvStep(-1);
   else if (e.key === 'ArrowRight' && !/^(VIDEO|AUDIO)$/.test(document.activeElement && document.activeElement.tagName)) fvStep(1);
+  else if (e.key === 'Tab' && fv.side) return; // the thread beside it can be reached
   else if (e.key === 'Tab') { // keep focus inside the viewer
-    const f = [...fv.el.querySelectorAll('a, button:not([hidden]), video, audio, [tabindex="0"]')];
+    const f = [...fv.el.querySelectorAll('a, input:not([hidden]), button:not([hidden]), video, audio, [tabindex="0"]')];
     const k = f.indexOf(document.activeElement);
     const n = f[(k + (e.shiftKey ? -1 : 1) + f.length) % f.length];
     if (n) n.focus();

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"path"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -33,7 +34,10 @@ type feedStep struct {
 	Status string `json:"status"` // pending | running | reviewing | done | failed
 }
 
-const maxFeedSteps = 30
+const (
+	maxFeedSteps = 30
+	maxFeedFiles = 8
+)
 
 type feedTask struct {
 	ID       string        `json:"id"`
@@ -42,7 +46,9 @@ type feedTask struct {
 	Subtasks []string      `json:"subtasks"`
 	Steps    []feedStep    `json:"steps,omitempty"`  // the plan's subtasks by title, for the checklist under a task card in the project chat
 	Result   string        `json:"result,omitempty"` // the last round's result note
-	PR       string        `json:"pr,omitempty"`     // the pull request the task's git export opened, newest
+	Files    []string      `json:"files,omitempty"`  // the first files the task wrote in its last round, to open from its thread
+	FilesN   int           `json:"files_n,omitempty"`
+	PR       string        `json:"pr,omitempty"` // the pull request the task's git export opened, newest
 }
 
 type projectArtifact struct {
@@ -161,6 +167,7 @@ func (t *Task) feedLocked() feedTask {
 	if len(f.Requests) == 0 { // older tasks kept the first request only in Prompt
 		f.Requests = append(f.Requests, feedRequest{Text: clip(t.Prompt, overviewPromptChars), Time: t.Created, Round: 1})
 	}
+	f.Files, f.FilesN = slices.Clone(t.Touched[:min(len(t.Touched), maxFeedFiles)]), len(t.Touched)
 	for _, st := range t.Subtasks {
 		f.Subtasks = append(f.Subtasks, st.Status)
 	}

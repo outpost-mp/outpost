@@ -251,14 +251,15 @@ func TestThreadAnswersReportedOnce(t *testing.T) {
 	if rep.Role != "user" || rep.Auto != "2 threads" || !strings.Contains(rep.Text, "First look") || !strings.Contains(rep.Text, "Second look") || !strings.Contains(rep.Text, "From Outpost") {
 		t.Fatalf("report %+v", rep)
 	}
-	// The owner types into a thread: no report.
+	// The owner types into a thread: no report, only one line about it that nobody answers (project_note.go).
 	chatDo(chatMux(c), "POST", "/api/chats/"+ths[0].ID+"/messages", `{"text":"thanks, one more thing"}`)
 	waitChatIdle(t, ths[0], 4)
 	time.Sleep(2500 * time.Millisecond)
 	main.mu.Lock()
 	n = len(main.Messages)
+	heard := main.Messages[n-1].Heard
 	main.mu.Unlock()
-	if n != 4 {
+	if n != 5 || heard == nil || heard.Said[0] != "thanks, one more thing" {
 		t.Fatalf("an owner message in a thread reported upward (%d messages)", n)
 	}
 	_ = p

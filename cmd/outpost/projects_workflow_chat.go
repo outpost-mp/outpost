@@ -221,9 +221,9 @@ func (pp *projectPulls) startWorkflow(s workflowServer, a workflowArgs, branch s
 	fileCtx, fileCancel := context.WithTimeout(pp.ctx, time.Minute)
 	file, fileOK := workflowText(fileCtx, s, a.Workflow, branch)
 	fileCancel()
-	canonical, _ := json.Marshal(inputs)
-	grant := grantID("workflow", s.same, a.Workflow, branch, file, string(canonical))
-	auto := fileOK && granted(pp.p, grant) && pp.asksToStart(s.name, a.Workflow, branch, inputs)
+	grant := startKey(s, a.Workflow, branch, file, inputs)
+	clicked := fileOK && pp.clicked(grant)
+	auto := clicked || fileOK && granted(pp.p, grant) && pp.asksToStart(s.name, a.Workflow, branch, inputs)
 	card := &ChatPrompt{State: "action", Kind: toolStartWorkflow, NoAlways: !fileOK, ID: newID("act"),
 		Title:   fmt.Sprintf("Start %s on %s?", a.Workflow, s.name),
 		What:    fmt.Sprintf("%s, branch %s", s.repo, branch),
@@ -266,7 +266,7 @@ func (pp *projectPulls) startWorkflow(s workflowServer, a workflowArgs, branch s
 			return "error: the workflow file changed, so nothing was started. The person can ask again."
 		}
 	}
-	if auto && !granted(pp.p, grant) {
+	if auto && !clicked && !granted(pp.p, grant) {
 		return "error: Always allow was taken back, so nothing was started"
 	}
 	also := ""
@@ -283,7 +283,10 @@ func (pp *projectPulls) startWorkflow(s workflowServer, a workflowArgs, branch s
 	how := ""
 	if auto {
 		how = " without asking (Always allow)"
-		detail += " (without a card)"
+		if clicked {
+			how = " on your click"
+		}
+		detail += " (without a card:" + how + ")"
 	}
 	if err := now.Start(ctx, a.Workflow, branch, inputs); err != nil {
 		pp.c.auditAs(who.ID, who.Name, "", "workflow.start", clipText(detail+": failed", 400))
@@ -291,7 +294,7 @@ func (pp *projectPulls) startWorkflow(s workflowServer, a workflowArgs, branch s
 		return "error: " + err.Error()
 	}
 	pp.c.auditAs(who.ID, who.Name, "", "workflow.start", clipText(detail, 400))
-	pp.c.markDone(pp.chatID, pp.asked.id, "start:"+a.Workflow)
+	pp.c.markDone(pp.chatID, pp.asked.id, "start:"+a.Workflow, "click:"+grant)
 	note(fmt.Sprintf("Started %s on %s%s", a.Workflow, branch, how))
 	return fmt.Sprintf("Started %s on branch %s on %s%s. The run shows up in workflows within a few seconds; how it ends is there too.%s", a.Workflow, branch, s.name, how, also)
 }
@@ -333,6 +336,12 @@ func (pp *projectPulls) otherChecks(ctx context.Context, sha string) (string, bo
 		return "", false
 	}
 	return "On " + s.name + ": " + strings.Join(parts, ", "), bad
+}
+
+// startKey names one start exactly: the file as it is, on this server and branch, with these inputs.
+func startKey(s workflowServer, workflow, branch, file string, inputs map[string]string) string {
+	canonical, _ := json.Marshal(inputs)
+	return grantID("workflow", s.same, workflow, branch, file, string(canonical))
 }
 
 // workflowText is the workflow file on a branch.

@@ -22,6 +22,7 @@ type AskCard struct {
 	Text      string     `json:"text,omitempty"` // what is good to know first
 	Questions []Question `json:"questions"`
 	Steps     []string   `json:"steps,omitempty"` // of a plan
+	Acts      []AskAct   `json:"acts,omitempty"`  // what a click on a choice merges or starts (project_click.go), for the page
 	// Written for the page only:
 	Answer string       `json:"answer,omitempty"`
 	Closed bool         `json:"closed,omitempty"` // it no longer waits, answered or not
@@ -130,6 +131,9 @@ func askOfTaskLocked(t *Task) *AskCard {
 			a := &AskCard{Kind: "plan", Task: t.ID, Msg: m.ID, Text: m.Plan.Summary, Questions: []Question{{ID: "plan", Question: "Start this plan?"}}}
 			if t.HoldReason != "" {
 				a.Text = strings.TrimSpace(a.Text + "\n\n" + upperFirst(t.HoldReason) + ".")
+			}
+			if t.PlanOnly && t.Round == 1 {
+				a.Text = strings.TrimSpace(a.Text + "\n\n" + upperFirst(planOnlyHold) + ".")
 			}
 			for _, s := range m.Plan.Subtasks {
 				if len(a.Steps) < askMaxSteps {
@@ -254,6 +258,9 @@ func (c *Controller) chatForPage(ch *Chat) []byte {
 			} else if th := c.getChat(post.Items[i].ID); th != nil {
 				th.mu.Lock()
 				a.answeredIn(th.Messages)
+				if k := th.msgIndex(a.Msg); k >= 0 {
+					a.Acts = th.Messages[k].Acts
+				}
 				th.mu.Unlock()
 			} else {
 				a.Closed = true
@@ -275,11 +282,11 @@ func (c *Controller) chatForPage(ch *Chat) []byte {
 			if p := posts[m.ID]; p != nil {
 				m.Status = p
 			}
-			if m.Role != "assistant" || m.Error != "" || m.Status != nil {
+			if m.Role != "assistant" || m.Error != "" || m.Status != nil || m.Heard != nil {
 				continue
 			}
 			if rest, q, ok := splitAsk(m.Text); ok {
-				a := &AskCard{Kind: "reply", Msg: m.ID, Text: rest, Questions: []Question{q}}
+				a := &AskCard{Kind: "reply", Msg: m.ID, Text: rest, Questions: []Question{q}, Acts: m.Acts}
 				a.answeredIn(kept)
 				if remember {
 					a.offerMemory(facts)
