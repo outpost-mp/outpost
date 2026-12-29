@@ -206,6 +206,7 @@ func cleanEditedPlan(cur, in *Plan) (*Plan, error) {
 		*f = strings.TrimSpace(*f)
 	}
 	p.TestEdited = cur.TestEdited || p.TestCommand != strings.TrimSpace(cur.TestCommand)
+	p.SetupEdited = cur.SetupEdited || p.SetupCommand != strings.TrimSpace(cur.SetupCommand)
 	if p.Title == "" {
 		return nil, errors.New("give the plan a title")
 	}

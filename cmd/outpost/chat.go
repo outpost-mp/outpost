@@ -121,6 +121,9 @@ type ChatMsg struct {
 	Threads  []string `json:"threads,omitempty"`
 	SentTo   []string `json:"sent_to,omitempty"` // the ones of Threads that were there already and got a message
 	research string   // the research question this answer asked for, started after it is saved
+	// filesFrom is the paid service that answered the message these files came with, "" for the nodes; checked again when
+	// a waiting message is delivered (filesAllowed).
+	filesFrom string
 }
 
 type Chat struct {
