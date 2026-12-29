@@ -72,6 +72,7 @@ type projectReads struct {
 	arts string
 	// artsHeld: a paid model answers, so the Artifacts tools refuse; held is the line for the person once it tried.
 	artsHeld bool
+	images   []llmImage // pictures attached to the conversation, for a paid model; they go with its first message
 	held     string
 }
 
@@ -231,7 +232,7 @@ type projectStep func(ctx context.Context, req llmRequest) (*llmResponse, error)
 // use tools, so the caller answers without them. onNote (may be nil) gets
 // the chips so far after each tool call.
 func projectToolLoop(ctx context.Context, step projectStep, system, user string, maxOut, resCap, budget int, pr *projectReads, onNote func([]string)) (*llmResponse, error) {
-	msgs := []agentMsg{{Role: "user", Text: user}}
+	msgs := []agentMsg{{Role: "user", Text: user, Images: pr.images}}
 	calls, parseFails := 0, 0
 	for round := 0; ; round++ {
 		compactMsgs(msgs, budget)

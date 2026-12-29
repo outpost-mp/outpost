@@ -450,12 +450,16 @@ func (c *Controller) ciFailed(t *Task, p *Project, sha string, round int, names,
 // ciFixRun is one fix attempt: it takes the project's slot, checks that the branch is still at the
 // commit CI judged, runs a fix with the CI output, re-runs the tests and pushes.
 func (c *Controller) ciFixRun(ctx context.Context, t *Task, p *Project, sha string, round int, names, text string, attempt int) {
+	slot := c.taskSlot(t)
+	if slot == nil {
+		return // the project was deleted
+	}
 	select {
-	case p.slot <- struct{}{}:
+	case slot <- struct{}{}:
 	case <-ctx.Done():
 		return
 	}
-	defer func() { <-p.slot }()
+	defer func() { <-slot }()
 	if ctx.Err() != nil {
 		return // stopped, and the status says so already
 	}
@@ -477,7 +481,7 @@ func (c *Controller) ciFixRun(ctx context.Context, t *Task, p *Project, sha stri
 		done("CI fix skipped: the task has moved on since the checks ran.")
 		return
 	}
-	if head, err := c.git(ctx, p, p.repoDir(), "rev-parse", "HEAD"); err != nil || strings.TrimSpace(head) != sha {
+	if head, err := c.taskGit(ctx, p, t, "rev-parse", "HEAD"); err != nil || strings.TrimSpace(head) != sha {
 		done("CI fix skipped: the branch has changed since the checks ran.")
 		return
 	}

@@ -487,6 +487,10 @@ func readClaudeStream(body io.Reader, live Sink) (*Response, error) {
 	return r, nil
 }
 
+func claudeImage(img Image) map[string]any {
+	return map[string]any{"type": "image", "source": map[string]string{"type": "base64", "media_type": img.Media, "data": img.B64}}
+}
+
 // claudeUser is the user turn: plain text, or image blocks followed by the text.
 func claudeUser(req Request) any {
 	if len(req.Images) == 0 {
@@ -494,7 +498,7 @@ func claudeUser(req Request) any {
 	}
 	blocks := make([]map[string]any, 0, len(req.Images)+1)
 	for _, img := range req.Images {
-		blocks = append(blocks, map[string]any{"type": "image", "source": map[string]string{"type": "base64", "media_type": img.Media, "data": img.B64}})
+		blocks = append(blocks, claudeImage(img))
 	}
 	return append(blocks, map[string]any{"type": "text", "text": req.User})
 }

@@ -488,7 +488,7 @@ func (c *Controller) answerWithProject(ctx context.Context, infer inferFn, model
 // answerProjectCloud answers a project conversation with the project's cloud planner by the code the
 // old project conversation used (answerProjectChat), on a copy of the chat's messages.
 func (c *Controller) answerProjectCloud(ctx context.Context, ch *Chat, p *Project, pick *cloudPick) ChatMsg {
-	pc := &projectChat{conv: ch, chatID: ch.ID, pick: pick, onReading: func(n []string) {
+	pc := &projectChat{conv: ch, chatID: ch.ID, pick: pick, att: ch.attachments(), onReading: func(n []string) {
 		ch.mu.Lock()
 		ch.Reading = n
 		ch.mu.Unlock()

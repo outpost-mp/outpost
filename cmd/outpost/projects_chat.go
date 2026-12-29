@@ -74,8 +74,9 @@ type projectChat struct {
 	conv      *Chat
 	chatID    string
 	onReading func([]string)
-	opinion   *opinionUse // answer again with this second opinion (chat_opinion.go)
-	pick      *cloudPick  // the paid model picked for this answer; nil: the project's planner answers
+	opinion   *opinionUse            // answer again with this second opinion (chat_opinion.go)
+	pick      *cloudPick             // the paid model picked for this answer; nil: the project's planner answers
+	att       map[string]*attachment // documents and pictures of its messages, for a paid model (chat_cloud_files.go)
 }
 
 type projectChatView struct {
@@ -477,7 +478,24 @@ func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *proj
 	p.mu.Unlock()
 	scope := offerScope{project: p, declinedFrom: pc.conv, pick: pc.pick}
 	system := c.projectChatSystemFor(p, uid) + projectNoRunHelp + projectThreadText(pc.conv) + c.offerPrompt(scope)
-	user := projectChatTranscript(hist, projectChatHistory)
+	for i := range hist { // a picture sent without words is still a message (as on the nodes, chatHistoryDocs)
+		if a := pc.att[hist[i].ID]; a != nil && hist[i].Text == "" && len(a.images)+a.older > 0 {
+			hist[i].Text = "Describe this image."
+		}
+	}
+	var files cloudFiles
+	if isCloudPlanner(planner) && len(pc.att) > 0 {
+		noPictures := ""
+		if verr := c.checkPlannerVision(planner, orModel); verr != nil {
+			noPictures = "Pictures were not sent: " + verr.Error() + "."
+		}
+		from := len(hist)
+		if parts := transcriptParts(hist, projectChatHistory, nil); len(parts) > 0 {
+			from = parts[0].at
+		}
+		files = prepareCloudFiles(hist, from, pc.att, cloudDocRoom(planner, model, orModel), noPictures)
+	}
+	user := projectChatTranscriptWith(hist, projectChatHistory, files.after)
 	last := ""
 	for i := len(hist) - 1; i >= 0; i-- {
 		if hist[i].Role == "user" {
@@ -498,6 +516,7 @@ func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *proj
 	}
 	if isCloudPlanner(planner) {
 		maxOut = cloudProjectChatOut
+		budget += files.chars // or what the tools read would be dropped to make room for the documents
 		if planner == "openrouter" {
 			who = "OpenRouter · " + openRouterLabel(orModel)
 		} else {
@@ -585,6 +604,7 @@ func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *proj
 	pr.fromGit = p.GitURL != ""
 	pr.withArtifacts(p.artifactsDir())
 	pr.artsHeld = isCloudPlanner(planner)
+	pr.images = files.images
 	if pc.conv != nil {
 		pr.thread = func(ref string) string { return c.threadTranscript(p, uid, ref) }
 	}
@@ -596,7 +616,8 @@ func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *proj
 		}
 	}
 	// prior: the conversation held outside text before this answer (not a mark on the answer itself)
-	ws := &webStats{carried: pc.opinion != nil, prior: chatOutside(pc.conv)}
+	// documents and pictures are text nobody typed here, as on the nodes (ChatMessage.carried)
+	ws := &webStats{carried: pc.opinion != nil || len(pc.att) > 0, prior: chatOutside(pc.conv)}
 	for _, m := range hist {
 		if m.Role != "user" {
 			continue
@@ -653,16 +674,16 @@ func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *proj
 		} else {
 			sys += projectNoWebHelp
 		}
-		resp, err = step(ctx, llmRequest{System: sys, User: u, MaxTokens: maxOut, Label: "Project chat"})
+		resp, err = step(ctx, llmRequest{System: sys, User: u, Images: files.images, MaxTokens: maxOut, Label: "Project chat"})
 	}
 	if err == nil {
 		text = resp.Text
 	}
 	switch {
 	case errors.Is(ctx.Err(), context.Canceled):
-		return ProjectChatMsg{Who: who, Error: "stopped", Cost: cost, Reads: pr.Notes, Held: pr.held}
+		return ProjectChatMsg{Who: who, Error: "stopped", Cost: cost, Reads: pr.Notes, Held: joinNotes(files.note(), pr.held)}
 	case err != nil:
-		return ProjectChatMsg{Who: who, Error: explainErr(err), Cost: cost, Reads: pr.Notes, Held: pr.held}
+		return ProjectChatMsg{Who: who, Error: explainErr(err), Cost: cost, Reads: pr.Notes, Held: joinNotes(files.note(), pr.held)}
 	}
 	if ws.problem != "" {
 		pr.note(clip(ws.problemNote(), 120))
@@ -673,7 +694,7 @@ func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *proj
 	scope.known = ws.knownURL
 	msg := c.projectBlocks(p, pc.chatID, text, scope, ws.tainted() || pr.outside || chatOutside(pc.conv))
 	guardEmptyAnswer(&msg, 0)
-	msg.Who, msg.Cost, msg.Reads, msg.Held = who, cost, pr.Notes, pr.held
+	msg.Who, msg.Cost, msg.Reads, msg.Held = who, cost, pr.Notes, joinNotes(files.note(), pr.held)
 	if memInfer != nil && c.memorySuggestOn() {
 		pc.mu.Lock()
 		ask := pc.MemTries < maxMemoryTries
@@ -869,14 +890,14 @@ func splitTaskBlocks(text string) (string, []string) {
 	return rest, asks
 }
 
-// projectChatTranscript writes the conversation as text, keeping the newest
-// messages that fit budget characters.
-func projectChatTranscript(msgs []ProjectChatMsg, budget int) string {
-	var parts []string
+// transcriptParts writes the newest messages that fit budget characters, one line each. What was attached to a
+// message does not count: it has a limit of its own (chat_cloud_files.go).
+func transcriptParts(msgs []ProjectChatMsg, budget int, after map[string]string) []transcriptPart {
+	var parts []transcriptPart
 	used := 0
 	for i := len(msgs) - 1; i >= 0; i-- {
 		m := msgs[i]
-		if m.Text == "" && len(m.Tasks) == 0 {
+		if m.Text == "" && len(m.Tasks) == 0 && after[m.ID] == "" {
 			continue
 		}
 		who := "Owner"
@@ -899,9 +920,28 @@ func projectChatTranscript(msgs []ProjectChatMsg, budget int) string {
 			break
 		}
 		used += len(line) + 2
-		parts = append([]string{line}, parts...)
+		parts = append([]transcriptPart{{i, line}}, parts...)
 	}
-	return "The conversation so far (newest last). Answer the owner's last message.\n\n" + strings.Join(parts, "\n\n")
+	return parts
+}
+
+type transcriptPart struct {
+	at   int // index of the message
+	line string
+}
+
+// projectChatTranscript writes the conversation as text, keeping the newest messages that fit budget characters.
+func projectChatTranscript(msgs []ProjectChatMsg, budget int) string {
+	return projectChatTranscriptWith(msgs, budget, nil)
+}
+
+// projectChatTranscriptWith puts after behind the message with that id (attached documents).
+func projectChatTranscriptWith(msgs []ProjectChatMsg, budget int, after map[string]string) string {
+	var lines []string
+	for _, p := range transcriptParts(msgs, budget, after) {
+		lines = append(lines, p.line+after[msgs[p.at].ID])
+	}
+	return "The conversation so far (newest last). Answer the owner's last message.\n\n" + strings.Join(lines, "\n\n")
 }
 
 func sortTasksByCreated(list []*Task) {
@@ -924,8 +964,12 @@ func (c *Controller) projectChatSystemFor(p *Project, uid string) string {
 // prompt cache.
 func projectGuidance(p *Project, main bool) string {
 	p.mu.Lock()
-	name, instr, test, gitURL, branch := p.Name, p.Instructions, p.TestCommand, p.GitURL, p.GitBranch
+	name, instr, test, gitURL, branch, trees, base := p.Name, p.Instructions, p.TestCommand, p.GitURL, p.GitBranch, p.GitTasks, p.GitBase
 	p.mu.Unlock()
+	order := "they run one at a time in the order you write them"
+	if trees {
+		order = "they run at the same time, and none sees another's changes, so work that builds on other work belongs in the same task, or in one you start after that pull request is merged; do not give two tasks the same files to change"
+	}
 	var b strings.Builder
 	fmt.Fprintf(&b, `You are the lead for the software project %q in Outpost, a self-hosted cluster that plans and writes code with the computers on the owner's network. You talk with the owner about this project. You can see the project's state below; you cannot change files or run commands yourself.
 
@@ -935,14 +979,16 @@ func projectGuidance(p *Project, main bool) string {
 A complete request for the planner: what to change and why, the files involved, how to check it.
 [/start task]
 
-Rules: start a task only when the owner asks for work or agrees to your suggestion; answer questions directly. One task per independent piece of work, at most %d; they run one at a time in the order you write them. Do not start a task that repeats one that is already waiting or working. Keep answers short and plain, and say what you started.
+Rules: start a task only when the owner asks for work or agrees to your suggestion; answer questions directly. One task per independent piece of work, at most %d; %s. Do not start a task that repeats one that is already waiting or working. Keep answers short and plain, and say what you started.
 
 When a task or research you started finishes, a message marked "From Outpost" tells you what came out of it. Then keep working on the owner's original request with it: start the next step if it is clear, and ask the owner only if a real decision is left. Do not just repeat the findings back.
-`, name, routeGuidanceFor(main), maxChatTasks)
+`, name, routeGuidanceFor(main), maxChatTasks, order)
 	if test != "" {
 		fmt.Fprintf(&b, "\nTest command: %s\n", test)
 	}
-	if gitURL != "" {
+	if gitURL != "" && trees {
+		fmt.Fprintf(&b, "Git: each task starts from the newest commit of %s, works on a branch of its own and is pushed there, with a pull request to %s if the project opens them. The files you see are those of %s: a task's changes are not in them until its branch is merged.\n", base, base, base)
+	} else if gitURL != "" {
 		fmt.Fprintf(&b, "Git: each finished task is committed to branch %s.\n", branch)
 	}
 	if s := strings.TrimSpace(instr); s != "" {

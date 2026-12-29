@@ -166,14 +166,15 @@ func (c *Controller) applyAttachments(t *Task, files []attachedFile) error {
 		}
 		if strings.HasSuffix(strings.ToLower(f.Name), ".zip") {
 			dest := t.repoDir()
-			if t.repo != "" { // the project's: nothing in it changes while the task may still be refused
+			waits := t.repo != "" || t.GitBranch != ""
+			if waits { // the project's, or a copy that is not made yet: nothing in it changes while the task may still be refused
 				dest = t.startDir()
 			}
 			n, err := unpackAttachedZip(f.Data, dest)
 			if err == nil && n > 0 { // with nothing to use there may be no folder yet
 				err = syncTree(dest)
 			}
-			if err == nil && t.repo != "" {
+			if err == nil && waits {
 				err = t.startFits()
 			}
 			if err != nil {
@@ -365,15 +366,16 @@ func (c *Controller) placeStart(ctx context.Context, t *Task) bool {
 		return true
 	}
 	if p := c.getProject(t.ProjectID); p != nil {
+		slot := c.taskSlot(t)
 		select {
-		case p.slot <- struct{}{}:
+		case slot <- struct{}{}:
 		default:
 			t.logf("info", "The attached files wait: another task in project %q is not finished. It is working, or it waits for a person.", p.Name)
 			t.addMsg(TaskMessage{Role: "event", Kind: "event", Text: "Another task in this project is not finished: it is still working, or it needs you (an answer, or Resume at its spending cap). When it finishes, the attached files are put into the project and planning starts."})
 			// The status stays "planning", because that is where a restart has to go on; the mark says that nothing runs.
 			t.waitsForProject(1)
 			select {
-			case p.slot <- struct{}{}:
+			case slot <- struct{}{}:
 				t.logf("info", "The project is free: putting the attached files into it.") // also the sign of life that checkStalled counts from
 				t.waitsForProject(-1)
 			case <-ctx.Done():
@@ -381,7 +383,7 @@ func (c *Controller) placeStart(ctx context.Context, t *Task) bool {
 				return false
 			}
 		}
-		defer func() { <-p.slot }()
+		defer func() { <-slot }()
 	}
 	if ctx.Err() != nil {
 		return false
