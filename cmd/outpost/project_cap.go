@@ -12,6 +12,7 @@ import (
 // task or a chat, with or without the prefix that says what was done for it. Ask before the call: what is deleted
 // while it runs is not found afterwards.
 func (c *Controller) spendProject(id string) string {
+	id, _, _ = strings.Cut(id, "@") // one person's entry (spendIDFor)
 	ids := []string{id}
 	for _, prefix := range []string{"projchat_", "projdraft_", "prreview_", "opinion_", "chat_"} {
 		if rest, ok := strings.CutPrefix(id, prefix); ok {

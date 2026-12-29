@@ -114,7 +114,7 @@ $('sp-top').addEventListener('click', (e) => {
   const row = e.target.closest('[data-act="sp-open"]');
   if (!row) return;
   // What is not a task is recorded with a word in front of the id of its chat or project.
-  const m = row.dataset.id.match(/^(chat|opinion|projchat|prreview|projdraft)_(.+)$/);
+  const m = row.dataset.id.match(/^(chat|opinion|projchat|prreview|projdraft)_([^@]+)/); // "@person" may follow (spendIDFor)
   location.hash = !m ? '#/tasks/' + row.dataset.id : (m[1] === 'chat' || m[1] === 'opinion' ? '#/chat/' : '#/projects/') + m[2];
 });
 $('sp-cap-save').addEventListener('click', async () => {
