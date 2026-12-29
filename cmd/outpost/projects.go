@@ -52,6 +52,7 @@ type Project struct {
 
 	// Defaults for tasks started in the project (a request may still override them).
 	Planner     string `json:"planner,omitempty"`
+	ClaudeModel string `json:"claude_model,omitempty"` // "" follows the model in Settings
 	Review      *bool  `json:"review,omitempty"`
 	TestCommand string `json:"test_command,omitempty"`
 	// FormatCommand is a format or lint check (for example `test -z "$(gofmt -l .)"`) run before the
@@ -191,6 +192,31 @@ func (p *Project) applyDefaults(req createReq) createReq {
 	return req
 }
 
+// checkProjectModel refuses a Claude model that is not on the list. was, the one already saved, stays savable after
+// Anthropic stops offering it: the project's work then uses the model in Settings (claudeFor).
+func (c *Controller) checkProjectModel(model *string, was string) error {
+	if model == nil {
+		return nil
+	}
+	m := strings.TrimSpace(*model)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if m != "" && m != was && !c.settings.knowsClaude(m) {
+		return errors.New("this Claude model is not in the list: pick another one")
+	}
+	return nil
+}
+
+// claudeModel is the project's own Claude model, "" when it follows Settings. p may be nil.
+func (p *Project) claudeModel() string {
+	if p == nil {
+		return ""
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.ClaudeModel
+}
+
 // projectFormatCommand is the project's format or lint check, "" when it has none.
 func (c *Controller) projectFormatCommand(t *Task) string {
 	p := c.getProject(t.ProjectID)
@@ -282,6 +308,7 @@ type projectView struct {
 	Name          string              `json:"name"`
 	Created       time.Time           `json:"created"`
 	Planner       string              `json:"planner"`
+	ClaudeModel   string              `json:"claude_model"`
 	Review        *bool               `json:"review"`
 	TestCommand   string              `json:"test_command"`
 	FormatCommand string              `json:"format_command"`
@@ -347,7 +374,7 @@ func (c *Controller) projectViews(uid string) []projectView {
 			}
 		}
 		p.mu.Lock()
-		out = append(out, projectView{ID: p.ID, Name: p.Name, Created: p.Created, Planner: p.Planner, Review: p.Review,
+		out = append(out, projectView{ID: p.ID, Name: p.Name, Created: p.Created, Planner: p.Planner, ClaudeModel: p.ClaudeModel, Review: p.Review,
 			TestCommand: p.TestCommand, FormatCommand: p.FormatCommand, AgentCommands: p.AgentCommands, FixRounds: p.FixRounds, TestMinutes: p.TestMinutes, NodeLabel: p.NodeLabel, Instr: p.Instructions, Suggest: append([]ProjectSuggestion(nil), p.Suggestions...), GitURL: p.GitURL, GitBranch: p.GitBranch, GitBase: p.GitBase, GitUser: p.GitUser,
 			GitToken: p.GitTokenEnc != "", GitKey: p.GitKeyEnc != "", GitPush: p.GitPush, GitPR: p.GitPR, GitTasks: p.GitTasks,
 			LastPush: p.LastPush, LastPR: p.LastPR, Pinned: p.Pinned, Tasks: counts[p.ID], Role: role, SharedWith: len(p.Members)})
@@ -386,6 +413,7 @@ func (c *Controller) projectRoutes(mux *http.ServeMux) {
 type projectReq struct {
 	Name          string  `json:"name"`
 	Planner       *string `json:"planner"`
+	ClaudeModel   *string `json:"claude_model"` // "" follows Settings
 	Review        *bool   `json:"review"`
 	TestCommand   *string `json:"test_command"`
 	FormatCommand *string `json:"format_command"`
@@ -416,6 +444,9 @@ func (c *Controller) applyProjectReq(p *Project, req projectReq) error {
 	}
 	if req.Planner != nil {
 		p.Planner = strings.TrimSpace(*req.Planner)
+	}
+	if req.ClaudeModel != nil {
+		p.ClaudeModel = strings.TrimSpace(*req.ClaudeModel)
 	}
 	if req.Review != nil {
 		v := *req.Review
@@ -491,6 +522,10 @@ func (c *Controller) handleCreateProject(w http.ResponseWriter, r *http.Request)
 	p := &Project{Schema: projectSchema, Owner: c.me(r).ID, ID: newID("proj"), Created: time.Now(), slot: make(chan struct{}, 1)}
 	p.dir = filepath.Join(c.projectsDir(), p.ID)
 	p.GitURL = strings.TrimSpace(req.GitURL)
+	if err := c.checkProjectModel(req.ClaudeModel, ""); err != nil {
+		writeJSON(w, 400, map[string]string{"error": err.Error()})
+		return
+	}
 	if err := c.applyProjectReq(p, req); err != nil {
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
 		return
@@ -568,7 +603,7 @@ func (c *Controller) handleUpdateProject(w http.ResponseWriter, r *http.Request)
 	defer c.textMu.Unlock()
 	p.mu.Lock()
 	oldInstr, oldPlanner, oldName, oldAgent := p.Instructions, p.Planner, p.Name, p.AgentCommands
-	oldTest, oldFormat := p.TestCommand, p.FormatCommand
+	oldTest, oldFormat, oldModel := p.TestCommand, p.FormatCommand, p.ClaudeModel
 	p.mu.Unlock()
 	if c.projectAccess(c.me(r).ID, p) != "owner" { // people it is shared with may change the settings, not the name, git, pin or the commands every task runs on the owner's nodes
 		if (strings.TrimSpace(req.Name) != "" && strings.TrimSpace(req.Name) != oldName) || req.GitURL != "" || req.GitBranch != nil || req.GitBase != nil || req.GitUser != nil ||
@@ -576,14 +611,19 @@ func (c *Controller) handleUpdateProject(w http.ResponseWriter, r *http.Request)
 			(req.AgentCommands != nil && normAgentCommands(*req.AgentCommands) != oldAgent) ||
 			(req.TestCommand != nil && strings.TrimSpace(*req.TestCommand) != oldTest) ||
 			(req.FormatCommand != nil && strings.TrimSpace(*req.FormatCommand) != oldFormat) ||
-			// The planner decides whose money the owner's next tasks and chats spend.
-			(req.Planner != nil && strings.TrimSpace(*req.Planner) != oldPlanner) {
-			writeJSON(w, 403, map[string]string{"error": "only the project's owner can rename it, pin it, or change its git settings, planner, test command, format check or Agent commands"})
+			// The planner and its model decide whose money the owner's next tasks and chats spend, and how much.
+			(req.Planner != nil && strings.TrimSpace(*req.Planner) != oldPlanner) ||
+			(req.ClaudeModel != nil && strings.TrimSpace(*req.ClaudeModel) != oldModel) {
+			writeJSON(w, 403, map[string]string{"error": "only the project's owner can rename it, pin it, or change its git settings, planner, Claude model, test command, format check or Agent commands"})
 			return
 		}
 	}
 	if req.Instr != nil && req.WasInstr != nil && *req.WasInstr != oldInstr && strings.TrimSpace(*req.Instr) != oldInstr {
 		writeTextChanged(w, "the project's instructions", oldInstr)
+		return
+	}
+	if err := c.checkProjectModel(req.ClaudeModel, oldModel); err != nil {
+		writeJSON(w, 400, map[string]string{"error": err.Error()})
 		return
 	}
 	// Checked before anything is applied: a refused request must leave the
@@ -819,7 +859,7 @@ func (c *Controller) handleDuplicateProject(w http.ResponseWriter, r *http.Reque
 	}
 	p.mu.Lock()
 	cp := &Project{Schema: projectSchema, Owner: c.me(r).ID, ID: newID("proj"), Created: time.Now(), slot: make(chan struct{}, 1),
-		Name: copyName(p.Name), Planner: p.Planner, TestCommand: p.TestCommand, FormatCommand: p.FormatCommand, AgentCommands: p.AgentCommands, FixRounds: p.FixRounds,
+		Name: copyName(p.Name), Planner: p.Planner, ClaudeModel: p.ClaudeModel, TestCommand: p.TestCommand, FormatCommand: p.FormatCommand, AgentCommands: p.AgentCommands, FixRounds: p.FixRounds,
 		TestMinutes: p.TestMinutes, NodeLabel: p.NodeLabel, Instructions: p.Instructions,
 		GitURL: p.GitURL, GitBranch: p.GitBranch, GitBase: p.GitBase, GitParked: p.GitParked, GitUser: p.GitUser, GitTokenEnc: p.GitTokenEnc, GitKeyEnc: p.GitKeyEnc}
 	if p.Review != nil {

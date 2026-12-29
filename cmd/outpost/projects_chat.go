@@ -435,10 +435,7 @@ func (c *Controller) projectPlanner(p *Project, uid string) (planner, model, orM
 			return
 		}
 	}
-	model, orModel, maxUSD = set.ClaudeModel, set.OpenRouterModel, set.DefaultCapUSD
-	if !set.knowsClaude(model) {
-		model = defaultClaudeModel
-	}
+	model, orModel, maxUSD = set.claudeFor(p.claudeModel()), set.OpenRouterModel, set.DefaultCapUSD
 	if isCloudPlanner(planner) && !c.userMayPay(uid) {
 		err = errors.New("this project's planner is a paid cloud model and you do not have permission to use those; pick a node as the planner in the project's settings, or ask an admin")
 		return
