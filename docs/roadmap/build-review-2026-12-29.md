@@ -3,7 +3,7 @@ title: Faults found by a second read of the build of December 29
 status: Built (this PR); untested on the real cluster
 size: S
 release: 1.0
-manual: Thirteen small faults with their own Go tests; no screen changed
+manual: Fourteen small faults with their own Go tests; no screen changed
 ---
 Another model read build 724, and each of its claims was tried with a test before anything was changed.
 
@@ -32,6 +32,8 @@ Another model read build 724, and each of its claims was tried with a test befor
 - Suggested commands leave out the "no test specified" that `npm init` writes, and keep `npm ci` beside the setup for pytest.
 - A node that had no namespace or memory left for the sandbox's first look asks again after a minute, not after a restart.
 - The note for the fixer names local services such as Docker only where the sandbox closes all of their sockets.
+- Found by the checks of this change: on Windows, whose clock moves in steps, a task that joined another task's model
+  within one step of its load could lose it.
 
 **Looked at and left:** while a busy node cannot say whether it can build the private file tree, commands run without it
 for up to a minute. Refusing them would fail work on machines that are only busy, and most systems that block user
