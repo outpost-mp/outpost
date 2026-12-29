@@ -704,7 +704,8 @@ something in them is waiting on you; the pin is stored on the controller, so it 
   **It keeps going.** When a task or a research run that the conversation started finishes, Outpost adds a
   small note to the conversation ("Task finished", "Research finished") and the planner answers again with
   what came out of it: it carries on with your original request, starting the next task if the step is clear
-  and asking you only if a real decision is left. At most 5 of these in a row without a message from you.
+  and asking you only if a real decision is left. At most 5 of these in a row without a message from you; after that the project chat still says that a
+  message of yours never reached its thread, but does not answer that itself.
   **Labels.** A small label with a curved line says what a message belongs to. Under an answer that started
   something it is the thread's title, with "Sent to" before it when the message went to a thread you already had.
   In a thread the line of a task has a green bar beside it:
