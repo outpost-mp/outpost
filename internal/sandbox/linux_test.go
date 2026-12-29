@@ -491,6 +491,9 @@ func TestJavaFindsItsFolders(t *testing.T) {
 	if err != nil {
 		t.Skip("no java")
 	}
+	if _, err := os.ReadDir("/etc"); err != nil {
+		t.Skip("inside a sandbox already, where the folder of Java's settings cannot be looked up")
+	}
 	needLandlock(t)
 	src := `cat > T.java <<'X'
 public class T { public static void main(String[] a) throws Exception {

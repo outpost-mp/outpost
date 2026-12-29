@@ -92,19 +92,17 @@ func (c *Controller) testAndFix(ctx context.Context, t *Task) {
 			c.finishTask(t)
 			return
 		}
-		if need := toolsInCommand(cmd); len(need) > 0 {
-			capable := c.execNodesWithAuto(ctx, t, execs, need)
-			if ctx.Err() != nil {
-				return // stopped during the install: the task is cancelled, not done
-			}
-			if len(capable) == 0 {
-				notRun()
-				t.logf("warn", "No node that runs commands has %s, so the tests were not run. Install it on a node (Go can be installed from the Nodes page: the node's All settings, Commands).", c.missingToolsNote(execs, need))
-				c.finishTask(t)
-				return
-			}
-			execs = capable
+		capable, missing := c.nodesForCommand(ctx, t, execs, cmd)
+		if ctx.Err() != nil {
+			return // stopped during the install: the task is cancelled, not done
 		}
+		if len(capable) == 0 {
+			notRun()
+			t.logf("warn", "No node that runs commands has %s, so the tests were not run. Install it on a node (Go can be installed from the Nodes page: the node's All settings, Commands).", missing)
+			c.finishTask(t)
+			return
+		}
+		execs = capable
 		node := c.leastBusyFrom(execs, round)
 		t.setStatus("testing")
 		doing, what := "Running the tests", "Running tests"

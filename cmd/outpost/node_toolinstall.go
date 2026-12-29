@@ -90,6 +90,12 @@ func resolveChromePkgs() []string {
 			}
 		}
 	}
+	if len(pkgs) == 0 { // apt has no lists or may not read them: name the packages all the same
+		for _, alt := range chromeLibPkgs {
+			names := strings.Split(alt, "|")
+			pkgs = append(pkgs, names[len(names)-1])
+		}
+	}
 	return pkgs
 }
 
@@ -278,12 +284,17 @@ func toolSpecFor(name string) toolSpec {
 	return toolSpec{}
 }
 
+// ccMinDisk is room for the C compiler's archive and what it unpacks to, with some to spare.
+const ccMinDisk = 1 << 30
+
 // toolTestPath is the program to start once to check an unpacked tool works.
 func toolTestPath(tool, dir string) string {
 	win := runtime.GOOS == "windows"
 	switch {
 	case tool == "node":
 		return filepath.Join(dir, "bin", "node")
+	case tool == "gcc":
+		return filepath.Join(dir, "bin", "gcc")
 	case tool == "uv":
 		return filepath.Join(dir, "bin", "uv"+exeSuffix(runtime.GOOS))
 	case tool == "chromium" && win:
@@ -311,6 +322,9 @@ func unpackTool(tool, archive, stage string) error {
 	}
 	if tool == "node" {
 		return unpackNodeJS(archive, stage)
+	}
+	if tool == "gcc" {
+		return unpackCC(archive, stage)
 	}
 	if strings.HasSuffix(archive, ".zip") {
 		if err := extractZip(archive, stage); err != nil {
@@ -405,6 +419,10 @@ func (n *Node) installTool(ti ToolInstall) {
 			fail("", "%v", err)
 			return
 		}
+		if free := diskLeft(root); ti.Tool == "gcc" && free > 0 && free < ccMinDisk {
+			fail("", "not enough disk space: the C compiler needs %s free while it installs, this node has %s", humanBytes(ccMinDisk), humanBytes(int64(free)))
+			return
+		}
 		archive := filepath.Join(root, ti.Archive)
 		n.opStatus(op, ti.Tool, "downloading", 0, ti.Bytes, "")
 		err := n.fetchFile("/v1/toolchain/"+ti.Tool+"/"+ti.Archive, archive, ti.SHA256, ti.Bytes, func(d int64) {
@@ -464,22 +482,11 @@ func (n *Node) installTool(ti ToolInstall) {
 		fail("", "the unpacked %s does not start on this node", name)
 		return
 	}
-	old := filepath.Join(root, "."+ti.Tool+"-old")
-	os.RemoveAll(old)
-	if _, err := os.Stat(final); err == nil {
-		if err := os.Rename(final, old); err != nil {
-			os.RemoveAll(stage)
-			fail("", "replace old %s: %v", name, err)
-			return
-		}
-	}
-	if err := os.Rename(stage, final); err != nil {
-		os.Rename(old, final)
+	if err := n.swapTool(stage, final, filepath.Join(root, "."+ti.Tool+"-old")); err != nil {
 		os.RemoveAll(stage)
 		fail("", "%v", err)
 		return
 	}
-	os.RemoveAll(old)
 	log.Printf("%s %s installed at %s", ti.Tool, ver, final)
 	n.toolInventory(true)
 	n.opStatus(op, ti.Tool, "done", ti.Bytes, ti.Bytes, "")

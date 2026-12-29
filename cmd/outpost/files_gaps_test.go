@@ -636,7 +636,11 @@ func TestScriptsStayExecutableOnTheNode(t *testing.T) {
 	}
 	put("gradlew", 0o755, "#!/bin/sh\n")
 	put("plain.txt", 0o644, "x")
-	put("odd", os.ModeSetuid|0o711, "x")
+	odd := os.FileMode(0o711)
+	if probe := filepath.Join(t.TempDir(), "p"); os.WriteFile(probe, nil, 0o600) == nil && os.Chmod(probe, os.ModeSetuid|odd) == nil {
+		odd |= os.ModeSetuid // Outpost's own sandbox refuses this bit
+	}
+	put("odd", odd, "x")
 	check := func(how, dir string) {
 		t.Helper()
 		for name, want := range map[string]os.FileMode{"gradlew": 0o755, "plain.txt": 0o644, "odd": 0o755} {

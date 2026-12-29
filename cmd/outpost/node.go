@@ -55,6 +55,7 @@ type NodeConfig struct {
 }
 
 type Node struct {
+	toolUse       sync.RWMutex               // held (read) by each command that runs: a tool is replaced only when none does
 	toolMu        sync.Mutex                 // one toolchain or tool install at a time: they share folders and temporary names
 	tune          tuneState                  // a running "Tune this model" (node_tune.go)
 	specMu        sync.Mutex                 // guards speccheck.json and specHelp (node_speccheck.go)
@@ -1702,6 +1703,8 @@ func (n *Node) runAccepted(ctx context.Context, cancel context.CancelFunc, jd Jo
 
 	cacheDir, releaseCache := n.acquireCache(jd.CacheScope, jd.JobID)
 	defer releaseCache() // after finish: the task's cache stays until the task ends
+	n.toolUse.RLock()
+	defer n.toolUse.RUnlock()
 	mode := n.sandboxMode()
 
 	if pp := n.pyLibsEnv(spec.Argv, spec.Env); pp != "" { // the Excel and Word packages, for a job that starts Python
@@ -1713,6 +1716,7 @@ func (n *Node) runAccepted(ctx context.Context, cancel context.CancelFunc, jd Jo
 		}
 		spec.Env = env
 	}
+	spec.Env = n.withBrowserEnv(spec.Env)
 	cmd := exec.CommandContext(ctx, spec.Argv[0], spec.Argv[1:]...)
 	cmd.Dir = dir
 	cmd.Env = append(n.execEnv(), n.cacheEnv(cacheDir, true)...)

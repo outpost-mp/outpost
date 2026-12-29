@@ -47,7 +47,6 @@ const (
 
 	vllmMinVRAM   = 15 << 30 // a "16 GB" card reports a little under 16 GiB
 	vllmMinDriver = 580      // NVIDIA driver branch the CUDA 13 wheels need
-	vllmMinDisk   = 20 << 30 // room for the environment (about 9 GB) plus the download cache while it installs
 
 	// vllmKVFloor is the least GPU memory a model needs beyond its weights (its KV cache), and
 	// vllmUsable the share of a card vLLM takes by default.
@@ -58,6 +57,10 @@ const (
 	vllmInstallLimit = 6 * time.Hour
 	vllmReadyLimit   = 15 * time.Minute
 )
+
+// vllmMinDisk is room for the environment (about 9 GB) plus the download cache while it installs. A variable for the
+// tests, whose stand-in is small.
+var vllmMinDisk uint64 = 20 << 30
 
 var vllmVersionRe = regexp.MustCompile(`^\d+\.\d+\.\d+$`)
 
@@ -340,7 +343,7 @@ func (v *vllmMgr) doInstall(ei EngineInstall) error {
 		return err
 	}
 	if free := diskLeft(root); free > 0 && free < vllmMinDisk {
-		return fmt.Errorf("not enough disk space: vLLM needs about %s free while it installs, this node has %s", humanBytes(vllmMinDisk), humanBytes(int64(free)))
+		return fmt.Errorf("not enough disk space: vLLM needs about %s free while it installs, this node has %s", humanBytes(int64(vllmMinDisk)), humanBytes(int64(free)))
 	}
 	uv, _ := findTool(toolSpecFor("uv"), n.managedToolDirs())
 	if uv == "" && ei.Uv != nil && ei.Uv.Tool == "uv" {
