@@ -336,11 +336,30 @@ func (c *Controller) handleUndoRound(w http.ResponseWriter, r *http.Request) {
 	}
 	t.mu.Lock()
 	t.Touched = nil
+	t.redoUndoneLocked(n)
 	t.addMsgLocked(TaskMessage{Role: "event", Kind: "event", Text: "Undid request " + strconv.Itoa(n) + ": " + countOf(restored, "file") + " put back to the state before it."})
 	t.ResultBytes = 0
 	t.mu.Unlock()
 	t.logf("info", "Undid request %d (%d files).", n, restored)
 	writeJSON(w, 200, map[string]any{"ok": true, "files": restored})
+}
+
+// redoUndoneLocked makes the plan's subtasks pending again when round n, now undone, is the one the plan ran in: their
+// work is gone, and left as done, a Redo or Retry of one would pass over the others. A round of changes by hand has no
+// plan of its own. t.mu must be held.
+func (t *Task) redoUndoneLocked(n int) {
+	ran := 0
+	for _, m := range t.Messages {
+		if m.Kind == "plan" && !m.Superseded {
+			ran = m.Round
+		}
+	}
+	if max(ran, 1) != n {
+		return
+	}
+	for i, s := range t.Subtasks {
+		t.Subtasks[i] = &SubtaskState{ID: s.ID, Status: "pending"}
+	}
 }
 
 // undoRound restores round n's files and removes its kept copy.
