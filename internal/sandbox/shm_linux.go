@@ -37,7 +37,7 @@ func CleanShared(p *Policy) func() {
 	}
 	shm.begin()
 	var once sync.Once
-	return func() { once.Do(shm.end) }
+	return func() { once.Do(func() { p.unlinkTmp(); shm.end() }) }
 }
 
 func shmKey(name string, st *syscall.Stat_t) string { return fmt.Sprintf("%s\x00%d", name, st.Ino) }
