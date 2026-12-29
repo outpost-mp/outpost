@@ -10,5 +10,5 @@ merged. Merging always shows a card (pull request, target branch, commit, check 
 only on a message the person typed, and merges nothing if the branch, target or checks changed while the card waited.
 With a fine-grained token on a private repository check runs cannot be read, so GitHub Actions runs and commit statuses
 are read instead and the state says *unknown* rather than passed. The CI watch is noted in the task's folder and carries
-on after a controller restart. GitHub only so far: the chat side talks to a `codeHost`, so another host (Gitea, Forgejo)
-is one more implementation. Code: `projects_pr.go`, `projects_pr_github.go`, `projects_pr_chat.go`, `projects_ci_resume.go`.
+on after a controller restart. The chat side talks to a `codeHost`; GitLab, Gitea and
+Forgejo are in `pull-requests-any-host.md`. Code: `projects_pr.go`, `projects_pr_github.go`, `projects_pr_chat.go`, `projects_ci_resume.go`.

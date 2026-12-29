@@ -276,6 +276,9 @@ func detectHostKind(ctx context.Context, origin string) (string, error) {
 	if code == 0 {
 		return "", fmt.Errorf("could not reach %s: %w", origin, down)
 	}
+	if code >= 500 { // a proxy whose server is down says nothing about what that server is
+		return "", fmt.Errorf("could not reach %s: it answered %s", origin, httpSays(code))
+	}
 	if code == 200 && json.Unmarshal(b, &v) == nil && v.Version != "" {
 		return kindGitea, nil
 	}

@@ -1,6 +1,6 @@
 ---
 title: Pull requests on GitLab, Gitea, Forgejo and GitHub Enterprise
-status: Built (this PR); tested against stubs of the servers' APIs, no real server yet
+status: Built (PR 1160 and a follow-up); tested against stubs of the servers' APIs, no real server yet
 size: M
 release: 1.6
 e2e: taskbranches.py
@@ -13,4 +13,6 @@ New links to a repository default to a branch and a pull request for each task: 
 
 Also: a commit whose push failed is pushed by the next round even if that changes nothing (`waitingCommits`), and commits others pushed to the branch are merged in before a push (`pushRound`).
 
-Code: `cmd/outpost/projects_hosts.go`, `projects_trees.go`. Not built: following checks and drafting reviews anywhere but github.com.
+A second PR followed the checks and merged from the project chat on GitLab, Gitea and Forgejo (`forgeHost`, one more `codeHost`).
+
+Code: `cmd/outpost/projects_hosts.go`, `projects_pr_forges.go`, `projects_trees.go`. Not built: following checks on GitHub Enterprise Server, drafting reviews outside github.com, and logs of failed jobs on Forgejo, which has no way to fetch them.
