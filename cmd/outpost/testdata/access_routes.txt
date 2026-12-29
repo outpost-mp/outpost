@@ -338,6 +338,8 @@ project:edit             POST /api/projects/{id}/draft-instructions
 project:owner            POST /api/projects/{id}/duplicate
 project:edit             POST /api/projects/{id}/file
 project:owner            POST /api/projects/{id}/git
+project:owner            GET /api/projects/{id}/ci-server
+project:owner            POST /api/projects/{id}/ci-server
 project:owner            POST /api/projects/{id}/pr-review
 project:owner            POST /api/projects/{id}/pr-review/post
 project:owner            POST /api/projects/{id}/share

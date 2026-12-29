@@ -124,7 +124,7 @@ func (pr *projectReads) run(call toolCall, resCap int) string {
 		return "error: the arguments are not a JSON object: " + err.Error()
 	}
 	s := func(k string) string { v, _ := args[k].(string); return v }
-	isPull := call.Name == toolListPulls || call.Name == toolMergePull
+	isPull := call.Name == toolListPulls || call.Name == toolMergePull || call.Name == toolListWorkflows || call.Name == toolStartWorkflow
 	if !isPull && call.Name != "read_thread" && call.Name != "web_search" && call.Name != "read_page" {
 		pr.outside = pr.outside || pr.fromGit
 		pr.carried = true

@@ -821,6 +821,14 @@ fine-grained token: Contents and Pull requests read and write). Titles, check na
 *Always allow* stops applying in that conversation. Merging is offered only on a message you typed yourself, not on a
 report or routed message, and needs a model that can call tools.
 
+**Start the checks.** The owner can also ask the project chat to list the project's workflows, to say how a run ended,
+and to start one on a branch, with inputs. It works with GitHub Actions on the project's own repository (the token needs
+*Actions* read and write), and with a second server for checks that run elsewhere, such as a mirror on your own Gitea or
+Forgejo: an admin who owns the project picks a saved HTTP API and the repository there under **Project settings →
+Workflows on another server**. What that server ran on a pull request's commit is shown beside the other checks. Starting
+always shows a card with the workflow, branch and every input, with no *Always allow*, and only for a message you typed;
+it is recorded in the audit log, and the token never reaches a model.
+
 **Review a pull request.** In the settings of a project whose repository is on github.com (owner only), **Review a pull request** takes the address of a pull request in that same repository, such as `https://github.com/owner/repo/pull/12`. The controller reads the pull request and its diff from GitHub with the project's own token (public repositories read without one), and the project's planner (a node model or, if you chose it, Claude or OpenRouter, which then receives the diff) writes a draft review: a summary, concerns with file names, and suggestions. The draft appears in a box you can edit. Nothing is posted and nothing is kept: **Post as a comment on GitHub…** asks first and then posts the text as one comment, with a line saying a model drafted it, using the project's token (it needs permission to comment on pull requests). The pull request's own text is treated as data to review, never as instructions. Addresses in other repositories are refused, so the token is never sent anywhere else. Very large diffs are cut to what the model can read, and the box says so. Only one draft runs per project at a time. It is a first pass for you, not a replacement for reading the change.
 
 **After a restart** (a controller update, for example), a task that was running on a local-model
