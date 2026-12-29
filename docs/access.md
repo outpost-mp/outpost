@@ -49,7 +49,7 @@ and downloads its files. **Can edit** adds changing the instructions and the ord
 files by hand, and attaching a zip to a new task (it is unpacked over the project's files as it is). **Only the owner**
 renames, pins, deletes, duplicates or shares the project, adds and removes its searchable files (everyone's chats and
 tasks there still search them, and a member can open a passage an answer names, but not
-the rest of the file), changes its git settings, its planner and Claude model, its setup, test and format commands and its Agent
+the rest of the file), changes its git settings, its planner, Claude model and spending cap, its setup, test and format commands and its Agent
 commands setting, and makes a public link to a task in it. When a project's owner or anyone it is shared with is not an admin, every task in it, an admin's
 too, runs its commands only on nodes that confine files, because the files those commands run are partly written by
 that person.

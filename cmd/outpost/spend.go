@@ -49,8 +49,9 @@ type spendTask struct {
 }
 
 type spendMonth struct {
-	Days  map[string]*spendDay  `json:"days"`  // "01".."31"
-	Tasks map[string]*spendTask `json:"tasks"` // by task id
+	Days     map[string]*spendDay  `json:"days"`               // "01".."31"
+	Tasks    map[string]*spendTask `json:"tasks"`              // by task id
+	Projects map[string]float64    `json:"projects,omitempty"` // what each project cost (project_cap.go)
 }
 
 type spendLedger struct {
@@ -58,6 +59,17 @@ type spendLedger struct {
 	path   string
 	clk    *clockWatch            // nil (tests) trusts the clock
 	Months map[string]*spendMonth `json:"months"` // "2026-11"
+}
+
+// addProject counts a cost under the project it belongs to, "" for none.
+func (m *spendMonth) addProject(id string, usd float64) {
+	if id == "" {
+		return
+	}
+	if m.Projects == nil {
+		m.Projects = map[string]float64{}
+	}
+	m.Projects[id] += usd
 }
 
 func monthKey(t time.Time) string { return t.Format("2006-01") }
@@ -208,6 +220,7 @@ func (c *Controller) seedSpend(l *spendLedger) {
 		id, title, planner, model, orModel, created := t.ID, t.Title, t.Planner, t.ClaudeModel, t.ORModel, t.Created
 		owner := ownerID(t.Owner)
 		calls, in, out, usd := t.ClaudeCalls, t.ClaudeIn+t.ClaudeCacheR+t.ClaudeCacheW, t.ClaudeOut, t.CostUSD
+		project := t.ProjectID
 		if title == "" {
 			title = firstLine(t.Prompt, 80)
 		}
@@ -220,6 +233,7 @@ func (c *Controller) seedSpend(l *spendLedger) {
 			provider = "openrouter"
 		}
 		l.addLocked(created, provider, id, title, c.spendPlannerLabel(provider, model, orModel), calls, in, out, usd, owner)
+		l.monthLocked(monthKey(created)).addProject(project, usd)
 	}
 	l.pruneLocked(time.Now())
 	_ = l.saveLocked()
@@ -242,18 +256,24 @@ func (c *Controller) recordSpend(t *Task, provider string, resp *llmResponse) {
 	}
 	t.mu.Lock()
 	id, title, model, orModel, owner := t.ID, t.Title, t.ClaudeModel, t.ORModel, ownerID(t.Owner)
+	project := t.ProjectID // from the task itself: it may have been deleted while the call ran
 	if title == "" {
 		title = firstLine(t.Prompt, 80)
 	}
 	t.mu.Unlock()
-	if err := c.recordSpendFor(provider, id, title, c.spendPlannerLabel(provider, model, orModel), resp, owner); err != nil {
+	if err := c.recordSpendIn(project, provider, id, title, c.spendPlannerLabel(provider, model, orModel), resp, owner); err != nil {
 		t.logf("warn", "Could not save the spending ledger: %v", err)
 	}
 }
 
 // recordSpendFor adds one cloud call under any id: a task, or a project
-// conversation ("projchat_<project id>").
+// conversation ("projchat_<project id>"). A caller whose chat can be deleted while the call runs uses recordSpendIn.
 func (c *Controller) recordSpendFor(provider, id, title, label string, resp *llmResponse, owner ...string) error {
+	return c.recordSpendIn(c.spendProject(id), provider, id, title, label, resp, owner...)
+}
+
+// recordSpendIn is recordSpendFor for a call whose project ("" for none) was looked up before it.
+func (c *Controller) recordSpendIn(project, provider, id, title, label string, resp *llmResponse, owner ...string) error {
 	if resp == nil {
 		return nil
 	}
@@ -278,6 +298,7 @@ func (c *Controller) recordSpendFor(provider, id, title, label string, resp *llm
 			ts.Deleted, ts.Title = true, ""
 		}
 	}
+	l.monthLocked(monthKey(now)).addProject(project, resp.CostUSD)
 	l.pruneLocked(now)
 	err := l.saveLocked()
 	l.mu.Unlock()
@@ -335,7 +356,10 @@ func (c *Controller) monthlyCap() (limit, spent float64) {
 
 // wakeMonthlyPaused nudges tasks paused by the monthly cap so they check it again
 // (after the cap is raised or turned off).
-func (c *Controller) wakeMonthlyPaused() {
+func (c *Controller) wakeMonthlyPaused() { c.wakeCapPaused("monthly", "") }
+
+// wakeCapPaused does that for the tasks paused at a cap of this kind, in this project when one is given.
+func (c *Controller) wakeCapPaused(kind, project string) {
 	c.holds.wake()
 	c.mu.Lock()
 	tasks := make([]*Task, 0, len(c.tasks))
@@ -345,7 +369,7 @@ func (c *Controller) wakeMonthlyPaused() {
 	c.mu.Unlock()
 	for _, t := range tasks {
 		t.mu.Lock()
-		ch, hit := t.resume, t.Status == "paused_cap" && t.CapKind == "monthly"
+		ch, hit := t.resume, t.Status == "paused_cap" && (t.CapKind == kind || t.waitsAtLocked(kind)) && (project == "" || t.ProjectID == project)
 		if hit {
 			t.capWokenTo = t.capSeq // every call that waits now is woken by this (passResume)
 		}
