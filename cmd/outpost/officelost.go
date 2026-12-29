@@ -133,9 +133,9 @@ func docxLines(data []byte) (lines []docLine, short bool, err error) {
 	if err != nil {
 		return nil, false, err
 	}
-	parts := []string{"word/document.xml"}
+	parts := []string{officeMain(zr, "word/document.xml")}
 	for _, f := range zr.File {
-		if reDocxSide.MatchString(f.Name) && len(parts) < 60 {
+		if f.Name != parts[0] && reDocxSide.MatchString(f.Name) && len(parts) < 60 {
 			parts = append(parts, f.Name)
 		}
 	}

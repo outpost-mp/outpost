@@ -555,6 +555,23 @@ func (h *sealedApp) start(uid string, now bool) (*sealedBox, error) {
 	return h.startInTurn(uid, now)
 }
 
+// open is start for a person who opens the page. In the same turn it notes that they did, so that keep does not take
+// the copy that is starting for one nobody wants.
+func (h *sealedApp) open(uid string, now bool) error {
+	h.turn.Lock()
+	defer h.turn.Unlock()
+	if _, err := h.startInTurn(uid, now); err != nil {
+		return err
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if a := h.st.Accounts[uid]; a != nil && time.Since(a.Opened) > time.Minute {
+		a.Opened = time.Now()
+		_ = h.saveLocked() // the next visit tries again
+	}
+	return nil
+}
+
 // startKnown is start for a copy that nobody asked for in this moment: when its data was deleted meanwhile it stays
 // gone, and the box is nil.
 func (h *sealedApp) startKnown(uid string, now bool) (*sealedBox, error) {
@@ -826,13 +843,31 @@ func sealedSize(home string) (total int64) {
 	return total
 }
 
+// wantedLocked reports whether an account's copy should be running. h.mu must be held.
+func (h *sealedApp) wantedLocked(uid string, low bool) bool {
+	a := h.st.Accounts[uid]
+	return a != nil && h.st.On && h.st.Version != nil && !low && !a.Opened.IsZero() && h.sizes[uid] <= sealedMaxHome
+}
+
+// stopUnwanted stops a copy that keep found nobody wants, unless somebody opened it since keep looked.
+func (h *sealedApp) stopUnwanted(uid string, low bool) error {
+	h.turn.Lock()
+	defer h.turn.Unlock()
+	h.mu.Lock()
+	wanted := h.wantedLocked(uid, low)
+	h.mu.Unlock()
+	if wanted && h.c.currentUser(uid) != nil {
+		return nil
+	}
+	return h.stopInTurn(uid)
+}
+
 func (h *sealedApp) keep() {
 	low := diskFree(h.dir) < sealedLowDisk
 	h.mu.Lock()
-	on := h.st.On && h.st.Version != nil && !low
 	want := map[string]bool{}
-	for id, a := range h.st.Accounts {
-		want[id] = on && !a.Opened.IsZero() && h.sizes[id] <= sealedMaxHome
+	for id := range h.st.Accounts {
+		want[id] = h.wantedLocked(id, low)
 	}
 	h.mu.Unlock()
 	for id, run := range want {
@@ -840,7 +875,7 @@ func (h *sealedApp) keep() {
 			if _, err := h.startKnown(id, false); err != nil {
 				log.Printf(h.kind.Name+": %v", explainErr(err))
 			}
-		} else if err := h.stop(id); err != nil {
+		} else if err := h.stopUnwanted(id, low); err != nil {
 			log.Printf(h.kind.Name+" did not stop: %v", explainErr(err))
 		}
 	}

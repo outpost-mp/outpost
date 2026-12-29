@@ -120,7 +120,13 @@ func (c *Controller) msgSend(cl msgClient, l msgLink, o msgOut) (id string, err 
 		if i == len(parts)-1 {
 			m.Rows = o.Rows
 		}
-		if id, err = cl.send(context.Background(), l.To, m); err != nil {
+		id, err = cl.send(context.Background(), l.To, m)
+		// The parts before this one are there already: wait and send this one, not the whole text again.
+		for try := 0; i > 0 && try < 5 && errors.Is(err, errMsgSlow) && !errors.As(err, new(msgPartly)); try++ {
+			time.Sleep(msgSlowWait)
+			id, err = cl.send(context.Background(), l.To, m)
+		}
+		if err != nil {
 			if errors.Is(err, errMsgBlocked) {
 				c.msgr.mu.Lock()
 				gone := c.msgr.dropLinksLocked(func(x *msgLink) bool { return x.key() == l.key() && x.User == l.User })
@@ -129,11 +135,25 @@ func (c *Controller) msgSend(cl msgClient, l msgLink, o msgOut) (id string, err 
 					c.auditAs(l.User, "", "", "messaging.unlink", msgAppName(l.App)+" account "+l.Ext+": it blocked the bot")
 				}
 			}
+			if i > 0 {
+				err = msgPartly{err}
+			}
 			return "", err
 		}
 	}
 	return id, nil
 }
+
+// msgPartly is a text of which the first messages arrived.
+type msgPartly struct{ error }
+
+func (p msgPartly) Unwrap() error { return p.error }
+
+// Variables for the tests: how long before an alert that could not be sent, or a part the app wants later, is tried again.
+var (
+	msgLateRetry = time.Minute
+	msgSlowWait  = 5 * time.Second
+)
 
 // msgPartOf is how much of a text goes into one message.
 func msgPartOf(cl msgClient) int { return min(msgPart, cl.maxText()-300) }
@@ -335,10 +355,27 @@ func (c *Controller) msgSendAlert(a msgLate, late bool) {
 		log.Printf("%s: notification %q was not sent: %v", msgAppName(a.link.App), a.event, explainErr(err))
 		return
 	}
+	if errors.As(err, new(msgPartly)) && a.event != "cut" {
+		// Its first messages are there already: sending it all again would repeat them.
+		a.event, a.title, a.text = "cut", "A long message was cut off", "Not all of it arrived. Open it in Outpost, or send /tasks."
+	}
 	m.mu.Lock()
 	m.late = append(m.late, a)
 	if len(m.late) > msgLateMax {
 		m.late = slices.Clone(m.late[len(m.late)-msgLateMax:])
+	}
+	// With the connection up nothing else would send it before the next one.
+	if app := a.link.App; err != nil && !m.retry[app] {
+		if m.retry == nil {
+			m.retry = map[string]bool{}
+		}
+		m.retry[app] = true
+		time.AfterFunc(msgLateRetry, func() {
+			m.mu.Lock()
+			delete(m.retry, app)
+			m.mu.Unlock()
+			c.msgSendLate(app)
+		})
 	}
 	m.mu.Unlock()
 }
@@ -1005,7 +1042,7 @@ func (s *msgSess) text(in msgIn) {
 		}
 		s.chat(text)
 	case "new":
-		s.setChat("", s.link.Wait) // an answer on its way still comes
+		s.setChat("", "") // an answer on its way still comes
 		s.say("Your next message starts a new chat. The earlier one stays in Outpost.")
 	case "task":
 		if rest == "" {
@@ -1162,7 +1199,13 @@ func (s *msgSess) tasks() {
 // stop ends the answer being written; for running tasks it asks which one.
 func (s *msgSess) stop() {
 	said := ""
-	if ch := s.ownChat(s.link.Chat); ch != nil {
+	ids := append([]string{s.link.Chat, s.link.Wait}, s.link.Left...) // /new leaves one that is still being answered
+	slices.Sort(ids)
+	for _, id := range slices.Compact(ids) {
+		ch := s.ownChat(id)
+		if ch == nil {
+			continue
+		}
 		ch.mu.Lock()
 		busy := ch.Busy != ""
 		ch.mu.Unlock()
@@ -1216,17 +1259,30 @@ func (s *msgSess) ownChat(id string) *Chat {
 	return ch
 }
 
-// setChat saves the chat plain messages go to and the one whose answer is awaited.
+// msgLeftMax is how many answers of chats left with /new are still sent.
+const msgLeftMax = 5
+
+// msgAwaits reports whether the answer of this chat is still to be sent to the link.
+func msgAwaits(l msgLink, chat string) bool { return l.Wait == chat || slices.Contains(l.Left, chat) }
+
+// setChat saves the chat plain messages go to and the one whose answer is awaited. The one awaited before stays so.
 func (s *msgSess) setChat(chat, wait string) {
 	m := &s.c.msgr
 	defer s.c.messagingSavedNow() // once m.mu is free
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	s.link.Chat, s.link.Wait = chat, wait
-	if l := m.linkOfLocked(s.link.App, s.link.Ext); l != nil && l.User == s.link.User {
-		l.Chat, l.Wait = chat, wait
-		_ = m.saveLocked()
+	l := m.linkOfLocked(s.link.App, s.link.Ext)
+	if l == nil || l.User != s.link.User {
+		return
 	}
+	left := slices.DeleteFunc(slices.Clone(l.Left), func(id string) bool { return id == wait || id == l.Wait })
+	if l.Wait != "" && l.Wait != wait {
+		left = append(left, l.Wait)
+		left = left[max(len(left)-msgLeftMax, 0):]
+	}
+	l.Chat, l.Wait, l.Left = chat, wait, left
+	s.link.Chat, s.link.Wait, s.link.Left = chat, wait, left
+	_ = m.saveLocked()
 }
 
 func (s *msgSess) chat(text string) {
@@ -1261,8 +1317,15 @@ func (c *Controller) msgResume(app string) {
 	m.mu.Lock()
 	var list []msgLink
 	for _, l := range m.st.Links {
-		if l.App == app && l.Wait != "" {
-			list = append(list, *l)
+		if l.App != app {
+			continue
+		}
+		for _, id := range append([]string{l.Wait}, l.Left...) {
+			if id != "" {
+				one := *l
+				one.Wait = id // the chat this wait is for
+				list = append(list, one)
+			}
 		}
 	}
 	m.mu.Unlock()
@@ -1285,7 +1348,7 @@ func (c *Controller) msgAwait(l msgLink) {
 		m.mu.Unlock()
 		return
 	}
-	if x := m.linkOfLocked(l.App, l.Ext); x != nil && x.User == l.User && x.Wait != l.Wait { // cleared by the wait that just ended
+	if x := m.linkOfLocked(l.App, l.Ext); x != nil && x.User == l.User && x.Wait == "" && !msgAwaits(*x, l.Wait) { // cleared by the wait that just ended
 		x.Wait = l.Wait
 		_ = m.saveLocked()
 	}
@@ -1296,7 +1359,7 @@ func (c *Controller) msgAwait(l msgLink) {
 		for {
 			now, cl, ok := c.msgr.linkNow(l)
 			u := c.currentUser(l.User)
-			if !ok || u == nil || now.Wait != l.Wait {
+			if !ok || u == nil || !msgAwaits(now, l.Wait) {
 				return // unlinked, switched off or another chat now
 			}
 			if cl == nil {
@@ -1306,7 +1369,7 @@ func (c *Controller) msgAwait(l msgLink) {
 			s := &msgSess{c: c, cl: cl, link: now, u: u}
 			ch := s.ownChat(l.Wait)
 			if ch == nil {
-				s.setChat("", "")
+				m.awaited(k, l)
 				return
 			}
 			ch.mu.Lock()
@@ -1357,8 +1420,11 @@ func (m *messenger) awaited(k string, l msgLink) bool {
 		delete(m.again, k)
 		return false
 	}
-	if x := m.linkOfLocked(l.App, l.Ext); x != nil && x.User == l.User && x.Wait == l.Wait {
-		x.Wait = ""
+	if x := m.linkOfLocked(l.App, l.Ext); x != nil && x.User == l.User && msgAwaits(*x, l.Wait) {
+		if x.Wait == l.Wait {
+			x.Wait = ""
+		}
+		x.Left = slices.DeleteFunc(slices.Clone(x.Left), func(id string) bool { return id == l.Wait })
 		save = m.saveLocked()
 	}
 	delete(m.busy, k)
@@ -1385,7 +1451,8 @@ func (s *msgSess) sendAnswer(chatID string, a ChatMsg) error {
 	} else {
 		_, err = s.c.msgSend(s.cl, s.link, msgOut{Text: text, MD: true, Rows: s.rowsOpen("chat/" + chatID)})
 	}
-	if netguard.NeverSent(err) {
+	var partly msgPartly
+	if !errors.As(err, &partly) && (netguard.NeverSent(err) || errors.Is(err, errMsgSlow)) {
 		return err
 	}
 	if err != nil {

@@ -247,6 +247,8 @@ func readArchive(rel string, data []byte, entry, search string, from, to, resCap
 		note = "\n(The archive is damaged or larger than Outpost walks; it stops here.)"
 	}
 	switch {
+	case !found && files == 0 && entry != "": // also when searching: "no matches" would say the folder is there
+		return fmt.Sprintf("error: the archive has no file or folder %s (call read_artifact with only the path to see its %d files)", cleanName(entry), total) + note
 	case found && oneErr != "":
 		return oneErr
 	case found && re == nil:
@@ -262,8 +264,6 @@ func readArchive(rel string, data []byte, entry, search string, from, to, resCap
 			return "no matches" + note
 		}
 		return clipText(hits.String(), max(0, resCap-len(note))) + note
-	case files == 0 && entry != "":
-		return fmt.Sprintf("error: the archive has no file or folder %s (call read_artifact with only the path to see its %d files)", cleanName(entry), total)
 	}
 	if entry == "" && from == 0 && to == 0 && total <= maxArchiveNames && len(data) <= resCap {
 		var text string
