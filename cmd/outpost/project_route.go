@@ -168,7 +168,7 @@ const emptyAnswerError = "the model sent an empty answer; try again or pick anot
 // paidEmptyReason says why a paid model's answer has nothing in it, from what the provider reported.
 func paidEmptyReason(r *llmResponse) string {
 	switch {
-	case r.Cut && r.Limit > 0 && r.Limit < cloudProjectChatOut:
+	case r.Cut && r.Limit > 0:
 		return fmt.Sprintf("the model used up its limit of %d tokens (cut down to stay under the spending cap), thinking included, before it wrote anything; raise the cap, or ask for something smaller", r.Limit)
 	case r.Cut:
 		return "the model used up its whole answer limit, thinking included, before it wrote anything; ask again, or for something smaller"

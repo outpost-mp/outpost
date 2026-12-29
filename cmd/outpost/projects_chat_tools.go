@@ -312,9 +312,9 @@ func namedFiles(repo, text string, budget int) (string, []string) {
 			if len(found) == 0 {
 				found = all
 			}
-			if len(found) > 1 {
-				found = found[:min(len(found), maxSameName)]
-				shared = append(shared, fmt.Sprintf("Several files are named %s: %s. All of them are shown, so say which one you mean.", path.Base(m), strings.Join(found, ", ")))
+			if n := len(found); n > 1 {
+				found = found[:min(n, maxSameName)]
+				shared = append(shared, fmt.Sprintf("%d files are named %s. Taken here: %s. Say which one you used, and ask the owner if it matters.", n, path.Base(m), strings.Join(found, ", ")))
 			}
 		}
 		for _, p := range found {

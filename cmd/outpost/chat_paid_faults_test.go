@@ -45,7 +45,7 @@ func TestNamedFilesSharedName(t *testing.T) {
 		os.WriteFile(filepath.Join(repo, f), []byte("package "+filepath.Dir(f)+"\n"), 0o600)
 	}
 	text, names := namedFiles(repo, "what is in util.go?", 10000)
-	if len(names) != 2 || !strings.Contains(text, "Several files are named util.go") || !strings.Contains(text, "package a") || !strings.Contains(text, "package b") {
+	if len(names) != 2 || !strings.Contains(text, "2 files are named util.go") || !strings.Contains(text, "package a") || !strings.Contains(text, "package b") {
 		t.Errorf("%v\n%s", names, text)
 	}
 	if _, names := namedFiles(repo, "look at b/util.go", 10000); len(names) != 1 || names[0] != "b/util.go" {
