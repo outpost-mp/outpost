@@ -158,6 +158,7 @@ func (c *Controller) handleRewind(w http.ResponseWriter, r *http.Request) {
 	}
 	t.addMsgLocked(TaskMessage{Role: "event", Kind: "event", Text: note})
 	t.mu.Unlock()
+	c.noteLosses(t) // what waited for a person may be gone, or a loss from before is back
 	t.logf("info", "Rewound to after request %s (%d files, files_only=%v).", n, restored, req.FilesOnly)
 	writeJSON(w, 200, map[string]any{"ok": true, "files": restored})
 }

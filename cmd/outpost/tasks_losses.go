@@ -306,13 +306,26 @@ func (c *Controller) uncommitted(ctx context.Context, p *Project, t *Task, plan 
 func (c *Controller) findLosses(ctx context.Context, t *Task) ([]FileLoss, error) {
 	plan := t.askedPlan()
 	t.mu.Lock()
-	okd := maps.Clone(t.LossOK)
+	okd, wanted := maps.Clone(t.LossOK), maps.Clone(t.Wanted)
 	t.mu.Unlock()
 	var files []changedFile
 	if p := c.getProject(t.ProjectID); p != nil && p.GitURL != "" {
 		var err error
 		if files, err = c.uncommitted(ctx, p, t, plan); err != nil {
 			return nil, err
+		}
+		// What a person wanted as it was (an edit by hand, an undo) and is not committed yet: the result is measured
+		// against that, not against the longer file in the last commit.
+		var kept []keptRound
+		for i, f := range files {
+			if sum := wanted[f.path]; sum != "" && sum != contentSum(f.after) {
+				if kept == nil {
+					kept = keptRounds(t)
+				}
+				if text, ok := wantedText(kept, f.path, sum); ok {
+					files[i].before, files[i].was = text, 0
+				}
+			}
 		}
 	} else {
 		files = t.roundChanges(plan)
@@ -360,6 +373,9 @@ func (c *Controller) holdLosses(ctx context.Context, t *Task) (held bool, err er
 	}
 	t.mu.Lock()
 	t.Losses, t.Held = losses, len(losses) > 0
+	if !t.Held {
+		t.Wanted = nil // all of it is committed now, so from here on the last commit is what a result is measured against
+	}
 	t.saveLocked()
 	t.mu.Unlock()
 	return len(losses) > 0, nil
@@ -371,6 +387,16 @@ func (t *Task) acceptedLocked(rel, sum string) {
 		t.LossOK = map[string]string{}
 	}
 	t.LossOK[shortRel(rel)] = sum
+}
+
+// wantedLocked is acceptedLocked for a version that a person made or went back to: the next request works on it, so its
+// result is measured against that until it is committed. t.mu is held.
+func (t *Task) wantedLocked(rel, sum string) {
+	t.acceptedLocked(rel, sum)
+	if t.Wanted == nil {
+		t.Wanted = map[string]string{}
+	}
+	t.Wanted[shortRel(rel)] = sum
 }
 
 // waitsHeldLocked says whether the result waits for a person before it is committed. t.mu is held.

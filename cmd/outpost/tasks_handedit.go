@@ -75,7 +75,7 @@ func (c *Controller) handleSaveTaskFile(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 	t.Touched = appendUnique(t.Touched, rel)
-	t.acceptedLocked(rel, contentSum(req.Content))
+	t.wantedLocked(rel, contentSum(req.Content))
 	t.ResultBytes = 0
 	t.saveLocked()
 	t.mu.Unlock()
