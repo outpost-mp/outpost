@@ -271,7 +271,7 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 			if prefer == "strongest" {
 				node = plain // "strongest" means the strongest tier, whatever the scorecard says
 			} else if prefer == "" && node != "" && plain != "" && node != plain {
-				note = scorecardNote(specs[id].ID, scoreOf(free, node), scoreOf(free, plain), scoreLang(lang))
+				note = scorecardNote(specs[id].ID, scoreOf(free, node), scoreOf(free, plain), scoreLang(lang), c.nodeLabel)
 			}
 			if prefer != "" && prefer != "strongest" {
 				node = c.preferredNode(t, state[id], free, time.Since(readySince[id]))

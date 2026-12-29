@@ -749,12 +749,12 @@ func scoreOf(ns []nodeScore, id string) nodeScore {
 }
 
 // scorecardNote is the task log line for a pick the scorecard changed.
-func scorecardNote(subtask string, got, plain nodeScore, lang string) string {
+func scorecardNote(subtask string, got, plain nodeScore, lang string, label func(id string) string) string {
 	desc := func(n nodeScore) string {
 		if n.CleanN < scoreMinSubtasks {
-			return fmt.Sprintf("%s (%s, no scorecard data yet)", n.ID, n.Model)
+			return fmt.Sprintf("%s (%s, no scorecard data yet)", label(n.ID), n.Model)
 		}
-		return fmt.Sprintf("%s (%s, clean on %d%% of %d %s subtasks)", n.ID, n.Model, int(n.Clean*100+0.5), n.CleanN, lang)
+		return fmt.Sprintf("%s (%s, clean on %d%% of %d %s subtasks)", label(n.ID), n.Model, int(n.Clean*100+0.5), n.CleanN, lang)
 	}
 	return fmt.Sprintf("Scorecard: %s went to %s instead of %s.", subtask, desc(got), desc(plain))
 }
