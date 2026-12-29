@@ -909,7 +909,7 @@ function gitTokenHelp(url) {
   const link = (u, text) => `<a href="${u}" target="_blank" rel="noopener noreferrer">${text}</a>`;
   const host = (/^(?:https?:\/\/|ssh:\/\/)?(?:[^@/]*@)?(?:www\.)?([^/:]+)/i.exec((url || '').trim()) || [])[1] || '';
   switch (host.toLowerCase()) {
-    case 'github.com': case '': return `On GitHub: ${link('https://github.com/settings/personal-access-tokens/new?name=Outpost&contents=write&pull_requests=write&actions=read&statuses=read', 'make a fine-grained token')} (the link fills in the permissions), choose <b>Only select repositories</b> and pick this one. It needs Contents and Pull requests (read and write), Actions and Commit statuses (read).`;
+    case 'github.com': case '': return `On GitHub: ${link('https://github.com/settings/personal-access-tokens/new?name=Outpost&contents=write&pull_requests=write&actions=read&statuses=read', 'make a fine-grained token')} (the link fills in the permissions), choose <b>Only select repositories</b> and pick this one. It needs Contents and Pull requests (read and write), Actions and Commit statuses (read). To start workflows from the project chat, set Actions to read and write.`;
     case 'gitlab.com': return `On GitLab: ${link('https://gitlab.com/-/user_settings/personal_access_tokens?name=Outpost&scopes=api', 'make a token')} with the <b>api</b> scope. Your role in the project must be Developer or higher.`;
     case 'codeberg.org': return `On Codeberg: ${link('https://codeberg.org/user/settings/applications', 'make a token')} with <b>write:repository</b>.`;
   }
