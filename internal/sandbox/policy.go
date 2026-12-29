@@ -66,6 +66,7 @@ type Policy struct {
 	Seccomp  bool     `json:"seccomp"`
 	// OuterMounts names the node's own mount namespace. The child builds a private tree only in another one.
 	OuterMounts string `json:"outer_mounts,omitempty"`
+	TmpLink     string `json:"tmp_link,omitempty"` // the short name of Tmp on the machine, removed when the command has ended (shorttmp_linux.go)
 }
 
 func (p *Policy) Encode() ([]byte, error) { return json.Marshal(p) }

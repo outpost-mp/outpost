@@ -45,6 +45,8 @@ func runWatcher(args []string) {
 	if err != nil {
 		die("%v", err)
 	}
+	giveUp := die
+	die = func(format string, a ...any) { p.unlinkTmp(); giveUp(format, a...) }
 	if _, _, e := syscall.Syscall6(syscall.SYS_PRCTL, prSetChildSubreaper, 1, 0, 0, 0, 0); e != 0 {
 		die("watch the command: %v", e)
 	}
@@ -104,6 +106,7 @@ func runWatcher(args []string) {
 	if !killLeftovers(watchLeftoversTimeout) {
 		fmt.Fprintln(os.Stderr, "outpost sandbox: a program this command started could not be stopped")
 	}
+	p.unlinkTmp()
 	if status.Exited() {
 		os.Exit(status.ExitStatus())
 	}
