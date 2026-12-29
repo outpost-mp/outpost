@@ -1,6 +1,9 @@
 package main
 
 import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,7 +23,7 @@ import (
 	"outpost/internal/store"
 )
 
-// backupKeep is how many scheduled backups are kept.
+// backupKeep is how many scheduled backups are kept per controller.
 const backupKeep = 7
 
 // backupCheck is the result of checking the newest scheduled backup.
@@ -200,10 +203,9 @@ func (c *Controller) handleBackupSchedule(w http.ResponseWriter, r *http.Request
 			return errors.New("set a passphrase for the scheduled backups")
 		}
 		s.BackupEnabled, s.BackupDir = req.Enabled, req.Dir
+		s.BackupAnew = s.BackupAnew || anew // the copies there open only with the passphrase before
 		return nil
-	}, func() {
-		c.backupAnew = c.backupAnew || anew // the copies there are open only with the passphrase before
-	})
+	}, nil)
 	if err != nil {
 		writeJSON(w, code, map[string]string{"error": err.Error()})
 		return
@@ -214,12 +216,54 @@ func (c *Controller) handleBackupSchedule(w http.ResponseWriter, r *http.Request
 	writeJSON(w, 200, c.settingsView())
 }
 
+// backupCopy is the name of a scheduled backup: when it was made and, since two controllers may share a folder, by which
+// one. Copies made before the names carried that have only the time.
+var backupCopy = regexp.MustCompile(`^outpost-backup-(\d{8}-\d{6})(?:-([0-9a-f]{8}))?\.opb$`)
+
 // backupTime is when a backup was made by this controller's own clock, from its name (the date of the file is that of
 // the disk's server when the folder is a network share).
 func backupTime(path string) (time.Time, bool) {
-	stamp := strings.TrimSuffix(strings.TrimPrefix(filepath.Base(path), "outpost-backup-"), ".opb")
-	t, err := time.ParseInLocation("20060102-150405", stamp, time.Local)
+	m := backupCopy.FindStringSubmatch(filepath.Base(path))
+	if m == nil {
+		return time.Time{}, false
+	}
+	t, err := time.ParseInLocation("20060102-150405", m[1], time.Local)
 	return t, err == nil
+}
+
+// backupOwner is what marks this controller's copies, from secret.key: a restored or moved controller keeps it.
+func (c *Controller) backupOwner() (string, error) {
+	k, err := c.secretKey()
+	if err != nil {
+		return "", err
+	}
+	h := sha256.Sum256(append([]byte("outpost backup owner\x00"), k...))
+	return hex.EncodeToString(h[:4]), nil
+}
+
+// ownBackups are the copies in dir that this controller made, oldest first: those with its mark, and of those without one
+// the ones that older(path) says are its own. Other files are left alone.
+func ownBackups(dir, owner string, older func(string) bool) []string {
+	all, _ := filepath.Glob(filepath.Join(dir, "outpost-backup-*.opb"))
+	var own []string
+	for _, p := range all {
+		if m := backupCopy.FindStringSubmatch(filepath.Base(p)); m != nil && (m[2] == owner || m[2] == "" && older(p)) {
+			own = append(own, p)
+		}
+	}
+	sort.Strings(own) // the time comes first in the name
+	return own
+}
+
+// madeHere reports whether a copy without a mark holds this controller's secret.key. One that does not open with the
+// passphrase counts as somebody else's: it may be, and it is not removed.
+func (c *Controller) madeHere(path, pass string) bool {
+	k, err := c.secretKey()
+	if err != nil {
+		return false
+	}
+	got, err := store.ReadBackupEntry(path, pass, "secret.key")
+	return err == nil && bytes.Equal(got, k)
 }
 
 func fromFuture(path string) bool {
@@ -239,7 +283,7 @@ func newestBackup(files []string, now time.Time) string {
 }
 
 // backupPart is the name of a scheduled backup that is being written.
-var backupPart = regexp.MustCompile(`^outpost-backup-\d{8}-\d{6}\.opb\.part$`)
+var backupPart = regexp.MustCompile(`^outpost-backup-\d{8}-\d{6}(-[0-9a-f]{8})?\.opb\.part$`)
 
 // partLeftAfter is how long nothing was written to a part file that is taken for a leftover.
 const partLeftAfter = 12 * time.Hour
@@ -268,10 +312,11 @@ func dropOldParts(dir string, fresh *os.File) {
 }
 
 // runScheduledBackup writes one backup now if the schedule is on and the
-// newest copy is over a day old; it keeps the last backupKeep copies.
+// newest copy is over a day old; it keeps the last backupKeep copies. Older copies go only once the new one has been
+// read back: one that cannot be is set aside as .failed, and the next run tries again.
 func (c *Controller) runScheduledBackup() error {
 	c.mu.Lock()
-	on, dir, enc, anew := c.settings.BackupEnabled, c.settings.BackupDir, c.settings.BackupPassEnc, c.backupAnew
+	on, dir, enc, anew := c.settings.BackupEnabled, c.settings.BackupDir, c.settings.BackupPassEnc, c.settings.BackupAnew
 	c.mu.Unlock()
 	if !on || dir == "" {
 		return nil
@@ -279,13 +324,17 @@ func (c *Controller) runScheduledBackup() error {
 	if err := backupDirAwaitsMount(dir); err != nil {
 		return err
 	}
-	files, _ := filepath.Glob(filepath.Join(dir, "outpost-backup-*.opb"))
-	sort.Strings(files)
-	if len(files) > 0 && !anew {
-		if newest := newestBackup(files, time.Now()); newest != "" {
-			c.mu.Lock()
-			known, saved := c.lastBackup != nil && c.lastBackup.Verified, c.settings.LastBackup
-			c.mu.Unlock()
+	owner, err := c.backupOwner()
+	if err != nil {
+		return err
+	}
+	c.mu.Lock()
+	known, saved := c.lastBackup != nil && c.lastBackup.Verified, c.settings.LastBackup
+	c.mu.Unlock()
+	if !anew {
+		// A copy without a mark stands for today's only if the settings say this controller made it.
+		recorded := func(p string) bool { return saved != nil && saved.File == filepath.Base(p) }
+		if newest := newestBackup(ownBackups(dir, owner, recorded), time.Now()); newest != "" {
 			if !known { // after a restart: check the newest copy once, so Settings can say it is good
 				if pass, err := c.decrypt(enc); err == nil && pass != "" {
 					without := ""
@@ -302,7 +351,7 @@ func (c *Controller) runScheduledBackup() error {
 	if err != nil || pass == "" {
 		return errors.New("scheduled backup: passphrase unreadable")
 	}
-	path := filepath.Join(dir, backupName())
+	path := filepath.Join(dir, strings.TrimSuffix(backupName(), ".opb")+"-"+owner+".opb")
 	f, err := os.Create(path + ".part")
 	if err != nil {
 		return err
@@ -324,10 +373,38 @@ func (c *Controller) runScheduledBackup() error {
 		os.Remove(path + ".part")
 		return err
 	}
-	if err := os.Rename(path+".part", path); err != nil {
+	without := ""
+	if part != nil {
+		without = part.Error()
+	}
+	failed, _ := filepath.Glob(filepath.Join(dir, "outpost-backup-*-"+owner+".opb.failed"))
+	// Read back under the .part name: a copy gets a backup's name only once it is known to be one, also when the
+	// controller ends in the middle of the check.
+	bc := readBackBackup(path+".part", pass, without)
+	as := path
+	if !bc.Verified {
+		as += ".failed"
+	}
+	if err := os.Rename(path+".part", as); err != nil {
+		os.Remove(path + ".part")
 		return err
 	}
-	files = append(files, path)
+	for _, p := range failed { // one is enough to look at
+		os.Remove(p)
+	}
+	bc.File = filepath.Base(as)
+	c.recordBackup(bc)
+	if !bc.Verified {
+		return nil
+	}
+	log.Printf("backup: wrote %s", path)
+	c.mu.Lock()
+	if c.settings.BackupAnew && c.settings.BackupPassEnc == enc { // else it was changed again meanwhile
+		c.settings.BackupAnew = false
+		c.saveSettingsKeptLocked()
+	}
+	c.mu.Unlock()
+	files := ownBackups(dir, owner, func(p string) bool { return c.madeHere(p, pass) })
 	keep := backupKeep
 	if !c.clk.settled(time.Now()) {
 		keep *= 2 // the names sort by a clock that may be wrong: the good copies could be the ones that go
@@ -340,28 +417,25 @@ func (c *Controller) runScheduledBackup() error {
 		os.Remove(files[0])
 		files = files[1:]
 	}
-	log.Printf("backup: wrote %s", path)
-	c.mu.Lock()
-	if c.settings.BackupPassEnc == enc { // else it was changed again meanwhile
-		c.backupAnew = false
-	}
-	c.mu.Unlock()
-	without := ""
-	if part != nil {
-		without = part.Error()
-	}
-	c.checkBackup(path, pass, without)
 	return nil
 }
 
-// checkBackup reads back a backup just written and records the result for
-// Settings; a failure is also sent as a notification. without says what the backup was made without ("": nothing). It is
-// recorded together with the check: a good result in between made the same problem news again every night.
+// checkBackup reads back a backup and records the result for Settings; a failure is also sent as a notification.
+// without says what the backup was made without ("": nothing). It is recorded together with the check: a good result in
+// between made the same problem news again every night.
 func (c *Controller) checkBackup(path, pass, without string) {
+	c.recordBackup(readBackBackup(path, pass, without))
+}
+
+// unreadable begins the error of a copy that cannot be read back.
+const unreadable = "could not be read back: "
+
+// readBackBackup is the check of one backup file.
+func readBackBackup(path, pass, without string) *backupCheck {
 	n, err := verifyBackup(path, pass)
 	bc := &backupCheck{File: filepath.Base(path), At: time.Now(), Files: n, Verified: err == nil}
 	if err != nil {
-		bc.Error = "could not be read back: " + explainErr(err)
+		bc.Error = unreadable + explainErr(err)
 		log.Printf("backup: %s failed its check: %v", path, explainErr(err))
 	} else {
 		log.Printf("backup: %s verified (%d files)", path, n)
@@ -370,7 +444,7 @@ func (c *Controller) checkBackup(path, pass, without string) {
 			log.Printf("backup: %s: %s", path, without)
 		}
 	}
-	c.recordBackup(bc)
+	return bc
 }
 
 // recordBackup keeps the result for Settings and sends a notification when a
@@ -388,7 +462,9 @@ func (c *Controller) recordBackup(bc *backupCheck) {
 		c.saveSettingsKeptLocked()
 	}
 	c.mu.Unlock()
-	if bc.Error != "" && (prev == nil || prev.Error != bc.Error) {
+	// Every retry of a disk that damages copies fails at another place: that is one failure, told once.
+	same := prev != nil && (prev.Error == bc.Error || strings.HasPrefix(prev.Error, unreadable) && strings.HasPrefix(bc.Error, unreadable))
+	if bc.Error != "" && !same {
 		what := "The nightly backup"
 		if bc.File != "" {
 			what = bc.File

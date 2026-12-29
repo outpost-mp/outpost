@@ -448,7 +448,7 @@ var droppedReads = map[string]struct {
 	"tasks_dispatch.go":         {1, "a project file put into a prompt"},
 	"tasks_rounds.go":           {1, "a round's file list; an empty one means every file is new"},
 	"update.go":                 {1, "the pinned version; none means not pinned"},
-	"users.go":                  {1, "shows the audit log"},
+	"users.go":                  {2, "shows the audit log"},
 	"watchdog.go":               {1, "which freeze report was already told about"},
 	"crash.go":                  {1, "which crash report was already told about"},
 }

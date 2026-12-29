@@ -470,7 +470,7 @@ func TestScheduledBackup(t *testing.T) {
 	os.Remove(first)
 	var olds []string
 	for i := range backupKeep + 1 {
-		p := filepath.Join(dir, "outpost-backup-2020010"+string(rune('1'+i%9))+"-00000"+string(rune('0'+i/9))+".opb")
+		p := filepath.Join(dir, "outpost-backup-2020010"+string(rune('1'+i%9))+"-00000"+string(rune('0'+i/9))+ownerMark(t, c))
 		os.WriteFile(p, []byte("old"), 0o600)
 		os.Chtimes(p, time.Now().Add(-48*time.Hour), time.Now().Add(-48*time.Hour))
 		olds = append(olds, p)

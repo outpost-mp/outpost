@@ -117,7 +117,7 @@ func TestNewBackupPassphraseMakesACopyAtOnce(t *testing.T) {
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(c.dataDir, "x.json"), []byte("{}"), 0o600)
 	// Two hours old, so that the new copy gets another name.
-	old := filepath.Join(dir, "outpost-backup-"+time.Now().Add(-2*time.Hour).Format("20060102-150405")+".opb")
+	old := filepath.Join(dir, "outpost-backup-"+time.Now().Add(-2*time.Hour).Format("20060102-150405")+ownerMark(t, c))
 	f, err := os.Create(old)
 	if err != nil {
 		t.Fatal(err)
