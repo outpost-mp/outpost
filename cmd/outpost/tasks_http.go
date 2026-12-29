@@ -245,7 +245,7 @@ func (c *Controller) createTask(req createReq, files []attachedFile, opt createO
 		req.Planner = p
 	}
 	if req.ClaudeModel == "" {
-		req.ClaudeModel = set.ClaudeModel
+		req.ClaudeModel = set.claudeFor(proj.claudeModel())
 	}
 	if !set.knowsClaude(req.ClaudeModel) {
 		req.ClaudeModel = defaultClaudeModel
