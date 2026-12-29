@@ -183,7 +183,7 @@ func FuzzDiscordEvent(f *testing.F) {
 	}
 	f.Fuzz(func(t *testing.T, frame []byte) {
 		c, cl := fuzzMsgRig(t, "discord")
-		d := newDiscord("x", func() []string { return []string{"77"} })
+		d := newDiscord("x", func() map[string]int64 { return map[string]int64{"77": 0} })
 		var ins []msgIn
 		add := func(in msgIn, ok bool) {
 			if ok {

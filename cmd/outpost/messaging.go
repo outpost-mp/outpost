@@ -83,6 +83,10 @@ type msgLink struct {
 	Last   time.Time `json:"last,omitempty"`
 	Chat   string    `json:"chat,omitempty"` // the chat that plain messages go to
 	Wait   string    `json:"wait,omitempty"` // a chat whose answer is still to be sent
+	Left   []string  `json:"left,omitempty"` // chats left with /new whose answer is still to be sent
+	// Read is the newest message of this person that nothing older waits behind (Discord, whose chats are read one by
+	// one after a break).
+	Read int64 `json:"read,omitempty"`
 }
 
 func (l *msgLink) key() string { return l.App + "\n" + l.Ext }
@@ -119,6 +123,8 @@ type msgClient interface {
 // msgIn is a message or a pressed button.
 type msgIn struct {
 	Seq          int64
+	Own          int64 // Discord: the message's own number, 0 while older ones of its chat may still be unread
+	Seen         bool  // handled before: only its number is noted
 	Ext, To      string
 	Name, Handle string
 	Direct       bool // a one-to-one chat with a person
@@ -164,6 +170,7 @@ type messenger struct {
 	refIDs []string // the keys of refs, oldest first
 	held   map[string]msgHeld
 	late   []msgLate
+	retry  map[string]bool // an app's late alerts are tried again in a moment
 	runs   int64
 	busy   map[string]int64 // long work under way (begin)
 	again  map[string]bool  // awaited chats that got another message meanwhile (msgAwait)
@@ -175,13 +182,13 @@ type messenger struct {
 
 func (c *Controller) newMsgClient(app, token string) msgClient {
 	if app == "discord" {
-		return newDiscord(token, func() []string {
+		return newDiscord(token, func() map[string]int64 {
 			c.msgr.mu.Lock()
 			defer c.msgr.mu.Unlock()
-			var to []string
+			to := map[string]int64{}
 			for _, l := range c.msgr.st.Links {
 				if l.App == app {
-					to = append(to, l.To)
+					to[l.To] = l.Read
 				}
 			}
 			return to
@@ -465,6 +472,13 @@ func (c *Controller) msgHandle(app string, cl msgClient, in msgIn) {
 	if l == nil {
 		m.mu.Unlock()
 		c.msgClaim(app, cl, in)
+		return
+	}
+	l.Read = max(l.Read, in.Own)
+	if in.Seen {
+		save := m.saveLocked()
+		m.mu.Unlock()
+		_ = save.wait()
 		return
 	}
 	link := *l
