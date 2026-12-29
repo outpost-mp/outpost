@@ -262,7 +262,8 @@ func lastGitLines(s string, n int) string {
 	return strings.Join(lines, " | ")
 }
 
-// cloneProject clones p.GitURL into the project's repo and checks out the working branch.
+// cloneProject clones p.GitURL into the project's repo and checks out the working branch. A working branch the
+// remote does not have yet starts from p.GitBase, the branch pull requests go to; empty means the remote's default branch.
 func (c *Controller) cloneProject(ctx context.Context, p *Project) error {
 	if gitURLHasLogin(p.GitURL) {
 		return errors.New("the git URL must not have a name, token or password in it: put the token in the HTTPS token box, where it is stored encrypted")
@@ -276,23 +277,104 @@ func (c *Controller) cloneProject(ctx context.Context, p *Project) error {
 	if !validBranch(p.GitBranch) {
 		return errors.New("that branch name is not valid")
 	}
+	if p.GitBase != "" && !validBranch(p.GitBase) {
+		return errors.New("that base branch name is not valid")
+	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
 	if _, err := c.git(ctx, p, p.dir, "clone", "--quiet", "--", p.GitURL, p.repoDir()); err != nil {
 		return err
 	}
 	defer flattenRepoLinks(p.repoDir()) // git made none (core.symlinks is off); this is the second lock on the same door
-	base, err := c.git(ctx, p, p.repoDir(), "symbolic-ref", "--short", "HEAD")
-	if err != nil {
-		return err
+	from := []string{}                  // where a new working branch starts; nothing: the default branch, which the clone checked out
+	if p.GitBase == "" {
+		base, err := c.git(ctx, p, p.repoDir(), "symbolic-ref", "--short", "HEAD")
+		if err != nil {
+			return err
+		}
+		p.GitBase = strings.TrimSpace(base)
+	} else {
+		if _, err := c.git(ctx, p, p.repoDir(), "rev-parse", "--verify", "-q", "refs/remotes/origin/"+p.GitBase); err != nil {
+			return noBaseErr(p.GitBase)
+		}
+		from = append(from, "--no-track", "origin/"+p.GitBase)
 	}
-	p.GitBase = strings.TrimSpace(base)
 	if _, err := c.git(ctx, p, p.repoDir(), "rev-parse", "--verify", "-q", "refs/remotes/origin/"+p.GitBranch); err == nil {
 		_, err = c.git(ctx, p, p.repoDir(), "checkout", "--quiet", "-B", p.GitBranch, "origin/"+p.GitBranch)
 		return err
 	}
-	_, err = c.git(ctx, p, p.repoDir(), "checkout", "--quiet", "-B", p.GitBranch)
+	_, err := c.git(ctx, p, p.repoDir(), append([]string{"checkout", "--quiet", "-B", p.GitBranch}, from...)...)
 	return err
+}
+
+func noBaseErr(base string) error {
+	return fmt.Errorf("the repository has no branch called %s to use as the base branch", base)
+}
+
+// findBase looks on the remote for the branch a person chose as the project's base and fetches it, so that a wrong
+// name is refused before it is saved. An empty name asks for the remote's default branch.
+func (c *Controller) findBase(ctx context.Context, p *Project, base string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	if base == "" {
+		out, err := c.git(ctx, p, p.repoDir(), "ls-remote", "--symref", "origin", "HEAD")
+		if err != nil {
+			return "", err
+		}
+		for _, line := range strings.Split(out, "\n") {
+			if ref, ok := strings.CutPrefix(line, "ref: refs/heads/"); ok {
+				base, _, _ = strings.Cut(ref, "\t")
+				break
+			}
+		}
+		if base == "" {
+			return "", errors.New("the repository does not say which branch is its default: give the base branch by name")
+		}
+	}
+	if !validBranch(base) {
+		return "", errors.New("that base branch name is not valid")
+	}
+	out, err := c.git(ctx, p, p.repoDir(), "ls-remote", "--heads", "origin", "refs/heads/"+base)
+	if err != nil {
+		return "", err
+	}
+	if !strings.Contains(out, "refs/heads/"+base) {
+		return "", noBaseErr(base)
+	}
+	_, err = c.git(ctx, p, p.repoDir(), "fetch", "--quiet", "origin", "+refs/heads/"+base+":refs/remotes/origin/"+base)
+	return base, err
+}
+
+// moveToBase starts the working branch again from a newly chosen base, when nothing can be lost by it: no task works
+// in the project, there is nothing uncommitted, the remote has no such branch, and every commit on it is in the base it
+// started from. It reports whether the branch now starts from the new base.
+func (c *Controller) moveToBase(ctx context.Context, p *Project, was, base string) bool {
+	select {
+	case p.slot <- struct{}{}:
+		defer func() { <-p.slot }()
+	default:
+		return false
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	p.mu.Lock()
+	branch := p.GitBranch
+	p.mu.Unlock()
+	repo := p.repoDir()
+	if cur, err := c.git(ctx, p, repo, "symbolic-ref", "--short", "HEAD"); err != nil || strings.TrimSpace(cur) != branch || branch == was || branch == base {
+		return false
+	}
+	if st, err := c.git(ctx, p, repo, "status", "--porcelain"); err != nil || st != "" {
+		return false
+	}
+	if out, err := c.git(ctx, p, repo, "ls-remote", "--heads", "origin", "refs/heads/"+branch); err != nil || out != "" {
+		return false
+	}
+	if _, err := c.git(ctx, p, repo, "merge-base", "--is-ancestor", "HEAD", "refs/remotes/origin/"+was); err != nil {
+		return false
+	}
+	_, err := c.git(ctx, p, repo, "checkout", "--quiet", "--no-track", "-B", branch, "refs/remotes/origin/"+base)
+	return err == nil
 }
 
 // roundRequest is the user's request that started the task's current round.
@@ -423,7 +505,7 @@ func (c *Controller) openPullRequest(ctx context.Context, p *Project, request, t
 		return "", errors.New("opening a pull request needs an HTTPS token with repo access")
 	}
 	if head == base {
-		return "", errors.New("the branch is the repository's default branch, so there is nothing to compare")
+		return "", errors.New("the project commits straight to its base branch, " + base + ", so there is nothing to compare")
 	}
 	api := githubAPI()
 	body, _ := json.Marshal(map[string]string{
