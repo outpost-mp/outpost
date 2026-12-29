@@ -73,17 +73,27 @@ func (c *Controller) putBack(t *Task, n int) (int, error) {
 		return 0, err
 	}
 	defer release()
-	return t.rewindTo(n)
+	undo := keptAfter(t, n)
+	restored, err := t.rewindTo(n)
+	if restored > 0 {
+		c.acceptPutBack(t, undo)
+	}
+	return restored, err
+}
+
+// keptAfter lists the task's kept rounds after round n that changed a file, ascending.
+func keptAfter(t *Task, n int) (out []keptRound) {
+	for _, k := range keptRounds(t) {
+		if k.n > n && len(k.m.Files) > 0 {
+			out = append(out, k)
+		}
+	}
+	return out
 }
 
 // holdForPutBack is holdProject, plus the look for later work of other tasks. With nothing to put back it holds nothing.
 func (c *Controller) holdForPutBack(t *Task, n int) (release func(), err error) {
-	var undo []keptRound
-	for _, k := range keptRounds(t) {
-		if k.n > n && len(k.m.Files) > 0 {
-			undo = append(undo, k)
-		}
-	}
+	undo := keptAfter(t, n)
 	if len(undo) == 0 {
 		return func() {}, nil
 	}
@@ -93,6 +103,10 @@ func (c *Controller) holdForPutBack(t *Task, n int) (release func(), err error) 
 	if path, by := laterWork(undo, c.matesRounds(t)); by.t != nil {
 		release()
 		return nil, laterWorkErr(t, by, path, "put back")
+	}
+	if err := c.othersChanged(t, undo, false, "put back"); err != nil {
+		release()
+		return nil, err
 	}
 	if err := c.handSavedErr(t, undo, "put back"); err != nil {
 		release()
@@ -124,6 +138,10 @@ func (c *Controller) holdForPick(t *Task, n int, files []string) (release func()
 	if path, by := laterWork(own, c.matesRounds(t)); by.t != nil {
 		release()
 		return nil, laterWorkErr(t, by, path, "changed")
+	}
+	if err := c.othersChanged(t, own, true, "changed"); err != nil {
+		release()
+		return nil, err
 	}
 	if err := c.handSavedErr(t, own, "changed"); err != nil {
 		release()
