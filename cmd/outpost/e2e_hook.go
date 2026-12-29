@@ -37,13 +37,15 @@ func init() {
 	}
 	// Look at the nodes on loan to tasks this often, and put a model back after the node was left alone for this long,
 	// and try a failed put-back again after this long, instead of 30 seconds, ten minutes and five minutes
-	// (testing/cluster_drill.py): "2s,6s,10s".
+	// (testing/cluster_drill.py): "2s,6s,10s". The second one also stands for the 30 minutes of a model that only API
+	// requests borrowed a node for (borrowQuiet).
 	if f := strings.Split(os.Getenv("OUTPOST_TEST_LOAN"), ","); len(f) == 3 {
 		for i, to := range []*time.Duration{&loanTick, &loanQuiet, &loanRetry} {
 			if d, err := time.ParseDuration(f[i]); err == nil && d > 0 {
 				*to = d
 			}
 		}
+		borrowQuiet = loanQuiet
 	}
 	// Report this memory bandwidth (GB/s) instead of measuring, to see slow and fast nodes in the UI.
 	if v, err := strconv.ParseFloat(os.Getenv("OUTPOST_TEST_MEMBW"), 64); err == nil && v > 0 {
