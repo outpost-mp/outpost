@@ -162,7 +162,8 @@ Then, with `OUTPOST_E2E_DIR=$PWD/testing/e2e/run`:
 | `panelresize.py` | Project Threads pane: Artifacts row with documents, folding groups (kept after reload), dragging the left edge (clamped, remembered, keyboard, double-click reset), the same edge on the Chat page's chats list, no edge in the narrow overlay or on a phone; `before` only takes screenshots. Shots in `run/shots/panelresize/`. |
 | `pjwelcome.py` | New project welcome: greeting, three starter buttons that fill the message box and switch Ask/Task/Research, empty Threads pane line. Shots in `run/shots/pjwelcome/`. |
 | `panextras.py` | Threads pane and conversation extras: search box, notices between messages (project instructions), day lines, the unread dot. Shots in `run/shots/panextras/`. |
-| `projectnew.py` | Projects page: "New task in this project" in a card's menu opens that project's page in Task mode. |
+| `projectnew.py` | Projects page: "New task in this project" in a card's menu opens that project's page in Task mode. The base branch box of the new-project dialog and the settings. |
+| `taskbranches.py` | A project whose tasks each get a branch: made in the dialog from a repository in a folder, two tasks at work at the same time, each pushed to a branch of its own from the newest base branch, and a follow-up on the same branch. |
 | `taskmode.py` | Chat Task mode (the old New task page): `#/new` redirects into it, options, starters, Save for later keeps the options, and the started task carries them. Run on a fresh rig. |
 | `chatthink.py` | Chat thinking behind a fold (closed by default, stays open when opened, kept after reload), the green working bar, and an answer cut at the length limit carried on automatically. |
 | `chatpage.py` | Chat page layout: model cards on a new chat, the docked composer, chats listed in the left sidebar (no right-hand panel) and the phone drawer. |

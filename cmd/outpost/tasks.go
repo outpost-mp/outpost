@@ -217,9 +217,17 @@ type Task struct {
 	thinkCuts map[string]int // per node: calls whose thinking was thrown away at its limit (nodeCall)
 	stallNote time.Time      // time of the stall warning event, so it is not counted as life
 
-	holdsProject bool       // its run has the project's slot (execTask); mu
-	projectWaits int        // runs of it that wait for the project before the attached files go in (placeStart); mu
-	placeMu      sync.Mutex // held while the attached files go into the project; taken with no other lock held
+	// A task with a branch and files of its own (projects_trees.go). GitBranch and GitBase never change; GitRound is the
+	// last round its files were made or brought up to date for, 0 while there are none. PR is its open pull request.
+	GitBranch string `json:"git_branch,omitempty"`
+	GitBase   string `json:"git_base,omitempty"`
+	GitRound  int    `json:"git_round,omitempty"`
+	PR        string `json:"pr,omitempty"`
+
+	slot         chan struct{} // held while a run or a person changes the files of its own; made by taskSlot under mu
+	holdsProject bool          // its run has the project's slot (execTask); mu
+	projectWaits int           // runs of it that wait for the project before the attached files go in (placeStart); mu
+	placeMu      sync.Mutex    // held while the attached files go into the project; taken with no other lock held
 
 	saveTimer *time.Timer // pending delayed save (saveSoonLocked)
 	zipMu     sync.Mutex  // one result.zip at a time (taskResultZip); taken before mu
@@ -427,7 +435,9 @@ func (c *Controller) loadTasks() {
 		t.dir = dir
 		store.FinishSwap(t.artifactsDir())
 		if p := c.projects[t.ProjectID]; p != nil {
-			t.repo = p.repoDir()
+			if t.GitBranch == "" {
+				t.repo = p.repoDir()
+			}
 		} else {
 			t.ProjectID = "" // its project is gone; the task keeps its conversation only
 		}

@@ -654,13 +654,13 @@ func TestPullRequestAfterAPush(t *testing.T) {
 	p := testProjectIn(t, c, "proj_a", "Shed")
 	p.GitURL, p.GitBranch, p.GitBase, p.GitTokenEnc = "git@github.com:o/r.git", "work", "main", enc
 	open := func() (string, error) {
-		return c.openPullRequest(context.Background(), p, "Paint it\nred", "task_1")
+		return c.openPullRequest(context.Background(), p, pullRequest{p.GitBranch, p.GitBase, "Paint it\nred", "Red."})
 	}
 	u, err := open()
 	if err != nil || u != "https://github.com/o/r/pull/7" {
 		t.Fatalf("opened %q, %v", u, err)
 	}
-	if len(got) != 1 || got[0] != "/repos/o/r/pulls Bearer tok-sekret outpost/"+Version+` application/vnd.github+json {"base":"main","body":"Opened by Outpost for task task_1.\n\nPaint it\nred","head":"work","title":"Paint it"}` {
+	if len(got) != 1 || got[0] != "/repos/o/r/pulls Bearer tok-sekret outpost/"+Version+` application/vnd.github+json {"base":"main","body":"Red.","head":"work","title":"Paint it"}` {
 		t.Errorf("GitHub was asked %v", got)
 	}
 	status, answer = 422, `{"message":"A pull request already exists for o:work."}`
