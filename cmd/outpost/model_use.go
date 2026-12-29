@@ -425,6 +425,9 @@ func (c *Controller) modelCleanupPreview(cutoff time.Time, u *modelUseStore) ([]
 			if isAuxName(sm.Name) || m.Offline || (localOnly && m.Storage != "controller") {
 				continue
 			}
+			if m.CheckCopies && filesDiffer(m.Files, sm.Files) {
+				continue // another file under that name, from a model removed from the library: maybe the only copy
+			}
 			if last, ok := old(u.lastOn(id, sm.Name), m.Added, u.seenOn(id, sm.Name, now)); ok {
 				p.Items = append(p.Items, cleanupItem{Name: sm.Name, Label: m.Label, Bytes: sm.Bytes, Last: last})
 				p.Bytes += sm.Bytes

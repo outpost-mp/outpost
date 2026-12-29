@@ -392,18 +392,19 @@ func (c *Controller) handleRollbackNode(w http.ResponseWriter, r *http.Request) 
 	c.mu.Lock()
 	n := c.nodes[id]
 	nc := c.peekLiveLocked(id).conn
-	var to string
+	var to, left string
 	if n != nil && n.Hello != nil {
-		to = n.Hello.RollbackTo
+		to, left = n.Hello.RollbackTo, n.Hello.AgentVersion
 	}
 	running := c.runningLocked(id)
 	if c.jobFilesComingLocked(id) {
 		running++
 	}
 	boxed := n != nil && n.Hello != nil && n.Hello.Container
+	var hold rollbackHold
 	before, sent := c.peekLiveLocked(id).update, &UpdateStatus{Version: to, State: "sent", Updated: time.Now()}
 	if to != "" && nc != nil && running == 0 {
-		c.holdAfterRollbackLocked(n.Hello.AgentVersion)
+		hold = c.holdForRollbackLocked(left)
 		c.liveLocked(id).update = sent
 		c.recordNodeEvent(id, "rollback", "Rollback to "+to+" sent", "")
 	}
@@ -422,10 +423,46 @@ func (c *Controller) handleRollbackNode(w http.ResponseWriter, r *http.Request) 
 		log.Printf("node %s: rollback to %s requested", id, to)
 		if err := nc.send("node.rollback", NodeRollback{Version: to}); err != nil {
 			c.updateNotSent(id, sent, before)
+			c.unholdRollback(hold)
 			writeJSON(w, 502, map[string]string{"error": err.Error()})
 			return
 		}
 		writeJSON(w, 200, map[string]string{"version": to})
+	}
+}
+
+// rollbackHold is what a rollback changed about holding its version back, so that it can be taken back.
+type rollbackHold struct {
+	from, held, wentBack string        // the version left, and what stood in the two places before
+	rollout              *rolloutState // the rollout that wentBack belongs to
+	no                   int           // c.holdNo after it
+}
+
+// holdForRollbackLocked is holdAfterRollbackLocked for a rollback that may still fail to be sent. c.mu must be held.
+func (c *Controller) holdForRollbackLocked(from string) rollbackHold {
+	h := rollbackHold{from: from, held: c.settings.GitHubHoldVersion, rollout: c.rollout}
+	if c.rollout != nil {
+		h.wentBack = c.rollout.wentBack
+	}
+	c.holdAfterRollbackLocked(from)
+	h.no = c.holdNo
+	return h
+}
+
+// unholdRollback takes the hold of a rollback back that was not sent: the node still runs that version. When another
+// node left a version meanwhile, or somebody changed the hold, it stays.
+func (c *Controller) unholdRollback(h rollbackHold) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.holdNo != h.no {
+		return
+	}
+	if h.rollout != nil && c.rollout == h.rollout && h.rollout.wentBack == h.from {
+		h.rollout.wentBack = h.wentBack
+	}
+	if c.settings.GitHubHoldVersion == h.from && h.held != h.from {
+		c.settings.GitHubHoldVersion = h.held
+		c.saveSettingsKeptLocked()
 	}
 }
 

@@ -227,7 +227,10 @@ class H(BaseHTTPRequestHandler):
             text = "A hash map stores values under keys. " * 12  # the node benchmark
         else:
             files = re.search(r"Write these files: (.*)", user).group(1).split(", ")
-            text = "".join(f"<<<FILE {f}>>>\n{CONTENT.get(f, '# ?\n')}<<<END>>>\n" for f in files)
+            # A file to be changed in place (bigfiles.py): one shown line is named and replaced.
+            edits = set(re.findall(r"^<<<EDIT (.+?)>>>\n<<<OLD>>>\n\(lines that", user, re.M))
+            text = "".join(f"<<<EDIT {f}>>>\n<<<OLD>>>\nCounts words slowly.\n<<<NEW>>>\nCounts words quickly.\n<<<END>>>\n" if f in edits
+                           else f"<<<FILE {f}>>>\n{CONTENT.get(f, '# ?\n')}<<<END>>>\n" for f in files)
         self.send_response(200); self.send_header("content-type", "text/event-stream"); self.end_headers()
         # Reading the prompt (slow enough to watch progress and steer in the UI test); reported like
         # llama-server's return_progress when asked.

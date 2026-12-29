@@ -72,14 +72,14 @@ func (c *Controller) chatSearchBrief(ctx context.Context, chatID string, hist []
 	}
 	if err != nil {
 		if resp != nil { // the try broke off after it had used tokens
-			_ = c.recordSpendIn(project, provider, "chat_"+chatID, "Chat web search", c.spendPlannerLabel(provider, model, orModel), resp)
+			_ = c.recordSpendIn(project, provider, "chat_"+chatID, "Chat web search", c.spendPlannerLabel(provider, model, orModel), resp, ownerID(c.chatOwnerOf(chatID)))
 		}
 		if errors.Is(ctx.Err(), context.Canceled) {
 			return "", ""
 		}
 		return "", "Web search failed: " + searchClip(err.Error(), 200)
 	}
-	if serr := c.recordSpendIn(project, provider, "chat_"+chatID, "Chat web search", c.spendPlannerLabel(provider, model, orModel), resp); serr != nil {
+	if serr := c.recordSpendIn(project, provider, "chat_"+chatID, "Chat web search", c.spendPlannerLabel(provider, model, orModel), resp, ownerID(c.chatOwnerOf(chatID))); serr != nil {
 		_ = serr // the ledger is best effort here; the answer is still useful
 	}
 	text := strings.TrimSpace(resp.Text)

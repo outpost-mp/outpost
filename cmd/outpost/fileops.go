@@ -515,10 +515,18 @@ func nearestLines(content, want string) string {
 // shrinkGuardLines lines to less than half its size: that is almost always a
 // model dropping code it was not asked to touch. The call can say "shrink":
 // true when the file really is meant to get that much smaller.
-const shrinkGuardLines = 40
+const (
+	shrinkGuardLines = 40
+	shrinkGuardBytes = 4000 // or this long: a text may have few and long lines
+)
+
+// isSmall says that a file is short enough to see at a glance what a change took from it.
+func isSmall(text string) bool {
+	return strings.Count(text, "\n") < shrinkGuardLines && len(text) < shrinkGuardBytes
+}
 
 func shrinkRefusal(old, new string) string {
-	if strings.Count(old, "\n") < shrinkGuardLines || len(new)*2 >= len(old) {
+	if isSmall(old) || len(new)*2 >= len(old) {
 		return ""
 	}
 	return fmt.Sprintf("error: not written. The file has %d bytes and this version has only %d, so most of it would be lost. To change part of a file use edit_file (old_text, new_text). If the file really should shrink this much, call write_file again with \"shrink\": true.", len(old), len(new))

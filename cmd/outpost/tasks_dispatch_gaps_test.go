@@ -140,7 +140,7 @@ func TestLargeFilesAreCutForAWorker(t *testing.T) {
 	writeAt(t, filepath.Join(repo, "dep2.txt"), "second\n")
 	spec := r.task.Plan.Subtasks[1]
 	p := r.c.subtaskPromptWith(r.task, spec, 6000, true)
-	if n := strings.Count(p, "o"); n < 2000 || n > 3200 || !strings.Contains(p, "o\n…(truncated)\n") {
+	if n := strings.Count(p, "o"); n < 2000 || n > 3200 || !strings.Contains(p, "line 1, cut>>>\nooo") {
 		t.Errorf("shown %d of its own file", n)
 	}
 	if !strings.Contains(p, "second\n") || len(p) > 6200 {
@@ -167,7 +167,7 @@ func TestLargeFilesAreCutForAWorker(t *testing.T) {
 	writeAt(t, filepath.Join(repo, "own.txt"), strings.Repeat("o\n", 9000))
 	r.task.Subtasks[0].Status = "done"
 	r.c.executeTask(shortCtx(t), r.task)
-	if n := strings.Count(r.logs(), "some file content was cut"); n != 1 || !strings.Contains(r.logs(), "the existing files it changes are 17 KB") {
+	if n := strings.Count(r.logs(), "own.txt (18 KB) is too big for n1's context window"); n != 1 || !strings.Contains(r.logs(), "the existing files it changes are 17 KB") {
 		t.Errorf("said %d times:\n%s", n, r.logs())
 	}
 }

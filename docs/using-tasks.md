@@ -490,17 +490,41 @@ running the step).
   make the first subtask write only the test files and to give a test command. Outpost then makes every other
   subtask depend on that one, so each worker is given the tests it must satisfy. If the plan has no test-only
   subtask or no test command, the planner is asked again. Saved tasks remember the option.
-- **Context warnings:** when a worker's prompt had to be cut to fit the model's context window, the task log
-  now says so (once per subtask), and before the first model call it lists subtasks whose existing files alone
+- **Context warnings:** when a worker could not be shown everything because of the model's context window, the task log
+  says so (once per subtask), and before the first model call it lists subtasks whose existing files alone
   do not fit in the biggest context loaded among the nodes that can work. A subtask is kept off a node that would
-  have to cut its files while a node at least as strong has room for them (for up to 10 minutes). The fix for a
-  warning is a bigger context on the Nodes page; Outpost does not split the subtask for you.
+  have to cut its files while a node at least as strong has room for them (for up to 10 minutes). A bigger context (Nodes
+  page) shows the model more; the file itself is safe either way, see [Big files](#big-files-and-results-that-lose-text).
 - **In the log after tests:** a run that hit the test time limit says so ("The tests timed out after 10 minutes").
 - **Model scorecard** (Settings → Models): per model and language, how many subtasks it wrote, how many were *clean*
   (accepted on the first try, not changed by the reviewer, and the task's tests passed without a fix round),
   retries and reviewer changes. Counted when a task finishes. Routing uses it too: once a model has 20 or more scored subtasks in the task's language, its clean rate, compared with the average of the ready models that have enough data, moves it up or down by as much as one tier when a node is chosen (and for hard subtasks, whether to wait for the strongest one). With less data, or in another language, routing is unchanged, and the task log says when the scorecard changed a pick.
 
 - **Read-only share links:** the task's ⋯ menu has "Share read-only link…". Pick an expiry (1, 7 (default) or 30 days, or never), create the link and copy it; it is shown once. Anyone who has it can read the conversation, plan titles and files in a plain page without signing in, and download the .zip once the task has finished; they cannot change anything. The page leaves out the activity log, test and build output, costs, models and nodes, but the messages and files themselves may hold private text, so share it only with people you trust. The dialog lists the task's links with views and last use, and Revoke ends one at once. Only the task's owner or an admin can make links (a script token cannot), a task can have 20, and deleting the task, disabling its owner or letting the link expire all end it. Create and revoke are in the audit log.
+
+### Big files, and results that lose text
+
+**A big file is changed in place.** A model writes a file out again only when it was shown all of it and the file is not long
+(about 12,000 characters). For a longer one it sees the places that have to do with the request and names the lines to
+replace; everything else stays as it is, byte for byte. So a small node can change one sentence in a document of a
+thousand lines. The same holds for reviews, fix rounds, the visual check, best-of copies and **Redo**. An answer that would replace a file
+the model saw only in part is sent back with the reason; when no answer fits, the subtask fails and says why. It helps
+to quote the words you want changed: that is how the place is found. In agent mode a model must have read all of a longer file before it may write it anew.
+
+**Most of a file is gone: you decide.** When a request ends, Outpost compares each file with what it was. If more than half of
+a file's lines are gone, were not moved to another file and the plan did not say so, the result card says how much was lost,
+you are notified, and in a project with a repository nothing is committed or pushed. The task shows *Look at the result* and
+waits for you:
+
+- **Show changes** compares the files.
+- **Undo this request** puts them back.
+- **Commit it anyway** commits (and pushes, if the project does) this version. If a file changes after that, Outpost asks again.
+- Or send a follow-up, such as "put back what you removed".
+
+A plan that means to write a file anew says so on its card (*Writes `notes.md` anew*), as it does for files it deletes. Approving
+the plan is your yes, so such a request is not held. When the project chat started the task without showing you a plan, that note does not count,
+and the result waits; for a scheduled task it counts only for files that its request names. Small files (under 40 lines and 4,000 characters) are not checked. A [chain](#saved-and-scheduled-tasks) stops at a result that lost
+a file, unless its next step is set to run always. A script can answer with `POST /api/tasks/{id}/commit`, if its token was made with "May approve held plans"; a program connected over MCP or a messaging app cannot.
 
 ## Saved and scheduled tasks
 

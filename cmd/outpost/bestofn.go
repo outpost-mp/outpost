@@ -576,6 +576,10 @@ func (c *Controller) judgeCandidates(ctx context.Context, t *Task, spec PlanSubt
 	for _, cd := range cands {
 		fmt.Fprintf(&body, "=== Version %s ===\n", cd.label)
 		for _, f := range spec.Files {
+			if was, ok := t.before(f); ok && len(was) > wholeFileMax { // every version has the rest of it
+				fmt.Fprintf(&body, "What this version changes in %s (- removed, + added):\n%s\n", f, unifiedDiff(f, was, cd.res.files[f], true, true))
+				continue
+			}
 			fmt.Fprintf(&body, "<<<FILE %s>>>\n%s<<<END>>>\n", f, cd.res.files[f])
 		}
 	}

@@ -95,7 +95,7 @@ func (c *Controller) chainFrom(t *Task, afterFix bool) {
 		t.ChainHeld = 0
 		t.saveLocked()
 	}
-	chain := append([]string(nil), t.Chain...)
+	chain, lost := append([]string(nil), t.Chain...), len(t.Losses) > 0 // most of a file is gone: a person looks first
 	t.mu.Unlock()
 	if tplID == "" || (status != "done" && status != "failed") {
 		return
@@ -138,6 +138,10 @@ func (c *Controller) chainFrom(t *Task, afterFix bool) {
 			}
 			t.mu.Unlock()
 		}
+		return
+	}
+	if lost && when != "always" {
+		stop("most of a file is gone after the previous step: look at its result")
 		return
 	}
 	if declined {

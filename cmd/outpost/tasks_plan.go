@@ -36,9 +36,10 @@ Only if needed (leave these empty otherwise):
 - setup_command: only if something must be installed or built before the tests run. It runs on a fresh copy of the project on the test node, right before test_command, in the same shell, every round, and the network is open for it when the command itself names an installer (pip install, npm install, go mod download, cargo fetch). It cannot use sudo or apt and can only write inside the project folder, so install into the project, not the system. For Python use uv, which Outpost installs on a node by itself when a command starts with it: "uv venv && uv pip install -r requirements.txt", and then run the tests with .venv/bin/python (for example ".venv/bin/python -m pytest -q"). Use uv only when the project has third-party Python packages; a standard-library project needs no setup. Put the installer in setup_command itself, not inside a script it calls.
 - build_command and artifacts: if the project produces something to ship (a binary, a package, a bundle), a command that builds it from the project root (for example "sh build.sh") and the glob patterns of the files it produces (for example ["dist/*"]; one * matches within a directory, there is no **). The build runs after the tests pass.
 - delete and rename: to remove files, list them in "delete"; to move or rename a file, add {"from": "old/path", "to": "new/path"} to "rename" (its content moves with it; a subtask may then change the file at its new path).
+- rewrite: the existing files that the request asks to write anew from scratch or to cut down to much less, and that a subtask writes. Leave it empty for every other change: a result that loses most of a file not listed here is held back.
 - preview_page: if the project has a web page, its HTML file (for example "index.html") so it can be screenshotted and checked. For a server app that needs running first, set preview_command (starts it, e.g. "python3 app.py") and preview_url (where it listens, e.g. "http://127.0.0.1:8000").
 
-Follow-up requests on an existing project include its current files. Plan only the files to add or change; a subtask that changes an existing file lists it, and its worker gets the file's current content and outputs the complete new version. Keep the summary describing the whole project, and keep test_command running the whole test suite, and keep build_command and artifacts unless the build changes.
+Follow-up requests on an existing project include its current files. Plan only the files to add or change; a subtask that changes an existing file lists it, and its worker gets the file's current content and changes it. A worker is not shown all of a long file (over about 10 KB), only the places its instructions point at, and changes just those: for such a file, quote in the instructions the exact lines, names or headings where the change goes. Keep the summary describing the whole project, and keep test_command running the whole test suite, and keep build_command and artifacts unless the build changes.
 
 Open choices: if the request leaves open a choice that changes the design (language, interface, storage, platform, scope), do not ask. Pick the sensible default yourself, plan with it, and list it in "assumptions": [{"topic": "Storage", "choice": "SQLite", "options": ["SQLite", "JSON file", "none"]}]. Copy "choice" into "options", give 2 to 4 short options, and list at most 6 assumptions. List only choices that change the design, and leave the list empty when the request settles everything. When the user's messages answer or change an assumption, follow them and keep the other assumptions as they were.
 
@@ -49,7 +50,7 @@ Use at most 2 questions with 2 to 4 short options each; the user can also type t
 Before you answer, check the plan once: no path in two subtasks, every depends_on id exists, and there is a README.md.
 
 Otherwise answer with only a JSON object, no other text:
-{"title": "short name", "summary": "what the program does and how it is structured, including the key interfaces", "language": "main language", "setup_command": "", "test_command": "", "preview_page": "", "preview_command": "", "preview_url": "", "build_command": "", "artifacts": [], "delete": [], "rename": [], "assumptions": [], "note": "one or two sentences to the user: the approach", "subtasks": [{"id": "t1", "title": "short title", "files": ["path/file.ext"], "depends_on": [], "difficulty": "normal", "instructions": "precise instructions"}]}`
+{"title": "short name", "summary": "what the program does and how it is structured, including the key interfaces", "language": "main language", "setup_command": "", "test_command": "", "preview_page": "", "preview_command": "", "preview_url": "", "build_command": "", "artifacts": [], "delete": [], "rename": [], "rewrite": [], "assumptions": [], "note": "one or two sentences to the user: the approach", "subtasks": [{"id": "t1", "title": "short title", "files": ["path/file.ext"], "depends_on": [], "difficulty": "normal", "instructions": "precise instructions"}]}`
 
 // plannerIndexHelp is added to the planner's instructions when the project is
 // too large to paste in, so it sees an index instead.
@@ -371,7 +372,7 @@ func (c *Controller) planTask(ctx context.Context, t *Task) {
 	if t.FromChat && t.Round == 1 && !shownBefore {
 		if hold := autoApproveHold(t, plan); hold == "" {
 			now := time.Now()
-			t.Approved = &now
+			t.Approved, t.SelfStarted = &now, t.Round
 			t.Status = "running"
 			t.addMsgLocked(TaskMessage{Role: "event", Kind: "event", Text: "Started on its own: the project conversation asked for this work. Stop it any time."})
 			t.mu.Unlock()
@@ -825,6 +826,7 @@ func validatePlan(p *Plan) error {
 	if err := validateFileOps(p, owner); err != nil {
 		return err
 	}
+	p.cleanRewrites(owner)
 	var pats []string
 	for _, a := range p.Artifacts {
 		a = strings.TrimPrefix(strings.TrimSpace(a), "./")
