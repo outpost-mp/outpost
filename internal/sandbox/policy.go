@@ -66,7 +66,9 @@ type Policy struct {
 	Seccomp  bool     `json:"seccomp"`
 	// OuterMounts names the node's own mount namespace. The child builds a private tree only in another one.
 	OuterMounts string `json:"outer_mounts,omitempty"`
-	TmpLink     string `json:"tmp_link,omitempty"` // the short name of Tmp on the machine, removed when the command has ended (shorttmp_linux.go)
+	// NoSockets is for the node, not the child: unix sockets made outside the sandbox are all out of reach (Wrap).
+	NoSockets bool   `json:"-"`
+	TmpLink   string `json:"tmp_link,omitempty"` // the short name of Tmp on the machine, removed when the command has ended (shorttmp_linux.go)
 }
 
 func (p *Policy) Encode() ([]byte, error) { return json.Marshal(p) }
@@ -273,11 +275,14 @@ func dedupeEnv(env []string) []string {
 
 // Note is the one line the fixer gets so it does not "fix" correct code
 // that the sandbox blocked.
-// confined is false on a kernel without Landlock where no private file tree can be built either.
-func Note(mode string, net, confined bool) string {
-	limits := "it can only change files in its job folder and cannot use services on the machine such as Docker"
+// confined is false on a kernel without Landlock where no private file tree can be built either. sockets is
+// Policy.NoSockets: without it the command may well reach a service on the machine, so nothing is said about them.
+func Note(mode string, net, confined, sockets bool) string {
+	limits := "it can only change files in its job folder"
 	if !confined {
 		limits = "this node's system cannot limit which files it opens"
+	} else if sockets {
+		limits += " and cannot use services on the machine such as Docker"
 	}
 	switch {
 	case mode == Off || mode == "" || runtime.GOOS != "linux": // only Linux confines files and network
@@ -305,7 +310,15 @@ func SignalText(signal string) string {
 
 // networkCommandRe finds commands that need to download something. Used by the
 // controller to turn the network on for those steps only. The names at the end count with any option after them (curl -s).
-var networkCommandRe = regexp.MustCompile(`(?i)\b(go (get|mod download|mod tidy|install|work sync)|npm (i|install|ci|add|update)|pnpm (i|install|add)|yarn( install| add)?|pip3? (install|download)|uv (pip|sync|add|venv|run|python)|python3? -m pip|poetry install|cargo (fetch|build|install|add)|git (clone|fetch|pull|ls-remote)|bundle install|composer install|gradle|dotnet restore)\b|\b(npx|curl|wget|mvn|apt|apt-get)\s|\b(gradlew|mvnw)(\s|$)`)
+var networkCommandRe = regexp.MustCompile(`(?i)\b(` +
+	`go` + cmdOptions + `(get|mod\s+download|mod\s+tidy|install|work\s+sync)|npm` + cmdOptions + `(i|install|ci|add|update)|pnpm` + cmdOptions + `(i|install|add)|yarn|` +
+	`pip3?` + cmdOptions + `(install|download)|uv` + cmdOptions + `(pip|sync|add|venv|run|python)|python3?\s+-m\s+pip|poetry` + cmdOptions + `install|` +
+	`cargo(\s+\+\S+)?` + cmdOptions + `(fetch|build|install|add)|git` + cmdOptions + `(clone|fetch|pull|ls-remote|submodule\s+update)|` +
+	`bundle\s+install|composer` + cmdOptions + `install|gradle|dotnet\s+restore)\b|` +
+	`\b(npx|curl|wget|mvn|apt|apt-get)\s|\b(gradlew|mvnw)(\s|$)`)
+
+// cmdOptions are options between a program and its subcommand, each with or without a value: npm --prefix web ci, git -C sub fetch.
+const cmdOptions = `(?:\s+-[^\s;&|]+(?:\s+(?:"[^"]*"|'[^']*'|[^\s;&|"'-][^\s;&|]*))?)*\s+`
 
 func NeedsNetwork(argv []string) bool {
 	return networkCommandRe.MatchString(strings.Join(argv, " "))

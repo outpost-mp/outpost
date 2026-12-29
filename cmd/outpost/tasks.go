@@ -245,6 +245,9 @@ type Task struct {
 
 	saveTimer *time.Timer // pending delayed save (saveSoonLocked)
 	zipMu     sync.Mutex  // one result.zip at a time (taskResultZip); taken before mu
+	// shared is sharedNames of the plan sharedOf; under mu, never changed.
+	shared   map[string]bool
+	sharedOf *Plan
 	// handWarned: the hand-saved files an Undo was last refused for (handSavedErr); under mu, replaced, never changed.
 	handWarned map[string]handWarning
 	mu         sync.Mutex

@@ -14,6 +14,8 @@ func TestSuggestCommands(t *testing.T) {
 		"go":                   {map[string]string{"go.mod": "module x", "a_test.go": "package x"}, "go mod download", "go vet ./... && go test ./..."},
 		"node with packages":   {map[string]string{"package.json": `{"scripts":{"test":"jest"},"devDependencies":{"jest":"1"}}`, "package-lock.json": "{}"}, "npm ci", "npm test"},
 		"node without scripts": {map[string]string{"package.json": `{}`}, "", ""},
+		"npm's placeholder":    {map[string]string{"package.json": `{"scripts":{"test":"echo \"Error: no test specified\" && exit 1"},"dependencies":{"a":"1"}}`}, "", ""},
+		"node and pytest":      {map[string]string{"package.json": `{"dependencies":{"a":"1"}}`, "package-lock.json": "{}", "tests/test_a.py": "import pytest\n"}, "npm ci && pip install pytest", "python3 -m pytest -q"},
 		"pytest":               {map[string]string{"tests/test_a.py": "import pytest\n", "requirements.txt": "x"}, "pip install -r requirements.txt pytest", "python3 -m pytest -q"},
 		"unittest":             {map[string]string{"tests/test_a.py": "import unittest\n"}, "", "python3 -m unittest discover -s tests"},
 		"make":                 {map[string]string{"Makefile": "all:\n\ttrue\ntest: all\n\ttrue\n"}, "", "make test"},

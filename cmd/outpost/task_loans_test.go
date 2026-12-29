@@ -1275,8 +1275,11 @@ func TestATaskPlansAndJoinsInOneStep(t *testing.T) {
 		t.Errorf("the preview on the plan card: %v, %v, note %+v", ok, kept, r.loan("n1"))
 	}
 	mark(nil)
+	r.c.mu.Lock()
+	r.c.nodes["n1"].LoadPrefs.Loan.At = time.Now().Add(time.Minute) // as with a clock that has not moved on since the load
+	r.c.mu.Unlock()
 	seen := *r.loan("n1") // a check has listed the loan and found it due
-	if _, kept, ok := r.c.planTaskModels(b, true); !ok || len(kept) != 1 || !r.loan("n1").names("b") {
+	if _, kept, ok := r.c.planTaskModels(b, true); !ok || len(kept) != 1 || !r.loan("n1").names("b") || !r.loan("n1").At.After(seen.At) {
 		t.Fatalf("not joined: %v, %v, note %+v", ok, kept, r.loan("n1"))
 	}
 	r.c.loanStep("n1", seen, true, false, time.Now().Add(time.Hour))

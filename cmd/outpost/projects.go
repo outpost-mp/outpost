@@ -89,6 +89,9 @@ type Project struct {
 	// HandSaved is when a person last saved a file from the preview panel over the project's copy, by path. No kept
 	// copy of a task holds that content, so putting files back asks first (tasks_putback.go).
 	HandSaved map[string]time.Time `json:"hand_saved,omitempty"`
+	// GoneWork is when tasks that are deleted now last wrote a file that a task still here had written before, by path
+	// (noteGoneWork).
+	GoneWork map[string]time.Time `json:"gone_work,omitempty"`
 
 	// Git. GitURL empty = a plain folder project.
 	GitURL      string `json:"git_url,omitempty"`
@@ -843,7 +846,7 @@ func (c *Controller) handleDeleteProject(w http.ResponseWriter, r *http.Request)
 // files and, unless they were archived, its searchable files. Deleting an account (user_delete.go) ends here too.
 func (c *Controller) deleteProjectNow(p *Project, tasks []*Task, archive bool) {
 	for _, t := range tasks {
-		c.deleteTaskNow(t)
+		c.removeTask(t)
 	}
 	c.mu.Lock()
 	delete(c.projects, p.ID)

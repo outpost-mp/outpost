@@ -9,6 +9,7 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"slices"
 	"sort"
 	"time"
 )
@@ -100,7 +101,7 @@ func (c *Controller) holdForPutBack(t *Task, n int) (release func(), err error) 
 	if release, err = c.holdProject(t); err != nil {
 		return nil, err
 	}
-	if path, by := laterWork(undo, c.matesRounds(t)); by.t != nil {
+	if path, by := laterWork(undo, c.matesRounds(t), false); by.t != nil {
 		release()
 		return nil, laterWorkErr(t, by, path, "put back")
 	}
@@ -108,7 +109,7 @@ func (c *Controller) holdForPutBack(t *Task, n int) (release func(), err error) 
 		release()
 		return nil, err
 	}
-	if err := c.handSavedErr(t, undo, "put back"); err != nil {
+	if err := c.handSavedErr(t, undo, false, "put back"); err != nil {
 		release()
 		return nil, err
 	}
@@ -135,7 +136,7 @@ func (c *Controller) holdForPick(t *Task, n int, files []string) (release func()
 		k.m.Files = mine
 		own = append(own, k)
 	}
-	if path, by := laterWork(own, c.matesRounds(t)); by.t != nil {
+	if path, by := laterWork(own, c.matesRounds(t), true); by.t != nil {
 		release()
 		return nil, laterWorkErr(t, by, path, "changed")
 	}
@@ -143,7 +144,7 @@ func (c *Controller) holdForPick(t *Task, n int, files []string) (release func()
 		release()
 		return nil, err
 	}
-	if err := c.handSavedErr(t, own, "changed"); err != nil {
+	if err := c.handSavedErr(t, own, true, "changed"); err != nil {
 		release()
 		return nil, err
 	}
@@ -161,10 +162,52 @@ func saveHandNotes(p *Project) {
 	}
 }
 
+// noteGoneWork notes in the project which files a task that is being deleted wrote, before its kept copies go: they were
+// all that showed another task's undo that somebody worked on those files later. Only paths and times stay, and only
+// where another task has an older kept copy.
+func (c *Controller) noteGoneWork(t *Task) {
+	p := c.getProject(t.ProjectID)
+	if p == nil || t.GitBranch != "" {
+		return
+	}
+	wrote := map[string]time.Time{}
+	for _, k := range keptRounds(t) {
+		for path := range k.m.Files {
+			for _, at := range []time.Time{k.m.Times[path], k.m.Last[path]} {
+				if at.After(wrote[path]) {
+					wrote[path] = at
+				}
+			}
+		}
+	}
+	mates := c.matesRounds(t)
+	p.mu.Lock()
+	had := len(p.GoneWork)
+	if p.GoneWork == nil {
+		p.GoneWork = map[string]time.Time{}
+	}
+	for path, at := range wrote {
+		if at.After(p.GoneWork[path]) {
+			p.GoneWork[path] = at
+		}
+	}
+	for path, at := range p.GoneWork {
+		if !slices.ContainsFunc(mates, func(k keptRound) bool { w := k.m.Times[path]; return !w.IsZero() && w.Before(at) }) {
+			delete(p.GoneWork, path) // nothing left to put back over it
+		}
+	}
+	changed := had > 0 || len(p.GoneWork) > 0
+	p.mu.Unlock()
+	if changed {
+		saveHandNotes(p)
+	}
+}
+
 // handSavedErr refuses once when the rounds in undo (ascending, all of one task) would write over a file that a person
-// saved from the preview panel after them: no kept copy holds that text, so it would be gone. The same action on the
-// same task within handWarnedFor goes on, so that nobody is stuck with a file they do not want to keep.
-func (c *Controller) handSavedErr(t *Task, undo []keptRound, done string) error {
+// saved from the preview panel after them, or that a task deleted since wrote after them: no kept copy holds that text,
+// so it would be gone. The same action on the same task within handWarnedFor goes on, so that nobody is stuck with a file
+// they do not want to keep. pick is as in laterWork.
+func (c *Controller) handSavedErr(t *Task, undo []keptRound, pick bool, done string) error {
 	p := c.getProject(t.ProjectID)
 	if p == nil || t.GitBranch != "" { // files of its own: a hand save goes to the project's, which no undo of it writes
 		return nil
@@ -182,8 +225,11 @@ func (c *Controller) handSavedErr(t *Task, undo []keptRound, done string) error 
 			}
 			seen[path] = true // the first round that changed it holds what an undo ends with
 			saved, at := p.HandSaved[path], k.m.Times[path]
+			if g := p.GoneWork[path]; g.After(saved) {
+				saved = g
+			}
 			// Not when that same round wrote the file again after the save: the text is gone already.
-			if saved.IsZero() || at.IsZero() || !saved.After(at) || k.m.Last[path].After(saved) || k.before(path) == t.fileNow(path) {
+			if saved.IsZero() || at.IsZero() || !saved.After(at) || k.m.Last[path].After(saved) || !pick && k.before(path) == t.fileNow(path) {
 				continue
 			}
 			if w, ok := warned[path]; ok && w.saved.Equal(saved) && now.Sub(w.at) < handWarnedFor {
@@ -197,12 +243,15 @@ func (c *Controller) handSavedErr(t *Task, undo []keptRound, done string) error 
 	if len(lost) == 0 {
 		for _, path := range agreed {
 			delete(p.HandSaved, path) // it goes now
+			delete(p.GoneWork, path)
 		}
 	} else {
 		for _, path := range agreed {
 			warn[path] = warned[path]
 		}
 	}
+	sort.Strings(lost)
+	byHand := len(lost) > 0 && !p.GoneWork[lost[0]].After(p.HandSaved[lost[0]])
 	p.mu.Unlock()
 	if len(lost) == 0 {
 		if len(agreed) > 0 {
@@ -213,12 +262,15 @@ func (c *Controller) handSavedErr(t *Task, undo []keptRound, done string) error 
 	t.mu.Lock()
 	t.handWarned = warn // never changed in place, so it may be read without the lock
 	t.mu.Unlock()
-	sort.Strings(lost)
 	more := ""
 	if len(lost) > 1 {
 		more = " (and " + countOf(len(lost)-1, "other file") + ")"
 	}
-	return filesHeld{"nothing was " + done + " yet, because you saved " + lost[0] + more + " from the preview panel after this task changed it, and that would be lost. Download it first if you want to keep it. Doing the same again goes ahead"}
+	who := "you saved " + lost[0] + more + " from the preview panel after this task changed it"
+	if !byHand {
+		who = "a task that has been deleted since changed " + lost[0] + more + " after this one"
+	}
+	return filesHeld{"nothing was " + done + " yet, because " + who + ", and that would be lost. Download it first if you want to keep it. Doing the same again goes ahead"}
 }
 
 // laterWorkErr says that nothing was done, because the round by of another task changed path after t did.
@@ -295,8 +347,9 @@ func changedAfter(rounds []keptRound, path string, at time.Time) []keptRound {
 }
 
 // laterWork finds a file that another task changed after the rounds in undo (ascending, all of one task) did, where
-// putting it back would lose that change. by.t is nil when there is none.
-func laterWork(undo, mates []keptRound) (path string, by keptRound) {
+// putting it back would lose that change. by.t is nil when there is none. pick: another version is written, not the kept
+// copies, so a file that is as it was before the rounds counts too: the other task may have put it back or deleted it.
+func laterWork(undo, mates []keptRound, pick bool) (path string, by keptRound) {
 	if len(mates) == 0 {
 		return "", by
 	}
@@ -315,7 +368,7 @@ func laterWork(undo, mates []keptRound) (path string, by keptRound) {
 	for _, p := range paths {
 		k := first[p]
 		now := k.t.fileNow(p)
-		if k.before(p) == now {
+		if !pick && k.before(p) == now {
 			continue // it is like that already
 		}
 		if at := k.m.Times[p]; !at.IsZero() {

@@ -177,6 +177,9 @@ func (c *Controller) joinLoansLocked(task string, kept []ModelSwap) {
 		ln.Was = append([]LoanWas{{Task: task, Model: cur}}, old.Was...)
 		// A new time: a check that listed the loan before this (loanPass) found it due, and must not act on that.
 		ln.At, ln.Due = time.Now(), time.Time{}
+		if !ln.At.After(old.At) { // two changes within one step of a coarse clock (Windows): At tells them apart
+			ln.At = old.At.Add(time.Nanosecond)
+		}
 		if old.Back {
 			// Between two tries to put the previous model back: the load settings are that model's, and the node
 			// still runs the task's. They become the running model's again, as in endLoan.

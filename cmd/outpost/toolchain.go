@@ -5,6 +5,7 @@ package main
 // Shared types and helpers live here; the node side is at the bottom.
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -93,25 +94,173 @@ var toolAliases = map[string]string{
 }
 
 var (
-	cmdSplitRe = regexp.MustCompile(`[;&|(){}\n]+`)
+	cmdSplitRe = regexp.MustCompile(`[;&|(){}\n]+`) // of a command without its quoted text (quotesOut)
+	shellRunRe = regexp.MustCompile(`(^|[\s;&|(){}/])(sh|bash|dash|zsh)(\s+-[a-z]+)*\s+-[a-z]*c\s+$`)
+	shellDocRe = regexp.MustCompile(`(^|[\s;&|(){}/])(sh|bash|dash|zsh)(\s+-[a-z]+)*\s*$`)
+	hereDocRe  = regexp.MustCompile(`^<<-?[ \t]*\\?['"]?([A-Za-z_][A-Za-z0-9_]*)['"]?`)
 	envAssign  = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
 	versionRe  = regexp.MustCompile(`\d+(\.\d+)+`)
 )
+
+// quotesOut is a command line with every quoted text blanked out to x's, so that a bracket, a semicolon or a space in it
+// does not count as one of the shell's. It has the length of cmd. What a shell runs all the same stays: "$(...)" and
+// what is quoted for sh -c. A quote that nothing closes, or in a comment, is a character like any other.
+func quotesOut(cmd string) string { return string(blankQuotes([]byte(cmd), 0)) }
+
+// blankQuotes is quotesOut in place. deep counts commands inside quotes inside commands; past a few levels all is blanked.
+func blankQuotes(b []byte, deep int) []byte {
+	type hereDoc struct {
+		word string // what ends it
+		runs bool   // a shell reads it: sh <<EOF
+	}
+	var docs []hereDoc          // the here-documents that start behind this line
+	unclosed := map[byte]bool{} // a quote, or '(', whose end was looked for once: a long text is not read to its end for each
+	for i := 0; i < len(b); i++ {
+		switch q := b[i]; {
+		case q == '\\' && i+1 < len(b) && strings.IndexByte(`'"\;&|(){}`, b[i+1]) >= 0:
+			b[i], b[i+1] = 'x', 'x' // find -exec ... \;
+			i++
+		case q == '#' && (i == 0 || strings.IndexByte(" \t\n;&|()", b[i-1]) >= 0):
+			for i+1 < len(b) && b[i+1] != '\n' {
+				i++
+			}
+		case q == '<' && !unclosed['<']:
+			if m := hereDocRe.FindSubmatch(b[i:min(len(b), i+100)]); m != nil {
+				docs = append(docs, hereDoc{string(m[1]), shellDocRe.Match(b[max(0, i-80):i])})
+				i += len(m[0]) - 1
+			} else if bytes.HasPrefix(b[i:], []byte("<<<")) {
+				i += 2
+			}
+		case q == '\n' && len(docs) > 0: // their text is no command
+			for _, d := range docs {
+				body, end := hereDocEnd(b, i+1, d.word)
+				if end < 0 {
+					unclosed['<'] = true
+					break
+				}
+				if !d.runs {
+					blank(b[i+1 : max(i+1, body-1)]) // its last line end stays
+				}
+				i = end
+			}
+			docs = nil
+		case (q == '\'' || q == '"') && !unclosed[q]:
+			end, runs := closingQuote(b, i, unclosed)
+			if end < 0 {
+				unclosed[q] = true
+				continue
+			}
+			text, from := b[i+1:end], 0
+			if deep < 4 && shellRunRe.Match(b[max(0, i-80):i]) {
+				b[i], b[end] = '\n', '\n'
+				blankQuotes(text, deep+1)
+				i = end
+				continue
+			}
+			for _, r := range runs { // the "$(...)" in it
+				if deep >= 4 {
+					break
+				}
+				blank(b[i+1+from : r[0]])
+				blankQuotes(b[r[0]:r[1]], deep+1)
+				from = r[1] - i - 1
+			}
+			blank(text[from:])
+			i = end
+		}
+	}
+	return b
+}
+
+// hereDocEnd finds the line that is word, behind any tabs, from the line that starts at b[at]: where it starts, and where
+// it ends (its line end, or the end of b). Both are -1 when there is none.
+func hereDocEnd(b []byte, at int, word string) (start, end int) {
+	for at < len(b) {
+		end = len(b)
+		if n := bytes.IndexByte(b[at:], '\n'); n >= 0 {
+			end = at + n
+		}
+		if string(bytes.TrimLeft(b[at:end], "\t")) == word {
+			return at, end
+		}
+		at = end + 1
+	}
+	return -1, -1
+}
+
+func blank(b []byte) {
+	for i := range b {
+		b[i] = 'x'
+	}
+}
+
+// closingQuote finds the end of the quoted text that starts at b[i], -1 when there is none, and where the commands of the
+// "$(...)" in it stand.
+func closingQuote(b []byte, i int, unclosed map[byte]bool) (end int, runs [][2]int) {
+	q := b[i]
+	for end = i + 1; end < len(b); end++ {
+		switch {
+		case b[end] == q:
+			return end, runs
+		case q == '"' && b[end] == '\\':
+			end++
+		case q == '"' && !unclosed['('] && b[end] == '$' && end+1 < len(b) && b[end+1] == '(':
+			depth, k := 1, end+2
+			for ; k < len(b) && depth > 0; k++ {
+				switch b[k] {
+				case '(':
+					depth++
+				case ')':
+					depth--
+				}
+			}
+			if depth > 0 {
+				unclosed['('] = true
+				continue
+			}
+			runs = append(runs, [2]int{end + 1, k}) // with its brackets
+			end = k - 1
+		}
+	}
+	return -1, nil
+}
+
+// commandWords splits a command line into its statements, and those into words. A quoted text is part of one word, with
+// its quotes.
+func commandWords(cmd string) (out [][]string) {
+	plain, from := quotesOut(cmd), 0
+	for _, cut := range append(cmdSplitRe.FindAllStringIndex(plain, -1), []int{len(plain), len(plain)}) {
+		var words []string
+		start := -1
+		for i := from; i <= cut[0]; i++ {
+			if i < cut[0] && strings.IndexByte(" \t\r\v\f", plain[i]) < 0 {
+				if start < 0 {
+					start = i
+				}
+			} else if start >= 0 {
+				words = append(words, cmd[start:i])
+				start = -1
+			}
+		}
+		out = append(out, words)
+		from = cut[1]
+	}
+	return out
+}
 
 // toolsInCommand lists the tools a shell command line starts, for routing it
 // to a node that has them. Only the first word of each statement counts.
 func toolsInCommand(cmd string) []string {
 	seen := map[string]bool{}
 	var out []string
-	for _, seg := range cmdSplitRe.Split(cmd, -1) {
-		words := strings.Fields(seg)
+	for _, words := range commandWords(cmd) {
 		for len(words) > 0 && (envAssign.MatchString(words[0]) || words[0] == "sudo" || words[0] == "exec" || words[0] == "time" || words[0] == "&") {
 			words = words[1:]
 		}
 		if len(words) == 0 {
 			continue
 		}
-		w := strings.ToLower(filepath.Base(strings.ReplaceAll(words[0], `\`, "/")))
+		w := strings.ToLower(filepath.Base(strings.ReplaceAll(strings.Trim(words[0], `"'`), `\`, "/")))
 		w = strings.TrimSuffix(w, ".exe")
 		if t := toolAliases[w]; t != "" && !seen[t] {
 			seen[t] = true
@@ -124,8 +273,8 @@ func toolsInCommand(cmd string) []string {
 // goNeedsCC finds a go command that calls a C compiler. It is wished for, not required: the command runs without one too
 // (macOS needs none for race tests).
 func goNeedsCC(cmd string) bool {
-	for _, seg := range cmdSplitRe.Split(cmd, -1) {
-		cgo, words := false, strings.Fields(seg)
+	for _, words := range commandWords(cmd) {
+		cgo := false
 		for len(words) > 0 && envAssign.MatchString(words[0]) {
 			cgo = cgo || words[0] == "CGO_ENABLED=1"
 			words = words[1:]
@@ -166,10 +315,41 @@ func shellChainArgv(h *Hello, cmds ...string) []string {
 		script := powerShellChain(parts)
 		return []string{"powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script}
 	case shellCmd:
-		return []string{"cmd", "/C", strings.Join(parts, " && ")}
+		return []string{"cmd", "/C", cmdSteps(parts)}
 	default:
-		return []string{"sh", "-c", strings.Join(parts, " && ")}
+		return []string{"sh", "-c", shSteps(parts)}
 	}
+}
+
+// onlyAnds says whether a command can stand in a chain of && as it is.
+func onlyAnds(cmd string) bool {
+	plain := strings.NewReplacer("&&", "", ">&", "").Replace(quotesOut(cmd))
+	return !strings.Contains(plain, "||") && !strings.ContainsAny(plain, ";&\n#")
+}
+
+// shSteps runs the steps one after another in one sh, so that a "cd" or an activated environment in the setup still holds
+// for the command, and ends with the exit code of the first that fails. A chain of && does that only when each step is a
+// plain command: "setup && pytest || echo none" ends well when the setup failed, "setup && a; b" goes on with b, and a
+// "set -e" does not count inside a chain.
+func shSteps(parts []string) string {
+	if len(parts) < 2 || !slices.ContainsFunc(parts, func(p string) bool { return !onlyAnds(p) }) {
+		return strings.Join(parts, " && ")
+	}
+	return strings.Join(parts, stopIfFailed)
+}
+
+// stopIfFailed stands between two steps of a sh script.
+const stopIfFailed = "\noutpost_rc=$?; [ $outpost_rc -eq 0 ] || exit $outpost_rc\n"
+
+// cmdSteps is shSteps for cmd.exe, which knows brackets only: one in the text would end the group.
+func cmdSteps(parts []string) string {
+	out := slices.Clone(parts)
+	for i, p := range out {
+		if len(out) > 1 && !onlyAnds(p) && !strings.ContainsAny(p, "()\n") {
+			out[i] = "(" + p + ")"
+		}
+	}
+	return strings.Join(out, " && ")
 }
 
 // powerShellChain runs steps one after another in PowerShell 5.1, which has no &&, and whose -Command reports 0 or 1

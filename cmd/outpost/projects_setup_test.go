@@ -41,7 +41,7 @@ func TestProjectSetupCommand(t *testing.T) {
 func TestSetupRunsApartFromTheCommand(t *testing.T) {
 	c := testController(t)
 	argv := c.setupArgv("none", true, "cd web # deps", "go test ./...; echo done")
-	if want := "(cd web # deps\n) || exit $?\ngo test ./...; echo done"; argv[len(argv)-1] != want {
+	if want := "(cd web # deps\n)" + stopIfFailed + "go test ./...; echo done"; argv[len(argv)-1] != want {
 		t.Errorf("sh: %q", argv[len(argv)-1])
 	}
 	if got := c.setupArgv("none", false, "make deps", "make test"); got[len(got)-1] != "make deps && make test" {

@@ -1741,7 +1741,7 @@ func (n *Node) runAccepted(ctx context.Context, cancel context.CancelFunc, jd Jo
 	}
 	setProcGroup(cmd)
 	cmd.WaitDelay = 5 * time.Second
-	netOn, filesConfined := true, true
+	netOn, filesConfined, noSockets := true, true, false
 	cleanShared := func() {}
 	if mode != sandboxOff {
 		extraRO := filepath.SplitList(os.Getenv("OUTPOST_SANDBOX_EXTRA_RO"))
@@ -1755,7 +1755,7 @@ func (n *Node) runAccepted(ctx context.Context, cancel context.CancelFunc, jd Jo
 			fail(e)
 			return
 		}
-		netOn, filesConfined = pol.Net && !pol.NetNS && !pol.LLNet, pol.Landlock || pol.Root
+		netOn, filesConfined, noSockets = pol.Net && !pol.NetNS && !pol.LLNet, pol.Landlock || pol.Root, pol.NoSockets
 		cleanShared = cleanSharedMemory(pol)
 		cmd.WaitDelay = sandboxWatchLimit
 	}
@@ -1800,7 +1800,7 @@ func (n *Node) runAccepted(ctx context.Context, cancel context.CancelFunc, jd Jo
 	}
 	if mode != sandboxOff {
 		out.Sandbox = mode
-		out.SandboxNote = sandboxNote(mode, netOn, filesConfined)
+		out.SandboxNote = sandboxNote(mode, netOn, filesConfined, noSockets)
 		out.SandboxDenied = looksSandboxDenied(out.ExitCode, out.StdoutTail, out.StderrTail)
 	}
 	switch {

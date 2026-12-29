@@ -285,7 +285,7 @@ and then for the whole run, so put the installer in the command itself, not insi
 **The project's own test command.** When a project has a **Test command** (project settings), every task in it runs
 that command, whatever the planner had in mind, also when the plan has no tests. The plan card shows it. To run something
 else once, edit the plan and change its test command. Mockups, and tasks that only look at the project and change nothing,
-do not run it. The plan's setup command still runs first.
+do not run it. The plan's setup command still runs first, and when it fails the tests count as failed.
 
 **Format or lint check.** A project can have one optional **Format or lint check** (project settings, next to the
 test command), for example `ruff check .` or `test -z "$(gofmt -l .)"`. It runs on the test node before the tests, in the same
@@ -406,7 +406,7 @@ the thread untouched, with a line saying what was put back. Only possible once t
 for requests that were followed by a request that changed files. Build outputs of the task are cleared. After a rewind (not *files only*), *Re-run plan* and the retries work on the plan the thread still shows.
 In a project the files belong to all its tasks, so putting files back (Undo, Rewind, editing an opening request,
 running a plan again from the start), picking another version of a best-of subtask and saving an edited file are refused while another task of the project is not finished. Putting back is also refused
-when another task changed one of the same files later: undo it in that task first, or send a new request instead. When you have saved one of those files from the preview panel (**Save to project**) since the task changed it, the first try is refused and names the file, because no kept copy holds your text: download it if you want it, and do the same again to go ahead. (Changes
+when another task changed one of the same files later: undo it in that task first, or send a new request instead. When you have saved one of those files from the preview panel (**Save to project**) since the task changed it, the first try is refused and names the file, because no kept copy holds your text: download it if you want it, and do the same again to go ahead. The same holds for a file that a task you have deleted since had changed later. (Changes
 made before this version was installed carry no time, so that second check does not know their order.) In a project with a repository it is
 refused too when commits of others on the branch changed one of those files since: send a new request instead.
 Undoing the request a plan ran in also marks its subtasks as not done, since their files are gone: a later

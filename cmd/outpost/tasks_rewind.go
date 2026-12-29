@@ -55,7 +55,7 @@ func (t *Task) planAsOf(n int) (plan *Plan, subs []*SubtaskState, round int) {
 	for _, m := range t.Messages {
 		if m.Kind == "plan" && m.Plan != nil && !m.Superseded && m.Round <= n {
 			cp := *m.Plan
-			plan, round, ran = &cp, m.Round, false
+			plan, round, ran, finished = &cp, m.Round, false, false
 		}
 		if plan != nil && m.Kind == "result" && !m.Superseded && m.Round == round {
 			ran, finished = true, true
