@@ -32,6 +32,7 @@ const (
 	bonAll  = "all"
 
 	bonExtras    = 2               // extra copies per subtask
+	judgeSlower  = 2               // how many times slower a judge that wrote nothing may be
 	bonGrace     = 3 * time.Minute // how long the primary waits for extra copies
 	bonJudgeWait = 2 * time.Minute // how long to wait for a free judge node
 	bonCheckTime = 2 * time.Minute // syntax check time limit
@@ -164,6 +165,7 @@ func (c *Controller) launchExtras(ctx context.Context, t *Task, g *bonGroup, spe
 			cd.res, cd.err = c.generateSubtask(cctx, t, spec, n, " (extra copy)", false)
 			if cctx.Err() == nil { // a copy given up is logged where it is given up
 				c.logCopy(t, spec.ID, n, start, cd.err)
+				c.copyRan(n)
 			}
 			cd.cancel()
 			c.releaseNode(n)
@@ -232,7 +234,9 @@ func (c *Controller) runBestOf(ctx context.Context, t *Task, spec PlanSubtask, n
 			case <-grace.C:
 				for _, late := range g.running() {
 					t.logf("info", "%s: stopped waiting for the copy from %s, %s after the copy from %s ended.", spec.ID, c.nodeLabel(late.node), bonGrace, c.nodeLabel(node))
-					c.recordCopy(late.node, late.model, false)
+					if perr == nil { // beside a main copy that failed, nothing beat it
+						c.recordCopy(late.node, late.model, false)
+					}
 				}
 				stopAll()
 				<-e.done
@@ -499,16 +503,27 @@ func parseJudge(text string, n int) (idx int, reason string, ok bool) {
 	return idx, reason, true
 }
 
-// pickJudge is pickReviewer, but among the free nodes at least as strong as the strongest writer it takes one that wrote
-// none of the versions first: a judge that wrote one tends to be asked about its own work.
+// pickJudge is pickReviewer, but it takes a free node that wrote none of the versions first, so a judge is not asked
+// about its own work. That node must be at least as strong as the strongest writer and not much slower than the judge
+// pickReviewer would have taken: a slow one runs out of time, and then nothing is judged.
 func pickJudge(best nodeScore, cands []*bonCand, free []nodeScore) string {
 	others := slices.DeleteFunc(slices.Clone(free), func(n nodeScore) bool {
 		return n.Tier < best.Tier || slices.ContainsFunc(cands, func(cd *bonCand) bool { return cd.node == n.ID })
 	})
-	if w := pickReviewer(best, others); w != "" {
-		return w
+	usual := pickReviewer(best, free)
+	other := pickReviewer(best, others)
+	if other == "" {
+		return usual
 	}
-	return pickReviewer(best, free)
+	a, b := scoreOf(free, other), scoreOf(free, usual)
+	if a.Read > 0 && b.Read > 0 { // judging is mostly reading
+		if a.Read*judgeSlower >= b.Read {
+			return other
+		}
+	} else if a.Speed*judgeSlower >= b.Speed {
+		return other
+	}
+	return usual
 }
 
 // judgeCandidates asks a free node to pick one candidate. When no judge is

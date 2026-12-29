@@ -54,7 +54,7 @@ task at first. Each one that has a quick syntax check is run through it on an ex
 (`python -m py_compile` for `.py`, `node --check` for `.js`, `gofmt -e` for `.go`, and a JSON
 validity check; other file types have no check) and is dropped if it fails. If more than one
 copy is left, a free node acts as judge (one that wrote none of the versions, when one at least as strong as
-the writers is free), compares them against the subtask's instructions and picks
+the writers and not much slower is free), compares them against the subtask's instructions and picks
 one. The task log and the subtask line say which node won and why. If the judge is not available,
 takes too long or gives no usable answer, the copy from the strongest node is kept. The usual peer review of the winner follows.
 

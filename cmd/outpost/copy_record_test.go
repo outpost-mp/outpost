@@ -38,6 +38,10 @@ func TestPickCopies(t *testing.T) {
 		t.Fatalf("no try after %d missed chances: %v", copyTryAfter, got)
 	}
 	c.noteRested(rested, got)
+	if again, _ := pick(); !slices.Contains(again, "c") {
+		t.Errorf("a try given up for other work is still due: %v", again)
+	}
+	c.copyRan("c")
 	if got, _ := pick(); slices.Contains(got, "c") {
 		t.Errorf("tried twice in a row: %v", got)
 	}
@@ -45,6 +49,15 @@ func TestPickCopies(t *testing.T) {
 	c.recordCopy("c", "mid-14b", true)
 	if got, _ := pick(); !slices.Contains(got, "c") {
 		t.Errorf("one picked copy brings it back: %v", got)
+	}
+
+	// Also from a record with no pick at all.
+	for i := 0; i < copyKeep; i++ {
+		c.recordCopy("c", "mid-14b", false)
+	}
+	c.recordCopy("c", "mid-14b", true)
+	if got, _ := pick(); !slices.Contains(got, "c") {
+		t.Errorf("one picked copy brings back a node with none before: %v", got)
 	}
 
 	for i := 0; i < 2*copyKeep; i++ {
@@ -63,11 +76,14 @@ func TestPickCopies(t *testing.T) {
 func TestPickJudge(t *testing.T) {
 	best := nodeScore{ID: "w", Tier: 3, Speed: 30}
 	cands := []*bonCand{{node: "w"}, {node: "x"}}
-	free := []nodeScore{best, {ID: "o", Tier: 3, Speed: 5}, {ID: "m", Tier: 2, Speed: 90}}
+	free := []nodeScore{best, {ID: "o", Tier: 3, Speed: 20}, {ID: "m", Tier: 2, Speed: 90}}
 	if got := pickJudge(best, cands, free); got != "o" {
 		t.Errorf("a strong node that wrote nothing judges: %s", got)
 	}
 	if got := pickJudge(best, cands, []nodeScore{best, free[2]}); got != "w" {
 		t.Errorf("a weaker node does not replace a strong writer: %s", got)
+	}
+	if got := pickJudge(best, cands, []nodeScore{best, {ID: "s", Tier: 3, Speed: 5}}); got != "w" {
+		t.Errorf("a much slower node does not replace a fast writer: %s", got)
 	}
 }

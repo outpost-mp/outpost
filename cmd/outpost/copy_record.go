@@ -47,7 +47,11 @@ func (c *Controller) recordCopy(node, model string, won bool) {
 	mark := "0"
 	if won {
 		mark = "1"
+		if n.Copies.rarelyWins() { // one picked copy brings it back with a clean record
+			n.Copies.Results = ""
+		}
 	}
+	n.Copies.SatOut = 0
 	n.Copies.Results += mark
 	if over := len(n.Copies.Results) - copyKeep; over > 0 {
 		n.Copies.Results = n.Copies.Results[over:]
@@ -106,20 +110,27 @@ func (c *Controller) pickCopies(writer nodeScore, free, fit []nodeScore) (picked
 	return picked, rested
 }
 
-// noteRested counts a missed chance for each node that sits out, and starts over for one that got its try.
+// copyRan starts a node's wait over once its spare copy has ended by itself. A copy given up for other work does not
+// count as a try.
+func (c *Controller) copyRan(node string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if n := c.nodes[node]; n != nil && n.Copies.SatOut != 0 {
+		n.Copies.SatOut = 0
+		c.saveNodesSoonLocked()
+	}
+}
+
+// noteRested counts a missed chance for each node that sits out and was not started.
 func (c *Controller) noteRested(rested []nodeScore, started []string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for _, s := range rested {
 		n := c.nodes[s.ID]
-		if n == nil || n.Copies.Model != s.Model {
+		if n == nil || n.Copies.Model != s.Model || slices.Contains(started, s.ID) {
 			continue
 		}
-		if slices.Contains(started, s.ID) {
-			n.Copies.SatOut = 0
-		} else {
-			n.Copies.SatOut++
-		}
+		n.Copies.SatOut++
 		c.saveNodesSoonLocked()
 	}
 }
