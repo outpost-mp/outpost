@@ -343,7 +343,7 @@ func namedFiles(repo, text string, budget int) (string, []string) {
 	if len(want) == 0 {
 		return "", nil
 	}
-	text = wantedFiles(repo, want, budget)
+	text = wantedFiles(repo, want, budget, text)
 	if len(shared) > 0 && text != "" {
 		text = strings.Join(slices.Compact(shared), "\n") + "\n" + text
 	}

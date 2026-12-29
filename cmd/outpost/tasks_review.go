@@ -171,7 +171,7 @@ func (c *Controller) reviewSubtask(ctx context.Context, t *Task, spec PlanSubtas
 // reviewFiles shows a reviewer the files of a subtask within about room bytes: each file whole where they fit, and what
 // changed in the ones that existed before. A file that does not fit is shown by its changes alone.
 func reviewFiles(t *Task, spec PlanSubtask, room int) (string, shownFiles) {
-	text, shown := showFiles(t.repoDir(), spec.Files, room*2/3, wholeFileMax, spec.Title+"\n"+spec.Instructions, "")
+	text, shown := showFiles(t.repoDir(), spec.Files, room*2/3, wholeFileMax, nil, spec.Title+"\n"+spec.Instructions, "")
 	left := room - len(text)
 	var b strings.Builder
 	var only []string // files shown by their changes alone

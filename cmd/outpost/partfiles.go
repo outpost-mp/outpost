@@ -38,8 +38,9 @@ type shownFile struct {
 type shownFiles map[string]shownFile
 
 // showFiles puts the current content of files into a prompt, within room bytes: whole where that fits, the smallest first,
-// else the parts that have to do with hint. ask is what the prompt says about the files shown whole.
-func showFiles(repo string, files []string, room, answer int, hint, ask string) (string, shownFiles) {
+// else the parts that have to do with hint. A file of more than answer bytes, which the model could not write out again, is
+// to be changed in place; not so one that plan says is to be written anew. ask is what the prompt says about the files shown whole.
+func showFiles(repo string, files []string, room, answer int, plan *Plan, hint, ask string) (string, shownFiles) {
 	room = max(room, 600)
 	shown := shownFiles{}
 	texts := map[string]string{} // what the prompt has of each
@@ -85,6 +86,11 @@ func showFiles(repo string, files []string, room, answer int, hint, ask string) 
 	}
 	var whole, edit strings.Builder
 	for _, f := range order {
+		if sf := shown[f]; sf.edit && plan.rewrites(f) {
+			sf.edit = false
+			shown[f] = sf
+			whole.WriteString("(" + f + " is to be written anew: output all of its new content, whatever is shown of the old one.)\n")
+		}
 		if shown[f].edit {
 			edit.WriteString(texts[f])
 		} else {
@@ -96,7 +102,7 @@ func showFiles(repo string, files []string, room, answer int, hint, ask string) 
 		b.WriteString(ask + whole.String())
 	}
 	if edit.Len() > 0 {
-		b.WriteString("\nCurrent content of files that are too long to write out again. Change them with edit blocks only, and never output them as a complete file: everything you do not name in an edit block stays as it is. " +
+		b.WriteString("\nCurrent content of files that are too long to write out again. Change them with edit blocks only, and never output them as a complete file: everything you do not name in an edit block stays as it is. Do so even where the instructions ask for the complete file: that would not fit in your answer. " +
 			"Of a file shown as PART blocks you see only some of its lines, those that seem to matter here.\n" + editFormatHelp + "\n\n" + edit.String())
 	}
 	return b.String(), shown
@@ -110,6 +116,9 @@ func wordsIn(s string) []string {
 var quotedText = regexp.MustCompile("\"([^\"\n]{4,400})\"|`([^`\n]{4,400})`|“([^”\n]{4,400})”|'([^'\n]{8,400})'")
 
 const partMark = "<<<PART "
+
+// minParts is the least room in which parts of a file say something about it.
+const minParts = 1500
 
 // fileParts shows the places of a long file that have to do with hint (what is to be changed, or a test's output), each
 // with the lines around it, within about room bytes. Text that hint quotes counts most, then line numbers it names, then
@@ -264,7 +273,7 @@ func (s shownFiles) take(resp *llmResponse, asked []string, plan *Plan, short ma
 		old, exists := s[f]
 		switch {
 		case !slices.Contains(asked, f):
-		case exists && old.part:
+		case exists && old.part && !plan.rewrites(f):
 			wrong[f] = "you were not shown all of " + f + ", so a complete version of it cannot be used: the rest would be lost. Write edit blocks for the lines that change"
 		case exists && !short[f] && !plan.rewrites(f) && shrinks(old.text, b.Content):
 			short[f] = true
@@ -304,6 +313,11 @@ func (s shownFiles) take(resp *llmResponse, asked []string, plan *Plan, short ma
 		}
 		got[f] = text
 		delete(wrong, f)
+	}
+	for _, f := range asked {
+		if _, ok := got[f]; !ok && wrong[f] == "" && s[f].edit && strings.Contains(resp.Text, "<<<FILE "+f+">>>") {
+			wrong[f] = f + " is too long to write out again, and your answer broke off in it. Write edit blocks for the lines that change, and nothing else"
+		}
 	}
 	return wrong
 }
