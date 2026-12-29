@@ -9,4 +9,4 @@ A project conversation answered by Claude or OpenRouter now gets the attached do
 400,000 characters, newest first) and the newest 3 pictures (`cmd/outpost/chat_cloud_files.go`). Before,
 they were stored but never sent, and a picture was refused unless a node had a Vision model. What is cut or
 left out is named under the answer. A thread started from such a conversation is answered by the model picked
-for the message, not the project's planner. A thread gets only its brief, not the parent's attachments.
+for the message, not the project's planner. What a thread is given of the parent's files is in thread-gets-files.md.
