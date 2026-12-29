@@ -111,6 +111,9 @@ var quotedText = regexp.MustCompile("\"([^\"\n]{4,400})\"|`([^`\n]{4,400})`|“(
 
 const partMark = "<<<PART "
 
+// minParts is the least room in which parts of a file say something about it.
+const minParts = 1500
+
 // fileParts shows the places of a long file that have to do with hint (what is to be changed, or a test's output), each
 // with the lines around it, within about room bytes. Text that hint quotes counts most, then line numbers it names, then
 // the words that are rare in the file.

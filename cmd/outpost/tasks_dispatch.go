@@ -1046,6 +1046,12 @@ func repoSnapshotFirst(repo string, budget int, hint string) string {
 			whole -= len(block)
 			continue
 		}
+		if hint != "" && strings.Contains(hint, path.Base(f.Path)) && whole/2 >= minParts { // the one it is about: the places that matter
+			parts := fileParts(f.Path, string(data), hint, whole/2)
+			b.WriteString(parts)
+			whole -= len(parts)
+			continue
+		}
 		block := fmt.Sprintf("<<<FILE %s>>>\n(omitted: too large for this prompt; declarations follow)\n%s<<<END>>>\n", f.Path, declsText(repo, f.Path))
 		if len(block) > rest {
 			block = fmt.Sprintf("<<<FILE %s>>>\n(omitted: too large for this prompt)\n<<<END>>>\n", f.Path)

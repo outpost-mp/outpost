@@ -453,11 +453,11 @@ func TestTheProjectIndex(t *testing.T) {
 	if got := renderIndex(idx, len(".outpostignore (99 bytes): comment\n")+1); !strings.HasSuffix(got, fmt.Sprintf("…%d more files not listed\n", len(idx)-1)) {
 		t.Errorf("%s", got)
 	}
-	got := wantedFiles(repo, []string{"./b.py", "secret/a.py", "../x", "gone", "sub/top.txt"}, 45)
+	got := wantedFiles(repo, []string{"./b.py", "secret/a.py", "../x", "gone", "sub/top.txt"}, 45, "")
 	if !strings.Contains(got, "<<<FILE b.py>>>\n# Rolls dice") || strings.Contains(got, "secret") || !strings.Contains(got, "<<<FILE sub/top.txt>>>\n(omitted: too large") {
 		t.Errorf("%s", got)
 	}
-	if n := strings.Count(wantedFiles(repo, slices.Repeat([]string{"keep.log"}, 14), 5000), "FILE"); n != 12 {
+	if n := strings.Count(wantedFiles(repo, slices.Repeat([]string{"keep.log"}, 14), 5000, ""), "FILE"); n != 12 {
 		t.Errorf("%d files", n)
 	}
 }

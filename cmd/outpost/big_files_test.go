@@ -191,3 +191,21 @@ func TestFilePartsShowThePlace(t *testing.T) {
 		t.Errorf("one long line: %d bytes", len(got))
 	}
 }
+
+// A planner and a fixer whose context cannot hold a big file still see the place it is about, so that the plan can quote it
+// and the fix can edit it.
+func TestTheProjectsFilesShowThePlaceInABigOne(t *testing.T) {
+	repo := t.TempDir()
+	writeAt(t, filepath.Join(repo, "docs/using-tasks.md"), bigDoc())
+	writeAt(t, filepath.Join(repo, "main.go"), "package main\n")
+	const place = "A finished task can be downloaded as a zip."
+	for name, got := range map[string]string{
+		"planner":            plannerFiles(repo, 24000, []string{"main.go"}, bigDocAsk),
+		"asked for the file": wantedFiles(repo, []string{"docs/using-tasks.md", "main.go"}, 8000, bigDocAsk),
+		"fixer":              repoSnapshotFirst(repo, 12000, "docs/using-tasks.md:501: "+place),
+	} {
+		if !strings.Contains(got, place) || !strings.Contains(got, "package main") || len(got) > 24000 {
+			t.Errorf("%s: %d bytes: %s", name, len(got), clipText(got, 1200))
+		}
+	}
+}

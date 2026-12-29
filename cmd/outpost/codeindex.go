@@ -421,8 +421,8 @@ func goDecls(rel string, src []byte) []string {
 }
 
 // wantedFiles returns the named prompt-visible files in the file format, up to
-// budget bytes. Unknown, ignored or unsafe paths are skipped.
-func wantedFiles(repo string, want []string, budget int) string {
+// budget bytes. Of one that does not fit it shows the places that have to do with hint. Unknown, ignored or unsafe paths are skipped.
+func wantedFiles(repo string, want []string, budget int, hint string) string {
 	ig := loadIgnore(repo)
 	var b strings.Builder
 	for i, rel := range want {
@@ -440,6 +440,14 @@ func wantedFiles(repo string, want []string, budget int) string {
 		}
 		s := string(data)
 		if b.Len()+len(s) > budget {
+			room := budget - b.Len()
+			if i < min(len(want), 12)-1 {
+				room /= 2 // the others want some too
+			}
+			if room >= minParts {
+				b.WriteString(fileParts(rel, s, hint, room))
+				continue
+			}
 			fmt.Fprintf(&b, "<<<FILE %s>>>\n(omitted: too large for this prompt)\n<<<END>>>\n", rel)
 			continue
 		}

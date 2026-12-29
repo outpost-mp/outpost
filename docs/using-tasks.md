@@ -507,7 +507,8 @@ running the step).
 replace; everything else stays as it is, byte for byte. So a small node can change one sentence in a document of a
 thousand lines. The same holds for reviews, fix rounds, the visual check, best-of copies and **Redo**. An answer that would replace a file
 the model saw only in part is sent back with the reason; when no answer fits, the subtask fails and says why. It helps
-to quote the words you want changed: that is how the place is found. In agent mode a model must have read all of a longer file before it may write it anew.
+to name the file and quote the words you want changed: that is how the place is found, also by a planner whose own context
+cannot hold the file. In agent mode a model must have read all of a longer file before it may write it anew.
 
 **Most of a file is gone: you decide.** When a request ends, Outpost compares each file with what it was. If more than half of
 a file's lines are gone, were not moved to another file and the plan did not say so, the result card says how much was lost,
