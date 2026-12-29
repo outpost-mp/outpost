@@ -18,8 +18,10 @@ U=https://127.0.0.1:18460
 export OUTPOST_E2E_DIR=$RUN
 export OUTPOST_ANTHROPIC_URL=http://127.0.0.1:18700
 export OUTPOST_TEST_DDG=http://127.0.0.1:18700/ddg
+# a stand-in GitHub (mock_github.py) for repository projects: its REST API, and, through a git in front of the real one,
+# whatever is cloned from https://github.com/
+export OUTPOST_GITHUB_API=http://127.0.0.1:18710/gh
 # the rig must not reach the real GitHub: on a runner with internet the controller would install the newest real llama.cpp and run it on the fake model file (chatpage.py then waited 60 s for an answer that never came); offline, as on the build box, it uses the stub archive
-export OUTPOST_GITHUB_API=http://127.0.0.1:1
 # nor Hugging Face: a picture makes the controller fetch a vision model, several GB for real (mock_hf.py stands in)
 export OUTPOST_TEST_HF=http://127.0.0.1:18700/hf
 export OUTPOST_TEST_LOCAL_GIT=1 # taskbranches.py uses a repository in a folder
@@ -30,9 +32,9 @@ export OUTPOST_DISCORD_URL=http://127.0.0.1:18703/api # the same for Discord; di
 export OUTPOST_TELEGRAM_URL=http://127.0.0.1:18701 # the rig never reaches the real Telegram; messaging.py listens here
 export OUTPOST_NO_PYLIBS=1   # the rig never fetches the Excel and Word packages from the Python package index
 
-stop_claude() { # this rig's stub Claude only
+stop_claude() { # this rig's stub Claude and stub GitHub only
   for p in $(pgrep "^python"); do
-    if tr '\0' ' ' < /proc/$p/cmdline 2>/dev/null | grep -qF "$HERE/mock_claude.py"; then kill "$p"; fi
+    if tr '\0' ' ' < /proc/$p/cmdline 2>/dev/null | grep -qF -e "$HERE/mock_claude.py" -e "$HERE/mock_github.py"; then kill "$p"; fi
   done
 }
 fail() { echo "$1" >&2; exit 1; }
@@ -80,8 +82,17 @@ PY
 fi
 
 python3 "$HERE/mock_claude.py" 18700 >"$RUN/claude.log" 2>&1 &
+mkdir -p "$RUN/github" "$RUN/bin"
+python3 "$HERE/mock_github.py" "$RUN/github" 18710 >"$RUN/github.log" 2>&1 &
+GIT=$(command -v git)
+cat >"$RUN/bin/git" <<WRAP
+#!/bin/sh
+export GIT_ALLOW_PROTOCOL="\${GIT_ALLOW_PROTOCOL:+\$GIT_ALLOW_PROTOCOL:}http"
+exec "$GIT" -c url.http://127.0.0.1:18710/.insteadOf=https://github.com/ "\$@"
+WRAP
+chmod +x "$RUN/bin/git"
 cd "$RUN"
-./outpost controller --listen 127.0.0.1:18460 --advertise "$U" --data "$RUN/ctl" >ctl.log 2>&1 &
+PATH="$RUN/bin:$PATH" ./outpost controller --listen 127.0.0.1:18460 --advertise "$U" --data "$RUN/ctl" >ctl.log 2>&1 &
 for i in $(seq 1 30); do grep -q "no admin password yet" ctl.log 2>/dev/null && break; sleep 0.5; done
 grep -q "no admin password yet" ctl.log || fail "the controller did not start; see $RUN/ctl.log"
 # first-run setup: the controller starts without a password; choose one through the setup endpoint

@@ -21,11 +21,26 @@ import (
 
 var shmNames = regexp.MustCompile(`^(psm_|pym-|sem\.(mp|loky)-|loky-|joblib_memmapping_folder_|torch_|PostgreSQL\.|\.?(org|com)\.(chromium|google)\.|ob[0-9]+$)`) // ob: our own browse driver
 
+// shmOwner finds the number of the process that made an entry, which Python's arenas, loky, joblib and PyTorch put in its name.
+var shmOwner = regexp.MustCompile(`^(?:pym-|sem\.loky-|loky-|joblib_memmapping_folder_|torch_)([0-9]+)(?:[^0-9]|$)`)
+
+// ownerRuns: the name carries a process that ran before the commands began and still does. It is another program's then,
+// which may use the entry again although nothing has it open now.
+func (k *shmKeeper) ownerRuns(name string) bool {
+	m := shmOwner.FindStringSubmatch(name)
+	if m == nil {
+		return false
+	}
+	st, ok := readProcStat(m[1])
+	return ok && k.ran[m[1]] == st.start
+}
+
 type shmKeeper struct {
 	dir    string
 	mu     sync.Mutex
 	active int
-	before map[string]bool // what was there when the first of the running commands started
+	before map[string]bool   // what was there when the first of the running commands started
+	ran    map[string]string // the processes that ran then, and when each started: a job's number may be given out again
 }
 
 var shm = &shmKeeper{dir: "/dev/shm"}
@@ -58,7 +73,13 @@ func (k *shmKeeper) begin() {
 	if k.active++; k.active > 1 {
 		return
 	}
-	k.before = map[string]bool{}
+	k.before, k.ran = map[string]bool{}, map[string]string{}
+	procs, _ := filepath.Glob("/proc/[0-9]*")
+	for _, p := range procs {
+		if st, ok := readProcStat(filepath.Base(p)); ok {
+			k.ran[filepath.Base(p)] = st.start
+		}
+	}
 	k.each(func(_, key string, _ *syscall.Stat_t) { k.before[key] = true })
 }
 
@@ -71,7 +92,7 @@ func (k *shmKeeper) end() {
 	}
 	var left []string
 	k.each(func(name, key string, st *syscall.Stat_t) {
-		if shmNames.MatchString(name) && !k.before[key] && int(st.Uid) == os.Getuid() {
+		if shmNames.MatchString(name) && !k.before[key] && int(st.Uid) == os.Getuid() && !k.ownerRuns(name) {
 			left = append(left, name)
 		}
 	})

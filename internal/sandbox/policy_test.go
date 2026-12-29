@@ -111,11 +111,17 @@ func TestNeedsNetwork(t *testing.T) {
 }
 
 func TestSandboxNotes(t *testing.T) {
-	if Note(Off, true) != "" {
+	if Note(Off, true, true) != "" {
 		t.Error("off has no note")
 	}
-	if runtime.GOOS == "linux" && !strings.Contains(Note(Strict, false), "network was OFF") { // only Linux confines the network
+	if runtime.GOOS == "linux" && !strings.Contains(Note(Strict, false, true), "network was OFF") { // only Linux confines the network
 		t.Error("strict note should say the network was off")
+	}
+	const files = "only change files in its job folder"
+	for _, net := range []bool{true, false} {
+		if n := Note(Basic, net, false); runtime.GOOS == "linux" && (strings.Contains(n, files) || strings.Contains(n, "Docker") || !strings.Contains(Note(Basic, net, true), files)) {
+			t.Errorf("the note promises what nothing enforces, or no longer says it where it holds: %s", n)
+		}
 	}
 	if !LooksDenied(1, "", "dial tcp: lookup proxy.golang.org: no such host") || LooksDenied(0, "permission denied", "") || LooksDenied(1, "FAIL TestX", "") {
 		t.Error("LooksDenied")

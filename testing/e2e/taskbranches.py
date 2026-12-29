@@ -57,7 +57,7 @@ async def main():
         await pg.check("#np-pr"); assert await boxes() == [True, True, True]
         await pg.fill("#np-token", ""); assert await boxes() == [True, True, True]
         assert await pg.is_disabled("#np-branch")
-        await pg.fill("#np-name", "e2e-branches"); await pg.fill("#np-url", "https://github.com/me/repo.git"); await pg.fill("#np-base", "dev")
+        await pg.click("#np-more summary"); await pg.fill("#np-name", "e2e-branches"); await pg.fill("#np-url", "https://github.com/me/repo.git"); await pg.fill("#np-base", "dev")
         await shot("1-new-project", "#modal-newproj .modal")
         await pg.uncheck("#np-push"); assert await boxes() == [False, False, False]
         assert not await pg.is_disabled("#np-branch")
