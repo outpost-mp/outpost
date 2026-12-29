@@ -1,8 +1,10 @@
 ---
-title: Release builds have room for the slow test run
-status: Built (this PR)
+title: Faster dev and release builds
+status: Built (this PR); not yet seen on GitHub
 size: S
-manual: A GitHub workflow limit; no lab check or e2e script can run it
+manual: GitHub workflows; no lab check or e2e script can run them
 ---
-`build-branch.yml` and `build.yml` run all Go tests in one process. `cmd/outpost` took about 1120 s of the 1200 s Go test limit
-on 2026-12-29, so both now allow 35 minutes (and the branch build job 55). The builds are not made faster by this.
+`build-branch.yml` and `build.yml` ran all Go tests in one process: `cmd/outpost` alone took about 1120 s of Go's 1200 s
+limit on 2026-12-29, and a dev build took 25 minutes. Both now run `testing/run_all.sh test`, which splits that package
+over several processes. The same tests still run before anything is published. The plain one-process run, which also
+finds tests that fail only after another one, moved to the nightly run on dev (`e2e.yml`).
