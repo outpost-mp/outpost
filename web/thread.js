@@ -665,7 +665,7 @@ function lossBlock(t, m) {
   const rows = t.losses.slice(0, 5).map((l) => `<li><code>${esc(l.path)}</code> ${l.lines > 1 ? `lost ${n(l.gone)} of its ${n(l.lines)} lines` : 'was replaced'} <span class="muted">(${bytes(l.before)} before, ${bytes(l.after)} now)</span></li>`).join('');
   const more = t.losses.length > 5 ? `<li>${t.losses.length - 5} more</li>` : '';
   const undo = (taskRounds || []).some((r) => r.round === m.round && r.undoable);
-  return `<div class="loss"><ul>${rows}${more}</ul><p>The plan did not say so, so this may be a mistake.${t.held ? ' Nothing is committed or pushed until you decide.' : ''}</p>
+  return `<div class="loss"><ul>${rows}${more}</ul><p>Your request did not ask for that, so this may be a mistake.${t.held ? ' Nothing is committed or pushed until you decide.' : ''}</p>
     <div class="card-actions"><button type="button" class="primary" data-act="show-changes" data-round="${m.round}">Show changes</button>${undo ? `<button type="button" data-act="task-undo-last" data-round="${m.round}">Undo this request</button>` : ''}${t.held ? '<button type="button" data-act="task-commit-held">Commit it anyway</button>' : ''}</div></div>`;
 }
 

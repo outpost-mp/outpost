@@ -514,7 +514,7 @@ to name the file and quote the words you want changed: that is how the place is 
 cannot hold the file. In agent mode a model must have read all of a longer file before it may write it anew.
 
 **Most of a file is gone: you decide.** When a request ends, Outpost compares each file with what it was. If more than half of
-a file's lines are gone, were not moved to another file and the plan did not say so, the result card says how much was lost,
+a file's lines are gone, were not moved to another file and your request did not ask for it, the result card says how much was lost,
 you are notified, and in a project with a repository nothing is committed or pushed. The task shows *Look at the result* and
 waits for you:
 
@@ -525,9 +525,12 @@ waits for you:
 
 What you did yourself is not held: after an **Undo**, a rewind or an edit by hand, the next result is compared with the file as you left it.
 
-A plan that means to write a file anew says so on its card (*Writes `notes.md` anew*), as it does for files it deletes. Approving
-the plan is your yes, so such a request is not held. When the project chat started the task without showing you a plan, that note does not count,
-and the result waits; for a scheduled task it counts only for files that its request names. Small files (under 40 lines and 4,000 characters) are not checked. A [chain](#saved-and-scheduled-tasks) stops at a result that lost
+To have a file written anew or made much shorter, say so in a plain sentence that names it, as the last one of its paragraph: "rewrite `notes.md`", "write the README from scratch",
+"shorten the guide.md file". The plan's card then says *Writes `notes.md` anew*, the result is not held, and its text says how much went. A planner cannot
+decide this by itself, and approving a plan is not enough: without such words in your own request (they are looked for in English) the
+result waits for your yes. The same goes for a request that a model wrote, such as one from the project chat or over MCP. A scheduled task whose plan deletes a
+bigger file waits for you too, unless its request speaks of deleting or moving something. A model that cannot be shown all of the file never writes it anew,
+so a rewrite of a big file needs a model with enough context, or Claude. Small files (under 40 lines and 4,000 characters) are not checked. A [chain](#saved-and-scheduled-tasks) stops at a result that lost
 a file, unless its next step is set to run always. A script can answer with `POST /api/tasks/{id}/commit`, if its token was made with "May approve held plans"; a program connected over MCP or a messaging app cannot.
 
 ## Saved and scheduled tasks

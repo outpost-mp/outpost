@@ -163,15 +163,19 @@ func TestALossThatWasAskedFor(t *testing.T) {
 		plan Plan
 		self int
 		want int
-		ask  string // of a scheduled task
+		ask  string
 	}{
-		"not asked": {Plan{}, 0, 1, ""}, "asked": {Plan{Rewrite: []string{"guide.md"}}, 0, 0, ""}, "nobody saw the plan": {Plan{Rewrite: []string{"guide.md"}}, 1, 1, ""},
-		"scheduled, not named": {Plan{Rewrite: []string{"guide.md"}}, 0, 1, "Tidy up the docs"}, "scheduled, named": {Plan{Rewrite: []string{"guide.md"}}, 0, 0, "Write Guide.md anew with today's numbers"},
+		"not asked":            {Plan{}, 0, 1, "Rewrite guide.md"},
+		"asked":                {Plan{Rewrite: []string{"guide.md"}}, 0, 0, "Rewrite guide.md"},
+		"the plan says so":     {Plan{Rewrite: []string{"guide.md"}}, 0, 1, "Fix a typo in guide.md"},
+		"nobody saw the plan":  {Plan{Rewrite: []string{"guide.md"}}, 1, 1, "Rewrite guide.md"},
+		"a schedule, unasked":  {Plan{Rewrite: []string{"guide.md"}}, 0, 1, "Tidy up the docs"},
+		"a schedule that asks": {Plan{Rewrite: []string{"guide.md"}}, 0, 0, "Use today's numbers. Write Guide.md anew."},
 	} {
 		c := testController(t)
 		tk := agentTask(t, map[string]string{"guide.md": bigDoc(), "old.md": bigDoc()})
 		tk.Plan, tk.SelfStarted = &tc.plan, tc.self
-		tk.Prompt, tk.Unattended = tc.ask, tc.ask != ""
+		tk.Prompt, tk.Unattended = tc.ask, strings.HasPrefix(name, "a schedule")
 		if err := tk.writeFile("guide.md", "# Guide\n"); err != nil {
 			t.Fatal(err)
 		}

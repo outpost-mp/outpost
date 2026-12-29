@@ -5,7 +5,8 @@ package main
 // Whatever went wrong on the way (a model that saw half a file, one that left out what it thought was not needed), a
 // result that has lost most of an existing file, when nobody asked for that, is not committed or pushed by itself. The
 // task says how much is gone and waits for its owner, who commits it all the same (handleCommitHeld), undoes the
-// request, or asks for a change. Asked for is what the plan says under "rewrite" and "delete". A file counts when most
+// request, or asks for a change. Asked for is what the plan says under "delete", and
+// under "rewrite" when the request itself says so (askedPlan). A file counts when most
 // of its lines and most of its words are gone from it and did not go to another file of the same change, so moving code
 // to a new file, indenting a file anew or renaming something all over it does not count.
 
@@ -21,6 +22,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -145,24 +147,201 @@ func (p *Plan) rewrites(rel string) bool {
 	return p != nil && slices.ContainsFunc(p.Rewrite, func(f string) bool { return shortRel(f) == shortRel(rel) })
 }
 
-// askedPlan is the plan with only those files under "rewrite" that a person can have meant. A plan that started without
-// anyone seeing it does not decide that by itself: one from the project chat has none, and a scheduled task's only the
-// files that its request names.
+// askedPlan is the plan with only those files under "rewrite" that the person's own request asks to write anew. What a
+// planner puts there is a guess: a weak one listed a handbook in which one sentence was to change. A request that a model wrote
+// (the project chat's, a chat's start_task, over MCP) asks for none.
 func (t *Task) askedPlan() *Plan {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	chat, alone := t.SelfStarted > 0 && t.SelfStarted == t.Round, t.approvesItselfLocked()
-	if t.Plan == nil || len(t.Plan.Rewrite) == 0 || !chat && !alone {
+	if t.Plan == nil || len(t.Plan.Rewrite) == 0 {
 		return t.Plan
 	}
 	p := *t.Plan
-	p.Rewrite = nil
-	for _, f := range t.Plan.Rewrite {
-		if !chat && strings.Contains(strings.ToLower(t.Prompt), strings.ToLower(path.Base(f))) {
-			p.Rewrite = append(p.Rewrite, f)
+	p.Rewrite = t.askedRewritesLocked(t.Plan.Rewrite)
+	return &p
+}
+
+func (t *Task) askedRewritesLocked(files []string) (out []string) {
+	if t.MCPSteered || t.SelfStarted > 0 && t.SelfStarted == t.Round {
+		return nil
+	}
+	request := t.ownWordsLocked()
+	for _, f := range files {
+		if asksRewrite(request, f) {
+			out = append(out, f)
 		}
 	}
-	return &p
+	return out
+}
+
+// ownWordsLocked is what the person wrote for the newest request: not a request that a model wrote, and not the questions of
+// a planner. A plan that runs again is a round without a request, so the one before it counts.
+func (t *Task) ownWordsLocked() string {
+	var parts []string
+	round, any := 0, false
+	for _, m := range slices.Backward(t.Messages) {
+		if m.Role != "user" || m.Superseded || m.Kind != "text" && m.Kind != "answers" && m.Kind != "steer" {
+			continue
+		}
+		if any && m.Round != round {
+			break
+		}
+		if m.Kind != "steer" {
+			round, any = m.Round, true
+		}
+		parts = append(parts, m.ownWords())
+	}
+	if !any {
+		return t.Prompt
+	}
+	slices.Reverse(parts)
+	return strings.Join(parts, "\n\n")
+}
+
+// ownWords is the part of a message that the person wrote or chose.
+func (m TaskMessage) ownWords() string {
+	if m.LimitURLs || m.Mixed {
+		return m.Own
+	}
+	return m.Text
+}
+
+var (
+	quotedWords  = regexp.MustCompile("(?s)```.*?```|\"[^\"\\n]* [^\"\\n]*\"|`[^`\\n]* [^`\\n]*`|“[^”\\n]* [^”\\n]*”|‘[^’\\n]* [^’\\n]*’|(^|\\s)'[^'\\n]* [^'\\n]*'")
+	rewriteVerbs = rewriteWords("rewrite re-write replace redo regenerate recreate shorten condense summarize summarise trim shrink translate")
+	freshVerbs   = rewriteWords("write create make do") // with one of freshWords after the file
+	freshWords   = rewriteWords("scratch anew afresh shorter")
+	beforeVerb   = rewriteWords("please and then also just now completely fully let's lets let’s") // or the start of the sentence, or "can you", "want you to"
+	betweenWords = rewriteWords("the this a an my our whole entire complete existing old current all of and both file document")
+	// All that may follow the file in the sentence. Anything else can make it about a part of the file, or about another
+	// thing: "replace guide.md with guide.txt in the links", "trim guide.md to 80 columns", "rewrite guide.md, section 2 only".
+	afterFile = regexp.MustCompile(`^( file| document)?( and( the)? \S+\.\w+)*( completely| entirely| fully| anew| afresh| again| from scratch| much shorter| shorter| please| now)*` +
+		`( to (about |at most )?(half its (length|size)|(\d+|a|one|two|three) (single |few )?(pages?|lines|words)|english|german|french|spanish|italian|dutch|portuguese|polish|chinese|japanese))?( please)?$`)
+	notWords = rewriteWords("not never without instead avoid no cannot rather hardly barely hate nor neither unless if when")
+	// A later sentence that takes an order back.
+	takesBack   = regexp.MustCompile(`\b(actually|instead|after all|only|never ?mind|wait|stop|undo|rewrit\w*|scratch that)\b|\bi mean(t)?\b|^\W*(no|not|just|don['’]?t|do not)\b`)
+	nothingElse = regexp.MustCompile(`(?i)\b(nothing else|only (change|fix|edit|correct)|(change|fix|edit|correct) only|just (change|fix|edit|correct)|(leave|keep) (the rest|everything else|all else|the other)|(rest|everything else|other lines?) (as (it|they) (is|are)|unchanged|untouched))`)
+)
+
+func rewriteWords(s string) map[string]bool {
+	m := map[string]bool{}
+	for _, w := range strings.Fields(s) {
+		m[w] = true
+	}
+	return m
+}
+
+// asksRewrite says whether a request asks, in so many words, to write a whole file anew or to make it much shorter: "rewrite
+// notes.md", "write the README from scratch", not "rewrite the intro of notes.md" or "shorten the notes.md intro". The verb
+// has to be an order, with the file as all that it is about, and nothing later may take it back. It errs to no: then the file
+// is changed in place, and a result that lost most of it waits for the person.
+func asksRewrite(request, file string) bool {
+	request = quotedWords.ReplaceAllString(request, " _ ") // one word that fits nowhere
+	if nothingElse.MatchString(request) {
+		return false
+	}
+	file = strings.ToLower(shortRel(file))
+	base := path.Base(file)
+	stem := ""
+	switch ext := path.Ext(base); ext {
+	case ".md", ".txt", ".rst", ".adoc": // "the guide" is guide.md, but "main" is not always main.go
+		if stem = strings.TrimSuffix(base, ext); len(stem) < 4 {
+			stem = ""
+		}
+	}
+	asked, here := false, false // here: the order stands in this paragraph
+	for _, sentence := range sentences(paragraphs(strings.ToLower(request))) {
+		if strings.TrimSpace(sentence) == "" {
+			continue
+		}
+		if sentence == newParagraph {
+			here = false
+			continue
+		}
+		orders, about := false, false
+		var words []string
+		var ends []bool // a comma or the like follows
+		for _, w := range strings.Fields(sentence) {
+			bare := strings.TrimRight(strings.TrimPrefix(strings.TrimLeft(w, "`'\"“”‘’()[]*,:;!?"), "./"), "`'\"“”‘’()[]*,:;.!?")
+			if bare == "" || bare == "-" || bare == "–" || bare == "—" || strings.Trim(bare, "0123456789") == "" && len(words) == 0 {
+				if len(ends) > 0 {
+					ends[len(ends)-1] = true
+				}
+				continue
+			}
+			words, ends = append(words, bare), append(ends, strings.ContainsAny(w[len(w)-1:], ",:;.!?)"))
+		}
+		whole := slices.ContainsFunc(words, func(w string) bool { return w == file || w == base })
+		for at, w := range words {
+			named := w == file || w == base || stem != "" && w == stem
+			if !named && whole && (w == "file" || w == "document") && at > 0 { // "In notes.md, rewrite the whole file"
+				named = words[at-1] == "whole" || words[at-1] == "entire" || words[at-1] == "complete"
+			}
+			if at+1 < len(words) && !ends[at] && (words[at+1] == "file" || words[at+1] == "document") {
+				at++ // "the guide.md file"
+			}
+			rest := words[at+1:]
+			about = about || named
+			if !named || !afterFile.MatchString(strings.TrimRight(" "+strings.Join(rest, " "), " ")) {
+				continue
+			}
+			i := at - 1
+			for i >= 0 && !rewriteVerbs[words[i]] && !freshVerbs[words[i]] && (betweenWords[words[i]] || strings.Contains(words[i], ".")) {
+				i--
+			}
+			if i < 0 || !rewriteVerbs[words[i]] && !(freshVerbs[words[i]] && slices.ContainsFunc(rest, func(w string) bool { return freshWords[w] })) {
+				continue
+			}
+			if slices.ContainsFunc(words[:i], func(w string) bool {
+				return notWords[w] || strings.HasSuffix(w, "n't") || strings.HasSuffix(w, "n’t")
+			}) || !isOrder(words[:i], ends[:i]) {
+				continue
+			}
+			orders = true
+		}
+		// What follows in the same paragraph can narrow the order ("Just the intro."), so it has to be the last thing there.
+		asked = orders || asked && !here && !about && !takesBack.MatchString(sentence)
+		here = here || orders
+	}
+	return asked
+}
+
+// isOrder says whether a verb after these words is something the person asks for: "Rewrite", "please rewrite", "I want you to
+// rewrite", not "the script fails to rewrite".
+func isOrder(before []string, ends []bool) bool {
+	n := len(before)
+	if n == 0 || ends[n-1] || beforeVerb[before[n-1]] {
+		return true
+	}
+	last := before[n-1]
+	if n < 2 {
+		return false
+	}
+	switch prev := before[n-2]; last {
+	case "you":
+		return prev == "can" || prev == "could" || prev == "would" || prev == "will"
+	case "to":
+		return prev == "you" || prev == "want" || prev == "need" || prev == "like"
+	}
+	return false
+}
+
+func sentences(s string) []string { return orderEnd.Split(s, -1) }
+
+const newParagraph = "\x00"
+
+var (
+	orderEnd  = regexp.MustCompile(`[.!?;…]+\s|\n`)
+	paraBreak = regexp.MustCompile(`\n\s*(\n\s*)+|\n\s*(?:[-*•]|\d+[.)])\s`) // an empty line, or the next point of a list
+)
+
+// paragraphs puts each paragraph on one line, whatever its line breaks, with newParagraph on a line between them.
+func paragraphs(s string) string {
+	var out []string
+	for _, p := range paraBreak.Split(strings.ReplaceAll(s, "\r", ""), -1) {
+		out = append(out, strings.Join(strings.Fields(p), " "))
+	}
+	return strings.Join(out, "\n"+newParagraph+"\n")
 }
 
 // cleanRewrites keeps of the plan's rewrite list the files that its subtasks write.
@@ -304,15 +483,20 @@ func (c *Controller) uncommitted(ctx context.Context, p *Project, t *Task, plan 
 // findLosses looks at what the task is about to hand over: against the last commit in a project that is linked to git
 // (which has what an earlier request held back too), else against the files as the request found them.
 func (c *Controller) findLosses(ctx context.Context, t *Task) ([]FileLoss, error) {
+	losses, _, err := c.sortLosses(ctx, t)
+	return losses, err
+}
+
+// sortLosses also returns the files that lost most of what they had because the request asks for it.
+func (c *Controller) sortLosses(ctx context.Context, t *Task) (losses, asked []FileLoss, err error) {
 	plan := t.askedPlan()
 	t.mu.Lock()
 	okd, wanted := maps.Clone(t.LossOK), maps.Clone(t.Wanted)
 	t.mu.Unlock()
 	var files []changedFile
 	if p := c.getProject(t.ProjectID); p != nil && p.GitURL != "" {
-		var err error
 		if files, err = c.uncommitted(ctx, p, t, plan); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		// What a person wanted as it was (an edit by hand, an undo) and is not committed yet: the result is measured
 		// against that, not against the longer file in the last commit.
@@ -330,9 +514,19 @@ func (c *Controller) findLosses(ctx context.Context, t *Task) ([]FileLoss, error
 	} else {
 		files = t.roundChanges(plan)
 	}
-	losses := slices.DeleteFunc(lossesIn(files), func(l FileLoss) bool { return plan.rewrites(l.Path) || okd[l.Path] == l.Sum })
-	slices.SortFunc(losses, func(a, b FileLoss) int { return strings.Compare(a.Path, b.Path) })
-	return losses, nil
+	for _, l := range lossesIn(files) {
+		switch {
+		case okd[l.Path] == l.Sum:
+		case plan.rewrites(l.Path):
+			asked = append(asked, l)
+		default:
+			losses = append(losses, l)
+		}
+	}
+	byPath := func(a, b FileLoss) int { return strings.Compare(a.Path, b.Path) }
+	slices.SortFunc(losses, byPath)
+	slices.SortFunc(asked, byPath)
+	return losses, asked, nil
 }
 
 // lossText says what is gone.
@@ -352,16 +546,19 @@ func lossText(losses []FileLoss) string {
 func (c *Controller) noteLosses(t *Task) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	losses, err := c.findLosses(ctx, t)
+	losses, asked, err := c.sortLosses(ctx, t)
 	if err != nil {
 		t.logf("warn", "Could not look at what the change removes: %v", err) // the commit looks again, and does not go on without
 	}
 	p := c.getProject(t.ProjectID)
 	t.mu.Lock()
-	t.Losses, t.Held = losses, len(losses) > 0 && p != nil && p.GitURL != ""
+	t.Losses, t.Cuts, t.Held = losses, asked, len(losses) > 0 && p != nil && p.GitURL != ""
 	t.mu.Unlock()
 	if len(losses) > 0 {
 		t.logf("warn", "Most of a file is gone: %s.", lossText(losses))
+	}
+	if len(asked) > 0 {
+		t.logf("info", "Written anew, as the request asks: %s.", lossText(asked))
 	}
 }
 

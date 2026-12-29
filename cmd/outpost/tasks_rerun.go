@@ -341,6 +341,7 @@ func (c *Controller) handleEditPlan(w http.ResponseWriter, r *http.Request) {
 	if !slices.Equal(np.Delete, cur.Delete) || !slices.Equal(np.Rename, cur.Rename) {
 		t.FileOpsFor = nil // the edited lists have not run yet
 	}
+	np.Rewrite = t.askedRewritesLocked(np.Rewrite) // the card shows what counts
 	t.Plan = np
 	t.Subtasks = make([]*SubtaskState, len(np.Subtasks))
 	for i, s := range np.Subtasks {

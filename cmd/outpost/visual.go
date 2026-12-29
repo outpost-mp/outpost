@@ -663,7 +663,7 @@ func (c *Controller) handlePickVariant(w http.ResponseWriter, r *http.Request) {
 	t.mu.Lock()
 	t.Mockup = false
 	t.mu.Unlock()
-	c.startFollowUp(t, fmt.Sprintf("Build the real implementation from the mockup %s. Keep its layout, colours, typography and sample copy, and make it work as described in the original request: %s\nThe other variants in mockups/ were not chosen; leave them as they are.", req.Page, firstLine(t.Prompt, 1500)), nil)
+	c.startFollowUp(t, fmt.Sprintf("Build the real implementation from the mockup %s. Keep its layout, colours, typography and sample copy, and make it work as described in the original request: %s\nThe other variants in mockups/ were not chosen; leave them as they are.", req.Page, firstLine(t.Prompt, 1500)), nil, true)
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 

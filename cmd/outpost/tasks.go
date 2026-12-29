@@ -205,6 +205,7 @@ type Task struct {
 	// is not committed because of them and waits for a person. LossOK: path to the version a person said yes to
 	// (tasks_losses.go). Wanted: the same for a version that a person made (an edit by hand, an undo), until it is committed.
 	Losses []FileLoss        `json:"losses,omitempty"`
+	Cuts   []FileLoss        `json:"cuts,omitempty"` // the same, but asked for
 	Held   bool              `json:"held,omitempty"`
 	LossOK map[string]string `json:"loss_ok,omitempty"`
 	Wanted map[string]string `json:"wanted,omitempty"`

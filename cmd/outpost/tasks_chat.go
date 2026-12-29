@@ -44,6 +44,10 @@ type TaskMessage struct {
 	// only AskURLs, the addresses in it that the person gave, set when the task was made (roundURLs).
 	LimitURLs bool     `json:"limit_urls,omitempty"`
 	AskURLs   []string `json:"ask_urls,omitempty"`
+	// Own: of a message with LimitURLs or Mixed, the part that the person chose or wrote (ownWordsLocked).
+	// Mixed: not all of the text is the person's, though its links may be read.
+	Mixed bool   `json:"mixed,omitempty"`
+	Own   string `json:"own,omitempty"`
 }
 
 type Question struct {
@@ -435,7 +439,7 @@ func (c *Controller) takeTaskMessage(t *Task, status, text string, imgNames []st
 		t.logf("info", "Note from you: %s", firstLine(text, 200))
 	case "done", "failed", "cancelled", "interrupted":
 		marked()
-		c.startFollowUp(t, text, imgNames)
+		c.startFollowUp(t, text, imgNames, false)
 	default:
 		return "", false
 	}
@@ -443,7 +447,7 @@ func (c *Controller) takeTaskMessage(t *Task, status, text string, imgNames []st
 }
 
 // startFollowUp begins a new round on a finished task's files.
-func (c *Controller) startFollowUp(t *Task, text string, imgNames []string) {
+func (c *Controller) startFollowUp(t *Task, text string, imgNames []string, mixed bool) {
 	next, local := c.localAfter(t) // stopped before its node took over: the follow-up is not paid for either
 	t.mu.Lock()
 	if local {
@@ -456,7 +460,7 @@ func (c *Controller) startFollowUp(t *Task, text string, imgNames []string) {
 	t.TestStatus, t.TestOutput, t.FixRounds, t.Error, t.PausedFrom = "", "", 0, "", ""
 	t.BuildStatus, t.BuildOutput = "", ""
 	t.Declined = false
-	t.addMsgLocked(TaskMessage{Role: "user", Kind: "text", Text: text, Images: imgNames})
+	t.addMsgLocked(TaskMessage{Role: "user", Kind: "text", Text: text, Images: imgNames, Mixed: mixed})
 	t.mu.Unlock()
 	c.replan(t, "Planning the follow-up on the existing project.")
 }
@@ -539,7 +543,7 @@ func (c *Controller) answerQuestions(t *Task, answers map[string][]string, note,
 		t.MCPSteered = true
 	}
 	// The questions are the planner's words: only links in what the person chose or wrote are read (roundURLs).
-	t.addMsgLocked(TaskMessage{Role: "user", Kind: "answers", Text: strings.Join(lines, "\n"), LimitURLs: true, AskURLs: extractURLs(strings.Join(own, "\n"))})
+	t.addMsgLocked(TaskMessage{Role: "user", Kind: "answers", Text: strings.Join(lines, "\n"), LimitURLs: true, AskURLs: extractURLs(strings.Join(own, "\n")), Own: strings.Join(own, "\n")})
 	t.Status = "planning" // replan sets it again; set here so a second answer is refused
 	t.mu.Unlock()
 	c.replan(t, "Planning with your answers.")
@@ -603,8 +607,11 @@ func resultText(t *Task) string {
 		extra = append(extra, "Cloud model cost so far "+fmtUSD(t.CostUSD))
 	}
 	s += " " + strings.Join(extra, " · ") + "."
+	if len(t.Cuts) > 0 {
+		s += " Written anew, as you asked: " + lossText(t.Cuts) + "."
+	}
 	if len(t.Losses) > 0 {
-		s += " Look at this first: " + lossText(t.Losses) + ", and the plan did not say so."
+		s += " Look at this first: " + lossText(t.Losses) + ", and your request did not ask for that."
 	}
 	return s
 }
