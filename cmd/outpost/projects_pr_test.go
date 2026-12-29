@@ -181,7 +181,7 @@ func TestProjectPullsOnlyTheOwnerConfirms(t *testing.T) {
 	c.users = append(c.users, &User{ID: "u2", Name: "other", Role: roleAdmin})
 	ch.Prompt = &ChatPrompt{State: "action", Kind: toolMergePull, ID: "act1"}
 	ans := make(chan string, 1)
-	c.chatSw.prompts = map[string]chan string{ch.ID: ans}
+	c.chatSw.prompts = map[string]openCard{ch.ID: {"act1", ans}}
 	m := http.NewServeMux()
 	m.HandleFunc("POST /api/chats/{id}/prompt", c.handleChatPrompt)
 	post := func(uid, action string) int {
@@ -209,7 +209,7 @@ func answerCardWith(t *testing.T, c *Controller, ch *Chat, action string, change
 			card := ch.Prompt
 			ch.mu.Unlock()
 			c.chatSw.mu.Lock()
-			ans := c.chatSw.prompts[ch.ID]
+			ans := c.chatSw.prompts[ch.ID].ans
 			c.chatSw.mu.Unlock()
 			if card != nil && card.State == "action" && ans != nil {
 				if change != nil {
