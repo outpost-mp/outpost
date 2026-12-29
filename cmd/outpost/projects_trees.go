@@ -348,21 +348,26 @@ func (c *Controller) waitingCommits(ctx context.Context, p *Project, t *Task, br
 }
 
 // taskPull looks up what became of the task's pull request; nothing when it has none or the server does not say.
-func (c *Controller) taskPull(ctx context.Context, p *Project, t *Task) (st pullFacts) {
+func (c *Controller) taskPull(ctx context.Context, p *Project, t *Task) pullFacts {
 	t.mu.Lock()
 	pr := t.PR
 	t.mu.Unlock()
 	if pr == "" {
-		return st
+		return pullFacts{}
 	}
+	st, _ := c.askPull(ctx, p, pr)
+	return st
+}
+
+// askPull looks up a pull request of the project's repository by its address.
+func (c *Controller) askPull(ctx context.Context, p *Project, link string) (pullFacts, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	if h, err := c.repoHost(ctx, p); err == nil {
-		if got, err := h.pullFacts(ctx, pr); err == nil {
-			st = got
-		}
+	h, err := c.repoHost(ctx, p)
+	if err != nil {
+		return pullFacts{}, err
 	}
-	return st
+	return h.pullFacts(ctx, link)
 }
 
 // startOver is for a follow-up on a task whose pull request was merged. The branch goes on from the newest base
@@ -398,7 +403,7 @@ func (c *Controller) startOver(ctx context.Context, p *Project, t *Task, st pull
 		return false
 	}
 	t.mu.Lock()
-	t.PR = ""
+	t.PR, t.PRFrom = "", t.Round
 	t.saveLocked()
 	t.mu.Unlock()
 	t.gitNote("info", "The last pull request was merged, so this request goes on from the newest %s and gets a pull request of its own.", t.GitBase)

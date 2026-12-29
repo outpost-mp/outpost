@@ -810,6 +810,16 @@ function statusCard(t) {
         <p>Spent ${usd(t.cost_usd)} of ${usd(t.cap_usd)}. Raise the cap to keep going with the cloud model, or finish with a local planner.</p>
         <div class="card-actions"><label class="chip-input">new cap $<input id="ta-newcap" type="number" min="0.10" step="0.10" value="${(Math.ceil(t.cap_usd * 2 * 10) / 10).toFixed(2)}"></label><button class="primary" data-act="task-raise">Raise cap and continue</button></div>
         ${locals ? `<div class="card-actions"><select id="ta-local" class="chip-select">${locals}</select><button data-act="task-local">Finish with this local planner</button></div>` : ''}</div>` };
+    case 'queued': { // another task has the same files (projects_samefiles.go)
+      const w = t.file_wait; if (!w) return null;
+      const files = w.files.slice(0, 5).map((f) => `<code>${esc(f)}</code>`).join(', ') + (w.files.length > 5 ? ` and ${w.files.length - 5} more` : '');
+      const other = w.other ? "Another person's task" : `<a href="#/tasks/${esc(w.task)}">${esc(w.title || 'another task')}</a>`;
+      const text = w.merge ? `${other} changed the same files (${files}). ${w.pr ? 'Merge or close its pull request, and this task starts' : 'Once its pull request is merged or closed, this task starts'} from the newest files.${w.unsure ? ' The git server could not be asked yet whether that is done.' : ''}`
+        : `${other} is changing the same files (${files})${w.needs ? ' and needs you first' : ''}. This task starts when they are free.`;
+      return { key: 'tail-files', cls: 'card-row', html: `<div class="card-msg${w.pr || w.needs ? ' warn' : ''}"><div class="card-head">${w.merge ? 'Waiting for a pull request' : 'Waiting for another task'}</div>
+        <p>${text}</p>
+        <div class="card-actions">${w.pr && /^https:\/\//.test(w.pr) ? `<a class="btn small primary" href="${esc(w.pr)}" target="_blank" rel="noopener">Open the pull request</a>` : ''}<button class="small" data-act="task-start-now" title="The two pull requests may then need a merge by hand">Start now</button></div></div>` };
+    }
     case 'interrupted':
       if (resuming(t)) {
         const node = state && state.nodes.find((n) => 'node:' + n.id === t.planner);
@@ -1166,6 +1176,7 @@ async function taskAction(act, el) {
         await post(`/api/tasks/${id}/resume`, { cap_usd: cap }); toast('Continuing'); break;
       }
       case 'task-local': await post(`/api/tasks/${id}/resume`, { planner: $('ta-local').value }); toast('Continuing with the local planner'); break;
+      case 'task-start-now': await post(`/api/tasks/${id}/start-now`); toast('Starting'); break;
       case 'task-resume': await post(`/api/tasks/${id}/resume`); toast('Trying again'); break;
       case 'task-delete': if (!await askConfirm('Delete this task, its conversation and its files?')) return; await api(`/api/tasks/${id}`, { method: 'DELETE' }); Drafts.clear('task:' + id); Drafts.clearPrefix('ans:' + id + ':'); fbTaskGone(id); location.hash = '#/chat'; refresh(); return;
       case 'task-activity': if (taskDetail) { renderActivity(taskDetail); openModal('modal-activity'); $('tv-events').scrollTop = $('tv-events').scrollHeight; } return;

@@ -297,6 +297,7 @@ type Controller struct {
 	apiFails      map[string]apiFail   // models whose load just failed for an API request
 	copies        copyState            // second copies of busy models (api_copies.go)
 	chatMu        sync.Mutex
+	filesMu       sync.Mutex        // which task has which files (projects_samefiles.go); taken before mu and a task's lock
 	recallIx      recallIndex       // chat vectors for meaning search (recall_index.go)
 	memRide       memRide           // models whose memory question cannot follow a chat prompt with tools (memory.go)
 	kvMu          sync.Mutex        // guards kvRecs and kvStale (controller_kvcache.go)
@@ -713,6 +714,7 @@ func (c *Controller) controllerRoutes() *http.ServeMux {
 	mux.HandleFunc("POST /api/tasks/{id}/answers", c.auth(c.taskAct(c.handleTaskAnswers)))
 	mux.HandleFunc("POST /api/tasks/{id}/agent-answer", c.auth(c.handleAgentAnswer))
 	mux.HandleFunc("POST /api/tasks/{id}/cancel", c.auth(c.taskAct(c.handleCancelTask)))
+	mux.HandleFunc("POST /api/tasks/{id}/start-now", c.auth(c.taskAct(c.handleStartNow)))
 	mux.HandleFunc("POST /api/tasks/{id}/resume", c.auth(c.taskAct(c.handleResumeTask)))
 	mux.HandleFunc("POST /api/tasks/{id}/rerun", c.auth(c.taskAct(c.handleRerunPlan)))
 	mux.HandleFunc("POST /api/tasks/{id}/subtasks/{sid}/redo", c.auth(c.taskAct(c.handleRedoSubtask)))

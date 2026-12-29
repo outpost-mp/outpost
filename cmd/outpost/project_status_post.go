@@ -272,6 +272,11 @@ func taskStatusItem(t *Task) StatusItem {
 	case s.NeedsYou:
 		si.State, si.Ask = "needs", askOfTaskLocked(t)
 		switch t.Status {
+		case "queued": // for a pull request (projects_samefiles.go)
+			si.Line = "It is waiting on you."
+			if t.FileWait != nil {
+				si.Line = clip(t.FileWait.text(), statusLineLen)
+			}
 		case "awaiting_approval":
 			si.Line = "The plan is waiting for your approval."
 		case "awaiting_answers":
@@ -303,6 +308,9 @@ func taskStatusItem(t *Task) StatusItem {
 		si.Line = "Working."
 		if s.Total > 0 {
 			si.Line = fmt.Sprintf("Working, %d of %d subtasks done.", s.Done, s.Total)
+		}
+		if t.FileWait != nil {
+			si.Line = clip(t.FileWait.text(), statusLineLen)
 		}
 	}
 	if t.Status == "done" {

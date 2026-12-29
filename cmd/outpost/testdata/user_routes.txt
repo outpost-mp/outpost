@@ -203,6 +203,7 @@ POST /api/tasks/{id}/resume
 POST /api/tasks/{id}/rewind
 POST /api/tasks/{id}/send-now
 POST /api/tasks/{id}/shares
+POST /api/tasks/{id}/start-now
 POST /api/tasks/{id}/subtasks/{sid}/bestof
 POST /api/tasks/{id}/subtasks/{sid}/redo
 POST /api/tasks/{id}/undo

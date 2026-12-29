@@ -266,6 +266,9 @@ func (c *Controller) execTask(ctx context.Context, t *Task) {
 		c.runWithTaskModels(ctx, t)
 		return
 	}
+	if t.GitBranch != "" && !c.waitForFiles(ctx, p, t) {
+		return
+	}
 	slot := c.taskSlot(t)
 	select {
 	case slot <- struct{}{}:
@@ -300,6 +303,16 @@ func (c *Controller) execTask(ctx context.Context, t *Task) {
 		t.setHoldsProject(false)
 		<-slot
 	}()
+	if t.GitBranch != "" && t.waitedForFiles() {
+		c.updateTree(ctx, p, t) // with what the other task brought into the base branch
+		if ctx.Err() != nil {
+			return
+		}
+		t.mu.Lock()
+		t.FilesWaited = 0
+		t.saveLocked()
+		t.mu.Unlock()
+	}
 	if t.GitBranch == "" {
 		if err := c.unpark(ctx, p); err != nil {
 			c.failTask(t, err)

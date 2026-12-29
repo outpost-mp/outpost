@@ -211,6 +211,19 @@ type Task struct {
 	Held   bool              `json:"held,omitempty"`
 	LossOK map[string]string `json:"loss_ok,omitempty"`
 	Wanted map[string]string `json:"wanted,omitempty"`
+	// FileWait: its plan is ready, and another task of the project has the same files (projects_samefiles.go). FilesRound
+	// is the round this task got its files for, FilesNow the round the person started without waiting, and PRFrom the
+	// first round whose work is not merged yet.
+	FileWait   *FileWait `json:"file_wait,omitempty"`
+	FilesRound int       `json:"files_round,omitempty"`
+	FilesNow   int       `json:"files_now,omitempty"`
+	PRFrom     int       `json:"pr_from,omitempty"`
+	// FilesWaited is the round whose copy is older than work it waited for, FileTold the waits the person was told of,
+	// and PRDone the pull request of this task that was seen merged or closed, at PRDoneAt.
+	FilesWaited int       `json:"files_waited,omitempty"`
+	FileTold    []string  `json:"file_told,omitempty"`
+	PRDone      string    `json:"pr_done,omitempty"`
+	PRDoneAt    time.Time `json:"pr_done_at,omitzero"`
 	// HoldReason: the plan waits for the owner for this reason even when it could start on its own (the
 	// answer that asked for the task read web pages or other outside text; tasks_plan.go autoApproveHold).
 	HoldReason string `json:"hold_reason,omitempty"`
@@ -457,6 +470,7 @@ func (c *Controller) loadTasks() {
 		}
 		t.dir = dir
 		store.FinishSwap(t.artifactsDir())
+		t.FileWait = nil // the run that waited is gone; the next one looks again
 		if p := c.projects[t.ProjectID]; p != nil {
 			if t.GitBranch == "" {
 				t.repo = p.repoDir()
