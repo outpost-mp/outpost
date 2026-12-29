@@ -282,6 +282,11 @@ func (c *Controller) createTask(req createReq, files []attachedFile, opt createO
 	if proj != nil {
 		t.repo = proj.repoDir()
 		t.Seeded = len(listRepo(t.repo)) > 0
+		proj.mu.Lock()
+		if proj.GitTasks && proj.GitURL != "" {
+			t.repo, t.GitBranch, t.GitBase = "", taskBranch(t.Prompt, t.ID), proj.GitBase // its copy is made before it is planned (prepareTree)
+		}
+		proj.mu.Unlock()
 	}
 	if err := c.canSave("a new task"); err != nil {
 		return nil, 507, err
@@ -1030,6 +1035,7 @@ func (c *Controller) deleteTaskNow(t *Task) {
 	delete(c.tasks, t.ID)
 	c.mu.Unlock()
 	t.retire()
+	c.dropTree(t)
 	removeForGood(t.dir)
 	c.dropTaskShares(t.ID) // taskshare.go: its read-only links stop working
 	c.spendDeleted(t.ID)   // its cost stays on the Spending page, marked deleted and without its title

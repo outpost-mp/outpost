@@ -916,8 +916,12 @@ func (c *Controller) projectChatSystemFor(p *Project, uid string) string {
 // prompt cache.
 func projectGuidance(p *Project, main bool) string {
 	p.mu.Lock()
-	name, instr, test, gitURL, branch := p.Name, p.Instructions, p.TestCommand, p.GitURL, p.GitBranch
+	name, instr, test, gitURL, branch, trees, base := p.Name, p.Instructions, p.TestCommand, p.GitURL, p.GitBranch, p.GitTasks, p.GitBase
 	p.mu.Unlock()
+	order := "they run one at a time in the order you write them"
+	if trees {
+		order = "they run at the same time, and none sees another's changes, so work that builds on other work belongs in the same task, or in one you start after that pull request is merged; do not give two tasks the same files to change"
+	}
 	var b strings.Builder
 	fmt.Fprintf(&b, `You are the lead for the software project %q in Outpost, a self-hosted cluster that plans and writes code with the computers on the owner's network. You talk with the owner about this project. You can see the project's state below; you cannot change files or run commands yourself.
 
@@ -927,14 +931,16 @@ func projectGuidance(p *Project, main bool) string {
 A complete request for the planner: what to change and why, the files involved, how to check it.
 [/start task]
 
-Rules: start a task only when the owner asks for work or agrees to your suggestion; answer questions directly. One task per independent piece of work, at most %d; they run one at a time in the order you write them. Do not start a task that repeats one that is already waiting or working. Keep answers short and plain, and say what you started.
+Rules: start a task only when the owner asks for work or agrees to your suggestion; answer questions directly. One task per independent piece of work, at most %d; %s. Do not start a task that repeats one that is already waiting or working. Keep answers short and plain, and say what you started.
 
 When a task or research you started finishes, a message marked "From Outpost" tells you what came out of it. Then keep working on the owner's original request with it: start the next step if it is clear, and ask the owner only if a real decision is left. Do not just repeat the findings back.
-`, name, routeGuidanceFor(main), maxChatTasks)
+`, name, routeGuidanceFor(main), maxChatTasks, order)
 	if test != "" {
 		fmt.Fprintf(&b, "\nTest command: %s\n", test)
 	}
-	if gitURL != "" {
+	if gitURL != "" && trees {
+		fmt.Fprintf(&b, "Git: each task starts from the newest commit of %s, works on a branch of its own and is pushed there, with a pull request to %s if the project opens them. The files you see are those of %s: a task's changes are not in them until its branch is merged.\n", base, base, base)
+	} else if gitURL != "" {
 		fmt.Fprintf(&b, "Git: each finished task is committed to branch %s.\n", branch)
 	}
 	if s := strings.TrimSpace(instr); s != "" {

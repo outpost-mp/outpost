@@ -22,6 +22,7 @@ export OUTPOST_TEST_DDG=http://127.0.0.1:18700/ddg
 export OUTPOST_GITHUB_API=http://127.0.0.1:1
 # nor Hugging Face: a picture makes the controller fetch a vision model, several GB for real (mock_hf.py stands in)
 export OUTPOST_TEST_HF=http://127.0.0.1:18700/hf
+export OUTPOST_TEST_LOCAL_GIT=1 # taskbranches.py uses a repository in a folder
 export OUTPOST_TEST_API_SIGN=${OUTPOST_TEST_API_SIGN-3s} # signs of life on the outside APIs come this often, for clientlibs.py
 export OUTPOST_TEST_MCP=$RUN/mcp # stands in for npm and PyPI, filled by mcpprogram.py; the program still runs in a real sealed space
 export OUTPOST_TEST_POWER=$RUN/power.json # stands in for a laptop's battery, written by laptop.py
