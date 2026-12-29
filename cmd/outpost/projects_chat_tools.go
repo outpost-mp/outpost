@@ -55,6 +55,8 @@ type projectReads struct {
 	web func(call toolCall) string
 	// thread reads one of the project's threads for read_thread; nil outside project conversations (project_threads_coord.go).
 	thread func(ref string) string
+	// outsideBefore (may be nil) says that outside text reached the answer by another way (the web, an earlier turn).
+	outsideBefore func() bool
 	// pulls runs the pull request tools (projects_pr_chat.go); nil when the person may not use them.
 	pulls *projectPulls
 	// onNote (may be nil) is told the chips so far whenever one is added.
@@ -252,7 +254,7 @@ func projectToolLoop(ctx context.Context, step projectStep, system, user string,
 		if len(resp.Calls) == 0 {
 			// A model that writes its call as text instead of using the tool field.
 			textTools := pr.tools()
-			if pr.outside {
+			if pr.outside || (pr.outsideBefore != nil && pr.outsideBefore()) {
 				textTools = withoutAskingTools(textTools)
 			}
 			if tc, rest := textToolCalls(resp.Text, textTools); len(tc) > 0 {

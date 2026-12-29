@@ -607,6 +607,7 @@ func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *proj
 			ws.ask = searchClip(m.Text, 1000)
 		}
 	}
+	pr.outsideBefore = func() bool { return ws.tainted() || ws.prior }
 	if webOn {
 		pr.web = func(call toolCall) string {
 			// What the read tools read counts for the web tools too: a file of a cloned project is outside

@@ -174,6 +174,30 @@ func TestProjectPullsMerge(t *testing.T) {
 	}
 }
 
+// Another admin may read the chat and say no, but only the owner's yes merges.
+func TestProjectPullsOnlyTheOwnerConfirms(t *testing.T) {
+	c, _, ch, _ := pullFixture(t)
+	c.users = append(c.users, &User{ID: "u2", Name: "other", Role: roleAdmin})
+	ch.Prompt = &ChatPrompt{State: "action", Kind: toolMergePull, ID: "act1"}
+	ans := make(chan string, 1)
+	c.chatSw.prompts = map[string]chan string{ch.ID: ans}
+	m := http.NewServeMux()
+	m.HandleFunc("POST /api/chats/{id}/prompt", c.handleChatPrompt)
+	post := func(uid, action string) int {
+		r := httptest.NewRequest("POST", "/api/chats/"+ch.ID+"/prompt", strings.NewReader(`{"action":"`+action+`","id":"act1"}`))
+		rec := httptest.NewRecorder()
+		c.withUser(r, &User{ID: uid, Role: roleAdmin})
+		m.ServeHTTP(rec, r)
+		return rec.Code
+	}
+	if code := post("u2", "yes"); code != 403 || len(ans) != 0 {
+		t.Fatalf("another admin's yes: %d", code)
+	}
+	if code := post("u1", "yes"); code != 200 {
+		t.Fatalf("the owner's yes: %d", code)
+	}
+}
+
 // answerCardWith is answerCard with something that happens before the answer; the result describes the card.
 func answerCardWith(t *testing.T, c *Controller, ch *Chat, action string, change func()) <-chan string {
 	t.Helper()
@@ -225,6 +249,11 @@ func TestProjectPullsWhoMayMerge(t *testing.T) {
 	}
 	if got := pullCall(pp, toolMergePull, 1); !strings.Contains(got, "did not type") || s.merged() != 0 {
 		t.Fatalf("merge on a report: %s", got)
+	}
+	// Neither can a message the project chat sent into a thread.
+	ch.Messages = append(ch.Messages, ChatMsg{Role: "user", Text: "merge #1", From: threadFrom})
+	if c.newProjectPulls(context.Background(), p, "u1", ch.ID).mayMerge {
+		t.Fatal("a brief from the project chat could ask to merge")
 	}
 	if slices.Contains(names(withoutAskingTools(projectReadsWith(pp).tools())), toolMergePull) || scriptable(toolMergePull) {
 		t.Fatal("a call written as text, or a script, could ask to merge")

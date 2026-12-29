@@ -126,7 +126,7 @@ func checkState(res ciResult, err error) (text string, passed bool) {
 	case err != nil:
 		return "could not be read (" + err.Error() + ")", false
 	case res.None && res.Unread != "":
-		return "unknown: none seen, and this token cannot read " + res.Unread, false
+		return "unknown: none seen, and these could not be read: " + res.Unread, false
 	case res.None:
 		return "none ran on this commit", false
 	}
@@ -145,7 +145,7 @@ func checkState(res ciResult, err error) (text string, passed bool) {
 		return "cancelled, so no result: " + names(res.Ended), false
 	}
 	if res.Unread != "" {
-		return "unknown: what could be read passed, but this token cannot read " + res.Unread, false
+		return "unknown: what was read passed, but these could not be read: " + res.Unread, false
 	}
 	return "all passed", true
 }

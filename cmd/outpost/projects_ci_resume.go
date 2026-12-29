@@ -8,6 +8,8 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"time"
 )
 
@@ -43,8 +45,14 @@ func dropCIWatch(t *Task) {
 
 // resumeCIWatches starts again every watch a restart cut off. watchCI itself ends one whose task has
 // moved on, and counts its time limit from when the watch first began, after one look at the checks.
+// In safe mode or after repeated crashes nothing is resumed (a watch can start a fix); the notes stay
+// for the next start.
 func (c *Controller) resumeCIWatches() {
 	c.mu.Lock()
+	if c.safeMode || crashRepeat.Load() {
+		c.mu.Unlock()
+		return
+	}
 	tasks := make([]*Task, 0, len(c.tasks))
 	for _, t := range c.tasks {
 		tasks = append(tasks, t)
@@ -61,6 +69,15 @@ func (c *Controller) resumeCIWatches() {
 			dropCIWatch(t)
 			continue
 		}
-		go c.watchCIFrom(t, p, w.SHA, w.Round, w.Since)
+		t.mu.Lock()
+		node, onNode := strings.CutPrefix(t.Planner, "node:")
+		t.mu.Unlock()
+		go func() {
+			// A failed check starts a fix at once: give the planner's node time to come back first.
+			for end := time.Now().Add(autoResumeWait); onNode && !slices.Contains(c.workerNodes(), node) && time.Now().Before(end); {
+				time.Sleep(time.Second)
+			}
+			c.watchCIFrom(t, p, w.SHA, w.Round, w.Since)
+		}()
 	}
 }

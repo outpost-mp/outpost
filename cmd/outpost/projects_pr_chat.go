@@ -64,7 +64,7 @@ func (c *Controller) typedByPerson(chatID string) bool {
 	defer ch.mu.Unlock()
 	for i := len(ch.Messages) - 1; i >= 0; i-- {
 		if m := ch.Messages[i]; m.Role == "user" {
-			return m.Auto == ""
+			return !m.notWritten() // not a report, a brief or a message the project chat sent into a thread
 		}
 	}
 	return false

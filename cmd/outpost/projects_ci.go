@@ -85,6 +85,7 @@ func ciGet(ctx context.Context, token, rawURL string, out any) error {
 func ciChecks(ctx context.Context, repo, token, sha string) (ciResult, error) {
 	var res ciResult
 	var runs struct {
+		Total     int `json:"total_count"`
 		CheckRuns []struct {
 			ID         int64  `json:"id"`
 			Name       string `json:"name"`
@@ -110,6 +111,7 @@ func ciChecks(ctx context.Context, repo, token, sha string) (ciResult, error) {
 		return res, err
 	}
 	var st struct {
+		Total    int `json:"total_count"`
 		Statuses []struct {
 			Context     string `json:"context"`
 			State       string `json:"state"`
@@ -117,7 +119,7 @@ func ciChecks(ctx context.Context, repo, token, sha string) (ciResult, error) {
 		} `json:"statuses"`
 	}
 	noStatuses := false
-	if err := ciGet(ctx, token, base+"/status", &st); errors.Is(err, errCIUnreadable) {
+	if err := ciGet(ctx, token, base+"/status?per_page=100", &st); errors.Is(err, errCIUnreadable) {
 		noStatuses = true
 	} else if err != nil {
 		return res, err
@@ -137,6 +139,13 @@ func ciChecks(ctx context.Context, repo, token, sha string) (ciResult, error) {
 			res.Unread = "commit statuses"
 		}
 		res.None = len(runs.CheckRuns) == 0 && len(st.Statuses) == 0
+	}
+	if runs.Total > len(runs.CheckRuns) || st.Total > len(st.Statuses) { // only the first page is read
+		if res.Unread != "" {
+			res.Unread += " and "
+		}
+		res.Unread += "checks past the first 100"
+		res.None = false
 	}
 	if res.None {
 		return res, nil
@@ -340,7 +349,7 @@ func (c *Controller) watchCIFrom(t *Task, p *Project, sha string, round int, sta
 		case err != nil:
 			t.logf("warn", "CI: could not read the checks yet: %v", err)
 		case res.None && time.Since(start) >= ciNoChecks && res.Unread != "":
-			note("warn", "CI: no checks seen on %s, but this token cannot read %s, so look on GitHub.", short, res.Unread)
+			note("warn", "CI: no checks seen on %s, but Outpost could not read %s, so look on GitHub.", short, res.Unread)
 			return
 		case res.None && time.Since(start) >= ciNoChecks:
 			note("info", "CI: commit %s has no checks, so nothing to watch.", short)
@@ -355,7 +364,7 @@ func (c *Controller) watchCIFrom(t *Task, p *Project, sha string, round int, sta
 			note("warn", "CI: checks on %s were cancelled, so there is no result for them: %s.", short, strings.Join(res.Ended, ", "))
 			return
 		case len(res.Failed) == 0 && res.Unread != "":
-			note("warn", "CI: what could be read on %s passed, but this token cannot read %s.", short, res.Unread)
+			note("warn", "CI: what Outpost read on %s passed, but it could not read %s.", short, res.Unread)
 			return
 		case len(res.Failed) == 0:
 			note("info", "CI: the checks on %s passed.", short)
