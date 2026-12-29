@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"regexp"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 )
@@ -29,6 +30,7 @@ type AskCard struct {
 	Known  *KnownAnswer `json:"known,omitempty"`  // the project chat answered it for the owner (project_known.go)
 	Keep   string       `json:"keep,omitempty"`   // the decision as a fact the owner may keep for the project (offerMemory)
 	Kept   bool         `json:"kept,omitempty"`   // they did
+	at     time.Time    // when it was asked (askOfTaskLocked)
 }
 
 const (
@@ -142,7 +144,7 @@ func askOfTaskLocked(t *Task) *AskCard {
 			}
 			return a
 		case m.Pending && len(m.Questions) > 0:
-			return &AskCard{Kind: "agent", Task: t.ID, Msg: m.ID, Questions: m.Questions}
+			return &AskCard{Kind: "agent", Task: t.ID, Msg: m.ID, Questions: m.Questions, at: m.Time}
 		}
 	}
 	return nil
@@ -234,6 +236,9 @@ func (c *Controller) chatForPage(ch *Chat) []byte {
 		if m.Status != nil && m.Status.hasAsk() {
 			posts[m.ID] = m.Status
 		}
+		if m.Catch != nil && m.Catch.Post.hasAsk() {
+			posts["catch "+m.ID] = m.Catch.Post
+		}
 	}
 	ch.mu.Unlock()
 	var facts []string // for a card that may be offered as one
@@ -281,6 +286,10 @@ func (c *Controller) chatForPage(ch *Chat) []byte {
 			m := &ch.Messages[i]
 			if p := posts[m.ID]; p != nil {
 				m.Status = p
+			}
+			if p := posts["catch "+m.ID]; p != nil {
+				cu := *m.Catch
+				cu.Post, m.Catch = p, &cu
 			}
 			if m.Role != "assistant" || m.Error != "" || m.Status != nil || m.Heard != nil {
 				continue

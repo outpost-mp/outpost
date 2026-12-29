@@ -9,6 +9,7 @@ package main
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -26,6 +27,7 @@ const (
 type StatusPost struct {
 	Summary string       `json:"summary"`
 	Items   []StatusItem `json:"items"`
+	More    int          `json:"more,omitempty"` // left out of a long list
 	Needs   int          `json:"-"`
 	Failed  int          `json:"-"`
 	Working int          `json:"-"`
@@ -225,7 +227,11 @@ func (p *StatusPost) count() {
 		}
 	}
 	p.Label = p.label()
+	p.More = 0
 	if len(p.Items) > statusMaxItems {
+		rank := map[string]int{"needs": 0, "failed": 1, "working": 2, "done": 3}
+		slices.SortStableFunc(p.Items, func(a, b StatusItem) int { return rank[a.State] - rank[b.State] }) // never what needs the person
+		p.More = len(p.Items) - statusMaxItems
 		p.Items = p.Items[:statusMaxItems]
 	}
 	switch p.Needs {

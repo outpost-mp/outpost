@@ -109,7 +109,7 @@ async function askSend(card, a, what) {
 function askFind(key) {
   for (const m of (chatCur || {}).messages || []) {
     if (m.ask && askId(m.ask) === key) return m.ask;
-    for (const it of (m.status || {}).items || []) if (it.ask && askId(it.ask) === key) return it.ask;
+    for (const it of [...((m.status || {}).items || []), ...(((m.catch || {}).post || {}).items || [])]) if (it.ask && askId(it.ask) === key) return it.ask;
   }
   return null;
 }

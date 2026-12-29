@@ -43,10 +43,10 @@ var notifyEvents = []struct {
 	ID    string `json:"id"`
 	Label string `json:"label"`
 }{
-	{"question", "The planner asked a question"},
+	{"question", "A question for you"},
 	{"plan", "A plan is ready to approve"},
 	{"done", "A task finished"},
-	{"failed", "A task failed"},
+	{"failed", "A task or thread failed"},
 	{"cap", "The spending cap paused a task"},
 	{"stalled", "A task has made no progress for 15 minutes"},
 	{"node_offline", "A node has been offline for 5 minutes"},
@@ -199,6 +199,11 @@ func (c *Controller) deliverNotification(event, title, message, taskID string) {
 // deliverNotificationTo is deliverNotification for something that belongs to one person ("" = the admin) and
 // has no task yet, such as a saved task that did not start.
 func (c *Controller) deliverNotificationTo(owner, event, title, message, taskID string) {
+	c.deliverNotificationAt(owner, event, title, message, taskID, "")
+}
+
+// deliverNotificationAt is deliverNotificationTo with the page the notification opens when it has no task.
+func (c *Controller) deliverNotificationAt(owner, event, title, message, taskID, page string) {
 	title = clipRunes(title, 200)
 	if short := clipBytes(message, noticeMax); short != message {
 		message = strings.TrimSpace(short) + " …"
@@ -217,7 +222,7 @@ func (c *Controller) deliverNotificationTo(owner, event, title, message, taskID 
 		base = "https://" + c.nt.host
 	}
 	link := base + "/#/nodes"
-	if p := eventPage[event]; p != "" {
+	if p := firstNonEmpty(page, eventPage[event]); p != "" {
 		link = base + "/#/" + p
 	}
 	if taskID != "" {
@@ -233,7 +238,7 @@ func (c *Controller) deliverNotificationTo(owner, event, title, message, taskID 
 		c.nt.recent = c.nt.recent[len(c.nt.recent)-50:]
 	}
 	c.nt.mu.Unlock()
-	go c.msgAlert(owner, event, title, message, taskID)
+	go c.msgAlert(owner, event, title, message, taskID, page)
 	if !owns(adminID, owner) {
 		return // the ntfy topic and webhook are the admin's: another person's tasks only reach their own browser
 	}

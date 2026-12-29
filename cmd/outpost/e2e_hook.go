@@ -47,6 +47,23 @@ func init() {
 		}
 		borrowQuiet = loanQuiet
 	}
+	// A file with how long until the owner counts as away, and a question nobody saw is notified, instead of ten and two
+	// minutes: "6s,3s" (testing/e2e/catchup.py writes it and removes it again).
+	if path := os.Getenv("OUTPOST_TEST_AWAY"); path != "" {
+		awayTimes = func() (time.Duration, time.Duration) {
+			b, err := os.ReadFile(path)
+			if err != nil {
+				return awayAfter, noticeAfter
+			}
+			a, n, _ := strings.Cut(strings.TrimSpace(string(b)), ",")
+			away, err := time.ParseDuration(a)
+			notice, err2 := time.ParseDuration(n)
+			if err != nil || err2 != nil {
+				return awayAfter, noticeAfter
+			}
+			return away, notice
+		}
+	}
 	// Report this memory bandwidth (GB/s) instead of measuring, to see slow and fast nodes in the UI.
 	if v, err := strconv.ParseFloat(os.Getenv("OUTPOST_TEST_MEMBW"), 64); err == nil && v > 0 {
 		memBWFixed = v

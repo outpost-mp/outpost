@@ -89,6 +89,7 @@ func (ch *Chat) addHeardLocked(m *ChatMsg) {
 			m.Heard.Said = append(append([]string(nil), old.Said...), m.Heard.Said...)
 			m.Heard.Said = m.Heard.Said[max(0, len(m.Heard.Said)-heardMax):]
 			m.Text = m.Heard.text(!quotes)
+			m.Catch = ch.Messages[n-1].Catch
 			ch.Messages = ch.Messages[:n-1]
 		}
 	}

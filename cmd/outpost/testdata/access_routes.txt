@@ -234,6 +234,7 @@ own:chat                 POST /api/chats/{id}/prompt  # a token may only answer 
 own:chat                 POST /api/chats/{id}/react
 own:chat                 POST /api/chats/{id}/regenerate
 own:chat                 POST /api/chats/{id}/runcode
+own:chat                 POST /api/chats/{id}/seen
 own:chat                 POST /api/chats/{id}/stash
 own:chat,lost            POST /api/chats/{id}/stop
 own:chat                 POST /api/chats/{id}/task

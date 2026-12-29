@@ -3023,6 +3023,9 @@ button.upd-chip:hover { background: color-mix(in srgb, var(--accent) 24%, var(--
 .pj-new::before, .pj-new::after { border-top-color: color-mix(in srgb, var(--accent) 55%, var(--line)); }
 .pj-flash { animation: pj-flash 1.8s ease-out; border-radius: 14px; }
 @keyframes pj-flash { 0%, 40% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 45%, transparent); } 100% { box-shadow: 0 0 0 3px transparent; } }
+.pj-catch { margin: 4px 0 14px; }
+.pj-catch > .link-btn { margin: 8px 0 0 6px; font-size: 13px; }
+.pj-catch-more { margin: 6px 0 0; font-size: 13px; }
 .pj-steps.live { margin: 6px 0 8px; padding: 8px 14px; border: 1px solid var(--line); border-radius: 12px; max-width: 640px; }
 .pj-steps.live ul { margin: 0; }
 .pj-steps.live li { padding: 3px 0; gap: 9px; align-items: flex-start; }

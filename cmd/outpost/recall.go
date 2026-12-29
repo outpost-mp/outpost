@@ -91,7 +91,7 @@ func (c *Controller) setChatRecall(uid string, on bool) {
 func (c *Controller) noteChatSender(mux *http.ServeMux, r *http.Request, u *User) {
 	_, pat := mux.Handler(r)
 	// (not one string literal: the route tests read such literals as routes)
-	if !strings.HasPrefix(pat, http.MethodPost+" /api/chats/{id}/") {
+	if !strings.HasPrefix(pat, http.MethodPost+" /api/chats/{id}/") || strings.HasSuffix(pat, "/seen") { // looking is not writing
 		return
 	}
 	ch := c.getChat(pathParam(pat, r.URL.EscapedPath(), "id"))

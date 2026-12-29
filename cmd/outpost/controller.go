@@ -473,6 +473,7 @@ func runController(args []string) error {
 	go c.backupLoop()
 	go c.heartbeatLoop()
 	go c.netRetryLoop()
+	go c.noticeAtStart()
 	c.startMessaging()
 	for _, h := range c.sealed {
 		go h.loop()

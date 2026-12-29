@@ -121,6 +121,8 @@ type ChatMsg struct {
 	// Known: the project chat gave this answer for the owner, from what they had said (project_known.go). On its message
 	// into the thread, and on the one that tells the owner.
 	Known *KnownAnswer `json:"known,omitempty"`
+	// Catch: the one post over what came from this message on while the person was away (project_catchup.go).
+	Catch *CatchUp `json:"catch,omitempty"`
 	// Acts are what the choices of a question merge or start, looked up when it was asked, and Order the ones that
 	// the owner's click on such a choice allows (project_click.go).
 	Acts  []AskAct `json:"acts,omitempty"`
@@ -180,6 +182,11 @@ type Chat struct {
 	// Resolved: the person is done with this project thread. It moves to the end of the Threads pane until something new
 	// happens in it.
 	Resolved bool `json:"resolved,omitempty"`
+	// SeenAt is when the owner last looked at this conversation of a project, and NoticeFor the question or failure of
+	// this thread they were notified of (project_catchup.go).
+	SeenAt    time.Time `json:"seen_at,omitzero"`
+	NoticeFor string    `json:"notice_for,omitempty"`
+	seenSaved time.Time
 	// Pinned keeps a project thread at the top of the Threads pane, until it is unpinned or resolved.
 	Pinned bool `json:"pinned,omitempty"`
 	// Instructions are this chat's standing rules, added to the system prompt.
@@ -398,6 +405,7 @@ func (c *Controller) chatRoutes(mux *http.ServeMux) {
 	c.connectorRoutes(mux)
 	c.sshRoutes(mux)
 	c.apiRoutes(mux)
+	mux.HandleFunc("POST /api/chats/{id}/seen", c.auth(c.handleChatSeen))
 	mux.HandleFunc("POST /api/chats/{id}/react", c.auth(c.handleChatReact))
 	mux.HandleFunc("POST /api/chats/{id}/regenerate", c.auth(c.once(c.handleChatRegenerate)))
 	mux.HandleFunc("POST /api/chats/{id}/opinion", c.auth(c.once(c.handleChatOpinion)))
@@ -1057,8 +1065,11 @@ func (c *Controller) beginAnswerLocked(ch *Chat, alts []ChatAlt, ver int) {
 		}
 		if report {
 			c.threadAnswered(ch, msg)
-		} else if ch.ParentID != "" {
+		} else if parent := ch.parentID(); parent != "" {
 			c.threadHeard(ch, msg)
+			if stops(msg) { // an answer to the owner in their own thread
+				c.noticeLater(parent)
+			}
 		}
 	}()
 }
