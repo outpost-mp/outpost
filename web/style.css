@@ -2515,7 +2515,7 @@ textarea.sk-code { flex: 1; min-height: 400px; border: 0; border-radius: 0 0 var
 .fv-prev { grid-column: 1; } .fv-next { grid-column: 3; }
 .fv-nav[hidden] { display: block; visibility: hidden; }
 @media (max-width: 720px) {
-  .fv { grid-template-columns: 0 minmax(0, 1fr) 0; }
+  .fv { background: #0f1012; grid-template-columns: 0 minmax(0, 1fr) 0; }
   .fv-stage { padding: 0 6px 10px; }
   .fv-nav { position: fixed; top: 50%; transform: translateY(-50%); z-index: 1; }
   .fv-prev { left: 4px; } .fv-next { right: 4px; }
