@@ -30,6 +30,7 @@ func TestWorkspaceUsedWhileMeasuredStays(t *testing.T) {
 	}
 	release()
 
+	n.wsLastUsed["ws_1"] = time.Now().Add(-workspaceTTL - time.Minute)
 	n.wsMeasured = func(string) { n.holdWorkspace("ws_1")() } // a short one, over again: used just now
 	n.closeIdleWorkspace("ws_1", time.Now)
 	if _, err := os.Stat(file); err != nil {
@@ -84,10 +85,10 @@ func TestSlowOutputIsNoTimeout(t *testing.T) {
 		}
 		go func() {
 			defer close(done)
-			n.runJob(JobDispatch{JobID: id, Kind: "exec", TimeoutS: 1, Spec: spec})
+			n.runJob(JobDispatch{JobID: id, Kind: "exec", TimeoutS: 3, Spec: spec})
 		}()
 		if stuck {
-			time.Sleep(1500 * time.Millisecond)
+			time.Sleep(3500 * time.Millisecond)
 			n.connMu.Unlock()
 		}
 		select {

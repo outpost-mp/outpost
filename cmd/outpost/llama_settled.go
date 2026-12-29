@@ -391,23 +391,32 @@ func (c *Controller) settledNotify(build, why string) {
 var (
 	trialRetryWait  = 5 * time.Minute
 	trialReportWait = 30 * time.Second
+	trialReadyWait  = 3 * time.Minute // for the model to be loaded
 )
 
 // proveTrial runs after a model loaded on node id: when the node runs the trial build, one short call must
 // answer before the build counts as proven. A call that ran out of time is made again, twice: the node may be busy or
-// slow. After that the trial stays open, which keeps the build from the other nodes without holding it back for good.
+// slow. A build that never answers a node with nothing else to do is rejected then: it hangs. After calls that waited
+// behind other work the trial stays open, which keeps the build from the other nodes without holding it back for good.
 func (c *Controller) proveTrial(id string) {
-	for try := 1; !c.proveTrialOnce(id); try++ {
-		if try == 3 {
-			log.Printf("%s: the llama.cpp build on trial there did not answer a short call in time, three times; its trial stays open", c.nodeLabel(id))
+	silent := 0
+	for try := 1; !c.proveTrialOnce(id, &silent); try++ {
+		if try == trialTries {
+			log.Printf("%s: the llama.cpp build on trial there got no turn for a short call; its trial stays open", c.nodeLabel(id))
 			return
 		}
 		time.Sleep(trialRetryWait)
 	}
 }
 
-// proveTrialOnce is one try of proveTrial. It returns false when the call ran out of time.
-func (c *Controller) proveTrialOnce(id string) (done bool) {
+const (
+	trialTries      = 3
+	trialCheckLabel = "llama.cpp trial check"
+)
+
+// proveTrialOnce is one try of proveTrial. It returns false when the call ran out of time and may be made again; silent
+// counts the ones that did so on a node with nothing else to do.
+func (c *Controller) proveTrialOnce(id string, silent *int) (done bool) {
 	variant := ""
 	c.mu.Lock()
 	if n := c.nodes[id]; n != nil && n.Hello != nil && n.Hello.Runtime != nil {
@@ -418,7 +427,7 @@ func (c *Controller) proveTrialOnce(id string) (done bool) {
 	if trial == "" {
 		return true
 	}
-	deadline := time.Now().Add(3 * time.Minute)
+	deadline := time.Now().Add(trialReadyWait)
 	model, crashes := "", 0
 	for {
 		c.mu.Lock()
@@ -446,11 +455,15 @@ func (c *Controller) proveTrialOnce(id string) (done bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), rolloutCallWait)
 	defer cancel()
 	spec := InferenceSpec{Messages: []ChatMessage{{Role: "user", Content: "Reply with the single word OK."}}, Params: InferenceParams{MaxTokens: 16}}
-	if _, err := c.runInferenceJob(ctx, id, spec, "llama.cpp trial check", rolloutCallWait); err != nil {
+	if _, err := c.runInferenceJob(ctx, id, spec, trialCheckLabel, rolloutCallWait); err != nil {
 		if timedOut(err) {
-			return false
-		}
-		if c.trialBlameless(id, model, crashes, err) {
+			if !c.busyWithOthers(id) && !c.trialBlameless(id, model, crashes, err) {
+				*silent++
+			}
+			if *silent < trialTries {
+				return false
+			}
+		} else if c.trialBlameless(id, model, crashes, err) {
 			return true // the trial stays open: the node's next load tries again
 		}
 		c.settledFailNode(id, variant, trial, "a short model call failed: "+err.Error())

@@ -60,20 +60,11 @@ func TestFailedCompatLookUpIsNotNone(t *testing.T) {
 
 // The short call that proves a trial build can fail for reasons that say nothing about the build. Rejecting it is for good.
 func TestTrialIsNotRejectedForOtherReasons(t *testing.T) {
-	r, w := trialRetryWait, trialReportWait
+	r, w, ready3 := trialRetryWait, trialReportWait, trialReadyWait
 	trialRetryWait, trialReportWait = time.Millisecond, 300*time.Millisecond
 	t.Cleanup(func() { trialRetryWait, trialReportWait = r, w })
 	fail := func(code string) *JobResult {
 		return &JobResult{Status: "failed", Error: errf(code, true, "it did not work")}
-	}
-	report := func(c *Controller, hb Heartbeat) { // what the node says next, after the call has failed
-		go func() {
-			time.Sleep(50 * time.Millisecond)
-			hb.recv = time.Now().Add(time.Hour)
-			c.mu.Lock()
-			c.liveLocked("a").hb = &hb
-			c.mu.Unlock()
-		}()
 	}
 	ready := Heartbeat{LoadedModel: "m", InferenceRdy: true}
 	crashed := Heartbeat{LoadedModel: "m", ServerCrashes: 1, LastCrash: "m: signal: segmentation fault"}
@@ -85,7 +76,8 @@ func TestTrialIsNotRejectedForOtherReasons(t *testing.T) {
 		next     *Heartbeat
 		rejected bool
 	}{
-		{"out of time", &JobResult{Status: "timed_out"}, nil, false},
+		{"it hangs", &JobResult{Status: "timed_out"}, nil, true},
+		{"out of time, and the model is gone", &JobResult{Status: "timed_out"}, &Heartbeat{}, false},
 		{"the node was busy", fail("busy"), nil, false},
 		{"the node went away", fail("lost"), nil, false},
 		{"another model", fail("model_missing"), nil, false},
@@ -97,11 +89,19 @@ func TestTrialIsNotRejectedForOtherReasons(t *testing.T) {
 		{"a bad answer", fail("inference_failed"), nil, true},
 		{"the server hung", fail("model_hung"), nil, true},
 	} {
-		c := trialFixture(t, tc.answer)
-		if tc.next != nil {
-			report(c, *tc.next)
+		c := trialFixtureCalls(t, func(c *Controller, call int) *JobResult {
+			if tc.next != nil && call == 1 { // what the node says next, after the call has failed
+				hb := *tc.next
+				hb.recv = time.Now().Add(time.Hour)
+				c.liveLocked("a").hb = &hb
+			}
+			return tc.answer
+		})
+		if tc.name == "out of time, and the model is gone" { // the second try finds no model to ask: not three minutes of waiting
+			trialReadyWait = time.Millisecond
 		}
 		c.proveTrial("a")
+		trialReadyWait = ready3
 		c.rtCache.stMu.Lock()
 		st := c.rtCache.st
 		c.rtCache.stMu.Unlock()
@@ -111,18 +111,24 @@ func TestTrialIsNotRejectedForOtherReasons(t *testing.T) {
 	}
 
 	// A call that ran out of time is made again.
-	answer := &JobResult{Status: "timed_out"}
-	trialRetryWait = 200 * time.Millisecond
-	c := trialFixture(t, answer)
-	go func() {
-		time.Sleep(100 * time.Millisecond)
-		c.mu.Lock()
-		defer c.mu.Unlock()
-		*answer = JobResult{Status: "succeeded", Output: json.RawMessage(`{"text":"OK"}`)}
-	}()
+	late := &JobResult{Status: "timed_out"}
+	c := trialFixtureCalls(t, func(_ *Controller, call int) *JobResult {
+		if call < 3 {
+			return late
+		}
+		return &JobResult{Status: "succeeded", Output: json.RawMessage(`{"text":"OK"}`)}
+	})
 	c.proveTrial("a")
 	if c.rtCache.st.Proven.IsZero() {
-		t.Error("the second call was answered, but the trial is not proven")
+		t.Error("the third call was answered, but the trial is not proven")
+	}
+
+	// Calls that waited behind other work say nothing.
+	c = trialFixture(t, late)
+	c.jobs["other"] = &JobRec{NodeID: "a", Status: "running", Command: "chat"}
+	c.proveTrial("a")
+	if st := c.rtCache.st; st.Trial != "b300" || !st.Proven.IsZero() || len(st.Failed) != 0 {
+		t.Errorf("on a busy node: %+v", st)
 	}
 }
 
