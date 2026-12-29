@@ -12,9 +12,9 @@ answer, and follow-up steps kept off nodes too small for their files. No fault w
 
 - A download to the controller that fails for good deletes the partly fetched files before the model's record is on
   disk. A crash in that moment leaves a record that still says it is downloading; the files are fetched again.
-  `downloadModel` in `controller_models.go` could call `modelSavedNow` before `dropStoredFiles`.
+  `downloadModel` in `controller_models.go` could call `modelSavedNow` before `dropStoredFiles`. **Fixed since:** [leftovers-dec-29](leftovers-dec-29.md).
 - `asyncFiles.drop` in `asyncwrite.go` can leave a wait that never ends if the same file is dropped twice before its
-  writer has started. That takes a model deleted, added and deleted again within microseconds.
+  writer has started. That takes a model deleted, added and deleted again within microseconds. **Fixed since:** [leftovers-dec-29](leftovers-dec-29.md).
 - An attached server that streams part of a JSON answer and only then refuses it would show both tries in the task's
   live view. The plan itself comes from the second try alone. Whether Strata streams before it checks is not known.
 

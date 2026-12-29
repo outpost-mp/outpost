@@ -82,6 +82,9 @@ type Project struct {
 	MemberChats map[string]string `json:"member_chats,omitempty"`
 	// Events are short notices about changes to the project (projects_events.go).
 	Events []ProjectEvent `json:"events,omitempty"`
+	// HandSaved is when a person last saved a file from the preview panel over the project's copy, by path. No kept
+	// copy of a task holds that content, so putting files back asks first (tasks_putback.go).
+	HandSaved map[string]time.Time `json:"hand_saved,omitempty"`
 
 	// Git. GitURL empty = a plain folder project.
 	GitURL      string `json:"git_url,omitempty"`
@@ -802,6 +805,7 @@ func (c *Controller) deleteProjectNow(p *Project, tasks []*Task, archive bool) {
 	projectChats.Delete(pc.path)
 	c.removeProjectChats(p.ID)
 	removeForGood(p.dir)
+	c.forgetJobs(p.ID)                                                    // before the spending: a cost that arrives late then brings no name back
 	c.spendDeleted("projchat_"+p.ID, "projdraft_"+p.ID, "prreview_"+p.ID) // each has the project's name in its title
 }
 
