@@ -259,6 +259,11 @@ func (c *Controller) execTask(ctx context.Context, t *Task) {
 			c.failTask(t, err)
 			return
 		}
+		if p.GitURL != "" {
+			p.gitMu.Lock()
+			c.dropMerge(ctx, p, t)
+			p.gitMu.Unlock()
+		}
 	}
 	c.runWithTaskModels(ctx, t)
 	t.mu.Lock()

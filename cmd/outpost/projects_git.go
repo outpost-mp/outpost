@@ -438,6 +438,10 @@ func (c *Controller) exportRound(t *Task, p *Project) {
 		cancel()
 		ctx, cancel = context.WithTimeout(context.Background(), 10*time.Minute) // the wait for other tasks' fetches does not count
 		clearTreeLocks(p, t)
+		if c.halfMerged(p, t) {
+			note("warn", "Git export: nothing was committed, because a merge in this repository was cut off and could not be taken back.")
+			return "", false
+		}
 		unlinkEditedLinks(run, t.repoDir())
 		if _, err := run("add", "-A"); err != nil {
 			note("warn", "Git export: %v", err)

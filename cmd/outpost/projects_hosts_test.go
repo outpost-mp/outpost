@@ -24,12 +24,14 @@ type fakeForge struct {
 	exists     bool     // answer that the pull request exists already
 	merged     bool
 	head, as   string
+	commit     string // GitLab's commit_email
+	public     string
 	hideEmail  bool
 	userSecret bool // the token may not read the account
 }
 
 func newFakeForge(t *testing.T, kind, under string) *fakeForge {
-	f := &fakeForge{kind: kind, under: under}
+	f := &fakeForge{kind: kind, under: under, commit: "7-ann@users.noreply.example"}
 	f.Server = httptest.NewServer(f)
 	t.Cleanup(f.Close)
 	was := allowLocalGit
@@ -81,7 +83,7 @@ func (f *fakeForge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case path == api+"/user" && f.userSecret:
 		w.WriteHeader(403)
 	case path == api+"/user" && f.kind == kindGitLab:
-		io.WriteString(w, `{"username":"ann","id":7,"email":"ann@private.example","commit_email":"7-ann@users.noreply.example"}`)
+		fmt.Fprintf(w, `{"username":"ann","id":7,"email":"ann@private.example","public_email":%q,"commit_email":%q}`, f.public, f.commit)
 	case path == api+"/user":
 		io.WriteString(w, `{"login":"ann","id":7,"email":"ann@example.local"}`)
 	case path == api+"/user/settings" && f.kind == kindGitea:
@@ -219,6 +221,16 @@ func TestTokenAccount(t *testing.T) {
 	if got := h.account(context.Background()); got != "" {
 		t.Errorf("hidden address: %q", got)
 	}
+	g := newFakeForge(t, kindGitLab, "")
+	if src, err = findRepoHost(context.Background(), g.remote()); err != nil {
+		t.Fatal(err)
+	}
+	for _, x := range [][3]string{{"7-ann@users.noreply.example", "", "ann <7-ann@users.noreply.example>"}, {"ann@private.example", "", ""}, {"ann@example.local", "ann@example.local", "ann <ann@example.local>"}} {
+		g.commit, g.public = x[0], x[1]
+		if got := (repoHost{src, "tok-sekret"}).account(context.Background()); got != x[2] {
+			t.Errorf("GitLab with %v: %q", x, got)
+		}
+	}
 	f.userSecret = true
 	if got := h.account(context.Background()); got != "" {
 		t.Errorf("no right to read the account: %q", got)
@@ -235,6 +247,7 @@ func TestSplitRemote(t *testing.T) {
 		"git@gitlab.example.com:o/sub/r.git":          "https gitlab.example.com o/sub/r",
 		"ssh://git@gitea.example.com:2222/o/r.git":    "https gitea.example.com o/r",
 		"https://git.example.com:8443/under/o/r.git":  "https git.example.com:8443 under/o/r",
+		"https://www.example.com/o/r":                 "https www.example.com o/r",
 		"https://git.example.com/r.git":               "",
 		"https://git.example.com/o/../r":              "",
 		"https://git.example.com/o/r%2F..%2Fx":        "",

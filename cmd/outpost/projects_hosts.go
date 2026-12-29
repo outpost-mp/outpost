@@ -59,7 +59,10 @@ func splitRemote(raw string) (scheme, host string, path []string, ok bool) {
 	} else {
 		return "", "", nil, false
 	}
-	host = strings.TrimPrefix(strings.ToLower(host), "www.")
+	host = strings.ToLower(host)
+	if knownHostKinds[strings.TrimPrefix(host, "www.")] != "" { // elsewhere it may be another server, and the token stays with this one
+		host = strings.TrimPrefix(host, "www.")
+	}
 	path = strings.Split(strings.TrimSuffix(strings.Trim(rest, "/"), ".git"), "/")
 	for _, s := range path {
 		if s == "." || s == ".." || !srcSegRe.MatchString(s) {
@@ -316,6 +319,7 @@ type pullFacts struct {
 	Head     string // the newest commit in it
 	MergedAs string // the commit that brought it into the base branch
 	Base     string
+	Link     string
 }
 
 // pullFacts looks up a pull request by its address, which must be one of this repository's.
@@ -329,9 +333,9 @@ func (h repoHost) pullFacts(ctx context.Context, link string) (pullFacts, error)
 		return pullFacts{}, err
 	}
 	if h.src.Kind == kindGitLab { // without a merge commit it was squashed, or its commits were put on top as they are
-		return pullFacts{Merged: a.State == "merged", Head: a.SHA, MergedAs: firstNonEmpty(a.Commit, a.Squash, a.SHA), Base: a.Target}, nil
+		return pullFacts{Merged: a.State == "merged", Head: a.SHA, MergedAs: firstNonEmpty(a.Commit, a.Squash, a.SHA), Base: a.Target, Link: link}, nil
 	}
-	return pullFacts{Merged: a.Merged, Head: a.Head.SHA, MergedAs: a.Commit, Base: a.Base.Ref}, nil
+	return pullFacts{Merged: a.Merged, Head: a.Head.SHA, MergedAs: a.Commit, Base: a.Base.Ref, Link: link}, nil
 }
 
 var (
@@ -347,7 +351,8 @@ func (h repoHost) account(ctx context.Context) string {
 		Username string `json:"username"` // GitLab
 		ID       int64  `json:"id"`
 		Email    string `json:"email"`
-		Commit   string `json:"commit_email"` // GitLab: the address picked for commits, which may be a private one
+		Commit   string `json:"commit_email"` // GitLab: the address picked for commits
+		Public   string `json:"public_email"` // GitLab: the one its owner shows
 	}
 	if h.get(ctx, h.src.apiBase()+"/user", &u) != nil || u.ID == 0 {
 		return ""
@@ -359,7 +364,10 @@ func (h repoHost) account(ctx context.Context) string {
 			email = fmt.Sprintf("%d+%s@users.noreply.github.com", u.ID, u.Login)
 		}
 	case kindGitLab:
-		name, email = u.Username, u.Commit
+		name = u.Username
+		if u.Commit == u.Public || strings.Contains(u.Commit, "@users.noreply.") {
+			email = u.Commit
+		}
 	case kindGitea: // the account itself always sees its address, so ask whether others may
 		var s struct {
 			Hide *bool `json:"hide_email"`
@@ -374,7 +382,8 @@ func (h repoHost) account(ctx context.Context) string {
 	return name + " <" + email + ">"
 }
 
-// tokenOwners remembers whose each project's token is, by the encrypted token.
+// tokenOwners remembers whose each github.com project's token is, by the encrypted token. Elsewhere the address depends
+// on what its owner shows, which can change.
 var tokenOwners sync.Map
 
 // tokenOwner is the account a project's token belongs to, as a commit's author, so that the commits count as that
@@ -396,7 +405,7 @@ func (c *Controller) tokenOwner(ctx context.Context, p *Project) string {
 		return ""
 	}
 	who := h.account(ctx)
-	if who != "" {
+	if who != "" && h.src.Host == "github.com" {
 		tokenOwners.Store(enc, who)
 	}
 	return who

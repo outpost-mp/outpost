@@ -525,3 +525,31 @@ func TestPushAfterOthersPushed(t *testing.T) {
 		}
 	}
 }
+
+// A merge that a restart cut off in the project's own files is taken back, and never committed as it is.
+func TestCutOffMerge(t *testing.T) {
+	c := testController(t)
+	p, bare, seed := treeProject(t, c)
+	p.GitTasks = false
+	a := treeTask(t, c, p, "task_aaaaaa", "Paint it red")
+	a.GitBranch, a.GitBase, a.repo = "", "", p.repoDir()
+	writeAt(t, filepath.Join(p.repoDir(), "README.md"), "red\n")
+	c.exportRound(a, p)
+	commitTo(t, seed, p.GitBranch, "README.md", "theirs\n")
+	theirs := gitT(t, bare, "rev-parse", p.GitBranch)
+	writeAt(t, filepath.Join(p.repoDir(), "README.md"), "redder\n")
+	gitT(t, p.repoDir(), "commit", "-qam", "ours")
+	gitT(t, p.repoDir(), "fetch", "-q", "origin")
+	ctx := context.Background()
+	if _, err := c.git(ctx, p, p.repoDir(), append(append([]string{}, gitWho...), "merge", "origin/"+p.GitBranch)...); err == nil || !c.halfMerged(p, a) {
+		t.Fatal("no conflict")
+	}
+	c.exportRound(a, p)
+	if gitT(t, bare, "rev-parse", p.GitBranch) != theirs || !strings.Contains(taskEvents(a), "cut off") {
+		t.Errorf("a half merge was committed\n%s", taskEvents(a))
+	}
+	c.dropMerge(ctx, p, a)
+	if c.halfMerged(p, a) || readAt(t, filepath.Join(p.repoDir(), "README.md")) != "redder\n" {
+		t.Error("the merge was not taken back")
+	}
+}
