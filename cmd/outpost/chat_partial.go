@@ -51,7 +51,7 @@ func blankAnswerError(out *InferenceOutput, usedTools bool) string {
 
 // termCodes are the colour and cursor codes of a terminal. In an answer they are only noise, and printed by the
 // command line client they could move the cursor or hide text.
-var termCodes = regexp.MustCompile(`\x1b(\[[0-9;:?<=>]*[ -/]*[@-~]|\][^\x07\x1b]*(\x07|\x1b\\)?)`)
+var termCodes = regexp.MustCompile(`\x1b(\[[0-9;:?<=>]*[ -/]*[@-~]|\]([^\x07\x1b\n]*(\x07|\x1b\\))?)`) // a title code without its end is only its first two characters
 
 // plainText drops terminal codes and control characters from a model's text; line breaks and tabs stay.
 func plainText(s string) string {
