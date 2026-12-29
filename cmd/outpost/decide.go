@@ -279,7 +279,7 @@ func (c *Controller) routeQuestionFor(p *Project, ch *Chat) (state, owner string
 		if m.Role == "user" && m.Auto == "" && m.From == "" && m.Text == text {
 			// the answer before the owner's message, so "yes go ahead" can be read
 			for j := i - 1; j >= 0; j-- {
-				if ch.Messages[j].Role == "assistant" && ch.Messages[j].Text != "" {
+				if ch.Messages[j].Role == "assistant" && ch.Messages[j].Text != "" && ch.Messages[j].Heard == nil {
 					news = ch.Messages[j].Text
 					break
 				}

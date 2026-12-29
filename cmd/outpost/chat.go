@@ -121,6 +121,14 @@ type ChatMsg struct {
 	// Known: the project chat gave this answer for the owner, from what they had said (project_known.go). On its message
 	// into the thread, and on the one that tells the owner.
 	Known *KnownAnswer `json:"known,omitempty"`
+	// Acts are what the choices of a question merge or start, looked up when it was asked, and Order the ones that
+	// the owner's click on such a choice allows (project_click.go).
+	Acts  []AskAct `json:"acts,omitempty"`
+	Order []AskAct `json:"order,omitempty"`
+	// Picked: the text is a choice a model wrote, which the owner clicked.
+	Picked bool `json:"picked,omitempty"`
+	// Heard: this is only a line about what the owner wrote in a thread (project_note.go).
+	Heard *HeardNote `json:"heard,omitempty"`
 	// From marks a user message the project chat sent into a thread on the owner's behalf ("project chat"; project_threads_coord.go).
 	From string `json:"from,omitempty"`
 	// Fwd are the owner's own messages in such a message, and Coord what the project chat added to them; Text has both,
@@ -172,6 +180,8 @@ type Chat struct {
 	// Resolved: the person is done with this project thread. It moves to the end of the Threads pane until something new
 	// happens in it.
 	Resolved bool `json:"resolved,omitempty"`
+	// Pinned keeps a project thread at the top of the Threads pane, until it is unpinned or resolved.
+	Pinned bool `json:"pinned,omitempty"`
 	// Instructions are this chat's standing rules, added to the system prompt.
 	Instructions string `json:"instructions,omitempty"`
 	Busy         string `json:"busy,omitempty"` // "" | waiting | answering (not saved meaningfully; reset at load)
@@ -464,6 +474,9 @@ func (c *Controller) chatSummariesArch(uid, filter string, archived bool) []map[
 				if ch.Resolved {
 					m["resolved"] = true
 				}
+				if ch.Pinned {
+					m["pinned"] = true
+				}
 				if p := c.getProject(ch.ProjectID); p != nil && p.mainChatFor(uid) == ch.ID {
 					m["main"] = true
 				}
@@ -506,6 +519,7 @@ type chatReq struct {
 	ParentID     string   `json:"parent_id"`  // new chats only: a thread of this project chat (project_threads.go)
 	Command      bool     `json:"command"`    // new chats only: Text is a slash command; run it and keep the result, no model answers (chat_commands.go)
 	Pick         bool     `json:"pick"`       // Text is a choice a model wrote, clicked on a question card (project_ask.go)
+	Asks         string   `json:"asks"`       // with Pick: the message whose question it answers
 	Card         bool     `json:"card"`       // Text answers a thread on its card in the project chat (ChatMsg.Card)
 	Skill        string   `json:"skill"`      // a skill picked for this message (skills_chat.go)
 }
@@ -683,6 +697,10 @@ func (c *Controller) handleChatSend(w http.ResponseWriter, r *http.Request) {
 	if err := c.startChatReplyPicked(ch, req.Text, imgs, docs, req.ReplyTo, sk, req.Node, req.Once, c.markPicked(r, req.Pick), func(m *ChatMsg) {
 		m.Card = req.Card
 		m.Typed = req.Card && byHand // also for a click on a choice, which is not ByHand
+		m.Picked = req.Pick
+		if req.Pick && byHand {
+			m.Order = ch.orderedLocked(req.Asks, req.Text)
+		}
 	}); err != nil {
 		code := 507
 		if errors.Is(err, errChatBusy) {
@@ -925,7 +943,9 @@ func (c *Controller) beginAnswerLocked(ch *Chat, alts []ChatAlt, ver int) {
 		var status ChatMsg                                                        // a question about the threads that Outpost answers itself, also for a cloud planner (project_status_ask.go)
 		known := false
 		if proj != nil && pref != chatResearch && len(alts) == 0 {
-			status, known = c.statusAtOnce(ctx, proj, ch)
+			if status, known = c.clickAtOnce(ctx, proj, ch); !known {
+				status, known = c.statusAtOnce(ctx, proj, ch)
+			}
 			direct, alone = direct && !known, known
 		}
 		if direct {
@@ -1006,6 +1026,9 @@ func (c *Controller) beginAnswerLocked(ch *Chat, alts []ChatAlt, ver int) {
 				takeChatOffer(c, &msg, sc)
 			}
 		}
+		if proj != nil && msg.Error == "" {
+			msg.Acts = c.askActs(ctx, proj, owner, ch.ID, msg.Text)
+		}
 		ask := msg.askLater
 		msg.askLater = nil
 		var askCtx context.Context
@@ -1034,6 +1057,8 @@ func (c *Controller) beginAnswerLocked(ch *Chat, alts []ChatAlt, ver int) {
 		}
 		if report {
 			c.threadAnswered(ch, msg)
+		} else if ch.ParentID != "" {
+			c.threadHeard(ch, msg)
 		}
 	}()
 }

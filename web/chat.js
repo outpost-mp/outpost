@@ -498,6 +498,7 @@ function chatBubble(m, i, last) {
     return `<div class="bubble-row"><div class="bubble-col${chatProject ? ' pj-ucol' : ''}"><div class="bubble" data-mid="${esc(m.id)}">${chatQuoteHTML(m)}${mdTyped(m.text)}${pics}${docs}</div>${m.skill_name ? `<div class="bubble-skill" title="This message was sent with a skill">Skill: <a href="#/skills/${esc(m.skill)}">${esc(m.skill_name)}</a></div>` : ''}${acts}${fwd}${ago}</div></div>${pjTaskCards(m.tasks)}${pjThreadCards(m.threads)}`;
   }
   if (m.cmd) return chatCmdCard(m);
+  if (m.heard) return pjHeard(m);
   const meta = [m.model && `${esc(m.model)}`, m.node && `on ${esc(m.node)}`, m.tok_s && `${m.tok_s} tok/s`, chatCacheTag(m), m.note && esc(m.note), chatNeedTag(m)].filter(Boolean).join(' · ');
   const again = i > 0 && chatCur.messages[i - 1].role === 'user'; // a research report follows the answer that started it: the controller cannot write it again on its own
   const acts = `<div class="chat-acts">${chatVer(m)}${again ? `<button data-regen="${esc(m.id)}" data-idle title="Answer again; this answer stays as an earlier version"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-redo"/></svg> Regenerate</button>${chatTryOn(m)}` : ''}${opinionBtn(m)}${m.cut && i === chatCur.messages.length - 1 ? `<button data-continue data-idle title="The answer stopped at the length limit: ask the model to carry on">▶ Continue</button>` : ''}${m.partial ? `<button data-copy-msg="${i}" title="Copy what was written"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-copy"/></svg> Copy</button>` : ''}${m.text ? `<button data-copy-msg="${i}" title="Copy the answer"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-copy"/></svg> Copy</button><button data-reply="${esc(m.id)}" title="Quote this answer in your next message"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-reply"/></svg> Reply</button>` : ''}${m.research && m.text ? `<button data-rs-open="${esc(m.id)}" title="Open the report in the side panel to download it or save it to a project">¶ Open report</button>` : ''}<button data-branch="${esc(m.id)}" title="Start a new chat with the conversation up to here"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-branch"/></svg> Branch</button>${m.text && typeof skillAnswerAct === 'function' ? skillAnswerAct(chatCur.messages, i) : ''}</div>${chatReactNoteBox(m)}`;
@@ -769,6 +770,11 @@ function textGrow(el, text) {
   return true;
 }
 $('chat-msgs').addEventListener('scroll', chatJumpSync, { passive: true });
+// A pane that opens or closes changes the width, so the text takes more or fewer lines: read to its end, it stays there.
+let chatAtEnd = true;
+$('chat-msgs').addEventListener('scroll', (e) => { const b = e.currentTarget; if (b.clientWidth === chatWide) chatAtEnd = b.scrollHeight - b.scrollTop - b.clientHeight < 60; }, { passive: true });
+let chatWide = 0;
+if (typeof ResizeObserver === 'function') new ResizeObserver(() => { const b = $('chat-msgs'); if (b.clientWidth !== chatWide && chatAtEnd) b.scrollTop = b.scrollHeight; chatWide = b.clientWidth; }).observe($('chat-msgs'));
 $('chat-jump').addEventListener('click', () => { const box = $('chat-msgs'); box.scrollTo({ top: box.scrollHeight, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); });
 $('chat-msgs').addEventListener('toggle', (e) => { const d = e.target; if (d.dataset && d.dataset.tk) { chatThinkOpen[d.dataset.tk] = d.open; if (d.open && d.dataset.tk === 'live') chatLiveFill(true); } }, true);
 // The toggle event comes a moment after the click. While an answer streams, the live block is redrawn many times a second,

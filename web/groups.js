@@ -353,12 +353,13 @@ function openChatMenu(id, x, y, from) {
   const item = (act, text, extra = '') => `<button role="menuitem" tabindex="-1" data-gctx="${act}" ${extra}>${text}</button>`;
   const m = $('group-ctx');
   const inProject = !!c.project_id;
-  m.innerHTML = [item('open-tab', 'Open in new tab'), item('rename', 'Rename…'),
+  m.innerHTML = [...(pjStepsFor(id) ? [item('prev', 'Previous thread<span class="kbd">Alt ↑</span>'), item('next', 'Next thread<span class="kbd">Alt ↓</span>'), '<hr>'] : []), item('open-tab', 'Open in new tab'), item('rename', 'Rename…'),
     inProject ? '' : item('group', 'Move to group<span class="hint-r">▸</span>', 'aria-haspopup="menu"'),
     item('project', (inProject ? 'Move to another project…' : 'Move to project…') + '<span class="hint-r">▸</span>', 'aria-haspopup="menu"'),
     inProject ? item('unproject', 'Remove from project') : '',
     inProject && page === 'project' && typeof chatCur !== 'undefined' && chatCur && chatCur.id === id ? item('instr', 'Instructions for this thread…') + item('export', 'Export…') : '',
     typeof chatCur !== 'undefined' && chatCur && chatCur.id === id && chatCur.messages.some((x) => x.role === 'assistant' && x.text) ? item('totask', 'Make this a task…') : '',
+    c.parent_id ? item(c.pinned ? 'unpin' : 'pin', c.pinned ? 'Unpin' : 'Pin to top') : '',
     c.parent_id ? item(c.resolved ? 'reopen' : 'resolve', c.resolved ? 'Reopen' : 'Resolve') : '',
     inProject ? '' : item(c.archived ? 'unarchive' : 'archive', c.archived ? 'Unarchive' : 'Archive'),
     item('copy-link', 'Copy link'), '<hr>', item('delete', 'Delete…<span class="kbd">Del</span>', 'class="danger"')].join('');
@@ -536,6 +537,8 @@ async function runGroupCtx(act, kind, id) {
       else if (act === 'instr') chatInstrOpen();
       else if (act === 'export') chatExportOpen();
       else if (act === 'unproject') await moveChatToProject(id, '');
+      else if (act === 'prev' || act === 'next') pjStep(act === 'next' ? 1 : -1);
+      else if (act === 'pin' || act === 'unpin') { await pjPin(c, act === 'pin'); toast(act === 'pin' ? 'Pinned to the top of the list' : 'Unpinned'); if (EMBED) embedTell({ changed: true }); else { pjConvsFetch(); renderProjectPage(); } }
       else if (act === 'resolve' || act === 'reopen') {
         await pjResolve(c, act === 'resolve');
         toast(act === 'resolve' ? 'Resolved' : 'Moved back to Idle');

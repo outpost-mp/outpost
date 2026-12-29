@@ -185,7 +185,7 @@ type Task struct {
 	// LinkAnswered: the planner's questions were answered through a notification link (notify_actions.go), which
 	// needs no sign-in, so the plan that follows never starts on its own.
 	LinkAnswered bool `json:"link_answered,omitempty"`
-	// KnownAnswered: the project chat answered the planner's questions for the owner (project_known.go): the plan waits.
+	// KnownAnswered: the project chat answered the planner's questions for the owner (project_known.go).
 	KnownAnswered bool `json:"known_answered,omitempty"`
 	// MCPSteered: an MCP client answered the planner's questions or sent the task a message (answer_task). As
 	// with LinkAnswered, no plan of this task starts on its own from then on: what such a client may start is
@@ -214,6 +214,8 @@ type Task struct {
 	// HoldReason: the plan waits for the owner for this reason even when it could start on its own (the
 	// answer that asked for the task read web pages or other outside text; tasks_plan.go autoApproveHold).
 	HoldReason string `json:"hold_reason,omitempty"`
+	// PlanOnly: the owner asked the project chat for a plan, so the first plan waits for them (project_plan_only.go).
+	PlanOnly bool `json:"plan_only,omitempty"`
 	// Per-node models (tasks_models.go): load a best-fit model on each opted-in
 	// node before work starts, and put the previous ones back afterwards unless
 	// KeepModels. ModelSwaps is what was done, saved so a resume does not redo it.

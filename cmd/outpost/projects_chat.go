@@ -826,8 +826,10 @@ func (c *Controller) projectBlocks(p *Project, chatID, text string, scope offerS
 	for i := range threads {
 		threads[i].part = split
 	}
+	wantPlan := len(asks) > 0 && c.ownerAsksPlan(chatID)
 	for _, prompt := range asks {
 		title := ""
+		prompt, marked := planOnly(prompt)
 		if main {
 			title, prompt = taskThreadTitle(prompt, owner, len(asks) == 1)
 		}
@@ -836,8 +838,10 @@ func (c *Controller) projectBlocks(p *Project, chatID, text string, scope offerS
 		req := createReq{Prompt: prompt, Project: p.ID}
 		if pk := scope.pick; pk != nil { // the paid model that answered makes the plan, the nodes do the work
 			req.Planner, req.ClaudeModel, req.AfterPlan = pk.planner, pk.model, "auto"
+		} else {
+			req.Planner = c.plannerOfChoice(chatID)
 		}
-		opt := createOpts{FromChat: true, ChatID: chatID, Owner: taskOwner, HoldReason: hold, Written: true, Known: scope.known}
+		opt := createOpts{FromChat: true, ChatID: chatID, Owner: taskOwner, HoldReason: hold, Written: true, Known: scope.known, PlanOnly: wantPlan || marked}
 		if main {
 			th, _, _, terr := c.startTaskThread(p, chatID, threadBlock{title: title, part: split}, "", tainted, req, nil, opt)
 			if terr != nil {
@@ -1053,10 +1057,10 @@ func projectGuidance(p *Project, main bool) string {
 A complete request for the planner: what to change and why, the files involved, how to check it.
 [/start task]
 
-Rules: start a task only when the owner asks for work or agrees to your suggestion; answer questions directly. One task per independent piece of work, at most %d; %s. Do not start a task that repeats one that is already waiting or working. Keep answers short and plain, and say what you started.
+Rules: start a task only when the owner asks for work or agrees to your suggestion; answer questions directly. One task per independent piece of work, at most %d; %s. Do not start a task that repeats one that is already waiting or working. Keep answers short and plain, and say what you started.%s
 
 When a task or research you started finishes, a message marked "From Outpost" tells you what came out of it. Then keep working on the owner's original request with it: start the next step if it is clear, and ask the owner only if a real decision is left. Do not just repeat the findings back.
-`, name, routeGuidanceFor(main), maxChatTasks, order)
+`, name, routeGuidanceFor(main), maxChatTasks, order, planOnlyHint)
 	if test != "" {
 		fmt.Fprintf(&b, "\nTest command: %s\n", test)
 	}

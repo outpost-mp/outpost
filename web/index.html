@@ -278,6 +278,7 @@
             <div class="pj-tabs" role="tablist" aria-label="Project pane" id="pj-tabs"><button role="tab" class="pj-tab" id="pj-tab-threads" data-tab="threads" aria-controls="pj-threads" aria-selected="true">Threads</button><button role="tab" class="pj-tab" id="pj-tab-context" data-tab="context" aria-controls="pj-context" aria-selected="false" tabindex="-1">Context</button></div>
             <button class="small pj-back hidden" id="pj-pane-back" title="Back to the list of threads (Esc)" aria-label="Back to the list of threads">‹<span class="pj-back-w"> Threads</span></button>
             <span class="spacer"></span>
+            <span class="pj-step hidden" id="pj-step"><button type="button" class="icon-btn" data-step="-1" title="Previous thread (Alt+↑)" aria-label="Previous thread">↑</button><button type="button" class="icon-btn" data-step="1" title="Next thread (Alt+↓)" aria-label="Next thread">↓</button></span>
             <a class="icon-btn pj-full hidden" id="pj-pane-full" title="Open this task as a full page" aria-label="Open this task as a full page">↗</a>
             <button class="icon-btn" id="pj-panel-close" aria-label="Close the project pane">✕</button>
           </div>
@@ -1775,6 +1776,8 @@
 <script src="askcard.js"></script>
 <script src="thread.js"></script>
 <script src="files.js"></script>
+<script src="filebeside.js"></script>
+<script src="threadstep.js"></script>
 <script src="fileview.js"></script>
 <script src="nodefilter.js"></script>
 <script src="nodes.js"></script>

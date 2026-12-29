@@ -299,6 +299,8 @@ func (c *Controller) handleChatMeta(w http.ResponseWriter, r *http.Request) {
 		Archived *bool `json:"archived"`
 		// Resolved moves a project thread to the Resolved group of the Threads pane, and back.
 		Resolved *bool `json:"resolved"`
+		// Pinned keeps a project thread at the top of the Threads pane; resolving it unpins it.
+		Pinned *bool `json:"pinned"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&req); err != nil {
 		writeJSON(w, 400, map[string]string{"error": msgBadRequest})
@@ -347,6 +349,11 @@ func (c *Controller) handleChatMeta(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]string{"error": "only a thread can be resolved"})
 		return
 	}
+	if req.Pinned != nil && *req.Pinned && ch.ParentID == "" {
+		ch.mu.Unlock()
+		writeJSON(w, 400, map[string]string{"error": "only a thread can be pinned"})
+		return
+	}
 	if req.Archived != nil && *req.Archived {
 		toProject := ch.ProjectID != ""
 		if req.Project != nil {
@@ -367,6 +374,11 @@ func (c *Controller) handleChatMeta(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Resolved != nil {
 		ch.Resolved = *req.Resolved
+		ch.Pinned = ch.Pinned && !ch.Resolved
+	}
+	if req.Pinned != nil {
+		ch.Pinned = *req.Pinned
+		ch.Resolved = ch.Resolved && !ch.Pinned // a pinned thread is not put away
 	}
 	if req.Group != nil {
 		ch.GroupID = *req.Group
