@@ -85,13 +85,14 @@ const probeLimit = 10 * time.Second
 const probeAgain = time.Minute
 
 // noAnswer says whether a probe helper failed for a reason that says the machine was too busy, and nothing about
-// what it can do: ended at its time limit, not started for lack of memory or processes, or killed (the kernel's
+// what it can do: ended at its time limit, not started for lack of memory, processes or open files, or killed (the kernel's
 // answer to a machine that is out of memory).
 func noAnswer(ctx context.Context, err error) bool {
 	if err == nil {
 		return false
 	}
-	if ctx.Err() != nil || errors.Is(err, syscall.ENOMEM) || errors.Is(err, syscall.EAGAIN) {
+	if ctx.Err() != nil || errors.Is(err, syscall.ENOMEM) || errors.Is(err, syscall.EAGAIN) ||
+		errors.Is(err, syscall.EMFILE) || errors.Is(err, syscall.ENFILE) {
 		return true
 	}
 	var ee *exec.ExitError

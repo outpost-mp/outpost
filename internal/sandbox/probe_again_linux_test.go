@@ -153,6 +153,8 @@ func TestNoAnswerTellsBusyFromNo(t *testing.T) {
 		{"time limit", gone, errors.New("signal: killed"), true},
 		{"no memory to start it", bg, &os.PathError{Op: "fork/exec", Path: "/x", Err: syscall.ENOMEM}, true},
 		{"no process to start it", bg, &os.PathError{Op: "fork/exec", Path: "/x", Err: syscall.EAGAIN}, true},
+		{"no open files left to start it", bg, &os.PathError{Op: "open", Path: os.DevNull, Err: syscall.EMFILE}, true},
+		{"no open files left on the machine", bg, os.NewSyscallError("pipe2", syscall.ENFILE), true},
 		{"killed while it ran", bg, killed, true},
 		{"the kernel said no", bg, refused, false},
 		{"not allowed", bg, &os.PathError{Op: "fork/exec", Path: "/x", Err: syscall.EPERM}, false},
