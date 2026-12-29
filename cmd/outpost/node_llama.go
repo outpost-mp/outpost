@@ -625,10 +625,7 @@ func (l *llamaMgr) loadWith(ml ModelLoad, want int, waiting bool) bool {
 		return true
 	}
 	now := detectHardware()
-	blind := ml.GPUFailed || len(now.GPUs) == 0
-	if now.GPUTrouble != "" && len(now.checkGPUs()) == 0 && !ml.pooled() {
-		ml.GPULayers = "0" // there is a card and it cannot be used: nothing goes to a software renderer in its place
-	}
+	blind := ml.GPUFailed || len(now.GPUs) == 0 || now.GPUTrouble != ""
 	l.at("load:checked")
 	var ok bool // is this still the newest request?
 	if ml.pooled() {
@@ -1114,15 +1111,21 @@ func (l *llamaMgr) start(rt *runtimeRecord, ml ModelLoad, modelPath string, rest
 		// llama-server's slot files are anonymous files in RAM it inherits below (cmd.ExtraFiles).
 		args = append(args, "--slot-save-path", kvSlotDir)
 	}
-	args = append(args, servingArgs(ml)...)
+	// With a card that cannot be used and no other, nothing goes to a software renderer in its place. Decided at every
+	// start, also one after a crash, and only for the command line: ml keeps what was asked, for when the card works.
+	asRun := ml
+	if hw := detectHardware(); hw.GPUTrouble != "" && len(hw.checkGPUs()) == 0 && !ml.pooled() {
+		asRun.GPULayers = "0"
+	}
+	args = append(args, servingArgs(asRun)...)
 	args = append(args, l.n.cacheRAMArgs(rt.ServerPath, ml.ExtraArgs, machineRAM())...)
 	if ml.Threads > 0 {
 		args = append(args, "-t", strconv.Itoa(ml.Threads))
 	} else if t := vmThreads(); t > 0 && !hasThreadsArg(ml.ExtraArgs) {
 		args = append(args, "-t", strconv.Itoa(t))
 	}
-	if ml.GPULayers != "" {
-		args = append(args, "-ngl", ml.GPULayers)
+	if asRun.GPULayers != "" {
+		args = append(args, "-ngl", asRun.GPULayers)
 	}
 	if ml.FitTargetMiB > 0 {
 		args = append(args, "--fit-target", strconv.Itoa(ml.FitTargetMiB))
@@ -1353,7 +1356,8 @@ func (l *llamaMgr) notStarted(name string, gen, epoch, seq int, err error) {
 // looking for the card (node_gpulook.go), and its reports say that the model runs without it once it is back, so the
 // controller loads it again (gpu_unused.go).
 func (l *llamaMgr) cardLook(epoch int) {
-	if len(detectHardware().GPUs) > 0 {
+	hw := detectHardware()
+	if len(hw.GPUs) > 0 && hw.GPUTrouble == "" {
 		return
 	}
 	l.mu.Lock()
@@ -1361,7 +1365,7 @@ func (l *llamaMgr) cardLook(epoch int) {
 		l.blind = true
 	}
 	l.mu.Unlock()
-	l.n.gpus.said(l.n, nil) // no card at this look: look again, and tell the controller when it is back
+	l.n.gpus.said(l.n, hw.GPUs, hw.GPUTrouble) // look again, and tell the controller when it is back
 }
 
 // startAlone starts the server again when no load waits for it (after a crash, or with another port once it counted

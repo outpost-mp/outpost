@@ -4,6 +4,7 @@ package main
 
 import (
 	"encoding/json"
+	"slices"
 	"testing"
 	"time"
 )
@@ -51,13 +52,12 @@ func brokenDriver(t *testing.T) (fix func()) {
 	fakeDRM(t, []map[string]string{{"vendor": "0x10de"}})
 	tool, _, dir := scriptTool(t, 5*time.Second, time.Hour,
 		`[ -e "$d/well" ] && { `+oneCard+`; exit 0; }; echo "Failed to initialize NVML: Driver/library version mismatch"; exit 18`)
+	tool.saysWhy = true
 	swap(t, nvidiaSMIRun, func() map[string]nvidiaStat { return querySMI(tool) })
-	smiProblem.Store("")
+	smiProblem.Store(smiTrouble{})
 	smiTotals.Delete("0000:01:00.0")
-	t.Cleanup(func() { smiProblem.Store(""); smiTotals.Delete("0000:01:00.0") })
-	was := gpuLookWaits
-	gpuLookWaits = []time.Duration{5 * time.Millisecond, 10 * time.Millisecond}
-	t.Cleanup(func() { gpuLookWaits = was })
+	t.Cleanup(func() { smiProblem.Store(smiTrouble{}); smiTotals.Delete("0000:01:00.0") })
+	swap(t, gpuLookWaits, []time.Duration{5 * time.Millisecond, 10 * time.Millisecond})
 	return func() { writeBytes(t, dir+"/well", 1) }
 }
 
@@ -84,16 +84,12 @@ func TestUpdatedDriverIsSaidAndTheCardNotCounted(t *testing.T) {
 	}
 	fix()
 	waitUntil(t, "the card to work again", func() bool { return n.gpus.idle() && n.gpus.have() })
-	told := false
-	for _, e := range sent() {
-		var h Hello
-		if e.Type == "node.hello_update" && json.Unmarshal(e.Body, &h) == nil && len(h.GPUs) == 1 && h.GPUTrouble == "" {
-			told = true
-		}
-	}
-	if !told {
-		t.Error("the controller was not told that the card works")
-	}
+	waitUntil(t, "the controller to be told that the card works", func() bool {
+		return slices.ContainsFunc(sent(), func(e Envelope) bool {
+			var h Hello
+			return e.Type == "node.hello_update" && json.Unmarshal(e.Body, &h) == nil && len(h.GPUs) == 1 && h.GPUTrouble == ""
+		})
+	})
 	if hb := n.buildHeartbeat(); !hb.LoadedWithoutGPU || hb.RunsWithoutGPU {
 		t.Errorf("once it works: to be loaded again %v, runs without the card %v", hb.LoadedWithoutGPU, hb.RunsWithoutGPU)
 	}
@@ -109,7 +105,7 @@ func TestNvidiaSMIWords(t *testing.T) {
 		`Field "power.draw" is not a valid field to query.`:                        "",
 		"": "",
 	} {
-		if got := smiProblemIn(out, false); got != want {
+		if got := smiProblemIn(out, false).why; got != want {
 			t.Errorf("%q: %q, want %q", out, got, want)
 		}
 	}
@@ -130,5 +126,33 @@ func TestNodeThatLostItsCardGetsWorkLast(t *testing.T) {
 		if got := withoutTiny(c.in); len(got) != 1 || got[0].ID != c.want {
 			t.Errorf("%v: %v, want %s", c.in, got, c.want)
 		}
+	}
+}
+
+// The graphics in the CPU does not take the broken card's place, the model is not moved onto it for good, and a server
+// that is started again after a crash does not go to a software renderer.
+func TestBrokenCardBesideCPUGraphics(t *testing.T) {
+	brokenDriver(t)
+	fakeDRM(t, []map[string]string{{"vendor": "0x1002", "mem_info_vram_total": "2147483648"}, {"vendor": "0x10de"}})
+	hw := detectHardware()
+	if len(hw.GPUs) != 0 || len(hw.Unusable) != 1 || len(hw.Integrated) != 1 || hw.GPUTrouble != troubleUpdated {
+		t.Fatalf("GPUs %v, integrated %v, unusable %v, %q", hw.GPUs, hw.Integrated, hw.Unusable, hw.GPUTrouble)
+	}
+}
+
+func TestOneLostCardLeavesTheOthers(t *testing.T) {
+	fakeDRM(t, []map[string]string{{"vendor": "0x10de"}, {"vendor": "0x10de"}})
+	out := "Unable to determine the device handle for GPU0000:02:00.0: Unknown Error"
+	for _, rows := range []bool{false, true} {
+		if got := smiProblemIn(out, rows); got.why != troubleLost || got.slot != "0000:02:00.0" {
+			t.Fatalf("rows %v: %+v", rows, got)
+		}
+	}
+	smiProblem.Store(smiProblemIn(out, false))
+	t.Cleanup(func() { smiProblem.Store(smiTrouble{}) })
+	swap(t, nvidiaSMIRun, func() map[string]nvidiaStat { return nil })
+	usable, broken, why := linuxGPUScan()
+	if len(usable) != 1 || len(broken) != 1 || why != troubleLost || devSlot(broken[0]) != "0000:02:00.0" {
+		t.Fatalf("usable %v, broken %v, %q", usable, broken, why)
 	}
 }

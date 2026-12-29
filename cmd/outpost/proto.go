@@ -159,6 +159,7 @@ type ModelAdopt struct {
 }
 
 type Hello struct {
+	smiSaid           string       // what nvidia-smi said was wrong when this hello was made (node_gpulook.go)
 	gpuDirs           []string     // not sent: where the node reads the live figures of GPUs, in their order (statSampler.follow)
 	AgentVersion      string       `json:"agent_version"`
 	Protocol          []int        `json:"protocol"`

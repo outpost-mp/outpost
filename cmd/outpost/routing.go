@@ -384,13 +384,21 @@ func (c *Controller) scoreLocked(id string) nodeScore {
 		s.Tiny = p > 0 && p < tinyParams
 	}
 	_, s.Speed = c.speedLocked(id)
-	if hb.RunsWithoutGPU {
-		s.NoGPU, s.Speed = true, 0 // the measured speed was the card's
-	}
 	if n := c.nodes[id]; n != nil {
 		s.Read = n.ReadTPS[hb.LoadedModel]
 	}
+	if c.lostGPULocked(id) {
+		s.NoGPU, s.Speed, s.Read = true, 0, 0 // the measured speeds were the card's
+	}
 	return s
+}
+
+// lostGPULocked says whether the node's model runs on the processor because a card in it cannot be used. A card that is
+// merely gone does not count: it may have been taken out on purpose. c.mu must be held.
+func (c *Controller) lostGPULocked(id string) bool {
+	n, hb := c.nodes[id], c.peekLiveLocked(id).hb
+	return n != nil && n.Hello != nil && n.Hello.GPUTrouble != "" && hb != nil && hb.RunsWithoutGPU &&
+		(n.LoadPrefs == nil || n.LoadPrefs.GPULayers != "0") // the processor was asked for: nothing is lost
 }
 
 // speedLocked is the node's loaded model and its measured tokens per second with it, 0 when unknown.

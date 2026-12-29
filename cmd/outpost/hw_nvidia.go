@@ -102,10 +102,12 @@ type hwTool struct {
 	hung    bool
 	next    time.Time // when it is tried again
 	running int       // runs that have not ended
+	// saysWhy: what it printed when it failed is returned too (smiProblemIn). Half a report of another tool says nothing.
+	saysWhy bool
 }
 
 var (
-	smiTool    = &hwTool{name: "nvidia-smi", limit: cmdOutLimit, quiet: 5 * time.Minute}
+	smiTool    = &hwTool{name: "nvidia-smi", limit: cmdOutLimit, quiet: 5 * time.Minute, saysWhy: true}
 	vulkanTool = &hwTool{name: "vulkaninfo", limit: cmdOutLimit, quiet: 5 * time.Minute}
 )
 
@@ -160,7 +162,10 @@ func (h *hwTool) run(args []string) (out string, hung bool) {
 		log.Printf("%s answers again", h.name)
 	}
 	h.hung = false
-	if err != nil { // what it printed all the same says why (smiProblemIn); no caller reads figures from it
+	if err != nil {
+		if !h.saysWhy {
+			return "", false
+		}
 		var exit *exec.ExitError
 		if errors.As(err, &exit) {
 			b = append(b, exit.Stderr...)

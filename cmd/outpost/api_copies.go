@@ -267,21 +267,20 @@ func (c *Controller) benchCostLocked(n *NodeRec) *modelCost {
 // and with it the prompts they have cached. c.mu must be held.
 func (c *Controller) slowCopiesLocked(ids []string) map[string]bool {
 	top := map[string]float64{}
-	for _, id := range ids {
-		model, speed := c.speedLocked(id)
-		top[model] = max(top[model], speed)
-	}
-	slow := map[string]bool{}
 	sound := map[string]bool{} // models that a node with all its cards has
-	noGPU := func(id string) bool { hb := c.peekLiveLocked(id).hb; return hb != nil && hb.RunsWithoutGPU }
 	for _, id := range ids {
-		if model, _ := c.speedLocked(id); !noGPU(id) {
-			sound[model] = true
+		if model, speed := c.speedLocked(id); !c.lostGPULocked(id) { // its measured speed may be the lost card's
+			top[model], sound[model] = max(top[model], speed), true
 		}
 	}
+	slow := map[string]bool{}
 	for _, id := range ids {
 		model, speed := c.speedLocked(id)
-		if speed > 0 && 2*speed <= top[model] || noGPU(id) && sound[model] {
+		if c.lostGPULocked(id) {
+			if sound[model] {
+				slow[id] = true
+			}
+		} else if speed > 0 && 2*speed <= top[model] {
 			slow[id] = true
 		}
 	}

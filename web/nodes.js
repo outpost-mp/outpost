@@ -552,7 +552,7 @@ async function detachEngine(id) {
 function gpuLost(h) {
   const names = (h.missing_gpus || []).map((g) => g.name || 'A graphics card').join(', ');
   if (h.gpu_trouble) return `${names ? names + ': ' : ''}${h.gpu_trouble}`;
-  return names ? `${names}: not found on this node, which keeps looking. A model loaded meanwhile runs on the processor.` : '';
+  return names ? `${names}: not found on this node, which keeps looking. A model loaded meanwhile runs on the processor. If you took it out on purpose, you can ignore this.` : '';
 }
 
 // simple: the details panel's short version (nodesettings.js): live numbers and the model box

@@ -51,7 +51,7 @@ func detectHardware() Hardware {
 		hw.CPU.Cores = min(hw.CPU.Cores, hw.CPU.Threads) // /proc/cpuinfo lists the cores this program may not use too
 		mi := readMeminfo()
 		hw.RAMBytes = mi["MemTotal"]
-		discrete, broken, why := usableGPUs(linuxGPUDevices())
+		discrete, broken, why := linuxGPUScan()
 		hw.gpuDirs, hw.GPUTrouble = discrete, why
 		if len(broken) > 0 {
 			hw.Unusable = linuxGPUs(broken)
@@ -302,6 +302,12 @@ func readUint(p string) uint64 {
 // at boot can be after the node has started. So whoever keeps the list must take it again with each detection
 // (statSampler.follow).
 func linuxGPUDevices() []string {
+	usable, _, _ := linuxGPUScan()
+	return usable
+}
+
+// linuxGPUScan is linuxGPUDevices with the cards that cannot be used, which are not among the usable ones, and why.
+func linuxGPUScan() (usable, broken []string, why string) {
 	var all []sysGPU
 	smi := nvidiaSMI()
 	nv := 0
@@ -323,7 +329,15 @@ func linuxGPUDevices() []string {
 		}
 		all = append(all, sysGPU{dev, vendor, vram})
 	}
-	return pickDiscrete(all)
+	broken, why = brokenGPUs(all)
+	for i := range all {
+		if len(broken) > 0 && all[i].vendor == 0x10de {
+			// Still the big cards, although nvidia-smi may give no memory now: the graphics in the CPU do not take their place.
+			all[i].vram = max(all[i].vram, 4<<30)
+		}
+	}
+	usable = slices.DeleteFunc(pickDiscrete(all), func(d string) bool { return slices.Contains(broken, d) })
+	return usable, broken, why
 }
 
 // drmCards is where Linux lists graphics devices (a variable for tests).
