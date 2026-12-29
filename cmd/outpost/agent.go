@@ -1036,7 +1036,8 @@ func (c *Controller) agentFix(ctx context.Context, t *Task, plan *Plan, cmd, out
 			continue
 		}
 		if cur, err := safeJoin(t.repoDir(), p); err == nil {
-			if old, err := os.ReadFile(cur); err == nil && (a.unread(p, string(old)) != "" || shrinks(string(old), blk.Content)) {
+			old, err := os.ReadFile(cur)
+			if err != nil && !os.IsNotExist(err) || a.unread(p, string(old)) != "" || shrinks(string(old), blk.Content) {
 				t.logf("warn", "Ignored a fix for %s: the model had not read all of the file, or would have removed most of it.", p)
 				continue
 			}

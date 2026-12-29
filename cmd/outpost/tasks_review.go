@@ -126,9 +126,13 @@ func (c *Controller) reviewSubtask(ctx context.Context, t *Task, spec PlanSubtas
 		return
 	}
 	fixed := map[string]string{}
-	refused := slices.Sorted(maps.Keys(shown.take(resp, spec.Files, nil, map[string]bool{}, fixed)))
+	short := map[string]bool{} // a reviewer is not asked again: how short its version may be is looked at below
+	for _, f := range spec.Files {
+		short[f] = true
+	}
+	refused := slices.Sorted(maps.Keys(shown.take(resp, spec.Files, nil, short, fixed)))
 	for _, p := range refused {
-		t.logf("warn", "%s: ignored %s's change of %s: it did not fit the file, or would have removed most of it.", spec.ID, c.nodeLabel(reviewer), p)
+		t.logf("warn", "%s: ignored %s's change of %s: it did not fit the file.", spec.ID, c.nodeLabel(reviewer), p)
 	}
 	var changed []string
 	for _, p := range slices.Sorted(maps.Keys(fixed)) {
