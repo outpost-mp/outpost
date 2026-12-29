@@ -7,6 +7,7 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -17,6 +18,7 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+	"syscall"
 	"time"
 
 	"outpost/internal/store"
@@ -176,11 +178,13 @@ func checkBinaryRuns(server, exeName, product, okMarker string) string {
 	dir := filepath.Dir(server)
 	for attempt := 0; attempt < 6; attempt++ {
 		ctx, cancel := context.WithTimeout(context.Background(), binaryCheckWait)
-		cmd := exec.CommandContext(ctx, server, "--version")
-		cmd.Dir = dir
-		cmd.Env = llamaEnv(dir)
-		cmd.WaitDelay = childWaitDelay
-		out, err := cmd.CombinedOutput()
+		out, err := runFresh(func() *exec.Cmd {
+			cmd := exec.CommandContext(ctx, server, "--version")
+			cmd.Dir = dir
+			cmd.Env = llamaEnv(dir)
+			cmd.WaitDelay = childWaitDelay
+			return cmd
+		})
 		slow := ctx.Err() != nil // it was stopped; on Windows that looks like an exit of its own
 		cancel()
 		if err == nil || bytes.Contains(bytes.ToLower(out), []byte(okMarker)) {
@@ -214,6 +218,17 @@ func checkBinaryRuns(server, exeName, product, okMarker string) string {
 		return fmt.Sprintf("%s needs the system library %s, "+binaryNoLib+".", product, lib)
 	}
 	return exeName + " " + binaryNoStart
+}
+
+// runFresh runs a program that may just have been written. Linux refuses to start a file that is open for writing, and a
+// process that the node started elsewhere meanwhile holds it open for a moment, until it has become its own program.
+func runFresh(cmd func() *exec.Cmd) (out []byte, err error) {
+	for try := 0; ; try++ {
+		if out, err = cmd().CombinedOutput(); !errors.Is(err, syscall.ETXTBSY) || try == 40 {
+			return out, err
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 }
 
 func writeGunzip(dst string, gz []byte) error {

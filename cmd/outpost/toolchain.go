@@ -349,10 +349,12 @@ func toolVersionIn(limit time.Duration, path string, spec toolSpec) (ver string,
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()
-	probe := exec.CommandContext(ctx, path, spec.versionArg...)
-	probe.Env = envNoSecrets(os.Environ())
-	probe.WaitDelay = time.Second // a version command that leaves a child with its output must not hold the check
-	b, err := probe.CombinedOutput()
+	b, err := runFresh(func() *exec.Cmd {
+		probe := exec.CommandContext(ctx, path, spec.versionArg...)
+		probe.Env = envNoSecrets(os.Environ())
+		probe.WaitDelay = time.Second // a version command that leaves a child with its output must not hold the check
+		return probe
+	})
 	if err == exec.ErrWaitDelay {
 		err = nil // the command itself ended well; only a child of it still held the output
 	}

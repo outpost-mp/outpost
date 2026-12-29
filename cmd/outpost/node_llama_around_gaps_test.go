@@ -9,10 +9,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -139,6 +141,34 @@ func TestCheckThatAProgramRuns(t *testing.T) {
 	}
 	if got := check(missing(lib)); !strings.Contains(got, "needs "+lib) {
 		t.Errorf("it is there and still not found: %q", got)
+	}
+}
+
+// A program that is still open for writing, because a process started meanwhile holds it, is tried again.
+func TestCheckWaitsForABusyProgram(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("only Linux refuses it, and the stand-in is a shell script")
+	}
+	p := filepath.Join(t.TempDir(), "llama-server")
+	f, err := os.OpenFile(p, os.O_CREATE|os.O_WRONLY, 0o755)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.WriteString("#!/bin/sh\necho version: 1.2\n")
+	if err := exec.Command(p).Run(); !errors.Is(err, syscall.ETXTBSY) {
+		f.Close()
+		t.Skipf("this kernel starts it all the same: %v", err)
+	}
+	time.AfterFunc(200*time.Millisecond, func() { f.Close() })
+	if got := checkBinaryRuns(p, "llama-server", "llama.cpp", "version:"); got != "" {
+		t.Error(got)
+	}
+	if f, err = os.OpenFile(p, os.O_WRONLY, 0); err != nil {
+		t.Fatal(err)
+	}
+	time.AfterFunc(200*time.Millisecond, func() { f.Close() })
+	if v, ok := toolVersion(p, toolSpec{name: "x", versionArg: []string{"--version"}}); !ok || v != "1.2" {
+		t.Errorf("a tool: %q %v", v, ok)
 	}
 }
 
