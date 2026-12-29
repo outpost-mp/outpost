@@ -223,7 +223,7 @@ func TestSandboxEnvIsScrubbed(t *testing.T) {
 	if strings.Contains(r.stdout, "hunter2") || strings.Contains(r.stdout, "OUTPOST_SECRET") {
 		t.Errorf("node environment leaked:\n%s", r.stdout)
 	}
-	if !strings.Contains(r.stdout, "HOME="+filepath.Join(dir, ".outpost-tmp")) {
+	if !strings.Contains(r.stdout, "HOME="+TmpDir(dir)) {
 		t.Errorf("HOME not private:\n%s", r.stdout)
 	}
 	r, _ = runSandboxed(t, Basic, ExecSpec{Argv: []string{"sh", "-c", "echo $MYVAR"}, Env: map[string]string{"MYVAR": "ok"}})

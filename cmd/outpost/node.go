@@ -1264,13 +1264,18 @@ func dirSize(p string) int64 {
 	return total
 }
 
+// deleteWorkspace deletes a job's folder and the temporary folder of its commands beside it.
+func deleteWorkspace(dir string) error {
+	return errors.Join(deleteTree(dir), deleteTree(sandbox.TmpDir(dir)))
+}
+
 func (n *Node) closeWorkspace(id, reason string) {
 	if !validWSID(id) {
 		return
 	}
 	dir := n.wsDir(id)
-	size := dirSize(dir)
-	err := deleteTree(dir)
+	size := dirSize(dir) + dirSize(sandbox.TmpDir(dir))
+	err := deleteWorkspace(dir)
 	n.dropArtifacts(strings.TrimPrefix(id, "ws_"))
 	n.mu.Lock()
 	if err == nil && n.wsInUse[id] == 0 {
@@ -1296,8 +1301,8 @@ func (n *Node) sweepWorkRoot() int64 {
 		size := dirSize(p)
 		if err := deleteTree(p); err != nil {
 			log.Printf("cleanup of %s failed: %v", e.Name(), explainErr(err))
-			if validWSID(e.Name()) {
-				left[e.Name()] = time.Now()
+			if id := strings.TrimSuffix(e.Name(), sandbox.TmpSuffix); validWSID(id) {
+				left[id] = time.Now()
 			}
 			continue
 		}
@@ -1326,7 +1331,7 @@ func (n *Node) closeIdleWorkspace(id string, now func() time.Time) {
 		return
 	}
 	dir := n.wsDir(id)
-	size := dirSize(dir)
+	size := dirSize(dir) + dirSize(sandbox.TmpDir(dir))
 	if n.wsMeasured != nil {
 		n.wsMeasured(id)
 	}
@@ -1344,7 +1349,7 @@ func (n *Node) closeIdleWorkspace(id string, now func() time.Time) {
 	delete(n.wsLastUsed, id)
 	n.mu.Unlock()
 	n.dropArtifacts(strings.TrimPrefix(id, "ws_")) // first: a file that is going is not served any more
-	err := deleteTree(dir)
+	err := deleteWorkspace(dir)
 	n.mu.Lock()
 	delete(n.wsClosing, id)
 	if err != nil {

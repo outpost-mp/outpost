@@ -14,15 +14,14 @@ case "$root" in
 	export GOROOT="$copy" PATH="$copy/bin:$PATH" GOTOOLCHAIN=local ;;
 esac
 
-# These depend on the machine (its GPUs, what the sandbox shows of other processes) and failed on a real node.
-skip='TestGPUReadingsFollowOnlySentHellos|TestLoadProgressCountsWork|TestScreenshotsUseAShortTempFolder|TestStandInKeepsTheRollback'
+skip=""
 # An older node has no short temporary folder: a Unix socket's path is too long there.
 tmp="${TMPDIR:-/tmp}"
 if [ "${#tmp}" -gt 40 ]; then
-	skip="$skip|TestSealed.*|TestOpenclawIsToldWhoItIs"
+	skip="TestSealed.*|TestOpenclawIsToldWhoItIs"
 	export GOFLAGS="${GOFLAGS:-} -skip=^TestSandboxExtraSocket\$"
 fi
-echo "tests of cmd/outpost skipped on a node: $(printf %s "$skip" | tr '|' ' ')"
+[ -z "$skip" ] || echo "tests of cmd/outpost skipped on this node: $(printf %s "$skip" | tr '|' ' ')"
 # Four at a time: with eight, timing tests fail on a busy node, and every core draws power.
 export SPLIT_JOBS="${SPLIT_JOBS:-4}" SPLIT_SKIP="$skip" SKIP_JS=1
 sh testing/run_all.sh fast

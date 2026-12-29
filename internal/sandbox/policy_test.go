@@ -32,7 +32,7 @@ func TestBuildSandboxPolicy(t *testing.T) {
 	if strings.Contains(env, "secret") || strings.Contains(env, "/root") {
 		t.Fatalf("host secrets leaked into the job env:\n%s", env)
 	}
-	for _, want := range []string{"HTTPS_PROXY=http://p:3128", "FOO=1", "GOFLAGS=-race", "HOME=/data/work/ws1/.outpost-tmp", "GOPROXY=off", "PATH=/data/toolchains/go/bin:"} {
+	for _, want := range []string{"HTTPS_PROXY=http://p:3128", "FOO=1", "GOFLAGS=-race", "HOME=/data/work/ws1.tmp", "GOPROXY=off", "PATH=/data/toolchains/go/bin:"} {
 		if !strings.Contains(env, want) {
 			t.Errorf("env missing %q:\n%s", want, env)
 		}

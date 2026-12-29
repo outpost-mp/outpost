@@ -338,8 +338,8 @@ func RunChild(args []string) {
 			die(125, "network namespace: %v", err)
 		}
 	}
-	// The temporary folder is inside the job's folder, so a command could have left a link in its place.
-	// Followed, it would open whatever it points to.
+	// A link in the place of the temporary folder would open whatever it points to. No command can put one there, as the
+	// folder above is closed to them; checked all the same.
 	if st, err := os.Lstat(p.Tmp); err == nil && !st.IsDir() {
 		die(125, "%s is not a folder", p.Tmp)
 	}
