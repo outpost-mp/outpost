@@ -588,6 +588,13 @@ func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *proj
 	if pc.conv != nil {
 		pr.thread = func(ref string) string { return c.threadTranscript(p, uid, ref) }
 	}
+	pullHelp := ""
+	if pc.conv != nil {
+		if pr.pulls = c.newProjectPulls(ctx, p, uid, pc.chatID); pr.pulls != nil {
+			pr.pulls.mayMerge = pr.pulls.mayMerge && pc.opinion == nil // a second opinion only talks
+			pullHelp = pullsHelp
+		}
+	}
 	// prior: the conversation held outside text before this answer (not a mark on the answer itself)
 	ws := &webStats{carried: pc.opinion != nil, prior: chatOutside(pc.conv)}
 	for _, m := range hist {
@@ -622,7 +629,7 @@ func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *proj
 	}
 	defer onNote(nil)
 	var text string
-	resp, err := projectToolLoop(ctx, step, system+projectToolsHelp+pr.artifactsHelp()+webHelp, user, maxOut, resCap, budget, pr, onNote)
+	resp, err := projectToolLoop(ctx, step, system+projectToolsHelp+pr.artifactsHelp()+webHelp+pullHelp, user, maxOut, resCap, budget, pr, onNote)
 	if errors.Is(err, errAgentUnsupported) && ctx.Err() == nil {
 		// No tools: put the files the owner's message names in front of the model.
 		u := user

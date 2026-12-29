@@ -92,7 +92,7 @@ func scriptOffered(ts chatToolset, tools []agentTool, ctxTok int) bool {
 // scriptable: tools a script may call. run_code starts a program on a node, which is a different thing
 // with its own rules, and a script calling a script would only hide calls from the limits.
 func scriptable(name string) bool {
-	return name != toolScript && name != "run_code" && name != toolMoreTools
+	return name != toolScript && name != "run_code" && name != toolMoreTools && name != toolMergePull
 }
 
 // scriptRun is the state scripts share within one answer.
@@ -261,7 +261,7 @@ func scriptReserves(name string) bool {
 	}
 	switch name {
 	case toolScript, "run_code", "call", "web_search", "read_page", actLoadModel, actUnload, actStartTask, toolSSHRun, toolAPIRequest,
-		toolMakeImage, toolMake3D, toolUseSkill, toolReadSkillFile, toolSaveSkill, toolSearchChats, toolReadChat, toolReadMemory, connAllTools, toolMoreTools, "read_thread":
+		toolMakeImage, toolMake3D, toolUseSkill, toolReadSkillFile, toolSaveSkill, toolSearchChats, toolReadChat, toolReadMemory, connAllTools, toolMoreTools, "read_thread", toolListPulls, toolMergePull:
 		return true
 	}
 	return false

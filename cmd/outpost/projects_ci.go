@@ -4,8 +4,8 @@ package main
 // pull request setting is on, the controller polls the GitHub checks for the pushed commit with the
 // project's stored token. If a check fails it runs a fix round on the task with the failing
 // output, commits and pushes the result (which starts a new watch). The number of fix attempts
-// per round is capped, because local models read CI logs poorly. A watch lives only in the
-// controller process: it ends with a restart and is not resumed.
+// per round is capped, because local models read CI logs poorly. A watch is noted in the task's
+// folder, so a restarted controller picks it up again (projects_ci_resume.go).
 
 import (
 	"context"
@@ -33,7 +33,7 @@ var (
 // older watcher ends.
 var ciWatching sync.Map // task id -> sha
 
-var errCIUnreadable = errors.New("GitHub would not show the checks (the token may need read access to checks and Actions)")
+var errCIUnreadable = errors.New("GitHub would not show the checks (the token may need read access to Actions and commit statuses)")
 
 type ciFailure struct {
 	Name string
@@ -45,6 +45,7 @@ type ciResult struct {
 	None    bool
 	Failed  []ciFailure
 	Ended   []string // cancelled, or given up by GitHub: neither passed nor failed
+	Unread  string   // what the token could not read: a result without it is never the whole answer
 }
 
 func githubAPI() string {
@@ -100,7 +101,12 @@ func ciChecks(ctx context.Context, repo, token, sha string) (ciResult, error) {
 		} `json:"check_runs"`
 	}
 	base := githubAPI() + "/repos/" + repo + "/commits/" + url.PathEscape(sha)
-	if err := ciGet(ctx, token, base+"/check-runs?per_page=100", &runs); err != nil {
+	// GitHub gives fine-grained tokens no access to check runs, so on a private repository this is
+	// refused for them: the GitHub Actions runs are read instead (ciActions).
+	noRuns := false
+	if err := ciGet(ctx, token, base+"/check-runs?per_page=100", &runs); errors.Is(err, errCIUnreadable) {
+		noRuns = true
+	} else if err != nil {
 		return res, err
 	}
 	var st struct {
@@ -110,11 +116,29 @@ func ciChecks(ctx context.Context, repo, token, sha string) (ciResult, error) {
 			Description string `json:"description"`
 		} `json:"statuses"`
 	}
-	if err := ciGet(ctx, token, base+"/status", &st); err != nil {
+	noStatuses := false
+	if err := ciGet(ctx, token, base+"/status", &st); errors.Is(err, errCIUnreadable) {
+		noStatuses = true
+	} else if err != nil {
 		return res, err
 	}
-	if len(runs.CheckRuns) == 0 && len(st.Statuses) == 0 {
-		res.None = true
+	if noRuns {
+		n, err := ciActions(ctx, repo, token, sha, &res)
+		if err != nil {
+			return res, err
+		}
+		res.Unread = "checks from apps other than GitHub Actions"
+		if noStatuses {
+			res.Unread += " and commit statuses"
+		}
+		res.None = n == 0 && len(st.Statuses) == 0
+	} else {
+		if noStatuses {
+			res.Unread = "commit statuses"
+		}
+		res.None = len(runs.CheckRuns) == 0 && len(st.Statuses) == 0
+	}
+	if res.None {
 		return res, nil
 	}
 	for _, r := range runs.CheckRuns {
@@ -145,6 +169,57 @@ func ciChecks(ctx context.Context, repo, token, sha string) (ciResult, error) {
 		}
 	}
 	return res, nil
+}
+
+// ciActions adds what the GitHub Actions runs of a commit say to res, and returns how many there are.
+func ciActions(ctx context.Context, repo, token, sha string, res *ciResult) (int, error) {
+	var list struct {
+		Total int `json:"total_count"`
+		Runs  []struct {
+			ID         int64  `json:"id"`
+			Name       string `json:"name"`
+			Status     string `json:"status"`
+			Conclusion string `json:"conclusion"`
+		} `json:"workflow_runs"`
+	}
+	api := githubAPI() + "/repos/" + repo + "/actions/runs"
+	if err := ciGet(ctx, token, api+"?per_page=100&head_sha="+url.QueryEscape(sha), &list); err != nil {
+		return 0, err
+	}
+	if list.Total > len(list.Runs) {
+		res.Pending = true // too many to read in one go: never call that finished
+	}
+	for _, r := range list.Runs {
+		if r.Status != "completed" {
+			res.Pending = true
+			continue
+		}
+		switch r.Conclusion {
+		case "cancelled", "stale":
+			res.Ended = append(res.Ended, r.Name)
+		case "failure", "timed_out", "startup_failure", "action_required":
+			var jobs struct {
+				Jobs []struct {
+					ID         int64  `json:"id"`
+					Name       string `json:"name"`
+					Conclusion string `json:"conclusion"`
+				} `json:"jobs"`
+			}
+			if err := ciGet(ctx, token, fmt.Sprintf("%s/%d/jobs?filter=latest&per_page=100", api, r.ID), &jobs); err != nil && !errors.Is(err, errCIUnreadable) {
+				return 0, err
+			}
+			before := len(res.Failed)
+			for _, j := range jobs.Jobs {
+				if j.Conclusion == "failure" || j.Conclusion == "timed_out" {
+					res.Failed = append(res.Failed, ciFailure{Name: j.Name, Text: ciJobLog(ctx, repo, token, j.ID)})
+				}
+			}
+			if len(res.Failed) == before { // no job to name: the run itself failed (a broken workflow file, say)
+				res.Failed = append(res.Failed, ciFailure{Name: r.Name})
+			}
+		}
+	}
+	return len(list.Runs), nil
 }
 
 // ciJobLog returns the end of a GitHub Actions job's log, or "" when it cannot be read.
@@ -219,12 +294,23 @@ func (c *Controller) ciCredentials(p *Project) (repo, token string, ok bool) {
 
 // watchCI waits for the checks on sha and, when they fail, starts a capped fix attempt.
 func (c *Controller) watchCI(t *Task, p *Project, sha string, round int) {
+	c.watchCIFrom(t, p, sha, round, time.Now())
+}
+
+// watchCIFrom is watchCI for a watch that began at start (before a restart).
+func (c *Controller) watchCIFrom(t *Task, p *Project, sha string, round int, start time.Time) {
 	repo, token, ok := c.ciCredentials(p)
 	if !ok {
 		return
 	}
 	ciWatching.Store(t.ID, sha)
-	defer ciWatching.CompareAndDelete(t.ID, sha)
+	saveCIWatch(t, ciWatch{SHA: sha, Round: round, Since: start})
+	// The note goes when the watch ends, but not when a newer push has written its own.
+	defer func() {
+		if ciWatching.CompareAndDelete(t.ID, sha) {
+			dropCIWatch(t)
+		}
+	}()
 	note := func(level, f string, a ...any) {
 		t.logf(level, f, a...)
 		t.addMsg(TaskMessage{Role: "event", Kind: "event", Text: fmt.Sprintf(f, a...)})
@@ -233,7 +319,6 @@ func (c *Controller) watchCI(t *Task, p *Project, sha string, round int) {
 	if len(short) > 8 {
 		short = short[:8]
 	}
-	start := time.Now()
 	announced := false
 	for {
 		if v, _ := ciWatching.Load(t.ID); v != sha {
@@ -254,6 +339,9 @@ func (c *Controller) watchCI(t *Task, p *Project, sha string, round int) {
 			return
 		case err != nil:
 			t.logf("warn", "CI: could not read the checks yet: %v", err)
+		case res.None && time.Since(start) >= ciNoChecks && res.Unread != "":
+			note("warn", "CI: no checks seen on %s, but this token cannot read %s, so look on GitHub.", short, res.Unread)
+			return
 		case res.None && time.Since(start) >= ciNoChecks:
 			note("info", "CI: commit %s has no checks, so nothing to watch.", short)
 			return
@@ -265,6 +353,9 @@ func (c *Controller) watchCI(t *Task, p *Project, sha string, round int) {
 			}
 		case len(res.Failed) == 0 && len(res.Ended) > 0:
 			note("warn", "CI: checks on %s were cancelled, so there is no result for them: %s.", short, strings.Join(res.Ended, ", "))
+			return
+		case len(res.Failed) == 0 && res.Unread != "":
+			note("warn", "CI: what could be read on %s passed, but this token cannot read %s.", short, res.Unread)
 			return
 		case len(res.Failed) == 0:
 			note("info", "CI: the checks on %s passed.", short)
