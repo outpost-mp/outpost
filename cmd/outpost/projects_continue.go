@@ -103,8 +103,13 @@ func (c *Controller) taskFinishedToChat(t *Task) {
 	digest, outside := taskDigest(t, id, title, status), c.taskOutside(t)
 	if ch := c.getChat(chat); ch != nil {
 		ch.mu.Lock()
-		project := ch.ParentID == ""
+		project, parent, thTitle := ch.ParentID == "", ch.ParentID, ch.Title
 		ch.mu.Unlock()
+		if !project && !from { // the owner chose Task: the project chat says how it ended, the thread's model is not asked too
+			body := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(strings.TrimPrefix(digest, "[From Outpost, not the owner] ")), continueAsk))
+			c.addReport(parent, threadReport{id: chat, title: thTitle, text: body, outside: outside, worked: true})
+			return
+		}
 		if project { // the project chat itself: held and posted with the other work it started
 			c.addReport(chat, threadReport{id: id, title: label, text: digest, outside: outside, task: t})
 			return

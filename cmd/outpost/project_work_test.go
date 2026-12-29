@@ -97,7 +97,7 @@ func TestHandOverKeepsTheOwnersWords(t *testing.T) {
 	if m.Text != "Look again." || m.Coord != "Look again." || m.Fwd != nil {
 		t.Errorf("without words of the owner: %+v", m)
 	}
-	if m.addNote("(No file.)"); !strings.HasSuffix(m.Text, "(No file.)") || !strings.HasSuffix(m.Coord, "(No file.)") {
+	if m.addNote("(No file.)"); !strings.HasSuffix(m.Text, "(No file.)") || m.Also != "(No file.)" {
 		t.Errorf("a note: %+v", m)
 	}
 }
@@ -301,6 +301,9 @@ func TestFailedThreadIsTriedAgainOnce(t *testing.T) {
 		t.Error("the owner asked in the thread: the owner sees the error")
 	}
 	set(sent, fail)
+	if c.retryThread(th, ChatMsg{ID: "f", Error: "stopped"}) || c.retryThread(th, ChatMsg{ID: "f", Error: "x", Question: "Which queue?"}) {
+		t.Error("a stopped answer or a research was tried again as an answer")
+	}
 	if c.retryThread(th, ChatMsg{ID: "f", Error: "x", Cost: 0.1}) || c.retryThread(th, ChatMsg{ID: "f", Error: "x", Partial: "half"}) {
 		t.Error("tried again after it cost money or said something")
 	}
@@ -332,5 +335,72 @@ func TestReportSaysTestsWereNotRun(t *testing.T) {
 		if si := taskStatusItem(&Task{ID: "x", Status: "done", TestStatus: st, Plan: &Plan{TestCommand: "go test"}}); si.Check != want {
 			t.Errorf("%s: %q", st, si.Check)
 		}
+	}
+}
+
+// Outpost's own lines in a handed-over message are not what it asks for.
+func TestNotesFromOutpostAskForNothing(t *testing.T) {
+	own := []FwdMsg{{Text: "Review the parser"}}
+	for _, x := range []struct {
+		notes, want string
+		part        bool
+	}{{"Review the parser", "Review the parser", false}, {"Only the lexer.", "Only the lexer.", true}} {
+		var m ChatMsg
+		m.handOver(own, x.notes, x.part)
+		m.addNote("(Also being worked on: fix the build.)")
+		if got := m.asked(); got != x.want {
+			t.Errorf("%q: %q", x.notes, got)
+		}
+	}
+}
+
+// A question from a thread that read a web page keeps its mark in a list no model wrote.
+func TestStatusListKeepsTheOutsideMark(t *testing.T) {
+	c, p, main, ths, _ := projectWithThreads(t, "Read the page", "Quiet")
+	ths[0].Messages = []ChatMsg{{Role: "user", Text: "x"}, {Role: "assistant", Text: "Shall I go on?", Outside: true, At: time.Now()}}
+	if post := c.statusPostFor(main.ID, []threadReport{{id: ths[0].ID, needs: true}}); !post.outside {
+		t.Error("the thread's mark is lost")
+	}
+	if post := c.statusPostFor(main.ID, []threadReport{{id: ths[1].ID}}); post.outside {
+		t.Error("marked without a reason")
+	}
+	tk := gapTask(t, c, p, "task_o", "", "awaiting_answers")
+	tk.ChatID, tk.HoldReason = ths[1].ID, "it read a web page"
+	if post := c.statusPostFor(main.ID, []threadReport{{id: ths[1].ID, needs: true}}); !post.outside {
+		t.Error("the task's mark is lost")
+	}
+}
+
+func TestCardAnswerReportsBack(t *testing.T) {
+	if !reportsUp([]ChatMsg{{Role: "user", Text: "the first", Card: true}}) || reportsUp([]ChatMsg{{Role: "user", Text: "the first"}}) {
+		t.Error("an answer given on a card in the project chat has to come back there, one typed in the thread not")
+	}
+}
+
+// A task started with the Task choice is told in the project chat without asking the thread's model first.
+func TestChosenTaskIsReportedOnce(t *testing.T) {
+	setThreadReportTimes(t, time.Hour, 0)
+	c, p, main, ths, _ := projectWithThreads(t, "Add a flag")
+	freshReports(t, main)
+	tk, now := gapTask(t, c, p, "task_c", "", "failed"), time.Now()
+	tk.ChatID, tk.Error, tk.Ended = ths[0].ID, "no node", &now
+	setThreadReportTimes(t, time.Hour, 0)
+	n := len(ths[0].Messages)
+	c.taskFinishedToChat(tk)
+	threadReports.Lock()
+	b := threadReports.m[main.ID]
+	var items []threadReport
+	if b != nil {
+		items = append(items, b.items...)
+	}
+	threadReports.Unlock()
+	ths[0].mu.Lock()
+	same := len(ths[0].Messages) == n && ths[0].Busy == ""
+	ths[0].mu.Unlock()
+	if len(items) != 1 || items[0].id != ths[0].ID || strings.Contains(items[0].text, "From Outpost") || !same {
+		t.Fatalf("reported %+v, thread untouched: %v", items, same)
+	}
+	if post := c.statusPostFor(main.ID, items); post.Items[0].State != "failed" {
+		t.Errorf("a failed task reads %+v", post.Items[0])
 	}
 }

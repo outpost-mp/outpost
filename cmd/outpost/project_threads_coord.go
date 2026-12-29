@@ -333,12 +333,12 @@ func (c *Controller) deliverQueued(th *Chat) (done bool) {
 }
 
 // reportsUp reports whether the project chat hears about the answer a thread just gave: the project chat asked for it,
-// or it is about work that ended (a task or research, whoever started it). What the owner asks in the thread itself, and
+// it is about work that ended (a task or research, whoever started it), or the owner answered its card there. What the owner asks in the thread itself, and
 // reads there, is not repeated. ch.mu is held.
 func reportsUp(msgs []ChatMsg) bool {
 	for i := len(msgs) - 1; i >= 0; i-- {
 		if m := msgs[i]; m.Role == "user" {
-			return m.Auto != "" || m.From == threadFrom
+			return m.Auto != "" || m.From == threadFrom || m.Card
 		}
 	}
 	return false
@@ -400,7 +400,7 @@ var threadRetryWait = 10 * time.Second
 // retryThread gives an answer that failed before it said anything one more try, before the project chat is told: most
 // such failures are a node that went away. It is false when the message had its second try or cost money.
 func (c *Controller) retryThread(th *Chat, msg ChatMsg) bool {
-	if msg.Cost > 0 || msg.Text != "" || msg.Partial != "" {
+	if msg.Cost > 0 || msg.Text != "" || msg.Partial != "" || msg.Error == "stopped" || msg.Question != "" || msg.Research != nil { // research is no plain answer
 		return false
 	}
 	still := func() bool { // the failed answer is the last message, to one the project chat sent. th.mu is held.
@@ -501,6 +501,7 @@ func (c *Controller) flushThreadReports(parent string) {
 		outside = outside || it.outside
 	}
 	if post != nil {
+		outside = outside || post.outside
 		label = post.Label
 		text += post.modelNote()
 	}

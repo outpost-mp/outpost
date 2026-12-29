@@ -135,7 +135,9 @@ func (c *Controller) statusPostFor(parent string, items []threadReport) *StatusP
 	}
 	for _, it := range items {
 		in[it.id] = true
+		post.outside = post.outside || it.outside || works[it.id].outside
 		if it.task != nil {
+			post.outside = post.outside || c.taskOutside(it.task)
 			post.Items = append(post.Items, taskStatusItem(it.task))
 			continue
 		}
@@ -143,6 +145,10 @@ func (c *Controller) statusPostFor(parent string, items []threadReport) *StatusP
 		if th := c.getChat(it.id); th != nil {
 			th.mu.Lock()
 			si.Title = th.Title
+			post.outside = post.outside || recentOutsideLocked(th)
+			if w := works[it.id]; w.last != nil && w.lastAt.After(lastAnswerLocked(th).At) { // the task ended and nobody has said anything about it: a task started with the Task choice
+				si.State, si.Line = w.last.State, w.last.Line
+			}
 			switch threadStateLocked(th, works[it.id]) {
 			case "working":
 				si.State = "working"
@@ -179,6 +185,7 @@ func (c *Controller) statusPostFor(parent string, items []threadReport) *StatusP
 		ch.mu.Lock()
 		if w := works[ch.ID]; ch.ParentID == parent && (ch.Busy != "" && reportsUp(ch.Messages) || ch.Busy == "" && w.working && !w.needs) {
 			line := firstNonEmpty(w.line, "Answering.")
+			post.outside = post.outside || w.outside
 			post.Items = append(post.Items, StatusItem{Kind: "thread", ID: ch.ID, Title: ch.Title, State: "working", Line: line})
 		}
 		ch.mu.Unlock()

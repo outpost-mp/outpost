@@ -121,6 +121,10 @@ type ChatMsg struct {
 	// for the model (project_forward.go).
 	Fwd   []FwdMsg `json:"fwd,omitempty"`
 	Coord string   `json:"coord,omitempty"`
+	// Also are Outpost's own lines in it, such as files that were not passed on (addNote).
+	Also string `json:"also,omitempty"`
+	// Card: the owner answered this thread's question on its card in the project chat, so the project chat hears what came of it (reportsUp).
+	Card bool `json:"card,omitempty"`
 	// OwnURLs are the addresses in such a message that the person had typed in the project chat (pageKey form, set by
 	// ownURLsIn). The message is not the person's words, but these links are theirs, so an answer may open them.
 	OwnURLs []string `json:"own_urls,omitempty"`
@@ -496,6 +500,7 @@ type chatReq struct {
 	ParentID     string   `json:"parent_id"`  // new chats only: a thread of this project chat (project_threads.go)
 	Command      bool     `json:"command"`    // new chats only: Text is a slash command; run it and keep the result, no model answers (chat_commands.go)
 	Pick         bool     `json:"pick"`       // Text is a choice a model wrote, clicked on a question card (project_ask.go)
+	Card         bool     `json:"card"`       // Text answers a thread on its card in the project chat (ChatMsg.Card)
 	Skill        string   `json:"skill"`      // a skill picked for this message (skills_chat.go)
 }
 
@@ -668,7 +673,7 @@ func (c *Controller) handleChatSend(w http.ResponseWriter, r *http.Request) {
 		ch.needOverride = req.Need
 	}
 	ch.mu.Unlock()
-	if err := c.startChatReplyPicked(ch, req.Text, imgs, docs, req.ReplyTo, sk, req.Node, req.Once, c.markPicked(r, req.Pick)); err != nil {
+	if err := c.startChatReplyPicked(ch, req.Text, imgs, docs, req.ReplyTo, sk, req.Node, req.Once, c.markPicked(r, req.Pick), func(m *ChatMsg) { m.Card = req.Card }); err != nil {
 		code := 507
 		if errors.Is(err, errChatBusy) {
 			code = 409

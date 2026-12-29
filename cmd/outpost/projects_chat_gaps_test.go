@@ -346,7 +346,7 @@ func TestProjectActionsWithoutWords(t *testing.T) {
 	}
 	th := c.getChat(m.Threads[0])
 	waitChatIdle(t, th, 2)
-	if th.Title != "Look" || !strings.HasPrefix(th.Messages[0].Coord, "at\n> this\nplease\n\n(Also being worked on") || len(th.Messages[0].Fwd) != 1 || th.Messages[0].Fwd[0].Text != "hello" || th.Owner != ch.Owner || th.ProjectID != p.ID || th.ParentID != ch.ID {
+	if th.Title != "Look" || th.Messages[0].Coord != "at\n> this\nplease" || !strings.HasPrefix(th.Messages[0].Also, "(Also being worked on") || len(th.Messages[0].Fwd) != 1 || th.Messages[0].Fwd[0].Text != "hello" || th.Owner != ch.Owner || th.ProjectID != p.ID || th.ParentID != ch.ID {
 		t.Errorf("the thread is %q %+v", th.Title, th.Messages[0])
 	}
 	m = c.projectBlocks(p, ch.ID, "[to thread]\nThread: Look\nMessage: and\n> that\ntoo\n[/to thread]", scope, false)

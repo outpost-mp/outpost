@@ -139,6 +139,7 @@ type threadWork struct {
 	last    *StatusItem // how the newest one ended, when none is open
 	lastAt  time.Time
 	prs     []string
+	outside bool // what line, ask or last say may come from outside text
 }
 
 // threadWorks maps a chat's id to the state of the tasks it started, for one person's tasks in the project. It takes
@@ -153,7 +154,7 @@ func (c *Controller) threadWorks(p *Project, uid string) map[string]threadWork {
 			continue
 		}
 		si, w := taskStatusItem(t), out[chat]
-		w.any = true
+		w.any, w.outside = true, w.outside || c.taskOutside(t)
 		w.prs = addPRs(w.prs, si.PRs...)
 		switch {
 		case si.State == "needs":

@@ -428,7 +428,8 @@ function pjForwarded(m, extra, acts) {
   const own = m.fwd || [], n = own.length, main = `#/projects/${esc(chatProject)}/chats/${esc(chatCur.parent_id)}`;
   const go = (id, text) => `<a href="${main}" data-show-msg="${esc(id || '')}">${text}</a>`;
   const key = 'n-' + m.id;
-  const notes = m.coord ? `<details class="pj-notes" data-tk="${esc(key)}" ${chatThinkOpen[key] ?? !n ? 'open' : ''}><summary>From the project chat</summary><div class="pj-notes-b"><div class="md">${md(m.coord)}</div>${go(n ? own[n - 1].id : '', 'View project chat')}</div></details>` : '';
+  const said = [m.coord, m.also].filter(Boolean).join('\n\n');
+  const notes = said ? `<details class="pj-notes" data-tk="${esc(key)}" ${chatThinkOpen[key] ?? !n ? 'open' : ''}><summary>From the project chat</summary><div class="pj-notes-b"><div class="md">${md(said)}</div>${go(n ? own[n - 1].id : '', 'View project chat')}</div></details>` : '';
   if (!n && !extra) return notes;
   const bubble = (f) => {
     const long = f.text.length > 420 || f.text.split('\n').length > 7, open = pjOpened.has(m.id + f.id);

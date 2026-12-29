@@ -20,6 +20,7 @@ type FwdMsg struct {
 
 const (
 	maxFwdMsgs  = 4 // of the owner's messages that go along with one hand-over
+	fwdPartNote = "Do only this part here; the rest of the message is being handled elsewhere."
 	fwdNotesTag = "[Notes from the project chat, not the owner's words]"
 )
 
@@ -103,7 +104,7 @@ func (m *ChatMsg) handOver(own []FwdMsg, notes string, part bool) {
 		notes = ""
 	}
 	if part {
-		notes = strings.TrimSpace("Do only this part here; the rest of the message is being handled elsewhere.\n\n" + notes)
+		notes = strings.TrimSpace(fwdPartNote + "\n\n" + notes)
 	}
 	m.Fwd, m.Coord, m.Text = own, notes, all
 	if notes != "" {
@@ -114,14 +115,20 @@ func (m *ChatMsg) handOver(own []FwdMsg, notes string, part bool) {
 // addNote adds a line from Outpost, for the model and on the page.
 func (m *ChatMsg) addNote(s string) {
 	m.Text += "\n\n" + s
-	if len(m.Fwd) > 0 || m.Coord != "" {
-		m.Coord = strings.TrimSpace(m.Coord + "\n\n" + s)
-	}
+	m.Also = strings.TrimSpace(m.Also + "\n\n" + s)
 }
 
 // asked is what a message from the project chat asks of its thread: the project chat's words for it, which name only
-// this thread's part, or else the owner's.
-func (m ChatMsg) asked() string { return firstNonEmpty(m.Coord, m.Text) }
+// this thread's part, or else the owner's. Outpost's own lines (Also) ask for nothing.
+func (m ChatMsg) asked() string {
+	if s := strings.TrimSpace(strings.TrimPrefix(m.Coord, fwdPartNote)); s != "" {
+		return s
+	}
+	if m.Also != "" {
+		return strings.TrimSpace(strings.TrimSuffix(m.Text, m.Also))
+	}
+	return m.Text
+}
 
 // ownerInThreadLocked is what the owner last wrote in a thread itself, for the project chat, which was not asked and
 // does not answer it. "" when nothing. th.mu is held.

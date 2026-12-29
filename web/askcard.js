@@ -58,7 +58,7 @@ async function askSend(card, a, what) {
     if (d.kind === 'plan') await post(`/api/tasks/${d.task}/approve`, { seen: d.msg });
     else if (d.kind === 'questions') await post(`/api/tasks/${d.task}/answers`, Object.assign({ seen: d.msg }, what));
     else if (d.kind === 'agent') await post(`/api/tasks/${d.task}/agent-answer`, { id: d.msg, answer: what.text });
-    else await postOnce(`/api/chats/${d.chat}/messages`, { text: what.text, pick: !!what.pick }, 'ask-' + d.msg);
+    else await postOnce(`/api/chats/${d.chat}/messages`, { text: what.text, pick: !!what.pick, card: !!chatCur && d.chat !== chatCur.id }, 'ask-' + d.msg);
     delete askPicks[key]; askSay.delete(key);
   } catch (e) { toast(e.message, 6000); }
   askBusy = '';
