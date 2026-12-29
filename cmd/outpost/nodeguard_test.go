@@ -55,6 +55,7 @@ var nodeLockKind = map[string]string{
 	"Node.helloMu":       lockTurn, // one hello is built and sent at a time
 	"Node.beatMu":        lockTurn, // one heartbeat is sent at a time
 	"Node.toolMu":        lockTurn, // one toolchain or tool install at a time
+	"Node.toolUse":       lockTurn, // read by every command that runs, written while a tool is swapped
 	"Node.verifyMu":      lockTurn, // one model is hashed at a time
 	"Node.kvMu":          lockTurn, // one chat cache file operation at a time
 	"Node.pauseMu":       lockTurn, // one change of the pause, with its file, at a time
@@ -340,9 +341,9 @@ var nodeFieldGuards = []fieldGuardSet{
 	{
 		typ: "Node",
 		guard: fieldsOf(map[string]string{
-			gIsLock: "toolMu specMu moeMu fpMu mu connMu fetchMu verifyMu kvMu kvOnce kvDropMu storeMu roomMu pauseMu helloMu beatMu endMu",
+			gIsLock: "toolMu toolUse specMu moeMu fpMu mu connMu fetchMu verifyMu kvMu kvOnce kvDropMu storeMu roomMu pauseMu helloMu beatMu endMu",
 			// Set before the node connects and not changed after: who it is on disk, and its managers.
-			gStart: "pickPort local dataDir workRoot args storageKick llama sd embed speech ext vllm rerank decide rpc",
+			gStart: "wsMeasured pickPort local dataDir workRoot args storageKick llama sd embed speech ext vllm rerank decide rpc",
 			// A type with its own lock, or an atomic.
 			gOwn:       "tune mail copies stats leaving sleep tools mcp pyLibs peer keepVRAM keepRAM netLock relocking rest games gpuStop gpus beatNo sigs kids",
 			"beatMu":   "beatSent",
@@ -352,7 +353,7 @@ var nodeFieldGuards = []fieldGuardSet{
 			"connMu":   "conn link",
 			"fetchMu":  "fetchStops",
 			"kvDropMu": "kvGone kvGoneAll",
-			gMu: "trialNote trialNoteRead execEnabled sandbox hbSeconds jobs wsLastUsed wsInUse opsNow updating restarting " +
+			gMu: "trialNote trialNoteRead execEnabled sandbox hbSeconds jobs wsLastUsed wsInUse wsClosing opsNow updating restarting " +
 				"pause disk down online artifacts busyModels scopes crashes lastCrash metalFailed " +
 				"storeBytes", // storeMu guards the store's folder, not this number
 		}),

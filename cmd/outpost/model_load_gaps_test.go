@@ -752,6 +752,25 @@ func TestOnlyReplaceableModelsMakeRoom(t *testing.T) {
 	if !slices.Equal(names, []string{"stored"}) || !slices.Equal(direct, []string{"hf"}) || total != 20 {
 		t.Errorf("may be removed: %v and %v, %d bytes", names, direct, total)
 	}
+	// Copies that could not be had again now.
+	c.settings.LocalOnly = true
+	if names, direct, _ := c.reclaimableLocked(c.nodes["a"], "target"); !slices.Equal(names, []string{"stored"}) || len(direct) != 0 {
+		t.Errorf("in Local-only mode: %v and %v", names, direct)
+	}
+	c.settings.LocalOnly = false
+	c.models["stored"].Share, c.models["stored"].Offline = "s1", true
+	if names, _, _ := c.reclaimableLocked(c.nodes["a"], "target"); len(names) != 0 {
+		t.Errorf("its network folder is offline: %v", names)
+	}
+	c.models["stored"].Share, c.models["stored"].Offline = "", false
+	for i := range h.Models { // another file under the names, from models that were removed from the library
+		h.Models[i].Files = []ModelFile{{Path: "x", Bytes: 7}}
+	}
+	c.models["stored"].CheckCopies, c.models["hf"].CheckCopies = true, true
+	if names, direct, _ := c.reclaimableLocked(c.nodes["a"], "target"); len(names)+len(direct) != 0 {
+		t.Errorf("not the library's file: %v and %v", names, direct)
+	}
+	c.models["stored"].CheckCopies, c.models["hf"].CheckCopies = false, false
 	if n, d, b := c.reclaimableLocked(nil, ""); n != nil || d != nil || b != 0 {
 		t.Error("an unknown node")
 	}

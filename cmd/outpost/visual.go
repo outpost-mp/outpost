@@ -553,7 +553,10 @@ If it looks right, answer with exactly:
 <<<OK>>>
 
 Otherwise start with one line "ISSUES: " followed by a short list of what is wrong, then output the corrected files, each one complete, and nothing else.
-` + fileFormatHelp
+` + fileFormatHelp + `
+
+` + editFormatHelp + `
+Use edit blocks, not a complete file, to change a file of more than about 150 lines and every file that is not shown in full.`
 
 // reviewShots asks the planner to judge the screenshots. It returns the files
 // it changed (none when the page looks right) and a one-line note.
@@ -578,29 +581,21 @@ func (c *Controller) reviewShots(ctx context.Context, t *Task, plan *Plan, shots
 	for _, s := range shots {
 		hint.WriteString(s.Page + " ")
 	}
+	files := repoSnapshotFirst(t.repoDir(), budget/2, hint.String())
 	user := t.instructionsBlock() + fmt.Sprintf("Request:\n%s\n\nProject: %s\n%s\n\nScreenshots, in order:\n%s\nProject files:\n%s",
-		t.Prompt, plan.Title, plan.Summary, named.String(), repoSnapshotFirst(t.repoDir(), budget/2, hint.String())) + t.steeringText()
+		t.Prompt, plan.Title, plan.Summary, named.String(), files) + t.steeringText()
 	resp, err := c.plannerCall(ctx, t, llmRequest{System: visualSystem, User: user, MaxTokens: t.plannerOut(16000, cloudWriteOut), MinTokens: writeNeed, Temperature: 0.2, Label: fmt.Sprintf("Visual review %d", round), Images: imgs})
 	if err != nil {
 		return nil, "", err
 	}
-	blocks := resp.FileBlocks()
-	if len(blocks) == 0 {
+	if len(resp.FileBlocks())+len(resp.EditBlocks()) == 0 {
 		return nil, "the screenshots look right.", nil
 	}
 	note := "layout problems"
 	if i := strings.Index(resp.Text, "ISSUES:"); i >= 0 {
 		note = firstLine(strings.TrimSpace(resp.Text[i+len("ISSUES:"):]), 200)
 	}
-	var changed []string
-	for _, b := range blocks {
-		p := strings.TrimPrefix(b.Path, "./")
-		if err := t.writeFile(p, b.Content); err != nil {
-			t.logf("warn", "Ignored a visual fix for %s: %v", p, err)
-			continue
-		}
-		changed = append(changed, p)
-	}
+	changed := t.writeAnswer(resp, files, "a visual fix", t.askedPlan(), nil)
 	if len(changed) == 0 {
 		return nil, "the screenshots look right.", nil
 	}

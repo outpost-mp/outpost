@@ -161,12 +161,12 @@ func vllmNode(t *testing.T) *Node {
 		t.Skip("cannot symlink the test binary:", err)
 	}
 	setVLLMEligible(true, "")
-	old := vllmPollEvery
-	vllmPollEvery = 20 * time.Millisecond
+	old, oldDisk := vllmPollEvery, vllmMinDisk
+	vllmPollEvery, vllmMinDisk = 20*time.Millisecond, 1<<20
 	t.Cleanup(func() {
 		n.vllm.stop()
 		vllmEligibleHook.Store(nil)
-		vllmPollEvery = old
+		vllmPollEvery, vllmMinDisk = old, oldDisk
 	})
 	return n
 }

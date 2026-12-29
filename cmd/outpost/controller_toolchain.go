@@ -160,7 +160,7 @@ func (c *Controller) toolsPrompt() string {
 		return ""
 	}
 	var b strings.Builder
-	b.WriteString("\n\nCommands (setup_command, test_command) run on these nodes, and each one goes to a node that has the tool it starts with. Use only tools listed here; if the project needs one nobody has, choose another approach.\n")
+	b.WriteString("\n\nCommands (setup_command, test_command) run on these nodes, and each one goes to a node that has the tool it starts with. Use only tools listed here, or go, node and uv, which are installed when a command starts with them; if the project needs one nobody has, choose another approach.\n")
 	posh := false
 	for _, id := range execs {
 		tools, known := c.nodeTools(id)
@@ -358,6 +358,9 @@ func (c *Controller) handleServeToolchain(w http.ResponseWriter, r *http.Request
 	http.ServeFile(w, r, p)
 }
 
+// sendToolInstall is a variable for the tests, which have no node on the other end.
+var sendToolInstall = func(nc *nodeConn, id string, ti ToolInstall) error { return nc.send("toolchain.install", ti) }
+
 // installToolchainOn downloads Go for the node's platform (once) and tells the node to install it.
 func (c *Controller) installToolchainOn(ctx context.Context, id, tool string, libs bool) error {
 	c.mu.Lock()
@@ -379,7 +382,7 @@ func (c *Controller) installToolchainOn(ctx context.Context, id, tool string, li
 		c.setNodeOp(id, OpStatus{Op: "toolchain", Target: tool, State: "failed", Error: explainErr(err)})
 		return err
 	}
-	return nc.send("toolchain.install", ToolInstall{Tool: tool, Version: rec.Version, Archive: rec.Archive, SHA256: rec.SHA256, Bytes: rec.Bytes})
+	return sendToolInstall(nc, id, ToolInstall{Tool: tool, Version: rec.Version, Archive: rec.Archive, SHA256: rec.SHA256, Bytes: rec.Bytes})
 }
 
 // handleInstallToolchain: POST /api/nodes/{id}/toolchain {"tool":"go"}. The node
@@ -395,7 +398,7 @@ func (c *Controller) handleInstallToolchain(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	if installableTools[req.Tool] == "" {
-		writeJSON(w, 400, map[string]string{"error": "Outpost can install Go, Chromium, OpenSCAD, uv and Node.js; other tools are detected, not installed"})
+		writeJSON(w, 400, map[string]string{"error": "Outpost can install Go, Chromium, OpenSCAD, uv, Node.js and a C compiler; other tools are detected, not installed"})
 		return
 	}
 	c.mu.Lock()

@@ -137,12 +137,14 @@ func TestModelServerOutOfMemory(t *testing.T) {
 	var kills atomic.Uint64
 	swap(t, oomKillCount, func() uint64 { return kills.Load() })
 	defer l.stop()
+	self, _ := os.ReadFile("/proc/self/oom_score_adj")
+	mayAdjust := os.WriteFile("/proc/self/oom_score_adj", self, 0) == nil // not in Outpost's own sandbox
 	kill := func() (pid int) {
 		t.Helper()
 		l.mu.Lock()
 		p, exited := l.srv.cmd.Process, l.srv.exited
 		l.mu.Unlock()
-		if b, _ := os.ReadFile("/proc/" + strconv.Itoa(p.Pid) + "/oom_score_adj"); strings.TrimSpace(string(b)) != "500" {
+		if b, _ := os.ReadFile("/proc/" + strconv.Itoa(p.Pid) + "/oom_score_adj"); mayAdjust && strings.TrimSpace(string(b)) != "500" {
 			t.Errorf("oom_score_adj is %q, so the kernel may end Outpost instead", b)
 		}
 		kills.Add(1)

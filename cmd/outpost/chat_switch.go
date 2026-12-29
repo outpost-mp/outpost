@@ -1068,8 +1068,8 @@ func (c *Controller) handleChatPrompt(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		// A merge uses the owner's own repository token: an admin reading the chat may only say no.
-		if action != "no" && cur.Kind == toolMergePull && !owns(c.me(r).ID, ch.Owner) {
-			writeJSON(w, 403, map[string]string{"error": "only the project's owner can confirm a merge"})
+		if action != "no" && (cur.Kind == toolMergePull || cur.Kind == toolStartWorkflow) && !owns(c.me(r).ID, ch.Owner) {
+			writeJSON(w, 403, map[string]string{"error": "only the project's owner can confirm this"})
 			return
 		}
 	default:

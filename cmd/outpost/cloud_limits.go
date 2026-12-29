@@ -13,6 +13,7 @@ const (
 
 	planNeed         = 8000 // less room than this under a cap is too little for a plan
 	writeNeed        = 8000
+	editOut          = 12000 // files the planner changes in place
 	cloudDefaultNeed = 4000
 )
 

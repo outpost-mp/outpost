@@ -434,15 +434,12 @@ func TestGenerationEndToEnd(t *testing.T) {
 		t.Fatalf("observed %v", c.gens.settings.Observed)
 	}
 	// The record survives a restart.
-	// (the last save lands just after the in-memory status flips. Only the file is read until then: loading beside a
-	// save can find the file in use on Windows, takes it for damaged and sets it aside for good)
-	for end := time.Now().Add(testPatience); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
-		var saved GenRec
-		b, _ := os.ReadFile(filepath.Join(c.dataDir, "generations", id, "meta.json"))
-		if json.Unmarshal(b, &saved) == nil && saved.status() == "done" && saved.Items[1].Seconds == 1.5 {
-			break
-		}
-	}
+	// Every picture's goroutine has ended first: it saves after its status flips, and the first one's save can still be
+	// writing after the second one's is in the file. Reading beside a save can find the file in use on Windows, which
+	// takes it for damaged and sets it aside.
+	saved := make(chan struct{})
+	go func() { c.gens.making.Wait(); close(saved) }()
+	waitChan(t, saved, "the pictures' last saves")
 	c2 := genController(t)
 	c2.dataDir = c.dataDir
 	c2.loadGens()

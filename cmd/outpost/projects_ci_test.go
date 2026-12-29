@@ -236,7 +236,7 @@ func TestCIFixDoesNotRunTheChainAgain(t *testing.T) {
 	send(m, "POST", "/api/templates/"+a.ID, `{"then":"`+b.ID+`"}`, bearer("full"))
 	c.settings.AgentOff = true
 	c.inferStub = func(ctx context.Context, _ string, spec InferenceSpec) (*InferenceOutput, error) {
-		if strings.Contains(spec.Messages[0].Content, "<<<FILE") && strings.Contains(spec.Messages[len(spec.Messages)-1].Content, "GitHub checks") {
+		if strings.Contains(spec.Messages[0].Content, "<<<FILE") && strings.Contains(spec.Messages[len(spec.Messages)-1].Content, "failing checks") {
 			return &InferenceOutput{Text: "<<<FILE a.txt>>>\nfixed\n<<<END>>>\n"}, nil
 		}
 		return nil, errors.New("stub")

@@ -220,14 +220,22 @@ func foldNotesPrompt(answer string, notes []string) string {
 }
 
 // plannerFiles shows the planner an existing project: all of it when it fits, else the index that
-// plannerIndexHelp tells it about, with the files it asked for.
-func plannerFiles(repo string, budget int, want []string) string {
+// plannerIndexHelp tells it about, with the files it asked for. Of a file that is too big it sees the places that have to
+// do with the request.
+func plannerFiles(repo string, budget int, want []string, request string) string {
 	if !repoNeedsIndex(repo, budget) {
-		return "Current project files:\n" + repoSnapshot(repo, budget/2)
+		return "Current project files:\n" + repoSnapshotFirst(repo, budget/2, request)
 	}
 	s := "Project index (path, size, summary, top-level declarations):\n" + renderIndex(buildIndex(repo), budget/3)
+	asked := "Files you asked for"
+	if _, named := namedFiles(repo, request, 0); len(named) > 0 {
+		asked += ", or that the request names"
+		for _, f := range named[:min(len(named), 3)] {
+			want = appendUnique(slices.Clone(want), f)
+		}
+	}
 	if len(want) > 0 {
-		s += "\nFiles you asked for:\n" + wantedFiles(repo, want, budget/3)
+		s += "\n" + asked + ":\n" + wantedFiles(repo, want, budget/3, request)
 	}
 	return s
 }
@@ -280,7 +288,7 @@ func (c *Controller) plannerPrompt(t *Task, budget int, want []string) string {
 		if tc := c.projectTestCommand(t); tc != "" {
 			fmt.Fprintf(&b, "The project's test command is: %s\nIt always runs after the work, whatever test_command says, so give it as test_command and plan for it to pass.\n\n", tc)
 		}
-		b.WriteString(plannerFiles(t.repoDir(), budget, want) + "\n")
+		b.WriteString(plannerFiles(t.repoDir(), budget, want, roundRequestText(t)) + "\n")
 	} else if !first && len(files) > 0 {
 		b.WriteString("This is a follow-up request on an existing project. Plan only the files to add or change.\n\n")
 		if prevPlan != nil {
@@ -293,7 +301,7 @@ func (c *Controller) plannerPrompt(t *Task, budget int, want []string) string {
 			}
 			b.WriteString("\n")
 		}
-		b.WriteString(plannerFiles(t.repoDir(), budget, want) + "\n")
+		b.WriteString(plannerFiles(t.repoDir(), budget, want, roundRequestText(t)) + "\n")
 	}
 	b.WriteString(attachmentContext(t, budget/4))
 	b.WriteString("Conversation about this request:\n")
@@ -594,7 +602,11 @@ func resultText(t *Task) string {
 	if t.CostUSD > 0 {
 		extra = append(extra, "Cloud model cost so far "+fmtUSD(t.CostUSD))
 	}
-	return s + " " + strings.Join(extra, " · ") + "."
+	s += " " + strings.Join(extra, " · ") + "."
+	if len(t.Losses) > 0 {
+		s += " Look at this first: " + lossText(t.Losses) + ", and the plan did not say so."
+	}
+	return s
 }
 
 func sortedCopy(in []string) []string {

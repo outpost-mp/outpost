@@ -17,8 +17,10 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -28,7 +30,7 @@ import (
 
 // autoInstallTools are installed on one exec node the first time a task command
 // starts them and no node has them.
-var autoInstallTools = map[string]bool{"uv": true, "go": true}
+var autoInstallTools = map[string]bool{"uv": true, "go": true, "node": true, "gcc": true}
 
 const uvVersion = "0.13.17"
 
@@ -65,6 +67,64 @@ const nodeJSVersion = "26.15.1"
 var nodeJSPins = map[string]uvPin{
 	"linux/amd64": {"node-v26.15.1-linux-x64.tar.gz", "1866b4e5a0116e006cdffd40c32980429760613406df18fa5e8900efd0a662cd"},
 	"linux/arm64": {"node-v26.15.1-linux-arm64.tar.gz", "445cbe20f8dd106dabd470c81bcb0f7758684dac81dc2b68dffcb8af6de927b5"},
+}
+
+// zigVersion is the Zig release that serves as the C and C++ compiler on nodes without one. It is one folder that needs
+// no root, no system headers and no C library of the machine, and Go's race detector works with it. It comes from the
+// Python package index, whose packages hold the unchanged release; the SHA-256 values are those of the index (checked
+// 2026-12-29). About 100 MB to download and 415 MB on the node's disk.
+const zigVersion = "0.17.1"
+
+var zigPins = map[string]uvPin{
+	"linux/amd64": {"ziglang-0.17.1-py3-none-manylinux_2_12_x86_64.manylinux2010_x86_64.musllinux_1_1_x86_64.whl", "ea6cc5d87b033cf0aedfbc8f9549a908cae6c50ac31f1698188fa48a74524b54"},
+	"linux/arm64": {"ziglang-0.17.1-py3-none-manylinux_2_17_aarch64.manylinux2014_aarch64.musllinux_1_1_aarch64.whl", "b7c5f02fccd40f89b999ee16a1f5ddced56e6182370f8affe494bcf8a28cf07e"},
+}
+
+// ensureCC is ensureUV for the C compiler.
+func (c *Controller) ensureCC(ctx context.Context, goos, goarch string) (*GoRec, error) {
+	pin, ok := zigPins[goos+"/"+goarch]
+	if !ok {
+		return nil, fmt.Errorf("Outpost installs a C compiler on Linux only, not on %s/%s; install one by hand", goos, goarch)
+	}
+	return c.ensurePinned(ctx, "gcc", zigVersion, pin, "https://files.pythonhosted.org/packages/py3/z/ziglang/", goos, goarch)
+}
+
+// ccPrograms are the usual names of a compiler's programs and what they are in Zig.
+var ccPrograms = map[string]string{"gcc": "cc", "cc": "cc", "g++": "c++", "c++": "c++", "ar": "ar", "ranlib": "ranlib"}
+
+// ccStarter starts TOOL of Zig. Zig refuses to run without a folder for its cache, which a system service without a
+// home folder lacks; it then gets one that is removed again, so nothing of a job stays.
+const ccStarter = `#!/bin/sh
+zig="$(dirname "$0")/../zig"
+if [ -n "$HOME$XDG_CACHE_HOME$ZIG_GLOBAL_CACHE_DIR" ]; then exec "$zig" TOOL "$@"; fi
+ZIG_GLOBAL_CACHE_DIR=$(mktemp -d) || exit 1
+export ZIG_GLOBAL_CACHE_DIR
+trap 'rm -rf "$ZIG_GLOBAL_CACHE_DIR"' EXIT
+"$zig" TOOL "$@"
+`
+
+// unpackCC unpacks Zig from its Python package into stage, with a small starter for each of ccPrograms in stage/bin.
+func unpackCC(archive, stage string) error {
+	tmp := filepath.Join(stage, ".x")
+	defer os.RemoveAll(tmp)
+	if err := extractZip(archive, tmp); err != nil {
+		return err
+	}
+	for _, f := range []string{"zig", "lib", "LICENSE"} {
+		if err := os.Rename(filepath.Join(tmp, "ziglang", f), filepath.Join(stage, f)); err != nil {
+			return fmt.Errorf("the compiler's archive is not laid out as expected: %w", err)
+		}
+	}
+	if err := os.MkdirAll(filepath.Join(stage, "bin"), 0o755); err != nil {
+		return err
+	}
+	for name, is := range ccPrograms {
+		sh := strings.ReplaceAll(ccStarter, "TOOL", is)
+		if err := os.WriteFile(filepath.Join(stage, "bin", name), []byte(sh), 0o755); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // ensureUV makes the controller hold the pinned uv archive for a platform.
@@ -183,20 +243,36 @@ const autoToolWait = 5 * time.Minute
 func (c *Controller) execNodesWithAuto(ctx context.Context, t *Task, execs, need []string) []string {
 	for _, tool := range need {
 		if autoInstallTools[tool] && ctx.Err() == nil {
-			c.autoInstallTool(ctx, t, execs, tool)
+			c.autoInstallTool(ctx, t, execs, tool, "", false)
 		}
 	}
 	return c.execNodesWith(execs, need)
 }
 
-func (c *Controller) autoInstallTool(ctx context.Context, t *Task, execs []string, tool string) {
-	autoToolMu.Lock()
-	defer autoToolMu.Unlock()
-	for _, id := range execs { // somebody has it (or may have it: an old agent without an inventory)
-		tools, known := c.nodeTools(id)
-		if !known || hasTool(tools, tool) {
+// autoInstallTool installs a tool on the first of the nodes where that works, unless one of them has it already, in
+// the version asked for or a newer one ("" is any). A version is tried on one node only: the command can run without it.
+// once: what failed for this task is not tried again for its next command, which would wait for it again.
+func (c *Controller) autoInstallTool(ctx context.Context, t *Task, execs []string, tool, version string, once bool) {
+	has := func() bool { // somebody has it (or may have it: an old agent without an inventory)
+		return slices.ContainsFunc(execs, func(id string) bool { return c.hasVersion(id, tool, version) })
+	}
+	for !autoToolMu.TryLock() { // another task's install can take minutes: do not wait for it needlessly, or when stopped
+		if has() {
 			return
 		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+	defer autoToolMu.Unlock()
+	if has() || ctx.Err() != nil {
+		return
+	}
+	key := strings.TrimSpace(tool + " " + version)
+	if once && t.toolTold(key) {
+		return
 	}
 	for _, id := range execs {
 		c.mu.Lock()
@@ -209,25 +285,34 @@ func (c *Controller) autoInstallTool(ctx context.Context, t *Task, execs []strin
 		if !online {
 			continue
 		}
-		if tool == "uv" {
-			if _, ok := uvPins[h.OS+"/"+h.Arch]; !ok {
-				continue
-			}
-		} else if tool != "go" && toolPlatformOK(tool, h.OS, h.Arch) != nil {
+		if !autoInstallable(tool, h.OS, h.Arch) {
 			continue
 		}
-		if t != nil {
+		if version != "" { // the newest that Outpost can get may still be too old
+			rec, err := c.ensureToolArchive(ctx, tool, h.OS, h.Arch)
+			if err != nil || compareVersions(rec.Version, version) < 0 {
+				if t != nil && err != nil {
+					t.logf("warn", "Could not get a newer %s for %s: %v", installableTools[tool], c.nodeLabel(id), explainErr(err))
+				}
+				return
+			}
+			if t != nil {
+				t.logf("info", "The project asks for %s %s and no node that runs commands has it; installing %s on %s.", installableTools[tool], version, rec.Version, c.nodeLabel(id))
+			}
+		} else if t != nil {
 			t.logf("info", "This task needs %s and no node that runs commands has it; installing it on %s.", installableTools[tool], c.nodeLabel(id))
 		}
 		if err := c.installToolchainOn(ctx, id, tool, false); err != nil {
 			if t != nil {
 				t.logf("warn", "Could not install %s on %s: %v", installableTools[tool], c.nodeLabel(id), err)
 			}
+			if version != "" {
+				return
+			}
 			continue
 		}
-		deadline := time.Now().Add(autoToolWait)
-		for time.Now().Before(deadline) && ctx.Err() == nil {
-			if tools, _ := c.nodeTools(id); hasTool(tools, tool) {
+		for deadline := time.Now().Add(autoToolWait); ctx.Err() == nil; {
+			if c.hasVersion(id, tool, version) {
 				return
 			}
 			c.mu.Lock()
@@ -244,11 +329,20 @@ func (c *Controller) autoInstallTool(ctx context.Context, t *Task, execs []strin
 				}
 				break
 			}
+			if time.Now().After(deadline) {
+				if t != nil {
+					t.logf("warn", "Installing %s on %s takes too long; going on without waiting for it.", installableTools[tool], c.nodeLabel(id))
+				}
+				break
+			}
 			select {
 			case <-ctx.Done():
 				return
 			case <-time.After(2 * time.Second):
 			}
+		}
+		if version != "" {
+			return
 		}
 	}
 }
@@ -267,14 +361,50 @@ func (n *Node) hostToolBins() []string {
 	return out
 }
 
+// browserEnvNames are the variables that name a browser to test tools: Karma and others read the first, Puppeteer the
+// second. Playwright reads none, so a script passes one of them as its executable path; the third is Outpost's own.
+var browserEnvNames = []string{"CHROME_BIN", "PUPPETEER_EXECUTABLE_PATH", "OUTPOST_CHROMIUM"}
+
+// withBrowserEnv tells a command where the node's Chromium is. What the job set itself stays.
+func (n *Node) withBrowserEnv(env map[string]string) map[string]string {
+	n.tools.mu.Lock()
+	i := slices.IndexFunc(n.tools.list, func(t ToolInfo) bool { return t.Name == "chromium" && t.Path != "" })
+	path := ""
+	if i >= 0 {
+		path = n.tools.list[i].Path
+	}
+	n.tools.mu.Unlock()
+	if path == "" {
+		return env
+	}
+	out := map[string]string{}
+	for _, k := range browserEnvNames {
+		out[k] = path
+		if v := os.Getenv(k); v != "" { // the node's owner chose one, and the sandbox passes only what it is given here
+			out[k] = v
+		}
+	}
+	maps.Copy(out, env)
+	return out
+}
+
 // installedToolBins are the bin folders of tools Outpost installed on this node
 // (other than Go, which has its own slot) that exist now: they go on a sandboxed job's PATH.
 func (n *Node) installedToolBins() []string {
 	var out []string
-	for _, d := range []string{filepath.Join(n.toolchainDir(), "uv", "bin"), filepath.Join(n.toolchainDir(), "node", "bin")} {
-		if st, err := os.Stat(d); err == nil && st.IsDir() {
+	for _, d := range []string{filepath.Join(n.toolchainDir(), "uv", "bin"), filepath.Join(n.toolchainDir(), "node", "bin"), filepath.Join(n.toolchainDir(), "gcc", "bin")} {
+		if st, err := os.Stat(d); err == nil && st.IsDir() && !n.yieldsToSystem(d) {
 			out = append(out, d)
 		}
 	}
 	return out
+}
+
+// yieldsToSystem: dir holds the C compiler that Outpost installed, and the machine has got a GCC of its own since.
+func (n *Node) yieldsToSystem(dir string) bool {
+	if dir != filepath.Join(n.toolchainDir(), "gcc", "bin") {
+		return false
+	}
+	_, err := exec.LookPath("gcc")
+	return err == nil
 }

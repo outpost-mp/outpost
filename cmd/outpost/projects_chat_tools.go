@@ -124,7 +124,7 @@ func (pr *projectReads) run(call toolCall, resCap int) string {
 		return "error: the arguments are not a JSON object: " + err.Error()
 	}
 	s := func(k string) string { v, _ := args[k].(string); return v }
-	isPull := call.Name == toolListPulls || call.Name == toolMergePull
+	isPull := call.Name == toolListPulls || call.Name == toolMergePull || call.Name == toolListWorkflows || call.Name == toolStartWorkflow
 	if !isPull && call.Name != "read_thread" && call.Name != "web_search" && call.Name != "read_page" {
 		pr.outside = pr.outside || pr.fromGit
 		pr.carried = true
@@ -343,7 +343,7 @@ func namedFiles(repo, text string, budget int) (string, []string) {
 	if len(want) == 0 {
 		return "", nil
 	}
-	text = wantedFiles(repo, want, budget)
+	text = wantedFiles(repo, want, budget, text)
 	if len(shared) > 0 && text != "" {
 		text = strings.Join(slices.Compact(shared), "\n") + "\n" + text
 	}

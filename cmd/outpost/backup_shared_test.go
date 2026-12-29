@@ -168,9 +168,9 @@ func TestNewPassphraseCopySurvivesARestart(t *testing.T) {
 	writeBackup = real
 	backupMu.Unlock()
 	c.settingsSavedNow()
-	c.mu.Lock() // a restart
-	c.settings, c.lastBackup = Settings{}, nil
-	c.mu.Unlock()
+	data := c.dataDir
+	c = testController(t) // a restart; the old one may still be sending the news of the failure
+	c.dataDir = data
 	c.loadSettings()
 	time.Sleep(1100 * time.Millisecond) // another name
 	c.scheduledBackup()

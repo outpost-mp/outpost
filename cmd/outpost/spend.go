@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"outpost/internal/store"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -282,7 +283,7 @@ func (c *Controller) recordSpendIn(project, provider, id, title, label string, r
 	now := time.Now()
 	l.mu.Lock()
 	// Looked at under l.mu, so that a deletion either is seen here or finds this entry (l.mu is never taken under c.mu).
-	item := id
+	item, _, _ := strings.Cut(id, "@") // spendIDFor
 	for _, prefix := range []string{"projchat_", "projdraft_", "prreview_"} {
 		item = strings.TrimPrefix(item, prefix)
 	}
@@ -303,6 +304,17 @@ func (c *Controller) recordSpendIn(project, provider, id, title, label string, r
 	err := l.saveLocked()
 	l.mu.Unlock()
 	return err
+}
+
+// spendIDFor is the ledger's id for what a person spent in a project outside its tasks. The owner's is the project's;
+// anyone else has an entry of their own, so that each sees what is theirs on the Usage page.
+func spendIDFor(prefix string, p *Project, uid string) string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if owns(uid, p.Owner) {
+		return prefix + p.ID
+	}
+	return prefix + p.ID + "@" + ownerID(uid)
 }
 
 // spendRename and spendDeleted keep the ledger's task titles in step with the sidebar. A deleted task keeps its cost
@@ -331,8 +343,8 @@ func (c *Controller) spendMark(change func(*spendTask), how store.Kept, ids ...s
 	defer l.mu.Unlock()
 	changed := false
 	for _, m := range l.Months {
-		for _, id := range ids {
-			if ts := m.Tasks[id]; ts != nil {
+		for key, ts := range m.Tasks {
+			if base, _, _ := strings.Cut(key, "@"); ts != nil && slices.Contains(ids, base) { // with each person's own (spendIDFor)
 				change(ts)
 				changed = true
 			}

@@ -184,6 +184,7 @@ POST /api/tasks/{id}/agent-answer
 POST /api/tasks/{id}/answers
 POST /api/tasks/{id}/approve
 POST /api/tasks/{id}/cancel
+POST /api/tasks/{id}/commit
 POST /api/tasks/{id}/difficulty
 POST /api/tasks/{id}/file
 POST /api/tasks/{id}/messages

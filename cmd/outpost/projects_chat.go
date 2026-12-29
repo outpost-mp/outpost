@@ -25,6 +25,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 type ProjectChatMsg struct {
@@ -188,7 +189,7 @@ func (c *Controller) handleProjectChat(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]string{"error": "write a message"})
 		return
 	}
-	if len(text) > maxProjectChatChars {
+	if utf8.RuneCountInString(text) > maxProjectChatChars {
 		writeJSON(w, 400, map[string]string{"error": fmt.Sprintf("the message is too long (over %d characters); attach big text to a task instead", maxProjectChatChars)})
 		return
 	}
@@ -295,7 +296,7 @@ func (c *Controller) handleChatTask(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]string{"error": "write a message"})
 		return
 	}
-	if len(text) > maxProjectChatChars {
+	if utf8.RuneCountInString(text) > maxProjectChatChars {
 		writeJSON(w, 400, map[string]string{"error": fmt.Sprintf("the message is too long (over %d characters); attach big text to a task instead", maxProjectChatChars)})
 		return
 	}
@@ -330,7 +331,7 @@ func (c *Controller) handleNewChatTask(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]string{"error": "write a message"})
 		return
 	}
-	if len(text) > maxProjectChatChars {
+	if utf8.RuneCountInString(text) > maxProjectChatChars {
 		writeJSON(w, 400, map[string]string{"error": fmt.Sprintf("the message is too long (over %d characters); attach big text to a task instead", maxProjectChatChars)})
 		return
 	}
@@ -556,12 +557,12 @@ func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *proj
 			}
 			if err != nil {
 				if resp != nil { // the try broke off after it had used tokens
-					_ = c.recordSpendFor(planner, "projchat_"+p.ID, name+" · project chat", c.spendPlannerLabel(planner, model, orModel), resp)
+					_ = c.recordSpendFor(planner, spendIDFor("projchat_", p, uid), name+" · project chat", c.spendPlannerLabel(planner, model, orModel), resp, ownerID(uid))
 					cost += resp.CostUSD
 				}
 				return nil, err
 			}
-			if serr := c.recordSpendFor(planner, "projchat_"+p.ID, name+" · project chat", c.spendPlannerLabel(planner, model, orModel), resp); serr != nil {
+			if serr := c.recordSpendFor(planner, spendIDFor("projchat_", p, uid), name+" · project chat", c.spendPlannerLabel(planner, model, orModel), resp, ownerID(uid)); serr != nil {
 				log.Printf("project chat: could not save the spending ledger: %v", explainErr(serr))
 			}
 			cost += resp.CostUSD

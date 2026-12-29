@@ -191,7 +191,8 @@ func (c *Controller) waitNodeOpState(ctx context.Context, nodeID, op, target str
 // Tier 1 (Names): ones this controller holds a ready copy of. Tier 2 (Direct):
 // ones downloaded straight from Hugging Face, which the node can fetch again;
 // the node uses them only after tier 1. Models the controller does not know
-// are never offered. Enabled (the disk-full cleanup) follows the Settings
+// are never offered, and neither is one that cannot be had again now: its network
+// folder is offline, or it would have to come from the internet in Local-only mode. Enabled (the disk-full cleanup) follows the Settings
 // option; the lists are filled either way because a node's storage limit
 // (node_storage.go) has its own per-node choice and uses them too.
 func (c *Controller) reclaimFor(nodeID, target string) *Reclaim {
@@ -217,8 +218,11 @@ func (c *Controller) reclaimableLocked(n *NodeRec, target string) (names, direct
 		if m == nil || sm.Name == target || len(m.Files) == 0 || m.Pinned {
 			continue // a pinned model is never removed to make room
 		}
+		if m.Offline || m.CheckCopies && filesDiffer(m.Files, sm.Files) {
+			continue // the network folder it is kept in does not respond, or this is another file under that name (model_other_copy.go)
+		}
 		if m.Storage == "direct" {
-			if m.Repo != "" && len(m.HFFiles) == len(m.Files) {
+			if !c.settings.LocalOnly && m.Repo != "" && len(m.HFFiles) == len(m.Files) {
 				direct = append(direct, sm.Name)
 				total += sm.Bytes
 			}

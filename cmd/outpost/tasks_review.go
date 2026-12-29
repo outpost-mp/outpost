@@ -7,8 +7,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 )
@@ -20,7 +20,9 @@ If the files are correct, answer with exactly:
 
 If something is wrong, output the corrected files, each one complete, and nothing else.
 ` + fileFormatHelp + `
-Only output files that belong to this subtask. Do not rewrite code that is already correct.`
+Only output files that belong to this subtask. Do not rewrite code that is already correct. When the request shows a file as too long to write out again, change that file with edit blocks as described there, not as a complete file.
+
+For a file that existed before, you are also shown what your teammate changed: lines that start with - were removed, lines that start with + were added. Check the removed lines too. A line that was removed although the instructions do not ask for it is a mistake: put it back.`
 
 // reviewSubtask asks a different node to check a subtask's files and fix them.
 // A review never fails the subtask: if no second node is free, the reviewer
@@ -96,24 +98,15 @@ func (c *Controller) reviewSubtask(ctx context.Context, t *Task, spec PlanSubtas
 		maxOut = ctxTokens / 2
 	}
 	budget := (ctxTokens-maxOut)*3 - len(reviewSystem) - 1500
-	original := map[string]string{}
-	var written strings.Builder
-	for _, f := range spec.Files {
-		b, err := os.ReadFile(filepath.Join(t.repoDir(), filepath.FromSlash(f)))
-		if err != nil {
-			continue
-		}
-		original[f] = string(b)
-		fmt.Fprintf(&written, "<<<FILE %s>>>\n%s<<<END>>>\n", f, b)
-	}
-	prompt := c.subtaskPromptWith(t, spec, budget-written.Len(), false)
+	written, shown := reviewFiles(t, spec, budget*2/3)
+	prompt := c.subtaskPromptWith(t, spec, budget-len(written), false)
 	prompt = strings.Replace(prompt, "Write these files:", "Files in this subtask:", 1)
 	t.mu.Lock()
 	plan := t.Plan
 	t.mu.Unlock()
-	prompt += restOfProject(t.repoDir(), plan, spec, budget-written.Len()-len(prompt))
-	prompt += deletedText(t, budget-written.Len()-len(prompt))
-	user := prompt + "\nYour teammate wrote:\n" + written.String()
+	prompt += restOfProject(t.repoDir(), plan, spec, budget-len(written)-len(prompt))
+	prompt += deletedText(t, budget-len(written)-len(prompt))
+	user := prompt + "\nYour teammate wrote:\n" + written
 	resp, err := c.nodeCall(ctx, t, reviewer, llmRequest{System: reviewSystem, User: user, MaxTokens: maxOut, Temperature: 0.1,
 		Label: fmt.Sprintf("%s · review %s", t.Title, spec.ID), Sub: spec.ID}, false)
 	if err != nil {
@@ -123,8 +116,7 @@ func (c *Controller) reviewSubtask(ctx context.Context, t *Task, spec PlanSubtas
 		}
 		return
 	}
-	blocks := resp.FileBlocks()
-	if len(blocks) == 0 {
+	if len(resp.FileBlocks())+len(resp.EditBlocks()) == 0 {
 		if strings.Contains(resp.Text, "<<<OK>>>") {
 			t.logf("info", "%s: approved by %s.", spec.ID, c.nodeLabel(reviewer))
 		} else {
@@ -133,23 +125,28 @@ func (c *Controller) reviewSubtask(ctx context.Context, t *Task, spec PlanSubtas
 		}
 		return
 	}
-	var changed, refused []string
-	for _, b := range blocks {
-		p := strings.TrimPrefix(b.Path, "./")
-		orig, ok := original[p]
-		if !ok {
-			continue // not part of this subtask
+	fixed := map[string]string{}
+	short := map[string]bool{} // a reviewer is not asked again: how short its version may be is looked at below
+	for _, f := range spec.Files {
+		short[f] = true
+	}
+	refused := slices.Sorted(maps.Keys(shown.take(resp, spec.Files, nil, short, fixed)))
+	for _, p := range refused {
+		t.logf("warn", "%s: ignored %s's change of %s: it did not fit the file.", spec.ID, c.nodeLabel(reviewer), p)
+	}
+	var changed []string
+	for _, p := range slices.Sorted(maps.Keys(fixed)) {
+		orig, ok := shown[p]
+		if !ok || fixed[p] == orig.text {
+			continue
 		}
 		// Guard against a truncated rewrite from a small model.
-		if strings.TrimSpace(b.Content) == "" || (len(orig) > 400 && len(b.Content) < len(orig)*2/5) {
+		if strings.TrimSpace(fixed[p]) == "" || (len(orig.text) > 400 && len(fixed[p]) < len(orig.text)*2/5) {
 			t.logf("warn", "%s: ignored %s's rewrite of %s (much shorter than the original, probably cut off).", spec.ID, c.nodeLabel(reviewer), p)
 			refused = append(refused, p)
 			continue
 		}
-		if b.Content == orig {
-			continue
-		}
-		if err := t.writeFile(p, b.Content); err != nil {
+		if err := t.writeFile(p, fixed[p]); err != nil {
 			t.logf("warn", "%s: could not write %s's rewrite of %s: %v", spec.ID, c.nodeLabel(reviewer), p, explainErr(err))
 			refused = append(refused, p)
 			continue
@@ -169,6 +166,35 @@ func (c *Controller) reviewSubtask(ctx context.Context, t *Task, spec PlanSubtas
 	t.saveLocked()
 	t.mu.Unlock()
 	t.logf("info", "%s: %s fixed %s.", spec.ID, c.nodeLabel(reviewer), strings.Join(changed, ", "))
+}
+
+// reviewFiles shows a reviewer the files of a subtask within about room bytes: each file whole where they fit, and what
+// changed in the ones that existed before. A file that does not fit is shown by its changes alone.
+func reviewFiles(t *Task, spec PlanSubtask, room int) (string, shownFiles) {
+	text, shown := showFiles(t.repoDir(), spec.Files, room*2/3, wholeFileMax, nil, spec.Title+"\n"+spec.Instructions, "")
+	left := room - len(text)
+	var b strings.Builder
+	var only []string // files shown by their changes alone
+	for _, f := range spec.Files {
+		sf, ok := shown[f]
+		was, had := t.before(f)
+		if !ok || !had || was == sf.text || bytesLookBinary([]byte(was)) {
+			continue
+		}
+		diff := unifiedDiff(f, was, sf.text, true, true)
+		if gone, total := linesGone(was, sf.text); gone*2 > total {
+			fmt.Fprintf(&b, "\nWARNING: %d of the %d lines that %s had are gone. If the instructions do not ask for that, say so by putting them back.\n", gone, total, f)
+		}
+		if sf.part {
+			only = append(only, f)
+		}
+		fmt.Fprintf(&b, "\nWhat changed in %s:\n%s\n", f, clipText(diff, max(1500, left/2)))
+		left -= min(len(diff), max(1500, left/2))
+	}
+	if len(only) > 0 {
+		fmt.Fprintf(&b, "\nThe lines of %s that are not shown were not changed.\n", strings.Join(only, ", "))
+	}
+	return text + b.String(), shown
 }
 
 // roundHasFiles reports whether the task repo holds any files yet.

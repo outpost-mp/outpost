@@ -302,7 +302,9 @@ fix rounds too, even if the tests pass (unless the node lacks a package it needs
 Where the fix is one request with no tools, a file too large to be in that request is left as it is, also
 if the answer contains a new version of it, and the task log says so.
 
-**Packages the tests need.** A task may use third-party packages (pytest, requests, a web framework). The planner lists them in `requirements.txt` or `package.json` and puts the install in the plan's setup command, which runs on a fresh copy of the project right before the tests, every round. For Python that is `uv venv && uv pip install -r requirements.txt` (a virtual environment inside the project), with the tests run as `.venv/bin/python -m pytest`. The setup command cannot use `sudo` or `apt` and can only write inside the job folder, so nothing is installed on the node itself, and the folder (with its pip cache, which belongs to the task) is deleted when the task ends. The network is open for a command that names an installer (`pip install`, `uv pip`, `npm install`, `go mod download`, `cargo fetch`) even in a strict sandbox, so put the installer in the setup command itself, not inside a script it calls. When a test run fails with a missing module, the fixer is told to add the package to `requirements.txt` (or `package.json`) so the next round installs it. **Tools Outpost installs for a task.** Nodes need no `python3-venv` or other setup: [uv](https://github.com/astral-sh/uv) (one program, no root) and Go are installed on one node that runs commands the first time a task command starts with them and no node has them, taking about a minute (the task log says so). Nothing is installed for tasks that do not use them. The program comes from a pinned release with its SHA-256 fixed in Outpost's source, is checked again on the node, and is swapped in only after it starts; it lives in the node's `toolchains` folder like Go and can be removed from the Nodes page. uv's package cache and any Python it downloads (when a node has no usable Python) go into the task's cache folder and are deleted with the task. To make Outpost provide another tool this way, add it to `installableTools`, give its command words an alias in `toolAliases`, a download resolver in `ensureToolArchive` (pinned or checked hashes), a `toolSpecs` entry for its version, and put it in `autoInstallTools` (`cmd/outpost/toolreg.go`). Node.js and Rust are not provided yet. pip and Cargo installs are untested on the real cluster, Windows and macOS.
+**Packages the tests need.** A task may use third-party packages (pytest, requests, a web framework). The planner lists them in `requirements.txt` or `package.json` and puts the install in the plan's setup command, which runs on a fresh copy of the project right before the tests, every round. For Python that is `uv venv && uv pip install -r requirements.txt` (a virtual environment inside the project), with the tests run as `.venv/bin/python -m pytest`. The setup command cannot use `sudo` or `apt` and can only write inside the job folder, so nothing is installed on the node itself, and the folder (with its pip cache, which belongs to the task) is deleted when the task ends. The network is open for a command that names an installer (`pip install`, `uv pip`, `npm install`, `go mod download`, `cargo fetch`) even in a strict sandbox, so put the installer in the setup command itself, not inside a script it calls. When a test run fails with a missing module, the fixer is told to add the package to `requirements.txt` (or `package.json`) so the next round installs it. **Tools Outpost installs for a task.** Nodes need no `python3-venv` or other setup: [uv](https://github.com/astral-sh/uv) (one program, no root), Go and Node.js (Linux nodes) are installed on one node that runs commands the first time a task command starts with them and no node has them, taking about a minute (the task log says so). Nothing is installed for tasks that do not use them. The program comes from a pinned release with its SHA-256 fixed in Outpost's source, is checked again on the node, and is swapped in only after it starts; it lives in the node's `toolchains` folder like Go and can be removed from the Nodes page. uv's package cache and any Python it downloads (when a node has no usable Python) go into the task's cache folder and are deleted with the task. To make Outpost provide another tool this way, add it to `installableTools`, give its command words an alias in `toolAliases`, a download resolver in `ensureToolArchive` (pinned or checked hashes), a `toolSpecs` entry for its version, and put it in `autoInstallTools` (`cmd/outpost/toolreg.go`). Rust is not provided yet. pip and Cargo installs are untested on the real cluster, Windows and macOS.
+
+**Tools and versions a project asks for.** Outpost looks at what a command really uses. When it runs a script of the project (such as `sh scripts/check`, `make test`), the tools started by that script, and by the scripts it runs, count too. When a file of the project asks for a version (`go.mod`, `go.work`, `.nvmrc`, `.node-version`, `engines` in `package.json`, `.python-version`, `requires-python` in `pyproject.toml`), a node with that version or a newer one is preferred. If no node has it, Outpost brings its own Go or Node.js on one node up to date, once the commands running there have ended; Python versions come from uv, so start the command with `uv run` or `uv venv`. Race tests and cgo get a C compiler the same way (see [install.md](install.md#letting-nodes-run-commands)). If that is not possible, the command still runs, and the task log says which tool or version is missing. A tool that the command itself starts and no node has means the tests are skipped, as before. A project that needs an *older* version than the node's is not detected.
 
 **When only compiling can be checked.** If the planner could not make a plan and a Go project has no test files, Outpost runs `go vet` to check that the code builds. The result then says that the code compiles and there are no tests, not that the tests pass. The command is chosen again after each fix round, so tests that a fix round adds are run.
 
@@ -488,17 +490,42 @@ running the step).
   make the first subtask write only the test files and to give a test command. Outpost then makes every other
   subtask depend on that one, so each worker is given the tests it must satisfy. If the plan has no test-only
   subtask or no test command, the planner is asked again. Saved tasks remember the option.
-- **Context warnings:** when a worker's prompt had to be cut to fit the model's context window, the task log
-  now says so (once per subtask), and before the first model call it lists subtasks whose existing files alone
+- **Context warnings:** when a worker could not be shown everything because of the model's context window, the task log
+  says so (once per subtask), and before the first model call it lists subtasks whose existing files alone
   do not fit in the biggest context loaded among the nodes that can work. A subtask is kept off a node that would
-  have to cut its files while a node at least as strong has room for them (for up to 10 minutes). The fix for a
-  warning is a bigger context on the Nodes page; Outpost does not split the subtask for you.
+  have to cut its files while a node at least as strong has room for them (for up to 10 minutes). A bigger context (Nodes
+  page) shows the model more; the file itself is safe either way, see [Big files](#big-files-and-results-that-lose-text).
 - **In the log after tests:** a run that hit the test time limit says so ("The tests timed out after 10 minutes").
 - **Model scorecard** (Settings → Models): per model and language, how many subtasks it wrote, how many were *clean*
   (accepted on the first try, not changed by the reviewer, and the task's tests passed without a fix round),
   retries and reviewer changes. Counted when a task finishes. Routing uses it too: once a model has 20 or more scored subtasks in the task's language, its clean rate, compared with the average of the ready models that have enough data, moves it up or down by as much as one tier when a node is chosen (and for hard subtasks, whether to wait for the strongest one). With less data, or in another language, routing is unchanged, and the task log says when the scorecard changed a pick.
 
 - **Read-only share links:** the task's ⋯ menu has "Share read-only link…". Pick an expiry (1, 7 (default) or 30 days, or never), create the link and copy it; it is shown once. Anyone who has it can read the conversation, plan titles and files in a plain page without signing in, and download the .zip once the task has finished; they cannot change anything. The page leaves out the activity log, test and build output, costs, models and nodes, but the messages and files themselves may hold private text, so share it only with people you trust. The dialog lists the task's links with views and last use, and Revoke ends one at once. Only the task's owner or an admin can make links (a script token cannot), a task can have 20, and deleting the task, disabling its owner or letting the link expire all end it. Create and revoke are in the audit log.
+
+### Big files, and results that lose text
+
+**A big file is changed in place.** A model writes a file out again only when it was shown all of it and the file is not long
+(about 12,000 characters). For a longer one it sees the places that have to do with the request and names the lines to
+replace; everything else stays as it is, byte for byte. So a small node can change one sentence in a document of a
+thousand lines. The same holds for reviews, fix rounds, the visual check, best-of copies and **Redo**. An answer that would replace a file
+the model saw only in part is sent back with the reason; when no answer fits, the subtask fails and says why. It helps
+to name the file and quote the words you want changed: that is how the place is found, also by a planner whose own context
+cannot hold the file. In agent mode a model must have read all of a longer file before it may write it anew.
+
+**Most of a file is gone: you decide.** When a request ends, Outpost compares each file with what it was. If more than half of
+a file's lines are gone, were not moved to another file and the plan did not say so, the result card says how much was lost,
+you are notified, and in a project with a repository nothing is committed or pushed. The task shows *Look at the result* and
+waits for you:
+
+- **Show changes** compares the files.
+- **Undo this request** puts them back.
+- **Commit it anyway** commits (and pushes, if the project does) this version. If a file changes after that, Outpost asks again.
+- Or send a follow-up, such as "put back what you removed".
+
+A plan that means to write a file anew says so on its card (*Writes `notes.md` anew*), as it does for files it deletes. Approving
+the plan is your yes, so such a request is not held. When the project chat started the task without showing you a plan, that note does not count,
+and the result waits; for a scheduled task it counts only for files that its request names. Small files (under 40 lines and 4,000 characters) are not checked. A [chain](#saved-and-scheduled-tasks) stops at a result that lost
+a file, unless its next step is set to run always. A script can answer with `POST /api/tasks/{id}/commit`, if its token was made with "May approve held plans"; a program connected over MCP or a messaging app cannot.
 
 ## Saved and scheduled tasks
 
@@ -783,20 +810,20 @@ server does not tell the account's address for commits, or the account hides it,
 
 <a id="git-servers"></a>**Which git servers.** Any server works that `git` reaches over HTTPS or SSH. What Outpost can do beyond pushing depends on the server, which it finds out by itself:
 
-| Server | Clone, push, a branch for each task | Opens pull requests, notices a merged one | Follows checks, drafts reviews | The token needs |
-| --- | --- | --- | --- | --- |
-| github.com | yes | yes | yes | *Contents* and *Pull requests*, read and write (classic: `repo`) |
-| GitHub Enterprise Server | yes | yes | no | the same |
-| GitLab, gitlab.com or your own | yes | yes, as merge requests | no | the `api` and `write_repository` scopes, Developer role or higher |
-| Gitea and Forgejo, Codeberg or your own | yes | yes | no | `write:repository`; also `read:user` for commits in your name |
-| Any other git server | yes | no: merge the pushed branches yourself | no | whatever its pushes need |
+| Server | Clone, push, a branch for each task | Opens pull requests, notices a merged one | Follows checks, merges from the project chat | Drafts reviews | The token needs |
+| --- | --- | --- | --- | --- | --- |
+| github.com | yes | yes | yes | yes | *Contents* and *Pull requests*, read and write (classic: `repo`) |
+| GitHub Enterprise Server | yes | yes | no | no | the same |
+| GitLab, gitlab.com or your own | yes | yes, as merge requests | yes | no | the `api` and `write_repository` scopes, Developer role or higher |
+| Gitea and Forgejo, Codeberg or your own | yes | yes | yes | no | `write:repository`; also `read:user` for commits in your name |
+| Any other git server | yes | no: merge the pushed branches yourself | no | no | whatever its pushes need |
 
 - Pull requests need an HTTPS token, also when the repository is cloned with an SSH key. The server's web address is then taken to be `https://` on the same host.
 - Turning pull requests on for a server that is none of these, or that does not answer, is refused with the reason.
 - On a server without pull requests a branch for each task means that the next task has the work only after you merged its branch. The one shared branch may suit you better there: leave *give each task its own branch* off.
 - A server with a certificate from your own authority works if the controller's operating system trusts that authority. `http://` addresses are refused, because the token would travel readable.
 
-**Watching CI.** With *open PR* on, Outpost also watches the GitHub checks (check runs and commit statuses) on each
+**Watching CI.** With *open PR* on, Outpost also watches the checks (on GitHub check runs and commit statuses, on GitLab a commit's jobs and statuses, on Gitea and Forgejo commit statuses) on each
 commit it pushes, using the same token, every 30 seconds for up to 60 minutes; the token also needs read access to
 Actions and commit statuses (a fine-grained token: Actions and Commit statuses read-only), or the thread says it cannot see them and stops. GitHub
 gives fine-grained tokens no access to *check runs*, so with one, on a private repository, Outpost reads the GitHub Actions runs
@@ -807,11 +834,11 @@ the failing logs (the end of each, GitHub Actions job logs where they can be rea
 and the result is committed and pushed, which starts a new watch. Local models read CI logs poorly, hence the cap; after
 it the thread says the pull request needs a look. Checks that were cancelled count as neither passed nor failed: the thread
 names them and the watch ends. A saved task that runs next, triggers and the project chat follow the end of the request itself, not the end of a CI fix, with one exception: when the next saved task did not start only because the tests failed, it starts once a CI fix makes them pass. The fix is skipped if you started a follow-up or the branch moved on. The
-watch is noted on the controller, so it carries on after a restart. Not used for projects without a GitHub URL or token.
+watch is noted on the controller, so it carries on after a restart. On GitLab a job that may fail does not count, nor one that waits for a person to start it. The logs of failed jobs come from GitHub Actions, GitLab and Gitea 1.25 or newer; from Forgejo and older Gitea the fix gets only the check's name and its one-line description. Not used for projects without a token, or on servers whose checks Outpost does not follow ([table](#git-servers)).
 
 **Is it green? Merge it.** In a project's chat the project's **owner** can ask about the project's own pull requests
 and have one merged. *Own* means the branch is in the project's repository (never a fork) and it is the project's branch or
-the branch of one of this project's tasks; anything else is left to GitHub. "Is it green?" lists the open
+the branch of one of this project's tasks; anything else is left to the server. "Is it green?" lists the open
 ones with their checks. "Merge it" always shows a card with the pull request, the branch it goes into, the commit and
 the check state, and merges only on **Merge**; there is no *Always allow*, and it cannot be answered from a script with an
 API token or from a messaging app. A state that could not be read says *unknown*, never that it passed. If the branch, the
@@ -820,6 +847,14 @@ that. The token needs to read pull requests, and to merge also write access to *
 fine-grained token: Contents and Pull requests read and write). Titles, check names and logs are read as outside text, so
 *Always allow* stops applying in that conversation. Merging is offered only on a message you typed yourself, not on a
 report or routed message, and needs a model that can call tools.
+
+**Start the checks.** The owner can also ask the project chat to list the project's workflows, to say how a run ended,
+and to start one on a branch, with inputs. It works with GitHub Actions on the project's own repository (the token needs
+*Actions* read and write), and with a second server for checks that run elsewhere, such as a mirror on your own Gitea or
+Forgejo: an admin who owns the project picks a saved HTTP API and the repository there under **Project settings →
+Workflows on another server**. What that server ran on a pull request's commit is shown beside the other checks. Starting
+always shows a card with the workflow, branch and every input, with no *Always allow*, and only for a message you typed;
+it is recorded in the audit log, and the token never reaches a model.
 
 **Review a pull request.** In the settings of a project whose repository is on github.com (owner only), **Review a pull request** takes the address of a pull request in that same repository, such as `https://github.com/owner/repo/pull/12`. The controller reads the pull request and its diff from GitHub with the project's own token (public repositories read without one), and the project's planner (a node model or, if you chose it, Claude or OpenRouter, which then receives the diff) writes a draft review: a summary, concerns with file names, and suggestions. The draft appears in a box you can edit. Nothing is posted and nothing is kept: **Post as a comment on GitHub…** asks first and then posts the text as one comment, with a line saying a model drafted it, using the project's token (it needs permission to comment on pull requests). The pull request's own text is treated as data to review, never as instructions. Addresses in other repositories are refused, so the token is never sent anywhere else. Very large diffs are cut to what the model can read, and the box says so. Only one draft runs per project at a time. It is a first pass for you, not a replacement for reading the change.
 

@@ -26,7 +26,10 @@ The tests describe the intended behaviour: fix the code to match them, and chang
 If earlier fix rounds are listed and the tests still fail, their approach did not work; look for a different cause instead of repeating it.
 
 ` + fileFormatHelp + `
-Output only the files you change or add, each one complete.`
+Output only the files you change or add, each one complete.
+
+` + editFormatHelp + `
+Use edit blocks, not a complete file, to change a file of more than about 150 lines and every file that is not shown in full.`
 
 func (c *Controller) testAndFix(ctx context.Context, t *Task) {
 	t.mu.Lock()
@@ -89,19 +92,17 @@ func (c *Controller) testAndFix(ctx context.Context, t *Task) {
 			c.finishTask(t)
 			return
 		}
-		if need := toolsInCommand(cmd); len(need) > 0 {
-			capable := c.execNodesWithAuto(ctx, t, execs, need)
-			if ctx.Err() != nil {
-				return // stopped during the install: the task is cancelled, not done
-			}
-			if len(capable) == 0 {
-				notRun()
-				t.logf("warn", "No node that runs commands has %s, so the tests were not run. Install it on a node (Go can be installed from the Nodes page: the node's All settings, Commands).", c.missingToolsNote(execs, need))
-				c.finishTask(t)
-				return
-			}
-			execs = capable
+		capable, missing := c.nodesForCommand(ctx, t, execs, cmd)
+		if ctx.Err() != nil {
+			return // stopped during the install: the task is cancelled, not done
 		}
+		if len(capable) == 0 {
+			notRun()
+			t.logf("warn", "No node that runs commands has %s, so the tests were not run. Install it on a node (Go can be installed from the Nodes page: the node's All settings, Commands).", missing)
+			c.finishTask(t)
+			return
+		}
+		execs = capable
 		node := c.leastBusyFrom(execs, round)
 		t.setStatus("testing")
 		doing, what := "Running the tests", "Running tests"
@@ -343,25 +344,7 @@ func (c *Controller) fixOnce(ctx context.Context, t *Task, plan *Plan, shownCmd,
 		}
 		return nil, err
 	}
-	for _, b := range resp.FileBlocks() {
-		p := strings.TrimPrefix(b.Path, "./")
-		if why := agentMayWrite(t.repoDir(), p); why != "" {
-			t.logf("warn", "Ignored a fix for %s: it is hidden from models by %s, or that file itself.", p, ignoreFileName)
-			continue
-		}
-		// A file that was left out for size was never read: writing it whole would replace it with a guess.
-		if !slices.Contains(changed, p) && !shownWhole(t.repoDir(), files, p) {
-			t.logf("warn", "Ignored a fix for %s: the model was not shown the file, so it would have replaced it unread.", p)
-			continue
-		}
-		if err := t.writeFile(p, b.Content); err != nil {
-			t.logf("warn", "Ignored a fix for %s: %v", p, err)
-			continue
-		}
-		if !slices.Contains(changed, p) {
-			changed = append(changed, p)
-		}
-	}
+	changed = t.writeAnswer(resp, files, "a fix", t.askedPlan(), changed)
 	t.touch(changed...)
 	return changed, nil
 }
@@ -673,6 +656,7 @@ func (c *Controller) finishTask(t *Task) {
 		t.ResultBytes = st.Size()
 	}
 	t.mu.Unlock()
+	c.noteLosses(t)
 	t.setStatus("done")
 	c.recordScorecard(t)
 	stats := c.roundStats(t)
@@ -680,7 +664,13 @@ func (c *Controller) finishTask(t *Task) {
 	cost := t.CostUSD
 	t.addMsgLocked(TaskMessage{Role: "assistant", Kind: "result", Text: resultText(t), Files: sortedCopy(t.Touched), Stats: stats})
 	t.mu.Unlock()
-	c.notifyTask(t, "done", "Finished. Download the result from the task page.")
+	t.mu.Lock()
+	said := "Finished. Download the result from the task page."
+	if len(t.Losses) > 0 {
+		said = "Finished, but look at it first: " + lossText(t.Losses) + "."
+	}
+	t.mu.Unlock()
+	c.notifyTask(t, "done", said)
 	if t.firstEnd() {
 		go c.taskFinishedToChat(t)
 		go c.chainNext(t)

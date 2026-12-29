@@ -12,6 +12,8 @@ BROWSER = os.environ.get("OUTPOST_E2E_BROWSER", "chromium").strip().lower() or "
 
 async def launch(p, **kw):
     if BROWSER == "chromium":
+        if not kw.get("executable_path") and os.environ.get("OUTPOST_CHROMIUM"):
+            kw["executable_path"] = os.environ["OUTPOST_CHROMIUM"]  # a script that reads only PW_CHROMIUM, or neither
         return await p.chromium.launch(**kw)
     kw.pop("executable_path", None)
     kw.pop("args", None)

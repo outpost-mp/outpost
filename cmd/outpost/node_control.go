@@ -79,7 +79,11 @@ type pauseFile struct {
 
 // setPausedBy stops or allows new work. by says where it was set (tray or
 // web); until, when set, resumes the node on its own at that time.
-func (n *Node) setPausedBy(p bool, by string, until time.Time) {
+func (n *Node) setPausedBy(p bool, by string, until time.Time) { n.changePause(p, by, until, false) }
+
+// changePause is setPausedBy that can also stop what runs. The jobs to stop are noted in the same locked step that sets
+// the pause: the reports after it wait for the network, and a job that begins after a quick Resume is not one of them.
+func (n *Node) changePause(p bool, by string, until time.Time, stop bool) (running []context.CancelFunc) {
 	n.pauseMu.Lock() // the file must end as the state does: a resume right after a pause used to be able to delete it first
 	n.mu.Lock()
 	changed := n.pause.on != p || n.pause.by != by || !n.pause.until.Equal(until)
@@ -88,6 +92,15 @@ func (n *Node) setPausedBy(p bool, by string, until time.Time) {
 		n.pause.by, n.pause.until = by, until
 	} else {
 		n.pause.by, n.pause.until = "", time.Time{}
+	}
+	if stop {
+		if n.pause.stopped == nil {
+			n.pause.stopped = map[string]bool{}
+		}
+		for id, c := range n.jobs {
+			n.pause.stopped[id] = true
+			running = append(running, c)
+		}
 	}
 	n.mu.Unlock()
 	if p {
@@ -113,6 +126,7 @@ func (n *Node) setPausedBy(p bool, by string, until time.Time) {
 		n.pushHeartbeat()
 		n.resendHello()
 	}
+	return running
 }
 
 // loadPaused restores the pause state at start-up.
@@ -186,17 +200,7 @@ func (n *Node) applyPause(pr NodePause) {
 func (n *Node) pauseNow() { n.pauseNowBy("tray", time.Time{}) }
 
 func (n *Node) pauseNowBy(by string, until time.Time) {
-	n.setPausedBy(true, by, until)
-	n.mu.Lock()
-	if n.pause.stopped == nil {
-		n.pause.stopped = map[string]bool{}
-	}
-	var cancels []context.CancelFunc
-	for id, c := range n.jobs {
-		n.pause.stopped[id] = true
-		cancels = append(cancels, c)
-	}
-	n.mu.Unlock()
+	cancels := n.changePause(true, by, until, true) // the pause is reported first, or the controller would send the work here again
 	if len(cancels) > 0 {
 		log.Printf("pause now: cancelling %d running job(s); the controller gives them to other nodes", len(cancels))
 	}

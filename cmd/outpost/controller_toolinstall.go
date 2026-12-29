@@ -23,7 +23,7 @@ import (
 )
 
 // installableTools are the tools the one-click button can install.
-var installableTools = map[string]string{"go": "Go", "chromium": "Chromium", "openscad": "OpenSCAD", "uv": "uv", "node": "Node.js"}
+var installableTools = map[string]string{"go": "Go", "chromium": "Chromium", "openscad": "OpenSCAD", "uv": "uv", "node": "Node.js", "gcc": "C compiler (Zig)"}
 
 // openscadVersion is the stable release Outpost installs; newer builds are
 // development snapshots only.
@@ -66,6 +66,9 @@ func (c *Controller) ensureToolArchive(ctx context.Context, tool, goos, goarch s
 	}
 	if tool == "node" {
 		return c.ensureNodeJS(ctx, goos, goarch)
+	}
+	if tool == "gcc" {
+		return c.ensureCC(ctx, goos, goarch)
 	}
 	if err := toolPlatformOK(tool, goos, goarch); err != nil {
 		return nil, err

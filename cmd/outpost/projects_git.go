@@ -463,6 +463,16 @@ func (c *Controller) exportRound(t *Task, p *Project) {
 			note("warn", "Git export: nothing was committed, because a merge in this repository was cut off and could not be taken back.")
 			return "", false
 		}
+		if held, err := c.holdLosses(ctx, t); err != nil {
+			note("warn", "Git export: nothing was committed, because Outpost could not see what the change removes: %v", err)
+			return "", false
+		} else if held {
+			t.mu.Lock()
+			what := lossText(t.Losses)
+			t.mu.Unlock()
+			note("warn", "Not committed: %s. Look at the changes, then commit it anyway, undo the request, or ask for a change.", what)
+			return "", false
+		}
 		unlinkEditedLinks(run, t.repoDir())
 		if _, err := run("add", "-A"); err != nil {
 			note("warn", "Git export: %v", err)

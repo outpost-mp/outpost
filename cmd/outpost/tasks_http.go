@@ -57,7 +57,7 @@ func (t *Task) summaryLocked() taskSummary {
 	switch {
 	case t.Status == "interrupted" && t.AutoResume:
 		s.NeedsYou = false // resuming on its own
-	case t.Status == "awaiting_answers" || t.Status == "awaiting_approval" || t.Status == "paused_cap" || t.Status == "interrupted":
+	case t.Status == "awaiting_answers" || t.Status == "awaiting_approval" || t.Status == "paused_cap" || t.Status == "interrupted" || t.waitsHeldLocked():
 		s.NeedsYou = true
 	default:
 		s.NeedsYou = t.hasPendingAsk()

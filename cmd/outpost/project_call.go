@@ -63,11 +63,11 @@ func (c *Controller) projectComplete(ctx context.Context, p *Project, uid string
 			}
 			if err != nil {
 				if resp != nil { // the try broke off after it had used tokens
-					_ = c.recordSpendFor(planner, o.Spend, o.SpendLabel, c.spendPlannerLabel(planner, model, orModel), resp)
+					_ = c.recordSpendFor(planner, o.Spend, o.SpendLabel, c.spendPlannerLabel(planner, model, orModel), resp, ownerID(uid))
 				}
 				return nil, err
 			}
-			_ = c.recordSpendFor(planner, o.Spend, o.SpendLabel, c.spendPlannerLabel(planner, model, orModel), resp)
+			_ = c.recordSpendFor(planner, o.Spend, o.SpendLabel, c.spendPlannerLabel(planner, model, orModel), resp, ownerID(uid))
 			return resp, nil
 		}
 	} else {
