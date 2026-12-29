@@ -10,3 +10,5 @@ in the controller, the only change people see); a node that scripts had made fai
 after it (`rigreset.py` now resets node health); two scripts depended on what was there before (programs as connectors left switched on,
 a bar drawn anew while being scrolled to; a one-pixel checkbox a newer Firefox would not click); the robot called two things faults that are not (a draft kept with another of
 a project's conversations, a page still loading).
+
+2026-12-29: the attack stage now waits for the chats it starts to be answered (a one-job node was still busy when the node stage posted its command), and chatpane.py loads the narrow pane address fresh instead of reloading after a hash change.

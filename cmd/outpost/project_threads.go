@@ -163,14 +163,15 @@ func (c *Controller) ensureMainChat(projectID string) {
 
 // startProjectThreads starts one thread per block from the project chat parentID: a new
 // conversation of the project with the brief as its first message, answered by the same choice
-// of model as the project chat. It returns the new threads' ids.
+// of model as the message that started it, also one picked for that message only (a paid model
+// then answers the whole thread, within the spending caps). It returns the new threads' ids.
 func (c *Controller) startProjectThreads(p *Project, parentID string, blocks []threadBlock, outside bool) ([]string, error) {
 	par := c.getChat(parentID)
 	if par == nil {
 		return nil, errors.New("the project chat is gone")
 	}
 	par.mu.Lock()
-	owner, node, parent, runCode, instr := par.Owner, par.Node, par.ParentID, par.RunCode, par.Instructions
+	owner, node, parent, runCode, instr := par.Owner, firstNonEmpty(par.answerNode, par.Node), par.ParentID, par.RunCode, par.Instructions
 	netOpen := par.NetOpen
 	stashes := append([]string(nil), par.Stashes...)
 	own := make([][]string, len(blocks))
@@ -181,7 +182,7 @@ func (c *Controller) startProjectThreads(p *Project, parentID string, blocks []t
 	if parent != "" {
 		return nil, errors.New("a thread cannot start threads")
 	}
-	if node == chatResearch || node == "" || isCloudNode(node) { // a paid model stays with the chat it was picked in
+	if node == chatResearch || node == "" {
 		node = chatPlanner
 	}
 	var ids []string

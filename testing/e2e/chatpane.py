@@ -113,7 +113,8 @@ async def main():
         await until(pg, f"location.hash === '#/projects/{pid}/chats/{main_id}'")
         # a narrow window: the pane address falls back to the main view
         await pg.set_viewport_size({"width": 700, "height": 900})
-        await pg.goto(U + f"/#/projects/{pid}/pane/{th}"); await pg.reload()
+        # A fresh load: a reload right after changing only the hash races the app's own redirect (WebKit hung there).
+        await pg.goto("about:blank"); await pg.goto(U + f"/#/projects/{pid}/pane/{th}")
         await until(pg, f"location.hash === '#/projects/{pid}/chats/{th}'")
         assert not errors, errors
         await b.close()

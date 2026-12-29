@@ -118,6 +118,9 @@ func (c *Controller) handleProjectSaveFile(w http.ResponseWriter, r *http.Reques
 		writeJSON(w, 400, map[string]string{"error": "the file is too large to open here: download it instead"})
 		return
 	}
+	if p.refuseTreeProject(w) {
+		return
+	}
 	select {
 	case p.slot <- struct{}{}:
 	default:
@@ -125,6 +128,10 @@ func (c *Controller) handleProjectSaveFile(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	defer func() { <-p.slot }()
+	if err := c.unpark(r.Context(), p); err != nil { // the switch to a branch per task was turned off
+		writeJSON(w, 409, map[string]string{"error": err.Error()})
+		return
+	}
 	p.mu.Lock()
 	repo := p.repoDir()
 	p.mu.Unlock()
