@@ -158,7 +158,7 @@ Each task is a conversation:
    the provider may bill more, such as for thinking). For OpenRouter it is the figure OpenRouter
    has on record for the call, read a few seconds later, and otherwise an estimate from the model's
    price for what was sent and what had arrived. Some providers behind OpenRouter keep writing (and
-   billing) after a stop, which the estimate does not include. Notes sent while it waits at the spending cap reach it the
+   billing) after a stop, which the estimate does not include. Calls of a task that is still writing hold their estimate under the caps, so calls made side by side cannot pass a cap together; when a cap leaves room for only one of them, the others wait for it rather than pausing the task. Notes sent while it waits at the spending cap reach it the
    same way once the cap is raised.
 5. **The result card** lists the files, the test outcome, and has **Download .zip** and **Show changes** buttons. If the
    plan has a **build command** (for example `sh build.sh`) and **artifact patterns** (for example

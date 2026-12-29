@@ -771,19 +771,20 @@ func totalBytes(fs []ModelFile) int64 {
 	return t
 }
 
-func (c *Controller) sendToNode(w http.ResponseWriter, id, typ string, body any) {
+func (c *Controller) sendToNode(w http.ResponseWriter, id, typ string, body any) (sent bool) {
 	c.mu.Lock()
 	nc := c.peekLiveLocked(id).conn
 	c.mu.Unlock()
 	if nc == nil {
 		writeJSON(w, 409, map[string]string{"error": msgNodeOffline})
-		return
+		return false
 	}
 	if err := nc.send(typ, body); err != nil {
 		writeJSON(w, 502, map[string]string{"error": err.Error()})
-		return
+		return false
 	}
 	writeJSON(w, 200, map[string]bool{"ok": true})
+	return true
 }
 
 func (c *Controller) handleUnloadModel(w http.ResponseWriter, r *http.Request) {
@@ -792,7 +793,7 @@ func (c *Controller) handleUnloadModel(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 409, map[string]string{"error": attachedNodeMsg})
 		return
 	}
-	var pool []string
+	var pool, noted []string
 	c.mu.Lock()
 	p := c.pipelines[id]
 	if p != nil && p.release {
@@ -803,6 +804,24 @@ func (c *Controller) handleUnloadModel(w http.ResponseWriter, r *http.Request) {
 	}
 	if n := c.nodes[id]; n != nil {
 		c.handLocked(id)
+		// What runs there and what is on its way: an "Always ready" role would load it again at its next look.
+		lv := c.peekLiveLocked(id)
+		var off []string
+		if lv.hb != nil {
+			off = append(off, lv.hb.LoadedModel)
+		}
+		if lv.placing != nil {
+			off = append(off, lv.placing.model)
+		}
+		if p != nil && n.LoadPrefs != nil {
+			off = append(off, n.LoadPrefs.Name)
+		}
+		for _, m := range off {
+			if m != "" && !c.peekLiveLocked(id).turnedDown[m].undone {
+				c.noteUndoneLocked(id, m)
+				noted = append(noted, m)
+			}
+		}
 		n.LoadPrefs, n.LoadDue = nil, ""
 		pool = c.poolEndsLocked(id)
 		c.saveNodesLocked()
@@ -811,7 +830,13 @@ func (c *Controller) handleUnloadModel(w http.ResponseWriter, r *http.Request) {
 	waitPipeline(p, 5*time.Second) // the setup may be mid-send: our stop must come after its last message
 	c.releaseHelpers(pool, nil)
 	c.nodesSavedNow()
-	c.sendToNode(w, id, "model.unload", struct{}{})
+	if !c.sendToNode(w, id, "model.unload", struct{}{}) { // the model stays where it is, so nothing was taken off
+		c.mu.Lock()
+		for _, m := range noted {
+			c.liftUndoLocked(id, m)
+		}
+		c.mu.Unlock()
+	}
 }
 
 // handlePauseNodeDownload stops the model download a node is doing for a load: the setup on the controller

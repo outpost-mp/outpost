@@ -179,6 +179,7 @@ type JobRec struct {
 }
 
 type Controller struct {
+	holds         capHolds         // what paid calls under way may still cost (cap_hold.go)
 	began         time.Time        // when this run of the controller started (nodesBackWait); set once, before anything reads it
 	vllmUp        vllmUpdates      // newest vLLM version known (controller_vllm.go)
 	nodeGone      [2]time.Duration // tests only: grace and check interval for watchNodeGone (zero: the defaults)
