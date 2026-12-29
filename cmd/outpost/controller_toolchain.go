@@ -98,7 +98,7 @@ func (c *Controller) execArgv(id string, cmds ...string) []string {
 	if py := nodePython3(h); py != "" {
 		cmds = append([]string(nil), cmds...)
 		for i := range cmds {
-			cmds[i] = barePythonRe.ReplaceAllString(cmds[i], "${1}"+py+"${2}")
+			cmds[i] = namePython(cmds[i], py)
 		}
 	}
 	return shellChainArgv(h, cmds...)
@@ -109,7 +109,7 @@ func (c *Controller) execArgv(id string, cmds ...string) []string {
 // the command does not run, however the command is written.
 func (c *Controller) setupArgv(id string, own bool, setup, command string) []string {
 	if own && setup != "" && c.shellOf(id) == shellSh {
-		return c.execArgv(id, "("+setup+"\n) || exit $?\n"+command)
+		return c.execArgv(id, "("+setup+"\n)"+stopIfFailed+command) // not "(...) || exit", in which a "set -e" does not count
 	}
 	return c.execArgv(id, setup, command)
 }
@@ -129,6 +129,17 @@ func (c *Controller) shellOf(id string) string {
 // barePythonRe finds the bare word python where a command starts: at the start of the line or after ; & | ( { or a
 // newline, with any VAR=value words in front. A path such as .venv/bin/python is not matched.
 var barePythonRe = regexp.MustCompile(`((?:^|[;&|({\n])\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*)python(\s|$)`)
+
+// namePython puts py for the bare word python in a command, but not in a quoted text.
+func namePython(cmd, py string) string {
+	var b strings.Builder
+	from := 0
+	for _, m := range barePythonRe.FindAllStringSubmatchIndex(quotesOut(cmd), -1) {
+		b.WriteString(cmd[from:m[3]] + py) // m[3] to m[4] is the word
+		from = m[4]
+	}
+	return b.String() + cmd[from:]
+}
 
 // nodePython3 is "python3" for a node that is not Windows and reports its Python under that name: many Linux and
 // macOS machines have no plain "python", and planners write it anyway, so a test command would end in

@@ -506,19 +506,26 @@ func usualTestCommand(repo string) string {
 // npmTestCommand is "npm test" when package.json has a test script of its own. With dependencies the tests need
 // an install step, which only a plan can name: it is "" then.
 func npmTestCommand(file string) string {
+	if tests, deps := npmTests(file); !tests || deps {
+		return ""
+	}
+	return "npm test"
+}
+
+// npmTests reads package.json: whether it has a test script of its own, and whether it has dependencies.
+func npmTests(file string) (tests, deps bool) {
 	var pkg struct {
 		Scripts         map[string]string `json:"scripts"`
 		Dependencies    map[string]any    `json:"dependencies"`
 		DevDependencies map[string]any    `json:"devDependencies"`
 	}
 	b, err := os.ReadFile(file)
-	if err != nil || json.Unmarshal(b, &pkg) != nil || len(pkg.Dependencies)+len(pkg.DevDependencies) > 0 {
-		return ""
+	if err != nil || json.Unmarshal(b, &pkg) != nil {
+		return false, false
 	}
-	if s := strings.TrimSpace(pkg.Scripts["test"]); s == "" || strings.Contains(s, "no test specified") { // what npm init writes
-		return ""
-	}
-	return "npm test"
+	s := strings.TrimSpace(pkg.Scripts["test"])
+	tests = s != "" && !strings.Contains(s, "no test specified") // what npm init writes
+	return tests, len(pkg.Dependencies)+len(pkg.DevDependencies) > 0
 }
 
 // withFormatNote adds a line to the test command shown to the fix prompts that says what the check is.

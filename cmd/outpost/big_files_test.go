@@ -370,7 +370,7 @@ func TestAsksRewrite(t *testing.T) {
 		"Fix guide.md without rewriting the file":                           false,
 		"Improve guide.md":                                                  false,
 	} {
-		if got := asksRewrite(request, "docs/guide.md"); got != want {
+		if got := asksRewrite(request, "docs/guide.md", false); got != want {
 			t.Errorf("%q: %v", request, got)
 		}
 	}

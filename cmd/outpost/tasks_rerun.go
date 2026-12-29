@@ -313,6 +313,7 @@ func (c *Controller) handleEditPlan(w http.ResponseWriter, r *http.Request) {
 		}
 		release()
 	}
+	shared := t.sharedNames(np)         // reads the project's folder
 	heldBlocked := c.heldPlanBlocked(r) // takes c.mu, so read it before t.mu
 	t.mu.Lock()
 	if t.Status != status {
@@ -341,8 +342,8 @@ func (c *Controller) handleEditPlan(w http.ResponseWriter, r *http.Request) {
 	if !slices.Equal(np.Delete, cur.Delete) || !slices.Equal(np.Rename, cur.Rename) {
 		t.FileOpsFor = nil // the edited lists have not run yet
 	}
-	np.Rewrite = t.askedRewritesLocked(np.Rewrite) // the card shows what counts
-	t.Plan = np
+	np.Rewrite = t.askedRewritesLocked(np.Rewrite, shared) // the card shows what counts
+	t.Plan, t.shared, t.sharedOf = np, shared, np
 	t.Subtasks = make([]*SubtaskState, len(np.Subtasks))
 	for i, s := range np.Subtasks {
 		if o := old[s.ID]; o != nil && !pending {

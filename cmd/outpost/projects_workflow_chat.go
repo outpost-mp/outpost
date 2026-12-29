@@ -7,6 +7,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"sort"
@@ -42,6 +43,15 @@ type workflowArgs struct {
 	Inputs   map[string]any `json:"inputs"`
 }
 
+func (a *workflowArgs) parse(args string) error {
+	if !json.Valid([]byte(args)) { // a decoder does not look at what follows the first value
+		return errors.New("not JSON")
+	}
+	d := json.NewDecoder(strings.NewReader(args))
+	d.UseNumber()
+	return d.Decode(a)
+}
+
 // cleanBranch is a branch name as git allows it, or "" when it is not one.
 func cleanBranch(b string) string {
 	b = strings.TrimPrefix(strings.TrimSpace(b), "refs/heads/")
@@ -66,8 +76,14 @@ func workflowInputs(in map[string]any) (out map[string]string, shown string, err
 			s = x
 		case bool:
 			s = strconv.FormatBool(x)
-		case float64:
-			s = strconv.FormatFloat(x, 'f', -1, 64)
+		case json.Number: // as it was written: a long number keeps its last digits, and 3.10 its zero
+			if s = x.String(); strings.ContainsAny(s, "eE") {
+				f, err := x.Float64()
+				if err != nil {
+					return nil, "", fmt.Errorf("input %q is too large a number", clip(k, 60))
+				}
+				s = strconv.FormatFloat(f, 'f', -1, 64)
+			}
 		default:
 			return nil, "", fmt.Errorf("input %q must be a text, a number or true or false", clip(k, 60))
 		}
@@ -102,7 +118,7 @@ func pickServer(all []workflowServer, name string) (workflowServer, error) {
 
 func (pp *projectPulls) runWorkflowTool(call toolCall, resCap int, note func(string)) string {
 	var a workflowArgs
-	if call.Args != "" && json.Unmarshal([]byte(call.Args), &a) != nil {
+	if call.Args != "" && a.parse(call.Args) != nil {
 		return "error: the arguments are not a JSON object"
 	}
 	all := pp.c.workflowServers(pp.p, pp.uid)

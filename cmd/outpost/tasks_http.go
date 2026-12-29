@@ -1031,10 +1031,27 @@ func (c *Controller) handleDeleteTask(w http.ResponseWriter, r *http.Request) {
 
 // deleteTaskNow removes a task and all it kept. Deleting a project or an account (user_delete.go) ends here too.
 func (c *Controller) deleteTaskNow(t *Task) {
+	c.forgetTask(t)
+	c.noteGoneWork(t)
+	c.dropTask(t)
+}
+
+// forgetTask takes the task off the list and stops it.
+func (c *Controller) forgetTask(t *Task) {
 	c.mu.Lock()
 	delete(c.tasks, t.ID)
 	c.mu.Unlock()
 	t.retire()
+}
+
+// removeTask is deleteTaskNow for a task whose project goes too.
+func (c *Controller) removeTask(t *Task) {
+	c.forgetTask(t)
+	c.dropTask(t)
+}
+
+// dropTask deletes what is kept of a task that was stopped.
+func (c *Controller) dropTask(t *Task) {
 	c.dropTree(t)
 	removeForGood(t.dir)
 	c.dropTaskShares(t.ID) // taskshare.go: its read-only links stop working

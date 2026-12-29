@@ -93,8 +93,10 @@ func TestSandboxPolicyRoundTrip(t *testing.T) {
 func TestNeedsNetwork(t *testing.T) {
 	yes := []string{"go mod download", "cd x && npm ci", "pip install -r requirements.txt", "python3 -m venv .venv && .venv/bin/pip install -r requirements.txt", "uv pip install pytest", "uv venv && uv pip install -r requirements.txt", "git clone https://x/y", "sh -c go get example.com/x",
 		"curl https://x/y", "curl -fsSL https://x/y -o y", "npx vite build", "npx --yes create-thing", "mvn test", "mvn -q test", "gradle build", "wget https://x/y", "wget -q https://x/y", "apt install -y jq", "sudo apt -y install jq", "apt-get -qq update", "./mvnw", "./mvnw -q test",
-		"./gradlew", "cd app && ./gradlew test"}
-	no := []string{"go test ./...", "go build ./...", "pytest -q", "ls", "make test", "./curl-test.sh", "python3 curl.py", "cat gradlew.txt", "ls gradlew-files", "cat docs/npx.md", "cat mvnw.cmd", "./wget-test.sh", "ls apt-cache.txt", "python3 adapt.py x"}
+		"./gradlew", "cd app && ./gradlew test",
+		"npm --prefix web ci", "npm --silent install", "git -C sub fetch", `git -C "my dir" pull`, "git -c a.b=c clone x", "git submodule update --init", "go -C sub mod download", "pip --no-cache-dir install x", "cargo +nightly build", "pnpm -C web install"}
+	no := []string{"go test ./...", "go build ./...", "pytest -q", "ls", "make test", "./curl-test.sh", "python3 curl.py", "cat gradlew.txt", "ls gradlew-files", "cat docs/npx.md", "cat mvnw.cmd", "./wget-test.sh", "ls apt-cache.txt", "python3 adapt.py x",
+		"npm --prefix web test", "git -C sub status", "git -C sub log --grep fetch", "npm test -- install", "git -C sub status; ls pull"}
 	for _, c := range yes {
 		if !NeedsNetwork([]string{c}) {
 			t.Errorf("%q should need network", c)
@@ -111,16 +113,19 @@ func TestNeedsNetwork(t *testing.T) {
 }
 
 func TestSandboxNotes(t *testing.T) {
-	if Note(Off, true, true) != "" {
+	if Note(Off, true, true, true) != "" {
 		t.Error("off has no note")
 	}
-	if runtime.GOOS == "linux" && !strings.Contains(Note(Strict, false, true), "network was OFF") { // only Linux confines the network
+	if runtime.GOOS == "linux" && !strings.Contains(Note(Strict, false, true, true), "network was OFF") { // only Linux confines the network
 		t.Error("strict note should say the network was off")
 	}
 	const files = "only change files in its job folder"
 	for _, net := range []bool{true, false} {
-		if n := Note(Basic, net, false); runtime.GOOS == "linux" && (strings.Contains(n, files) || strings.Contains(n, "Docker") || !strings.Contains(Note(Basic, net, true), files)) {
+		if n := Note(Basic, net, false, true); runtime.GOOS == "linux" && (strings.Contains(n, files) || strings.Contains(n, "Docker") || !strings.Contains(Note(Basic, net, true, false), files)) {
 			t.Errorf("the note promises what nothing enforces, or no longer says it where it holds: %s", n)
+		}
+		if runtime.GOOS == "linux" && (strings.Contains(Note(Basic, net, true, false), "Docker") || !strings.Contains(Note(Basic, net, true, true), "Docker")) {
+			t.Error("the note says that local services are out of reach when they are not, or the other way round")
 		}
 	}
 	if !LooksDenied(1, "", "dial tcp: lookup proxy.golang.org: no such host") || LooksDenied(0, "permission denied", "") || LooksDenied(1, "FAIL TestX", "") {

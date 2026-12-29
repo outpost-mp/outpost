@@ -16,11 +16,12 @@ func TestBarePythonBecomesPython3(t *testing.T) {
 		"PYTHONPATH=. python test_greet.py; python x": "PYTHONPATH=. python3 test_greet.py; python3 x",
 		"python3 -m unittest":                         "python3 -m unittest",
 		".venv/bin/python -m pytest":                  ".venv/bin/python -m pytest",
+		`python -c "x=1; python = 2"; python y`:       `python3 -c "x=1; python = 2"; python3 y`,
 		"echo python":                                 "echo python",
 		"python-config --x":                           "python-config --x",
 		"pythonx":                                     "pythonx",
 	} {
-		if got := barePythonRe.ReplaceAllString(in, "${1}python3${2}"); got != want {
+		if got := namePython(in, "python3"); got != want {
 			t.Errorf("%q became %q, want %q", in, got, want)
 		}
 	}
