@@ -163,10 +163,11 @@ func TestCheckWaitsForABusyProgram(t *testing.T) {
 	if got := checkBinaryRuns(p, "llama-server", "llama.cpp", "version:"); got != "" {
 		t.Error(got)
 	}
-	if f, err = os.OpenFile(p, os.O_WRONLY, 0); err != nil {
+	again, err := os.OpenFile(p, os.O_WRONLY, 0)
+	if err != nil {
 		t.Fatal(err)
 	}
-	time.AfterFunc(200*time.Millisecond, func() { f.Close() })
+	time.AfterFunc(200*time.Millisecond, func() { again.Close() })
 	if v, ok := toolVersion(p, toolSpec{name: "x", versionArg: []string{"--version"}}); !ok || v != "1.2" {
 		t.Errorf("a tool: %q %v", v, ok)
 	}
