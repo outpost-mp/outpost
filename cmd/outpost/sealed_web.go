@@ -95,16 +95,13 @@ func (h *sealedApp) serveWeb(w http.ResponseWriter, r *http.Request) {
 	}
 	if sealedNavigation(r) {
 		h.noteZone(u.ID, r)
-		if _, err := h.start(u.ID, true); err != nil {
+		// A waiting page's own reload must not replace a copy that failed: the person would never read why. A visit by
+		// hand tries again at once.
+		_, waiting := r.Cookie(h.waitCookie())
+		if err := h.open(u.ID, waiting != nil); err != nil {
 			h.page(w, r, http.StatusServiceUnavailable, h.kind.Name+" could not be started", explainErr(err), false)
 			return
 		}
-		h.mu.Lock()
-		if a := h.st.Accounts[u.ID]; a != nil && time.Since(a.Opened) > time.Minute {
-			a.Opened = time.Now()
-			_ = h.saveLocked() // the next visit tries again
-		}
-		h.mu.Unlock()
 	}
 	h.mu.Lock()
 	b := h.boxes[u.ID]
@@ -122,6 +119,9 @@ func (h *sealedApp) serveWeb(w http.ResponseWriter, r *http.Request) {
 		h.page(w, r, http.StatusServiceUnavailable, "Starting your "+h.kind.Name+"…", "This takes about half a minute. The page opens by itself.", true)
 	}
 }
+
+// waitCookie marks a browser whose page is reloading by itself.
+func (h *sealedApp) waitCookie() string { return "__Host-outpost_" + h.kind.ID + "_wait" }
 
 // sameSignIn reports whether a request belongs to the sign-in that the app was opened with in this browser. The page of
 // the person before may still be open in another tab, and its scripts would otherwise reach the copy of whoever signed
@@ -243,9 +243,16 @@ func (h *sealedApp) page(w http.ResponseWriter, r *http.Request, code int, title
 	hd.Set("Content-Type", "text/html; charset=utf-8")
 	hd.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'")
 	reload := ""
+	wait := &http.Cookie{Name: h.waitCookie(), Value: "1", Path: "/", MaxAge: -1, Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode}
+	_, err := r.Cookie(wait.Name)
+	marked := err == nil
 	if again {
+		wait.MaxAge, marked = 15, true // outlives the reload asked for below
 		hd.Set("Refresh", "2")
 		reload = `<p class="dim">You can leave this page open.</p>`
+	}
+	if marked {
+		http.SetCookie(w, wait)
 	}
 	w.WriteHeader(code)
 	fmt.Fprintf(w, `<!DOCTYPE html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>%s</title>
