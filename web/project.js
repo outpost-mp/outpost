@@ -1018,6 +1018,7 @@ function openPjSettings(id = pageArg, focus) {
     <div class="pr-row"><input data-pf="pr_url" data-id="${esc(p.id)}" placeholder="https://github.com/owner/repo/pull/12" autocomplete="off" aria-label="Pull request address"><button type="button" class="small primary" data-act="pr-review-draft" data-id="${esc(p.id)}">Draft a review</button></div>
     <div class="hidden" data-prbox="${esc(p.id)}"><p class="hint" data-pf="pr_note" data-id="${esc(p.id)}"></p><textarea rows="12" data-pf="pr_text" data-id="${esc(p.id)}" aria-label="Draft review" spellcheck="false"></textarea>
     <p><button type="button" class="small" data-act="pr-review-post" data-id="${esc(p.id)}" title="Needs the project's GitHub token with permission to comment">Post as a comment on GitHub…</button></p></div>` : ''}
+    ${pjIsOwner(p) ? `<div data-always="${esc(p.id)}"></div>` : ''}
     ${pjIsOwner(p) && me && me.role === 'admin' ? `<div data-ci="${esc(p.id)}"></div>` : ''}
     <h4 class="pj-h4">Project chat</h4><p class="hint">The project chat is answered by the planner chosen above (or, if left on default, the default planner in Settings → Tasks). With Claude or OpenRouter each answer is a small paid call, shown on the Usage page as "${esc(p.name)} · project chat".</p>
     <button class="small" data-act="proj-chat-clear" data-id="${esc(p.id)}">Clear project chat…</button>
@@ -1049,6 +1050,7 @@ function openPjSettings(id = pageArg, focus) {
   }).catch(() => {});
   openModal('modal-pj-settings');
   pjCiServer(p.id);
+  pjAlways(p.id);
   if (focus) { const el = $(focus === 'name' ? 'pj-edit-name' : 'pj-edit-instr'); el.focus(); if (focus === 'name') el.select(); }
 }
 

@@ -203,7 +203,7 @@ func (c *Controller) handleProjectChat(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]string{"task": t.ID})
 		return
 	}
-	if !c.startChatReply(ch, text) {
+	if c.startChatReplyPicked(ch, text, nil, nil, "", nil, "", false, c.markByHand(r)) != nil {
 		writeJSON(w, 409, map[string]string{"error": "still answering the last message; wait or press Stop"})
 		return
 	}

@@ -140,8 +140,9 @@ func TestCutTailCapsVersions(t *testing.T) {
 // restart note.
 func TestRegenerateThenRestartKeepsTheOldAnswer(t *testing.T) {
 	c := chatController(t)
-	setConns(c, nil) // no node answers: the chat stays busy
-	setHB(c, map[string]*Heartbeat{})
+	// The node takes the job and never answers, so the chat stays busy. With no node at all the answer
+	// could fail, and be saved, before the file was read below.
+	silentNode(t, c, "n")
 	ch := &Chat{ID: "chat_r", Title: "t", dir: c.chatsDir(), Messages: []ChatMsg{
 		{ID: "u1", Role: "user", Text: "question"}, {ID: "a1", Role: "assistant", Text: "the old answer"}}}
 	c.chats[ch.ID] = ch

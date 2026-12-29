@@ -17,6 +17,7 @@ DELETE /api/groups/{id}
 DELETE /api/images/{id}
 DELETE /api/memory/{id}
 DELETE /api/projects/{id}
+DELETE /api/projects/{id}/always/{grant}
 DELETE /api/projects/{id}/artifacts
 DELETE /api/projects/{id}/chat
 DELETE /api/projects/{id}/share/{uid}
@@ -65,6 +66,7 @@ GET /api/notifications
 GET /api/openrouter/models
 GET /api/placement
 GET /api/projects
+GET /api/projects/{id}/always
 GET /api/projects/{id}/artifacts
 GET /api/projects/{id}/artifacts/file
 GET /api/projects/{id}/download

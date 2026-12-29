@@ -47,7 +47,7 @@ func (h githubHost) pull(p ghPull) hostPull {
 	return hostPull{Number: p.Number, Title: p.Title, Body: p.Body, URL: p.HTMLURL, Branch: p.Head.Ref, SHA: p.Head.SHA, Base: p.Base.Ref,
 		SameRepo: p.Head.Repo != nil && strings.EqualFold(p.Head.Repo.FullName, h.repo),
 		Open:     p.State == "open", Merged: p.Merged, Draft: p.Draft,
-		Conflicts: p.Mergeable != nil && !*p.Mergeable, Blocked: p.MergeableState == "blocked"}
+		Conflicts: p.Mergeable != nil && !*p.Mergeable, Blocked: p.MergeableState == "blocked", Unsettled: p.MergeableState == "" || p.MergeableState == "unknown"}
 }
 
 // api is one GitHub API call that says what GitHub answered. The token is taken out of every error text.

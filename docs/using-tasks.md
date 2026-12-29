@@ -848,12 +848,12 @@ watch is noted on the controller, so it carries on after a restart. On GitLab a 
 and have one merged. *Own* means the branch is in the project's repository (never a fork) and it is the project's branch or
 the branch of one of this project's tasks; anything else is left to the server. "Is it green?" lists the open
 ones with their checks. "Merge it" always shows a card with the pull request, the branch it goes into, the commit and
-the check state, and merges only on **Merge**; there is no *Always allow*, and it cannot be answered from a script with an
-API token or from a messaging app. A state that could not be read says *unknown*, never that it passed. If the branch, the
+the check state, and merges only on **Merge** (or without the card, see **Always allow** below). A card cannot be
+answered yes from a script with an API token or from a messaging app. A state that could not be read says *unknown*, never that it passed. If the branch, the
 target or the checks change while the card waits, nothing is merged. It is merged as one commit where the repository allows
 that. The token needs to read pull requests, and to merge also write access to *contents* and *pull requests* (a
 fine-grained token: Contents and Pull requests read and write). Titles, check names and logs are read as outside text, so
-*Always allow* stops applying in that conversation. Merging is offered only on a message you typed yourself, not on a
+*Always allow* for other actions (tasks, loading models) stops applying in that conversation. Merging is offered only on a message you typed yourself, not on a
 report or routed message, and needs a model that can call tools.
 
 **Start the checks.** The owner can also ask the project chat to list the project's workflows, to say how a run ended,
@@ -861,8 +861,23 @@ and to start one on a branch, with inputs. It works with GitHub Actions on the p
 *Actions* read and write), and with a second server for checks that run elsewhere, such as a mirror on your own Gitea or
 Forgejo: an admin who owns the project picks a saved HTTP API and the repository there under **Project settings →
 Workflows on another server**. What that server ran on a pull request's commit is shown beside the other checks. Starting
-always shows a card with the workflow, branch and every input, with no *Always allow*, and only for a message you typed;
+shows a card with the workflow, branch and every input (or runs without it, see below), only for a message you typed;
 it is recorded in the audit log, and the token never reaches a model.
+
+**Always allow.** The owner can press **Always allow** on either card. It is remembered for this project only and is
+narrow: a merge covers *green* pull requests into that one branch of that repository, and a start covers that workflow
+file, as it is then, on that branch with exactly those inputs. The card is skipped only when your whole message, typed in
+the web UI, is an order for it:
+
+- "merge 12", "please merge #12", "if it is green, merge it" (or "merge it" while one pull request is open);
+- "run the lab smoke stage", "start lab with stage=smoke on dev". Name the workflow and every input; name the branch
+  unless it is the base branch.
+
+Anything more shows the card: a question, a second sentence or line, a condition, a word that is not part of the order.
+So does a message sent with an API token or from a messaging app, asking for the same answer again, a pull request whose
+checks did not pass or could not be read, or a changed workflow file. Text in a pull request, a log or a file cannot
+start anything by itself. A *green* merge made without the card takes the branch's newest commit, and the answer says
+that it was done without asking. Take a permission back in **Project settings → Always allowed in this project's chat**.
 
 **Review a pull request.** In the settings of a project whose repository is on github.com (owner only), **Review a pull request** takes the address of a pull request in that same repository, such as `https://github.com/owner/repo/pull/12`. The controller reads the pull request and its diff from GitHub with the project's own token (public repositories read without one), and the project's planner (a node model or, if you chose it, Claude or OpenRouter, which then receives the diff) writes a draft review: a summary, concerns with file names, and suggestions. The draft appears in a box you can edit. Nothing is posted and nothing is kept: **Post as a comment on GitHub…** asks first and then posts the text as one comment, with a line saying a model drafted it, using the project's token (it needs permission to comment on pull requests). The pull request's own text is treated as data to review, never as instructions. Addresses in other repositories are refused, so the token is never sent anywhere else. Very large diffs are cut to what the model can read, and the box says so. Only one draft runs per project at a time. It is a first pass for you, not a replacement for reading the change.
 

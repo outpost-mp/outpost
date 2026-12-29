@@ -44,6 +44,7 @@ admin                    DELETE /api/nodes/{id}/models/{name}
 admin                    DELETE /api/nodes/{id}/profiles/{name}
 admin                    DELETE /api/nodes/{id}/toolchain/{tool}
 project:owner            DELETE /api/projects/{id}
+project:owner            DELETE /api/projects/{id}/always/{grant}
 project:edit             DELETE /api/projects/{id}/artifacts
 project:use              DELETE /api/projects/{id}/chat
 project:owner            DELETE /api/projects/{id}/share/{uid}
@@ -129,6 +130,7 @@ project:use              GET /api/projects/{id}/download
 project:use              GET /api/projects/{id}/file
 project:use              GET /api/projects/{id}/overview
 project:use              GET /api/projects/{id}/suggested-commands
+project:owner            GET /api/projects/{id}/always
 project:owner            GET /api/projects/{id}/share
 account                  GET /api/scorecard
 account                  GET /api/search

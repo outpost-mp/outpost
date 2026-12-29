@@ -16,6 +16,7 @@ import (
 type giteaStub struct {
 	mu      sync.Mutex
 	started []map[string]any
+	file    string // the workflow file, base64
 	runs    string
 	tasks   string // set: the server only has the older list of jobs
 }
@@ -34,7 +35,7 @@ func workflowFixture(t *testing.T) (*Controller, *Project, *Chat, *giteaStub) {
 		switch strings.TrimPrefix(r.URL.Path, "/api/v1/repos/ops/app") {
 		case "/contents/.gitea/workflows/lab.yml":
 			w.Header().Set("Content-Type", "application/json")
-			io.WriteString(w, `{"encoding":"base64","content":"b246IHdvcmtmbG93X2Rpc3BhdGNoCg=="}`)
+			io.WriteString(w, `{"encoding":"base64","content":"`+firstNonEmpty(s.file, "b246IHdvcmtmbG93X2Rpc3BhdGNoCg==")+`"}`)
 		case "/contents/.gitea/workflows":
 			io.WriteString(w, `[{"name":"lab.yml"},{"name":"notes.txt"}]`)
 		case "/actions/runs":
@@ -112,7 +113,7 @@ func TestProjectWorkflowsListAndStart(t *testing.T) {
 	if got != actionDeclined || len(s.started) != 0 {
 		t.Fatalf("no means no: %s", got)
 	}
-	if !strings.Contains(card, "Start lab.yml on lab-gitea?") || !strings.Contains(card, "ops/app, branch main") || !strings.Contains(card, "no-always") {
+	if !strings.Contains(card, "Start lab.yml on lab-gitea?") || !strings.Contains(card, "ops/app, branch main") || strings.Contains(card, "no-always") {
 		t.Fatalf("card: %s", card)
 	}
 	c.users[0].Prefs.AlwaysAllow = []string{toolStartWorkflow} // never honoured

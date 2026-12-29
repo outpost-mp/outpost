@@ -23,6 +23,7 @@ type hostPull struct {
 	Open, Merged, Draft bool
 	Conflicts           bool // it cannot be merged as it is
 	Blocked             bool // a rule of the repository (a required review or check) is not met yet
+	Unsettled           bool // the host has not yet worked out whether its rules are met
 }
 
 // codeHost is one repository on the service that hosts it. The chat tools use only this, so another
