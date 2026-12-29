@@ -121,6 +121,8 @@ type ChatMsg struct {
 	// Known: the project chat gave this answer for the owner, from what they had said (project_known.go). On its message
 	// into the thread, and on the one that tells the owner.
 	Known *KnownAnswer `json:"known,omitempty"`
+	// Catch: the one post over what came from this message on while the person was away (project_catchup.go).
+	Catch *CatchUp `json:"catch,omitempty"`
 	// From marks a user message the project chat sent into a thread on the owner's behalf ("project chat"; project_threads_coord.go).
 	From string `json:"from,omitempty"`
 	// Fwd are the owner's own messages in such a message, and Coord what the project chat added to them; Text has both,
@@ -172,6 +174,11 @@ type Chat struct {
 	// Resolved: the person is done with this project thread. It moves to the end of the Threads pane until something new
 	// happens in it.
 	Resolved bool `json:"resolved,omitempty"`
+	// SeenAt is when the owner last looked at this conversation of a project, and NoticeFor the question or failure of
+	// this thread they were notified of (project_catchup.go).
+	SeenAt    time.Time `json:"seen_at,omitzero"`
+	NoticeFor string    `json:"notice_for,omitempty"`
+	seenSaved time.Time
 	// Instructions are this chat's standing rules, added to the system prompt.
 	Instructions string `json:"instructions,omitempty"`
 	Busy         string `json:"busy,omitempty"` // "" | waiting | answering (not saved meaningfully; reset at load)
@@ -388,6 +395,7 @@ func (c *Controller) chatRoutes(mux *http.ServeMux) {
 	c.connectorRoutes(mux)
 	c.sshRoutes(mux)
 	c.apiRoutes(mux)
+	mux.HandleFunc("POST /api/chats/{id}/seen", c.auth(c.handleChatSeen))
 	mux.HandleFunc("POST /api/chats/{id}/react", c.auth(c.handleChatReact))
 	mux.HandleFunc("POST /api/chats/{id}/regenerate", c.auth(c.once(c.handleChatRegenerate)))
 	mux.HandleFunc("POST /api/chats/{id}/opinion", c.auth(c.once(c.handleChatOpinion)))
@@ -1034,6 +1042,8 @@ func (c *Controller) beginAnswerLocked(ch *Chat, alts []ChatAlt, ver int) {
 		}
 		if report {
 			c.threadAnswered(ch, msg)
+		} else if stops(msg) && ch.parentID() != "" { // an answer to the owner in their own thread
+			c.noticeLater(ch.parentID())
 		}
 	}()
 }

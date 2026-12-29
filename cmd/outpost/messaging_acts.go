@@ -86,6 +86,7 @@ type msgHeld struct {
 type msgLate struct {
 	link                      msgLink
 	event, title, text, tasks string
+	page                      string // what Open shows, without a task
 	at                        time.Time
 }
 
@@ -311,7 +312,7 @@ func (c *Controller) openBtn(page string) []msgBtn {
 var msgClusterEvents = map[string]bool{"node_offline": true, "backup_failed": true, "disk_low": true, "update_failed": true, "model_failed": true}
 
 // msgAlert sends a notification to the people it is for (deliverNotificationTo has checked that the event is on).
-func (c *Controller) msgAlert(owner, event, title, text, taskID string) {
+func (c *Controller) msgAlert(owner, event, title, text, taskID, page string) {
 	m := &c.msgr
 	m.mu.Lock()
 	links := make([]msgLink, 0, len(m.st.Links))
@@ -327,7 +328,7 @@ func (c *Controller) msgAlert(owner, event, title, text, taskID string) {
 			continue
 		}
 		if owns(l.User, owner) || taskID == "" && owner == "" && msgClusterEvents[event] && u.isAdmin() {
-			c.msgSendAlert(msgLate{link: l, event: event, title: title, text: text, tasks: taskID, at: time.Now()}, false)
+			c.msgSendAlert(msgLate{link: l, event: event, title: title, text: text, tasks: taskID, page: page, at: time.Now()}, false)
 		}
 	}
 }
@@ -433,11 +434,11 @@ func (s *msgSess) alert(a msgLate, late bool) error {
 			return s.sendDone(t)
 		}
 	}
-	o := msgOut{Title: map[string]string{"failed": "Failed: ", "cap": "Paused: ", "stalled": "No progress: "}[a.event] + a.title, Text: a.text}
+	o := msgOut{Title: map[string]string{"failed": "Failed: ", "question": "Question: ", "cap": "Paused: ", "stalled": "No progress: "}[a.event] + a.title, Text: a.text}
 	if late {
 		o.Text = sentence(o.Text) + " (Sent late: this was at " + a.at.Format("Jan 2, 15:04") + ", when there was no connection.)"
 	}
-	page := firstNonEmpty(eventPage[a.event], "nodes")
+	page := firstNonEmpty(a.page, eventPage[a.event], "nodes")
 	if a.tasks != "" {
 		page = "tasks/" + a.tasks
 	}

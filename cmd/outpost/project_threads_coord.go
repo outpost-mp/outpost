@@ -350,8 +350,30 @@ func reportsUp(msgs []ChatMsg) bool {
 // (project_status_post.go).
 var threadReports = struct {
 	sync.Mutex
-	m map[string]*threadBatch
-}{m: map[string]*threadBatch{}}
+	m   map[string]*threadBatch
+	way map[*threadBatch]string // taken out of m and not in the project chat yet, which may be busy for long
+}{m: map[string]*threadBatch{}, way: map[*threadBatch]string{}}
+
+// reportsOnTheWay is the threads and tasks that the project chat is about to be told of.
+func reportsOnTheWay(parent string) map[string]bool {
+	threadReports.Lock()
+	defer threadReports.Unlock()
+	ids := map[string]bool{}
+	add := func(b *threadBatch) {
+		for _, it := range b.items {
+			ids[it.id] = true
+		}
+	}
+	if b := threadReports.m[parent]; b != nil {
+		add(b)
+	}
+	for b, to := range threadReports.way {
+		if to == parent {
+			add(b)
+		}
+	}
+	return ids
+}
 
 type threadBatch struct {
 	c     *Controller
@@ -492,8 +514,17 @@ func (c *Controller) flushThreadReports(parent string) {
 	}
 	items = b.items // with anything that arrived while the status was read
 	delete(threadReports.m, parent)
+	threadReports.way[b] = parent
 	threadReports.Unlock()
+	defer func() {
+		threadReports.Lock()
+		delete(threadReports.way, b)
+		threadReports.Unlock()
+	}()
 	post = c.statusPostFor(parent, items)
+	if post != nil && post.Needs+post.Failed > 0 {
+		c.noticeLater(parent)
+	}
 	if allNeeds(items) {
 		c.postStatus(parent, items)
 		return

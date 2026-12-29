@@ -220,6 +220,7 @@ async function chatLoad(id) {
   chatEditBack(id);
   chatEditRescue();
   chatRender();
+  seenNow();
   chatStream(id);
   if (chatProject && typeof pjConvChanged === 'function') pjConvChanged(chatCur);
   chatQueueFlush();
@@ -559,7 +560,8 @@ let chatFrom = 0, chatFromId = ''; // the first message drawn, and of which chat
 function chatFirstShown() {
   const n = chatCur.messages.length;
   if (chatFromId !== chatCur.id || chatFrom > Math.max(0, n - 20)) { chatFromId = chatCur.id; chatFrom = n > CHAT_ROWS * 1.5 ? n - CHAT_ROWS : 0; }
-  return chatFrom;
+  const sum = chatProject ? chatCur.messages.findLastIndex((m) => m.catch) : -1; // what a catch-up folds counts for nothing
+  return sum >= chatFrom - CHAT_ROWS && sum >= 0 && sum < chatFrom ? sum : chatFrom;
 }
 function chatShowEarlier(to) { // draw the messages from index to on, and keep what is being read in place
   const box = $('chat-msgs'), fromEnd = box.scrollHeight - box.scrollTop;
@@ -591,13 +593,14 @@ function chatMsgsParts() { // the messages as HTML, one piece each
   // Project notices (instructions, planner, memory, uploads) fall between the messages by time; those before the first message are not shown.
   const evs = chatProject && typeof pjEventsFor === 'function' && chatCur.messages.length ? pjEventsFor().filter((e) => new Date(e.at) >= new Date(chatCur.messages[from].at)) : [];
   const evsBefore = (t) => { let h = ''; while (n < evs.length && (t === null || new Date(evs[n].at) < t)) h += pjEventLine(evs[n++]); return h; };
+  const gone = catchHidden();
   const out = chatCur.messages.slice(from).map((m, k) => {
-    const i = from + k;
+    const i = from + k, sum = m.catch ? catchBlock(m) : '', top = sum && !m.catch.below ? sum : '', foot = sum && m.catch.below ? sum : '';
     const d = m.at ? new Date(m.at) : null;
     const key = d && !isNaN(d) ? d.toDateString() : '';
     const sep = key && key !== prev ? `<div class="chat-day"><span>${esc(chatDayLabel(m.at))}</span></div>` : '';
     if (key) prev = key;
-    return (d && !isNaN(d) ? evsBefore(d) : '') + sep + (m.id === chatNewId ? '<div class="chat-day pj-new"><span>New</span></div>' : '') + chatBubble(m, i) + (i === 0 && chatProject && chatCur.parent_id && typeof pjThreadCard === 'function' ? pjThreadCard() : '');
+    return (d && !isNaN(d) ? evsBefore(d) : '') + sep + top + (gone.has(m.id) ? '' : (m.id === chatNewId && !top ? '<div class="chat-day pj-new"><span>New</span></div>' : '') + chatBubble(m, i)) + foot + (i === 0 && chatProject && chatCur.parent_id && typeof pjThreadCard === 'function' ? pjThreadCard() : '');
   });
   const more = from ? `<p class="chat-earlier"><button type="button" class="link-btn" data-earlier>Show ${Math.min(CHAT_ROWS * 2, from)} earlier messages</button> · ${from.toLocaleString()} not shown</p>` : '';
   return [more, ...out, evsBefore(null)];

@@ -439,7 +439,7 @@ data until the space is reused, as with any program. Use an encrypted disk for t
 
 ## Notifications
 
-**Settings → Display and alerts → Notifications** sends a message when the planner asks a question, a plan is ready to approve,
+**Settings → Display and alerts → Notifications** sends a message when the planner or a thread asks a question, a plan is ready to approve,
 a task finishes or fails, the spending cap (the task's or the monthly one) pauses a task, a task makes no progress for 15 minutes (it is flagged in its log, not stopped), a node has been offline for 5 minutes (with what was seen as it went), a nightly
 backup fails its check, the controller's disk is nearly full, a node update or rollback fails, or a model
 download, copy or load fails. Each event can be switched off. A **weekly report** (off until ticked; Mondays at the

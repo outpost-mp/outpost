@@ -607,7 +607,7 @@ func TestMessagingUnlinksWhoBlockedTheBot(t *testing.T) {
 	s.mu.Lock()
 	s.fail["sendMessage"] = 403
 	s.mu.Unlock()
-	c.msgAlert("", "node_offline", "Node offline", "gpu-box", "")
+	c.msgAlert("", "node_offline", "Node offline", "gpu-box", "", "")
 	c.msgr.mu.Lock()
 	defer c.msgr.mu.Unlock()
 	if len(c.msgr.st.Links) != 0 || len(c.msgr.late) != 0 {

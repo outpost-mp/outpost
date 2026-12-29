@@ -230,5 +230,8 @@ func (p *StatusPost) plainText() string {
 			b.WriteString(" " + l)
 		}
 	}
+	if p.More > 0 {
+		fmt.Fprintf(&b, "\n- and %d more", p.More)
+	}
 	return b.String()
 }
