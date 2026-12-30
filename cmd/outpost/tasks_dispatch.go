@@ -566,6 +566,12 @@ func (c *Controller) runSubtask(ctx context.Context, t *Task, spec PlanSubtask, 
 	return c.commitSubtask(t, spec, node, res)
 }
 
+// fitsInTime says whether a node writing tps tokens a second (0: unknown) finishes an answer of that many tokens well
+// within the time a call may take.
+func fitsInTime(tokens int, tps float64) bool {
+	return tps <= 0 || float64(tokens) < tps*inferTimeout.Seconds()*2/3
+}
+
 // errTooWeak ends a subtask on a model that twice left files out while a stronger one is ready. A third try on a tiny
 // model nearly always fails the same way.
 var errTooWeak = errors.New("two answers without the files")
@@ -619,6 +625,7 @@ func (c *Controller) generateSubtask(ctx context.Context, t *Task, spec PlanSubt
 	kept := map[string]string{} // files earlier answers finished
 	cutWarned := map[string]bool{}
 	short := map[string]bool{} // files whose new version was sent back for being much shorter
+	cuts := 0                  // answers that stopped at the length limit
 	var lastErr error
 	for attempt := 1; attempt <= workerAttempts; attempt++ {
 		user, shown := c.subtaskPrompt(t, spec, budget-len(feedback), answer, true)
@@ -671,6 +678,8 @@ func (c *Controller) generateSubtask(ctx context.Context, t *Task, spec PlanSubt
 			}
 		}
 		if len(missing) > 0 {
+			saved := len(got) > len(kept) // this answer finished a file, so the next one is asked for less
+			stuck := false                // cut off, and the next try would be asked the same way with the same room
 			lastErr = fmt.Errorf("missing %s", strings.Join(missing, ", "))
 			why := "" // for the model: what was wrong with what the answer had for them
 			for _, f := range missing {
@@ -697,20 +706,29 @@ func (c *Controller) generateSubtask(ctx context.Context, t *Task, spec PlanSubt
 				// rest and give the answer as much room as the context allows.
 				lastErr = fmt.Errorf("the answer reached its length limit (%d tokens) before %s was complete: split the file, or load the model with a bigger context", maxOut, strings.Join(missing, ", "))
 				// More room is for new files. One that exists is changed in place from now on, which is short.
+				cuts++
 				answer = 0
 				inPlace := !slices.ContainsFunc(missing, func(f string) bool { sf, exists := shown[f]; return !exists || !sf.part && asked.rewrites(f) })
-				if inPlace {
-					t.logf("warn", "%s: that answer was cut off at %d tokens before %s was complete; asking for only the lines that change.", spec.ID, maxOut, strings.Join(missing, ", "))
-				} else {
-					t.logf("warn", "%s: that answer was cut off at %d tokens before %s was complete; giving it more room.", spec.ID, maxOut, strings.Join(missing, ", "))
+				// Edits that are cut off again get more room too, if the answer was writing them. One with no edit block
+				// in it was only talking, or wrote the whole file after all: more room is more of that.
+				room := min(maxOut*2, ctxTokens/2)
+				grow := room > maxOut && (!inPlace || cuts > 1 && strings.Contains(resp.Text, "<<<EDIT ") && fitsInTime(room, resp.TokensPerSec))
+				next := ""
+				switch {
+				case grow:
+					next = "; giving it more room"
+				case cuts == 1:
+					next = "; asking for only the lines that change"
 				}
+				t.logf("warn", "%s: that answer was cut off at %d tokens before %s was complete%s.", spec.ID, maxOut, strings.Join(missing, ", "), next)
+				stuck = cuts > 1 && !grow && !saved
 				feedback = "\n\nYour previous answer was too long and was cut off before these files were complete: " + strings.Join(missing, ", ") +
 					". Write only these files now, each one complete, and keep them compact."
 				if slices.ContainsFunc(missing, isTestFilePath) {
 					feedback += " Write far fewer tests: at most 6, one per thing the user asked for."
 				}
-				if !inPlace {
-					maxOut = min(maxOut*2, ctxTokens/2)
+				if grow {
+					maxOut = room
 				}
 				budget = (ctxTokens-maxOut)*3 - len(workerSystem) - 1500
 			}
@@ -719,9 +737,19 @@ func (c *Controller) generateSubtask(ctx context.Context, t *Task, spec PlanSubt
 				return sf.edit || exists && resp.Cut && !asked.rewrites(f)
 			}) {
 				feedback = "\n\nYour previous answer had nothing usable for: " + strings.Join(missing, ", ") + "." + why + "\n\nWhat was usable is saved. Answer again for these files only."
+				if resp.Cut && !resp.Looped { // without this the model is not told why, and writes as much again
+					feedback += " It was cut off for being too long: think briefly, explain nothing, and keep each edit block to the few lines that change."
+				}
 			}
-			if primary && attempt == 2 && len(kept) == 0 && c.strongerReady(t, spec, node) {
+			if primary && (attempt == 2 || stuck) && len(kept) == 0 && c.strongerReady(t, spec, node) {
 				return nil, fmt.Errorf("%w (%v)", errTooWeak, lastErr)
+			}
+			if stuck {
+				if !t.cloudPlanner() {
+					// The planner writes it now: another try here would end at the same place.
+					return nil, lastErr
+				}
+				temp = 0.6 // a paid planner is not asked any sooner, so the last try at least does not run the same way
 			}
 			feedback += savedFilesText(spec.Files, kept, budget/3)
 			continue

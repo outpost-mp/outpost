@@ -308,6 +308,13 @@ the check is the first part of the command). It passes when it exits 0, so a com
 `test -z "$(...)"` wrapper. A project with no tests still runs the check. It is not a hook system: one command, run once per test
 round, and nothing runs when a file is written.
 
+**When an answer is cut off.** A worker that does not finish its files is asked again, at most three tries, with the files it did
+finish kept. If the answer reached its length limit, the next try is not the same request: it is told why, an existing file is
+changed line by line instead of written out again, and it gets more room where the model's context allows (for edits, only when it
+was cut off while writing them). If it is cut off again and nothing else can change, a stronger model that is ready takes over,
+or a planner on your nodes writes the files at once instead of after a third try. A paid planner is never asked sooner than
+after the third try; that try only runs a little differently.
+
 **When the tests fail**, the planner gets its fix rounds (3 unless changed). Each round sees the test output and
 which files earlier rounds changed, and your request in your own words, and works as an agent (below). It treats the tests as the
 specification and only edits a test that is clearly wrong or expects something you did not ask for. When it changes a test, the task's log says so.
