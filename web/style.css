@@ -2230,10 +2230,10 @@ body.is-user .ro-banner { display: block; margin: 0 0 12px; }
 .pj-ago, .pj-fwd { font-size: 12px; color: var(--muted); text-align: right; margin-top: 4px; }
 .pj-fwd a { color: inherit; }
 .pj-stepcard { border: 1px solid var(--line, var(--tint)); border-radius: 12px; padding: 8px 14px; margin: 14px 0; display: flex; flex-direction: column; }
-.pj-step { display: flex; align-items: center; gap: 10px; padding: 5px 0; color: var(--ink); text-decoration: none; min-width: 0; }
-.pj-step .pj-step-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pj-step.done .pj-step-t { color: var(--muted); text-decoration: line-through; }
-.pj-step .pj-tmeta { margin-left: auto; color: var(--muted); font-size: 12.5px; white-space: nowrap; }
+.pj-stepcard .pj-step { display: flex; align-items: center; gap: 10px; padding: 5px 0; color: var(--ink); text-decoration: none; min-width: 0; }
+.pj-stepcard .pj-step .pj-step-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pj-stepcard .pj-step.done .pj-step-t { color: var(--muted); text-decoration: line-through; }
+.pj-stepcard .pj-step .pj-tmeta { margin-left: auto; color: var(--muted); font-size: 12.5px; white-space: nowrap; }
 .pj-ck { width: 16px; text-align: center; color: var(--muted); flex: none; }
 .pj-ck.done { color: var(--good); } .pj-ck.needs { color: var(--accent); font-weight: 700; }
 
@@ -3161,3 +3161,17 @@ html.fv-right .fv.beside { left: calc(100vw - var(--fv-w)); }
 .pj-heard-t a { color: inherit; }
 .pj-heard-d { color: var(--muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 @media (max-width: 520px) { .fv-copy, .fv-bar .fv-n { display: none; } .fv-name { min-width: 80px; } }
+
+/* ---- Project chat polish (2026-12-30) ---- */
+/* A narrow message box with nothing but +, Dictate, the model and Send (the project chat and its threads) is one row:
+   the model keeps its own width instead of being stretched over a row of its own. Files or a skill bring the wrap back. */
+@container compose (min-width: 300px) and (max-width: 620px) {
+  .chat-bar:has(#pj-mode.hidden):has(#chat-chips:empty) { flex-wrap: nowrap; }
+  .chat-bar:has(#pj-mode.hidden):has(#chat-chips:empty)::before { content: none; }
+}
+/* also in the thread's frame, which is narrow enough for the phone rules that stretch it */
+.chat-bar:has(#pj-mode.hidden) > #pick-btn { flex: 0 1 auto; min-width: 0; }
+/* The threads an answer started sit close under it (its hover buttons already leave a row between). */
+.pj-answer + .pj-cards-under { margin-top: -10px; }
+/* Project settings: every section starts at the same height, whether its first line is a label or a note. */
+#pj-set-body [data-sec] > :first-child { margin-top: 12px; }

@@ -87,12 +87,11 @@ async def main():
         # 4. A project with its conversation and Threads panel
         pid = (await pg.evaluate(POST, ["/api/projects", {"name": "Word tools"}]))["id"]
         await pg.goto(U + "/#/projects/" + pid); await pg.wait_for_selector("#chat-text")
-        await pg.fill("#chat-text", "Please review the README and tell me what to add")
+        await pg.fill("#chat-text", "Compare the stores and review the README")
         await pg.click("#chat-send")
-        await until(pg, f"/^#\\/projects\\/{pid}\\/pane\\/chat_/.test(location.hash)")
         await until(pg, "chatCur && chatCur.messages.some((m) => (m.threads || []).length)")
-        await pg.wait_for_timeout(4000)
-        await pg.goto(U + "/#/projects/" + pid); await pg.wait_for_timeout(2500)
+        await pg.wait_for_selector("#chat-msgs .ask-card", timeout=90000)  # the threads' report, with the question as a card
+        await pg.wait_for_timeout(1500)
         await shot(pg, "project-dark")
 
         # 5. Models
