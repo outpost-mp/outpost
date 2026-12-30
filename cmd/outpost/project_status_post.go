@@ -47,6 +47,8 @@ type StatusItem struct {
 	Check string   `json:"check,omitempty"` // what the controller knows is not checked, whatever a model says of it
 	Ask   *AskCard `json:"ask,omitempty"`   // the question it waits with, answered on the page (project_ask.go)
 	Work  bool     `json:"work,omitempty"`  // a thread that ran a task, whose next step the project chat may start
+
+	outside bool // statusNow: this row's text may come from outside the cluster
 }
 
 var (
@@ -237,12 +239,12 @@ func (c *Controller) addWaiting(post *StatusPost, p *Project, uid string) {
 	for _, si := range now.Items {
 		if si.State == "needs" && !listed[si.ID] {
 			titles = append(titles, `"`+clip(listName(si.Title), 60)+`"`)
+			post.outside = post.outside || si.outside // of the named rows only
 		}
 	}
 	if len(titles) == 0 {
 		return
 	}
-	post.outside = post.outside || now.outside // a title may come from a thread that read outside text
 	more := ""
 	if n := len(titles) - 3; n > 0 {
 		titles, more = titles[:3], fmt.Sprintf(" and %d more", n)

@@ -162,7 +162,7 @@ func taskDigest(t *Task, id, title, status string) string {
 	b.WriteString("\n")
 	// Without this a model that reads "plan first" above the built work says it was built without leave.
 	if slices.ContainsFunc(t.Messages, func(m TaskMessage) bool {
-		return m.Round == t.Round && m.Kind == "event" && strings.HasPrefix(m.Text, planApprovedEvent)
+		return m.Round == t.Round && m.Kind == "event" && approvedPlanEvent(m.Text)
 	}) {
 		b.WriteString("The owner saw this task's plan and approved it, and only then was it built. If they asked to see a plan first, that was done: do not say it was built without their leave, and do not ask whether to keep or undo it for that reason.\n")
 	}

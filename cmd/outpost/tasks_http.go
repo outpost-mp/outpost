@@ -843,7 +843,16 @@ func (c *Controller) handleApproveTask(w http.ResponseWriter, r *http.Request) {
 }
 
 // planApprovedEvent starts the line that a task's conversation gets when a person approves its plan (taskDigest reads it).
-const planApprovedEvent = "You approved the plan"
+const (
+	planApprovedEvent = "You approved the plan"
+	editedPlanEvent   = "You approved the edited plan."
+)
+
+// approvedPlanEvent: a person approved this round's plan. Running a finished plan again does not count: the first build
+// of it may have started on its own.
+func approvedPlanEvent(text string) bool {
+	return text == editedPlanEvent || strings.HasPrefix(text, planApprovedEvent) && !strings.HasPrefix(text, planApprovedEvent+" again")
+}
 
 // approveOpts is one approval of a waiting plan.
 type approveOpts struct {

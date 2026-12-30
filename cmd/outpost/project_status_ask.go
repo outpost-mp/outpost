@@ -186,6 +186,7 @@ func (c *Controller) statusNow(p *Project, uid, only string) *StatusPost {
 			if r.State != state || only == "" && (state == "done" || state == "failed") && now.Sub(r.at) > statusAskRecent {
 				continue
 			}
+			r.StatusItem.outside = r.outside
 			post.Items = append(post.Items, r.StatusItem)
 			post.outside = post.outside || r.outside
 		}

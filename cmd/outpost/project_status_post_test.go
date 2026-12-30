@@ -185,3 +185,14 @@ func TestTaskDigestSaysApprovedAndTested(t *testing.T) {
 		t.Error(got)
 	}
 }
+
+func TestApprovedPlanEvent(t *testing.T) {
+	for text, want := range map[string]bool{
+		planApprovedEvent + ".": true, planApprovedEvent + " with a $2 cap.": true, editedPlanEvent: true,
+		planApprovedEvent + " again; it runs from the start as request 2.": false, "Started on its own.": false,
+	} {
+		if approvedPlanEvent(text) != want {
+			t.Errorf("%q", text)
+		}
+	}
+}

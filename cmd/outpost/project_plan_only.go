@@ -15,21 +15,27 @@ const (
 	planOnlyHint = ` When the owner asks for a plan and not yet for the work, start the task all the same with "Plan only" as its first line: its plan then waits for their approval.`
 )
 
-// noBuildPat: words that hold back the work itself. What follows the verb decides it: "don't build it" and "don't change
-// anything yet" do, while "don't change the README", "don't write any tests", "don't change the code" and "without
-// changing it" only limit work that is asked for.
+// noBuildPat: words that hold back the work itself. When unsure it holds: a plan that waits costs a click, work that was
+// not wanted costs more. "Not yet", "until" or "without my ok" hold whatever is named. Without such a word, "don't build
+// it" holds, while "don't change the README", "don't write any tests", "don't change the code" and "without changing it"
+// only limit work that is asked for.
 const (
-	workObj  = `(?:it|this|that|anything|any of (?:it|this|that)|(?:the |any )?code|any (?:files|changes)|the (?:thing|feature|change|work))`
-	stopHere = `(?:\s*(?:[.!?;:,)\n—–]|$)|\s+-\s)`                                  // the clause ends
-	waitMore = `\s+(?:yet|just yet|for now|right now|until|till|before (?:i|we))\b` // or says for how long
-	noBuild  = `\b(?:do not|don'?t|don’t) `
+	noVerb  = `\b(?:do not|don'?t|don’t) `
+	anyVerb = `(?:build|implement|code|write|start|change|do)`
+	// stopHere: the clause ends, or goes on with something that does not narrow it.
+	stopHere = `(?:\s*(?:[.!?;:,()\[\]*_"'”…—–\n]|$)|\s+-\s|\s+(?:at all|or|and|for this)\b)`
+	notYet   = `(?:yet|until|till|unless|before|without (?:my|me)|so (?:that )?i can|for now|right now|just now|now|first|today|and wait)\b`
+	allOfIt  = `(?:anything|any (?:work|code|files|changes))`
 
-	noBuildPat = noBuild + `(?:build|implement|code) ` + workObj + `(?:` + stopHere + `|` + waitMore + `)` +
-		`|` + noBuild + `do (?:it|this|that|anything)(?:` + stopHere + `|` + waitMore + `)` +
-		`|` + noBuild + `write (?:any code|code|the code)(?:` + stopHere + `|` + waitMore + `)` +
-		`|` + noBuild + `(?:build|implement|code|write|start|change|do) ` + workObj + waitMore +
-		`|(?:` + noBuild + `change|\bwithout changing) anything` + stopHere + // "else" or "in it" after it is a limit
-		`|\bwithout (?:building|implementing) ` + workObj + `(?:` + stopHere + `|` + waitMore + `)`
+	noBuildPat = noVerb + anyVerb + `\b[^.!?;,\n]{0,60}?\b` + notYet +
+		`|` + noVerb + `(?:build|implement|code) (?:it|this|that|any|anything|the)\b` +
+		`|` + noVerb + `(?:build|implement)` + stopHere +
+		`|` + noVerb + `(?:start|do) (?:it|this|that|` + allOfIt + `|the work)` + stopHere +
+		`|` + noVerb + `start` + stopHere +
+		`|` + noVerb + `write (?:it|this|that|the code|` + allOfIt + `)` + stopHere +
+		`|` + noVerb + `change ` + allOfIt + stopHere +
+		`|\bwithout (?:building|implementing) (?:it|this|that|any|anything)\b` +
+		`|\bwithout (?:changing|starting) ` + allOfIt + stopHere
 )
 
 var (
