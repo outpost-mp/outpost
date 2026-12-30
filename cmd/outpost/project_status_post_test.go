@@ -196,3 +196,13 @@ func TestApprovedPlanEvent(t *testing.T) {
 		}
 	}
 }
+
+// What waits from before and read outside text is counted, not quoted, so the post is not marked for it.
+func TestStatusPostCountsOutsideWork(t *testing.T) {
+	c, _, main, ths, _ := projectWithThreads(t, "Read the page", "Quiet")
+	ths[0].Messages = []ChatMsg{{Role: "user", Text: "x"}, {Role: "assistant", Text: "Shall I go on?", Outside: true, At: time.Now()}}
+	post := c.statusPostFor(main.ID, []threadReport{{id: ths[1].ID}})
+	if post.outside || post.Summary != "Still waiting for you from before: 1 thread or task." {
+		t.Errorf("%v %q", post.outside, post.Summary)
+	}
+}

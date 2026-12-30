@@ -235,21 +235,29 @@ func (c *Controller) addWaiting(post *StatusPost, p *Project, uid string) {
 		listed[si.ID] = true
 	}
 	var titles []string
-	now := c.statusNow(p, uid, "")
-	for _, si := range now.Items {
-		if si.State == "needs" && !listed[si.ID] {
+	total := 0
+	for _, si := range c.statusNow(p, uid, "").Items {
+		if si.State != "needs" || listed[si.ID] {
+			continue
+		}
+		total++
+		// A title of work that read outside text is counted, not quoted: quoting it would mark this post, and hold the
+		// work that its report starts, for something the post is not about.
+		if !si.outside && len(titles) < 3 {
 			titles = append(titles, `"`+clip(listName(si.Title), 60)+`"`)
-			post.outside = post.outside || si.outside // of the named rows only
 		}
 	}
-	if len(titles) == 0 {
+	if total == 0 {
 		return
 	}
-	more := ""
-	if n := len(titles) - 3; n > 0 {
-		titles, more = titles[:3], fmt.Sprintf(" and %d more", n)
+	named := strings.Join(titles, ", ")
+	switch n := total - len(titles); {
+	case len(titles) == 0:
+		named = countNoun(n, "thread or task", "threads or tasks")
+	case n > 0:
+		named += fmt.Sprintf(" and %d more", n)
 	}
-	post.Waiting = "Still waiting for you from before: " + strings.Join(titles, ", ") + more + "."
+	post.Waiting = "Still waiting for you from before: " + named + "."
 	if post.Needs == 0 {
 		post.Summary = post.Waiting
 	} else {
