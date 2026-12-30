@@ -195,7 +195,11 @@ func OpenRouterEstimate(model string, inputChars, maxOut int) float64 {
 	if m.maxOut > 0 {
 		maxOut = min(maxOut, m.maxOut) // as the request itself is cut to
 	}
-	return float64(inputChars/3)*m.inTok + float64(maxOut)*m.outTok
+	inTok := m.inTok
+	if strings.HasPrefix(model, "anthropic/") {
+		inTok *= 1.25 // callOpenRouter has these keep the prompt in their cache, and writing it there costs more
+	}
+	return float64(inputChars/CharsPerToken)*inTok + float64(maxOut)*m.outTok
 }
 
 func OpenRouterLabel(model string) string {
