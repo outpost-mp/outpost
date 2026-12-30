@@ -197,19 +197,44 @@ func hashFile(path string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-// dropArtifacts forgets the files registered for a job.
-func (n *Node) dropArtifacts(jobID string) {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	for k := range n.artifacts {
-		if strings.HasPrefix(k, jobID+"/") {
-			delete(n.artifacts, k)
+// artifactWorkspace is the workspace that a collected file (its key in Node.artifacts, and its path) is in. Several jobs
+// can share one, so the job's own is only the answer for a file that is in none.
+func (n *Node) artifactWorkspace(key, p string) string {
+	if rel, err := filepath.Rel(n.workRoot, p); err == nil {
+		if ws, _, in := strings.Cut(filepath.ToSlash(rel), "/"); in && validWSID(ws) {
+			return ws
 		}
+	}
+	job, _, _ := strings.Cut(key, "/")
+	return "ws_" + job
+}
+
+// dropArtifacts forgets the files that jobs left in a workspace for the controller to fetch.
+func (n *Node) dropArtifacts(wsID string) {
+	var gone []string
+	n.mu.Lock()
+	for k, p := range n.artifacts {
+		if n.artifactWorkspace(k, p) == wsID {
+			delete(n.artifacts, k)
+			gone = append(gone, p)
+		}
+	}
+	n.mu.Unlock()
+	n.peerForget(gone)
+}
+
+// peerForget makes the peer server forget files that were just taken off n.artifacts: it keeps their hashes by path.
+func (n *Node) peerForget(paths []string) {
+	n.peer.mu.Lock()
+	srv := n.peer.srv
+	n.peer.mu.Unlock()
+	if srv != nil && len(paths) > 0 {
+		srv.Forget(paths...)
 	}
 }
 
-// resolveArtifact maps "art/<job>/<path>" to a collected file. It is asked for each piece the controller fetches, so the
-// job's folder counts as in use: a big file over a slow link takes longer than an unused folder is kept (workspaceTTL).
+// resolveArtifact maps "art/<job>/<path>" to a collected file. It is asked for each piece the controller fetches, so its
+// workspace counts as in use: a big file over a slow link takes longer than an unused folder is kept (workspaceTTL).
 func (n *Node) resolveArtifact(id string) (string, bool) {
 	key, ok := strings.CutPrefix(id, "art/")
 	if !ok {
@@ -218,9 +243,11 @@ func (n *Node) resolveArtifact(id string) (string, bool) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	p, ok := n.artifacts[key]
-	job, _, _ := strings.Cut(key, "/")
-	if _, kept := n.wsLastUsed["ws_"+job]; ok && kept {
-		n.wsLastUsed["ws_"+job] = time.Now()
+	if ok {
+		ws := n.artifactWorkspace(key, p)
+		if _, kept := n.wsLastUsed[ws]; kept {
+			n.wsLastUsed[ws] = time.Now()
+		}
 	}
 	return p, ok
 }

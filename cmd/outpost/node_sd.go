@@ -39,6 +39,19 @@ type sdRuntimeRecord struct {
 	ServerPath string `json:"server_path"`
 }
 
+// sweepSDKeys deletes the key files (ensureOnce) of picture servers that an earlier node left when it crashed or was
+// killed. Call it with the node's lock held and before a picture server may start.
+func sweepSDKeys(dataDir string) {
+	entries, _ := os.ReadDir(dataDir)
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), sdKeyPrefix) {
+			_ = os.Remove(filepath.Join(dataDir, e.Name()))
+		}
+	}
+}
+
+const sdKeyPrefix = "sd-key-"
+
 func (n *Node) currentSD() *sdRuntimeRecord {
 	var r sdRuntimeRecord
 	if !readRuntimeRecord(filepath.Join(n.sdDir(), "current.json"), &r) || r.ServerPath == "" {
@@ -313,7 +326,7 @@ func (m *sdMgr) ensureOnce(ctx context.Context, spec GenSpec, modelDir string) e
 	var keyFile, key string
 	if sdSupportsKeyFile(rt.ServerPath) {
 		key = randHex(16)
-		keyFile = filepath.Join(m.n.dataDir, "sd-key-"+randHex(4))
+		keyFile = filepath.Join(m.n.dataDir, sdKeyPrefix+randHex(4))
 		if err := os.WriteFile(keyFile, []byte(key+"\n"), 0o600); err != nil {
 			return err
 		}

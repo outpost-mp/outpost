@@ -1,7 +1,7 @@
 package main
 
 import (
-	"context"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -98,16 +99,47 @@ func (n *Node) clearGPUCheck() {
 	go n.resendHello()
 }
 
+// gpuBench is the llama-bench that a check runs. stopServers ends it with the model servers: one that outlived the node
+// kept the graphics card full while the next node loaded its model.
+type gpuBench struct {
+	turn sync.Mutex // one check at a time: two would slow each other down, and the result is kept
+	mu   sync.Mutex
+	srv  *child
+	cut  bool // stop ended srv
+}
+
+// benchStop: a program that is stuck in a broken driver must not hold up the node's restart, or every later load.
+var benchStop = childStop{giveUp: 10 * time.Second}
+
+// errBenchOver says that a run was ended because its load was replaced or the node leaves. It says nothing about the card.
+var errBenchOver = errors.New("the speed check was ended")
+
+// stop ends the run and returns when it has ended.
+func (b *gpuBench) stop() {
+	b.mu.Lock()
+	c := b.srv
+	b.cut = c != nil
+	b.mu.Unlock()
+	c.stop()
+}
+
 // ensureGPUCheck runs the check if this build and GPU set have none yet, and returns the
-// result (nil when no check applies). It is called with no llama-server running, so the
-// GPU is free.
-func (n *Node) ensureGPUCheck(rt *runtimeRecord, model string, waiting bool) *GPUCheck {
+// result (nil when no check applies, or when it was ended early). It is called with no llama-server running, so the
+// GPU is free. over says that the load which asks was replaced: the check then makes room for the newer one.
+func (n *Node) ensureGPUCheck(rt *runtimeRecord, model string, waiting bool, over func() bool) *GPUCheck {
 	hw := detectHardware()
 	gpus := hw.checkGPUs()
 	if !gpuCheckWanted(rt.Variant, gpus) {
 		return nil
 	}
 	key := gpuCheckKey(rt, gpus)
+	if !waiting { // a request that waits for its model never times anything
+		n.bench.turn.Lock()
+		defer n.bench.turn.Unlock()
+		if over() {
+			return nil
+		}
+	}
 	last := n.savedGPUCheck(key)
 	if last != nil && (waiting || !gpuCheckAgain(last, benchPath(rt), n.gpuCheckModel(gpuCheckLimit(gpus, hw.RAMBytes)), time.Now())) {
 		return last
@@ -131,7 +163,11 @@ func (n *Node) ensureGPUCheck(rt *runtimeRecord, model string, waiting bool) *GP
 		return &GPUCheck{Skipped: "a request waits for this load"} // the next ordinary load times the card
 	}
 	n.opStatus("model.load", model, "checking GPU speed", 0, 0, "")
-	c := n.runGPUCheck(rt, gpus, hw.RAMBytes)
+	c := n.runGPUCheck(rt, gpus, hw.RAMBytes, over)
+	if c == nil {
+		log.Printf("GPU speed check: ended early; the next load does it")
+		return nil
+	}
 	c.Key, c.At = key, time.Now()
 	why := c.Skipped
 	if why == "" && c.GPUTPS == 0 && (last == nil || last.Older == "") { // something else can have used the card: believed the second time
@@ -190,7 +226,8 @@ func benchPath(rt *runtimeRecord) string {
 	return filepath.Join(filepath.Dir(rt.ServerPath), "llama-bench"+exeSuffix(runtime.GOOS))
 }
 
-func (n *Node) runGPUCheck(rt *runtimeRecord, gpus []GPUInfo, ramBytes uint64) *GPUCheck {
+// runGPUCheck times the card and the processor. It returns nil when that was ended early (errBenchOver).
+func (n *Node) runGPUCheck(rt *runtimeRecord, gpus []GPUInfo, ramBytes uint64, over func() bool) *GPUCheck {
 	bench := benchPath(rt)
 	if _, err := os.Stat(bench); err != nil {
 		return &GPUCheck{Skipped: "this llama.cpp build has no llama-bench, so speed cannot be measured: loading a model again installs the newest build, unless one is held under Settings → Updates"}
@@ -200,13 +237,19 @@ func (n *Node) runGPUCheck(rt *runtimeRecord, gpus []GPUInfo, ramBytes uint64) *
 		return &GPUCheck{Skipped: gpuCheckNoModel}
 	}
 	c := &GPUCheck{Model: modelOfFile(model)}
-	cpu, err := runLlamaBench(bench, model, "0")
+	cpu, err := n.bench.run(n, bench, model, "0", over)
+	if errors.Is(err, errBenchOver) {
+		return nil
+	}
 	if err != nil {
 		c.Skipped = "the CPU run failed: " + err.Error()
 		return c
 	}
 	c.CPUTPS = cpu
-	gpu, err := runLlamaBench(bench, model, "99")
+	gpu, err := n.bench.run(n, bench, model, "99", over)
+	if errors.Is(err, errBenchOver) {
+		return nil
+	}
 	if err != nil {
 		c.Slower, c.Note = true, "the GPU run failed: "+err.Error()
 		return c
@@ -282,24 +325,59 @@ func (n *Node) gpuCheckModel(limit int64) string {
 	return all[0].path
 }
 
-// runLlamaBench times generation for one -ngl setting and returns tokens per second.
-func runLlamaBench(bench, model, ngl string) (float64, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), gpuCheckTimeout)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, bench, "-m", model, "-ngl", ngl, "-p", "0", "-n", "32", "-r", "2", "-o", "json")
+// run times generation for one -ngl setting and returns tokens per second.
+func (b *gpuBench) run(n *Node, bench, model, ngl string, over func() bool) (float64, error) {
+	cmd := exec.Command(bench, "-m", model, "-ngl", ngl, "-p", "0", "-n", "32", "-r", "2", "-o", "json")
 	cmd.Dir = filepath.Dir(bench)
 	cmd.Env = llamaEnv(cmd.Dir)
-	cmd.WaitDelay = 5 * time.Second
+	var out bytes.Buffer
 	var errBuf strings.Builder
-	cmd.Stderr = &errBuf
-	out, err := cmd.Output()
-	if ctx.Err() != nil {
-		return 0, errors.New("timed out")
+	cmd.Stdout, cmd.Stderr = &out, &errBuf
+	c, err := n.startChild(cmd, benchStop)
+	if errors.Is(err, errLeaving) {
+		return 0, errBenchOver
 	}
 	if err != nil {
-		return 0, fmt.Errorf("%v: %s", err, lastLines(errBuf.String(), 2))
+		return 0, err
 	}
-	return parseLlamaBenchTG(out)
+	b.mu.Lock()
+	leaving := c.keep()
+	if leaving == nil {
+		b.srv, b.cut = c, false
+	}
+	b.mu.Unlock()
+	if leaving != nil {
+		c.kill()
+		return 0, errBenchOver
+	}
+	defer func() { b.mu.Lock(); b.srv = nil; b.mu.Unlock() }()
+	end := time.NewTimer(gpuCheckTimeout)
+	defer end.Stop()
+	look := time.NewTicker(100 * time.Millisecond)
+	defer look.Stop()
+	for {
+		select {
+		case <-c.exited:
+			b.mu.Lock()
+			cut := b.cut
+			b.mu.Unlock()
+			if cut {
+				return 0, errBenchOver
+			}
+			if c.err != nil {
+				return 0, fmt.Errorf("%v: %s", c.err, lastLines(errBuf.String(), 2))
+			}
+			return parseLlamaBenchTG(out.Bytes())
+		case <-end.C:
+			c.kill()
+			return 0, errors.New("timed out")
+		case <-look.C:
+			if over() {
+				c.kill()
+				return 0, errBenchOver
+			}
+		}
+	}
 }
 
 // parseLlamaBenchTG reads llama-bench's JSON output and returns the generation speed.

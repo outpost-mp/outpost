@@ -139,7 +139,9 @@ the Nodes page are fetched the same way: the controller keeps those over 1 MB fo
 newer ones need the room (8 GB for all commands together), and you download them from the command's dialog. A cancelled, timed-out or failed-build job's folder is
 deleted straight away, and anything left behind (for example after a controller restart) is deleted
 after 30 minutes, at node start, or after a minute without the controller. The folder of a command that
-is still running is never deleted, however long it runs. What stays on a node is
+is still running is never deleted, however long it runs. The temporary files of a command (`TMPDIR`, on Windows
+`TEMP`) are in a folder beside the job's and go with it, with the sandbox on or off. Without the sandbox, as on
+Windows and macOS, a program that writes to `/tmp` or your home folder by name still leaves its files there. What stays on a node is
 models, llama.cpp and stable-diffusion builds, toolchains Outpost installed, the Outpost binary, its
 settings and logs, and the clean package cache described next.
 
@@ -501,6 +503,7 @@ GPU (CUDA, ROCm, Vulkan) fails in the sandbox unless you list its devices in `OU
 (colon-separated, for example `/dev/dri:/dev/kfd` or `/dev/nvidia0:/dev/nvidiactl:/dev/nvidia-uvm`).
 A test that needs a local service can be given its socket the same way, for example
 `OUTPOST_SANDBOX_EXTRA_RW=/run/docker.sock`; a command that can use Docker can do anything on that machine.
+A path in that list that does not exist, such as a disk that is not mounted, is left out and not made.
 Where the node cannot give a command its own (*sockets* missing from the badge's list), `/dev/shm` is the machine's,
 and what Python, PyTorch, PostgreSQL or Chromium leave there is deleted once no command runs (other files stay until
 the machine restarts); terminals are closed: a test that needs one

@@ -531,7 +531,9 @@ func (l *llamaMgr) stopCore(allowed func() bool, clearCold bool, ticket int) (in
 	return epoch, true
 }
 
-// beginCheck marks a load's speed checks as running and returns the call that ends them. Only the
+// beginCheck marks a load's speed checks as running and returns the call that ends them. No request is taken meanwhile
+// (testingErrLocked): the checks stop and start the server. One that was taken before is seen by the first timing
+// (specBench), which then leaves the server alone. Only the
 // checks count, not the whole load: a load that is still hashing its model leaves the old one serving,
 // and that one may still be unloaded.
 func (l *llamaMgr) beginCheck() func() {
@@ -541,7 +543,11 @@ func (l *llamaMgr) beginCheck() func() {
 	return func() {
 		l.mu.Lock()
 		l.checking--
+		ready := l.stateLocked() == llamaReady
 		l.mu.Unlock()
+		if ready { // also the model of a newer load, which was up before this check noticed that it was replaced
+			l.n.pushHeartbeat()
+		}
 	}
 }
 
@@ -709,7 +715,12 @@ func (l *llamaMgr) loadWith(ml ModelLoad, want int, waiting bool) bool {
 			}
 		}
 	}
-	if c := l.n.ensureGPUCheck(rt, ml.Name, waiting); c != nil && (!ml.pooled() || c.Slower && c.GPUTPS == 0) && // "0" keeps a pool's helpers empty too: only for a GPU that did not work at all
+	c := l.n.ensureGPUCheck(rt, ml.Name, waiting, func() bool { return l.epochOver(epoch) })
+	if l.epochOver(epoch) {
+		log.Printf("load %s: replaced by a newer request", ml.Name)
+		return false
+	}
+	if c != nil && (!ml.pooled() || c.Slower && c.GPUTPS == 0) && // "0" keeps a pool's helpers empty too: only for a GPU that did not work at all
 		(ml.GPULayers == "" || ml.GPULayers == "auto") {
 		switch {
 		case c.Slower:
@@ -795,6 +806,7 @@ func (l *llamaMgr) loadWith(ml ModelLoad, want int, waiting bool) bool {
 		}
 	}
 	err = l.startAndWait(rt, ml, modelPath, op, epoch)
+	l.at("load:started")
 	if err != nil && errors.Is(err, errSuperseded) {
 		log.Printf("load %s: replaced by a newer request", ml.Name)
 		return false
@@ -1562,12 +1574,6 @@ func (l *llamaMgr) chatT(ctx context.Context, spec InferenceSpec, emit func(reas
 	// the request itself, so a load, an unload or the idle unload does not take
 	// the server away in the middle.
 	l.awaitCollapse(ctx)
-	l.mu.Lock()
-	testing := l.testingLocked()
-	l.mu.Unlock()
-	if testing {
-		return nil, errPoolTesting()
-	}
 	if e := l.takeTurn(spec.Model); e != nil {
 		return nil, e
 	}
@@ -1607,6 +1613,10 @@ func (l *llamaMgr) takeTurn(model string) *ErrInfo {
 		}
 		l.at("chat:woke")
 		l.mu.Lock()
+		if e := l.testingErrLocked(); e != nil {
+			l.mu.Unlock()
+			return e
+		}
 		if l.cold == nil || (model != "" && model != l.cold.Name) || try == 3 {
 			l.busy++
 			l.mu.Unlock()

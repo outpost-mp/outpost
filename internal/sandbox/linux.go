@@ -383,8 +383,10 @@ func RunChild(args []string) {
 	if st, err := os.Lstat(p.Tmp); err == nil && !st.IsDir() {
 		die(125, "%s is not a folder", p.Tmp)
 	}
-	for _, d := range append([]string{p.Tmp}, p.RW...) {
-		if d != "" && !strings.HasPrefix(d, "/dev/") { // never create a missing device as a folder
+	// Not the paths that the node's owner added: a disk that is not mounted would become a folder on the system disk, and a
+	// missing device or socket a folder too.
+	for _, d := range p.Own {
+		if d != "" {
 			_ = os.MkdirAll(d, 0o700)
 		}
 	}

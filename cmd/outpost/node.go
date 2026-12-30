@@ -98,6 +98,7 @@ type Node struct {
 	kids        childSet    // the server programs that run (node_end.go)
 	args        []string
 	llama       *llamaMgr
+	bench       gpuBench   // the program that times the graphics card (node_gpucheck.go)
 	sd          *sdMgr     // stable-diffusion.cpp server for image generation (node_sd.go)
 	embed       *embedMgr  // embedding server, on demand (node_embed.go)
 	speech      *embedMgr  // speech-to-text server, on demand (node_speech.go)
@@ -348,6 +349,7 @@ func runNode(args []string) error {
 	n.watchStopSignals() // before anything is started that would have to be stopped
 	n.kids.notes = serverNotesDir(*data)
 	endLeftServers(n.kids.notes) // the lock is ours: whoever started them is gone
+	sweepSDKeys(*data)
 	n.leaveOldCluster()
 	n.loadPaused()
 	n.loadRest()
@@ -1287,7 +1289,7 @@ func (n *Node) closeWorkspace(id, reason string) {
 	dir := n.wsDir(id)
 	size := dirSize(dir) + dirSize(sandbox.TmpDir(dir))
 	err := deleteWorkspace(dir)
-	n.dropArtifacts(strings.TrimPrefix(id, "ws_"))
+	n.dropArtifacts(id)
 	n.mu.Lock()
 	if err == nil && n.wsInUse[id] == 0 {
 		delete(n.wsLastUsed, id)
@@ -1321,8 +1323,10 @@ func (n *Node) sweepWorkRoot() int64 {
 	}
 	n.mu.Lock()
 	n.wsLastUsed = left
+	served := slices.Collect(maps.Values(n.artifacts))
 	n.artifacts = nil
 	n.mu.Unlock()
+	n.peerForget(served)
 	return freed
 }
 
@@ -1359,7 +1363,7 @@ func (n *Node) closeIdleWorkspace(id string, now func() time.Time) {
 	n.wsClosing[id] = gone
 	delete(n.wsLastUsed, id)
 	n.mu.Unlock()
-	n.dropArtifacts(strings.TrimPrefix(id, "ws_")) // first: a file that is going is not served any more
+	n.dropArtifacts(id) // first: a file that is going is not served any more
 	err := deleteWorkspace(dir)
 	n.mu.Lock()
 	delete(n.wsClosing, id)
@@ -1736,6 +1740,11 @@ func (n *Node) runAccepted(ctx context.Context, cancel context.CancelFunc, jd Jo
 	cmd := exec.CommandContext(ctx, spec.Argv[0], spec.Argv[1:]...)
 	cmd.Dir = dir
 	cmd.Env = append(n.execEnv(), n.cacheEnv(cacheDir, true)...)
+	if mode == sandboxOff || runtime.GOOS == "windows" { // on Linux the sandbox sets it, also for the command's home
+		env, unlink := jobTempEnv(dir)
+		defer unlink()
+		cmd.Env = append(cmd.Env, env...)
+	}
 	for k, v := range spec.Env {
 		cmd.Env = append(cmd.Env, k+"="+v)
 	}

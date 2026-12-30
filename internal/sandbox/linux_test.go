@@ -518,3 +518,26 @@ X
 		}
 	}
 }
+
+// A folder the owner opened to commands that is not there, such as a disk that is not mounted, is not made: commands
+// would write to the system disk, and the disk would hide that once it is mounted.
+func TestMissingExtraFolderIsNotMade(t *testing.T) {
+	needLandlock(t)
+	root := t.TempDir()
+	disk, there := filepath.Join(root, "disk"), filepath.Join(root, "there")
+	if err := os.Mkdir(there, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, private := range []bool{true, false} {
+		if !private {
+			withoutPrivateRoot(t)
+		}
+		r, _ := runSandboxedIn(t, root, Basic, sh("echo x > "+there+"/f && echo ran"), func(in *Input) { in.ExtraRW = []string{disk, there} })
+		if r.err != nil || !strings.Contains(r.stdout, "ran") {
+			t.Errorf("private tree %v: the command did not run: %+v", private, r)
+		}
+		if _, err := os.Stat(disk); err == nil {
+			t.Errorf("private tree %v: the missing folder was made", private)
+		}
+	}
+}

@@ -71,6 +71,8 @@ var nodeLockKind = map[string]string{
 	"vllmMgr.opMu":       lockTurn, // one load or stop at a time
 	"vllmMgr.stepMu":     lockTurn, // one program of an install at a time
 	"vllmMgr.wakeMu":     lockTurn,
+	"gpuBench.turn":      lockTurn, // one timing of the graphics card at a time
+	"gpuBench.mu":        lockState,
 	"rpcMgr.mu":          lockState,
 	"rpcMgr.opMu":        lockTurn, // a start or a stop from beginning to end
 	"embedMgr.mu":        lockState,
@@ -345,7 +347,7 @@ var nodeFieldGuards = []fieldGuardSet{
 			// Set before the node connects and not changed after: who it is on disk, and its managers.
 			gStart: "wsMeasured pickPort local dataDir workRoot args storageKick llama sd embed speech ext vllm rerank decide rpc",
 			// A type with its own lock, or an atomic.
-			gOwn:       "tune mail copies stats leaving sleep tools mcp pyLibs peer keepVRAM keepRAM netLock relocking rest games gpuStop gpus beatNo sigs kids",
+			gOwn:       "bench tune mail copies stats leaving sleep tools mcp pyLibs peer keepVRAM keepRAM netLock relocking rest games gpuStop gpus beatNo sigs kids",
 			"beatMu":   "beatSent",
 			"specMu":   "specHelp",
 			"moeMu":    "moeHelp",
@@ -527,6 +529,7 @@ var nodeChildPrograms = map[string]string{
 	"embedMgr": "embedMgr.ensureOnce",
 	"sdMgr":    "sdMgr.ensureOnce",
 	"rpcMgr":   "rpcMgr.launchOnce",
+	"gpuBench": "gpuBench.run",
 }
 
 // callsNamed returns the positions of the calls x.name(...) in a function, in source order.

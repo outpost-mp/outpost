@@ -173,16 +173,16 @@ func TestSkippedGPUCheckRunsOnceItCan(t *testing.T) {
 	add("hf", "config.json", 5<<30)
 	add("nomic-embed-text-v1.5-q8", "nomic.gguf", 146<<20)
 	for range 2 {
-		if c := s.ensureGPUCheck(s.rt, "huge", false); c == nil || c.Skipped != gpuCheckNoModel || runs() != 0 {
+		if c := s.ensureGPUCheck(s.rt, "huge", false, notOver); c == nil || c.Skipped != gpuCheckNoModel || runs() != 0 {
 			t.Fatalf("no model can be timed: %+v, %d runs", c, runs())
 		}
 	}
 	add("little", "little.gguf", 9<<30)
-	if c := s.ensureGPUCheck(s.rt, "huge", true); c == nil || c.Skipped == "" || runs() != 0 {
+	if c := s.ensureGPUCheck(s.rt, "huge", true, notOver); c == nil || c.Skipped == "" || runs() != 0 {
 		t.Errorf("a request waits, and yet it is timed: %+v", c)
 	}
 	for range 2 {
-		if c := s.ensureGPUCheck(s.rt, "huge", false); c == nil || c.Skipped != "" || c.GPUTPS != 20 || c.Model != "little" || runs() != 2 {
+		if c := s.ensureGPUCheck(s.rt, "huge", false, notOver); c == nil || c.Skipped != "" || c.GPUTPS != 20 || c.Model != "little" || runs() != 2 {
 			t.Errorf("with a small model: %+v, %d runs (one for the CPU, one for the GPU)", c, runs())
 		}
 	}
@@ -205,7 +205,7 @@ func TestRecheckTimesTheCardAgain(t *testing.T) {
 	s.model("little", "little.gguf")
 	s.manifest("little", ModelFile{Path: "little.gguf", Bytes: 9 << 30})
 	s.recordGPUTrial(detectHardware().checkGPUs(), GPUTrial{Variant: "win-x64-cuda", GPUTPS: 70, CPUTPS: 10})
-	if c := s.ensureGPUCheck(s.rt, "little", false); c == nil || !c.Slower || c.GPUTPS != 5 {
+	if c := s.ensureGPUCheck(s.rt, "little", false, notOver); c == nil || !c.Slower || c.GPUTPS != 5 {
 		t.Fatalf("the card is slow: %+v", c)
 	}
 	s.write("speed99", "100") // a better driver
@@ -214,7 +214,7 @@ func TestRecheckTimesTheCardAgain(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.clearGPUCheck()
-	if c := s.ensureGPUCheck(s.rt, "little", false); c == nil || c.Slower || c.GPUTPS != 100 {
+	if c := s.ensureGPUCheck(s.rt, "little", false, notOver); c == nil || c.Slower || c.GPUTPS != 100 {
 		t.Errorf("after Re-check: %+v", c)
 	}
 	if trialFor(s.gpuTrials(detectHardware().checkGPUs()), "win-x64-cuda") == nil {
@@ -252,26 +252,26 @@ func TestNewBuildTimesTheCardAgain(t *testing.T) {
 		}
 	}
 	install("b100", "linux-x64-vulkan")
-	is("the first build", s.ensureGPUCheck(s.rt, "little", false), 100)
+	is("the first build", s.ensureGPUCheck(s.rt, "little", false, notOver), 100)
 
 	s.write("speed99", "5") // the next build is slow on this card
 	install("b200", "linux-x64-vulkan")
 	is("what the node tells before the next load", s.currentGPUCheck(gpus), 100)
-	is("a request waits for the load", s.ensureGPUCheck(s.rt, "little", true), 100)
-	is("the next ordinary load", s.ensureGPUCheck(s.rt, "little", false), 5)
+	is("a request waits for the load", s.ensureGPUCheck(s.rt, "little", true, notOver), 100)
+	is("the next ordinary load", s.ensureGPUCheck(s.rt, "little", false, notOver), 5)
 	is("what the node tells then", s.currentGPUCheck(gpus), 5)
 
 	s.write("speed99", "70") // another kind of the same build, and back
 	install("b200", "win-x64-cuda")
-	is("the other kind", s.ensureGPUCheck(s.rt, "little", false), 70)
+	is("the other kind", s.ensureGPUCheck(s.rt, "little", false, notOver), 70)
 	install("b200", "linux-x64-vulkan")
-	is("back on the first kind: it was timed at this build", s.ensureGPUCheck(s.rt, "little", false), 5)
+	is("back on the first kind: it was timed at this build", s.ensureGPUCheck(s.rt, "little", false, notOver), 5)
 
 	s.write("speed0", "x") // a build that cannot be timed
 	install("b300", "linux-x64-vulkan")
-	is("the timing fails", s.ensureGPUCheck(s.rt, "little", false), 5)
+	is("the timing fails", s.ensureGPUCheck(s.rt, "little", false, notOver), 5)
 	is("and what the node tells", s.currentGPUCheck(gpus), 5)
-	is("the next load does not try at once", s.ensureGPUCheck(s.rt, "little", false), 5)
+	is("the next load does not try at once", s.ensureGPUCheck(s.rt, "little", false, notOver), 5)
 	waitUntil(t, "the node to tell of its results", func() bool {
 		_, n := lastHello(t, sent())
 		return n == 5
@@ -280,7 +280,7 @@ func TestNewBuildTimesTheCardAgain(t *testing.T) {
 	install("b200", "win-x64-cuda") // back on an earlier build: not timed again
 	s.write("speed0", "20")
 	s.write("speed99", "999")
-	is("an earlier build", s.ensureGPUCheck(s.rt, "little", false), 70)
+	is("an earlier build", s.ensureGPUCheck(s.rt, "little", false, notOver), 70)
 }
 
 // The card can be taken by a game for the minute in which a new build is timed. That one failure threw the good figures of
@@ -306,14 +306,14 @@ func TestNewBuildWhoseCardRunFails(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if c := s.ensureGPUCheck(s.rt, "little", false); c.Slower || c.GPUTPS != 70 {
+	if c := s.ensureGPUCheck(s.rt, "little", false, notOver); c.Slower || c.GPUTPS != 70 {
 		t.Errorf("after one failure: %+v", c)
 	}
 	if tr := trialFor(s.gpuTrials(gpus), "win-x64-cuda"); tr == nil || tr.Failed != "" {
 		t.Errorf("the node leaves CUDA after one failure: %+v", tr)
 	}
 	yesterday()
-	if c := s.ensureGPUCheck(s.rt, "little", false); !c.Slower || c.GPUTPS != 0 {
+	if c := s.ensureGPUCheck(s.rt, "little", false, notOver); !c.Slower || c.GPUTPS != 0 {
 		t.Errorf("it failed again a day later: %+v", c)
 	}
 	if tr := trialFor(s.gpuTrials(gpus), "win-x64-cuda"); tr == nil || tr.Failed == "" {

@@ -13,7 +13,7 @@ const (
 	llamaEnded                      // its server ended by itself: it is started again in a moment, or that was given up
 	llamaNoRoom                     // the same, for lack of memory: nothing more is tried
 	llamaStarting                   // its server runs and does not answer yet
-	llamaTesting                    // it answers, and only the node's own test questions may ask it (node_poolcheck.go)
+	llamaTesting                    // it answers, and only the node's own questions may ask it: the test of a pool (node_poolcheck.go), or a speed check, which stops it again (node_speccheck.go, node_moecheck.go)
 	llamaReady                      // it answers
 )
 
@@ -28,7 +28,7 @@ func (l *llamaMgr) stateLocked() llamaState {
 	switch {
 	case l.srv != nil && !l.ready:
 		return llamaStarting
-	case l.srv != nil && l.testingLocked():
+	case l.srv != nil && (l.testingLocked() || l.checking > 0):
 		return llamaTesting
 	case l.srv != nil:
 		return llamaReady
