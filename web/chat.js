@@ -491,7 +491,7 @@ function chatBubble(m, i, last) {
       const what = [d.pages && `${d.pages} ${unit}${d.pages === 1 ? '' : 's'}`, `${(d.words || 0).toLocaleString()} words`, d.cut && 'cut to fit'].filter(Boolean).join(' · ');
       return `<span class="doc-chip${d.warning ? ' warn' : ''}"><span aria-hidden="true"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-doc"/></svg></span> <span class="doc-n" dir="auto">${esc(d.name)}</span> <span class="muted">${esc(what)}</span>${d.file ? ` <a href="${dsrc(d.file)}" target="_blank" rel="noopener" data-view data-view-name="${esc(d.name.replace(/\.[^.]+$/, ''))}.txt" title="Read the text taken from ${esc(d.name)}">Text</a>` : ''}${d.warning ? `<span class="doc-w">${esc(d.warning)}</span>` : ''}</span>`;
     }).join('')}</div>` : '';
-    const started = (m.tasks || []).length + (m.threads || []).length || m.fwd || m.coord; // a message that started a task (project conversations) is not answered, so it is not edited
+    const started = chatStarted(m);
     const acts = `<div class="chat-acts">${chatVer(m)}${started ? '' : `<button data-edit="${esc(m.id)}" data-idle title="Change this message and answer again"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-edit"/></svg> Edit</button>`}<button data-copy-msg="${i}" title="Copy the text"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-copy"/></svg> Copy</button>${started ? '' : `<button data-reply="${esc(m.id)}" title="Quote this message in your next one"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-reply"/></svg> Reply</button>`}${(m.tasks || []).length + (m.threads || []).length ? `<span class="pj-when">started as a task</span>` : ''}</div>`;
     if (chatProject && (m.fwd || m.coord)) return pjForwarded(m, pics + docs, acts) + pjTaskCards(m.tasks);
     const fwd = chatProject && chatCur.parent_id && (i === 0 || m.from) ? `<div class="pj-fwd">${EMBED ? 'Forwarded from project chat' : `<a href="#/projects/${esc(chatProject)}/chats/${esc(chatCur.parent_id)}">Forwarded from project chat</a>`} ⤴</div>` : '';
@@ -648,8 +648,11 @@ function chatRender() {
     if (last && last.role === 'assistant' && last.think) { chatThinkOpen[last.id] = true; delete chatThinkOpen.live; }
   }
   const parts = [instr, chatProject && !chatCur.messages.length ? pjEmptyHead() : '', ...chatMsgsParts(), '<div id="chat-live"></div>'];
+  // Set on the elements, not in the HTML: there it would make every message a changed one. A drawing that setHTML holds
+  // back gets it too, when it is made (_after).
+  box._after = () => box.querySelectorAll('[data-idle]').forEach((b) => { b.disabled = !!(chatCur && chatCur.busy); });
   setHTML(box, parts.join(''), parts);
-  box.querySelectorAll('[data-idle]').forEach((b) => { b.disabled = !!chatCur.busy; }); // set here, not in the HTML: it would make every message a changed one
+  box._after();
   if (caret && !at.isConnected && $(caret[0])) { const ta = $(caret[0]); ta.focus({ preventScroll: true }); ta.setSelectionRange(caret[1], caret[2]); ta.scrollTop = caret[3]; }
   chatRenderLive();
   chatPaneRender();
@@ -1092,6 +1095,8 @@ function chatReactNoteBox(m) {
 }
 function chatBusyNow() { return !!(chatCur && chatCur.busy); }
 function chatCtxClose() { const x = $('chat-ctx'); if (x) x.remove(); }
+// A message that started a task or a thread, or was forwarded (project conversations), is not answered, so it is not edited.
+const chatStarted = (m) => !!((m.tasks || []).length || (m.threads || []).length || m.fwd || m.coord);
 function chatCtxOpen(m, x, y) {
   chatCtxClose();
   const el = document.createElement('div');
@@ -1099,7 +1104,7 @@ function chatCtxOpen(m, x, y) {
   const em = (e) => `<button role="menuitem" class="${m.react === e ? 'on' : ''}" data-ctx-react="${e}" title="${CHAT_BAD.includes(e) ? 'Bad answer' : 'Good answer'}">${e}</button>`;
   if (m.role === 'user') {
     // Your own message: no reactions. Edit and resend is offered when the message can be edited (not while answering, not a task's start).
-    const canEdit = !chatBusyNow() && !(m.tasks || []).length;
+    const canEdit = !chatBusyNow() && !chatStarted(m);
     el.innerHTML = `<button role="menuitem" data-ctx-copy>Copy message</button>${canEdit ? '<button role="menuitem" data-ctx-edit>Edit and resend</button>' : ''}`;
   } else {
     el.innerHTML = `<div class="chat-ctx-emoji">${CHAT_GOOD.map(em).join('')}<span class="chat-ctx-sep"></span>${CHAT_BAD.map(em).join('')}</div><button role="menuitem" data-ctx-copy>Copy message</button><button role="menuitem" data-ctx-det title="The thinking, what it read or ran, and the model, node and speed">${chatDet[m.id] ? 'Hide details' : 'Details'}</button>`;
