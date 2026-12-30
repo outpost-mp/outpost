@@ -102,6 +102,7 @@ type rangedFetch struct {
 	good      int
 	worked    atomic.Bool // a range was answered with what was asked for
 	misplaced atomic.Bool // one was answered with something else
+	refused   atomic.Bool // one was answered with an error
 }
 
 // errRangeRefused: the server does not do what its first answer promised, or has another file by now.
@@ -199,7 +200,7 @@ func fetchRanges(ctx context.Context, client *http.Client, first *http.Response,
 		}
 		if over {
 			if p.err != nil {
-				return g.misplaced.Load() || !g.worked.Load(), p.err
+				return g.misplaced.Load() || g.refused.Load() && !g.worked.Load(), p.err
 			}
 			queue, used = queue[1:], 0
 			release(p)
@@ -224,15 +225,14 @@ func (g *rangedFetch) window(rate float64, slots int) int {
 	g.mu.Lock()
 	n := g.most
 	g.mu.Unlock()
-	if rate > 0 {
-		ahead := int(rate*rangeAhead.Seconds()/rangeChunk) + 1
-		if rate >= 1<<20 {
-			ahead = max(ahead, 4) // a server that is slow for each connection, not a slow line, shows it with a few
-		}
-		n = min(n, ahead)
-	} else {
-		n = min(n, 4)
+	if rate == 0 {
+		return 1 // not measured yet: on a slow line more would only take from the piece that is written first
 	}
+	ahead := int(rate*rangeAhead.Seconds()/rangeChunk) + 1
+	if rate >= 2<<20 {
+		ahead = max(ahead, 4) // a server that is slow for each connection, not a slow line, shows it with a few
+	}
+	n = min(n, ahead)
 	return max(min(n, slots/int(max(rangeFiles.Load(), 1))), 1)
 }
 
@@ -314,6 +314,9 @@ func (g *rangedFetch) once(ctx context.Context, p *rangePiece) (again bool, err 
 		return true, why(err)
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode >= 400 {
+		g.refused.Store(true)
+	}
 	switch code := resp.StatusCode; {
 	case code == http.StatusPartialContent:
 	case code == http.StatusRequestTimeout || code == http.StatusTooManyRequests || code >= 500:

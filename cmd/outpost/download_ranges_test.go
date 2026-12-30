@@ -38,6 +38,9 @@ func newRangeSource(t *testing.T, data []byte, before func(n int, w http.Respons
 		s.conns[r.RemoteAddr], s.protos[r.Proto] = true, true
 		n := len(s.asked)
 		s.mu.Unlock()
+		if n == 1 { // slower than the time it takes to measure the speed, or one connection would get it all
+			w = &heldBack{ResponseWriter: w}
+		}
 		if before != nil && before(n, w, r) {
 			return
 		}
@@ -59,6 +62,38 @@ func newRangeSource(t *testing.T, data []byte, before func(n int, w http.Respons
 		}
 	})
 	return s
+}
+
+// heldBack sends the start of an answer and waits, so that the download has a speed to go by, before it sends the rest.
+type heldBack struct {
+	http.ResponseWriter
+	sent int
+}
+
+func (h *heldBack) Unwrap() http.ResponseWriter { return h.ResponseWriter }
+
+func (h *heldBack) Flush() { h.ResponseWriter.(http.Flusher).Flush() }
+
+func (h *heldBack) Write(b []byte) (int, error) {
+	const start = 6 << 20
+	if k := start - h.sent; k > 0 && k < len(b) {
+		n, err := h.ResponseWriter.Write(b[:k])
+		h.sent += n
+		if err != nil {
+			return n, err
+		}
+		h.Flush()
+		time.Sleep(rangeWait + 200*time.Millisecond)
+		m, err := h.ResponseWriter.Write(b[k:])
+		h.sent += m
+		return n + m, err
+	}
+	n, err := h.ResponseWriter.Write(b)
+	if h.sent += n; h.sent-n < start && h.sent >= start {
+		h.Flush()
+		time.Sleep(rangeWait + 200*time.Millisecond)
+	}
+	return n, err
 }
 
 func (s *rangeSource) requests() []string {
@@ -134,8 +169,9 @@ func TestDownloadPiecesPauseAndGoOn(t *testing.T) {
 	var slow atomic.Bool
 	slow.Store(true)
 	s := newRangeSource(t, data, func(n int, w http.ResponseWriter, r *http.Request) bool {
-		if n > 1 && slow.Load() {
-			time.Sleep(20 * time.Millisecond)
+		if n > 3 && slow.Load() { // so the pause comes in the middle
+			<-r.Context().Done()
+			return true
 		}
 		return false
 	})
@@ -151,7 +187,7 @@ func TestDownloadPiecesPauseAndGoOn(t *testing.T) {
 		}
 	}()
 	if _, err := downloadResumable(ctx, s.Client(), s.URL, "", dst, int64(len(data)), func(int64) {}); err == nil {
-		t.Skip("finished before the pause")
+		t.Fatal("finished in spite of the pause")
 	}
 	kept, _ := os.ReadFile(dst + ".part")
 	if len(kept) <= rangeChunk || !bytes.HasPrefix(data, kept) {
@@ -360,7 +396,7 @@ func TestRangeWindow(t *testing.T) {
 		rate  float64
 		files int32
 		want  int
-	}{{0, 1, 4}, {100 << 10, 1, 1}, {2 << 20, 1, 4}, {8 << 20, 1, 9}, {200 << 20, 1, 16}, {200 << 20, 4, 8}, {200 << 20, 100, 1}} {
+	}{{0, 1, 1}, {100 << 10, 1, 1}, {1 << 20, 1, 2}, {2 << 20, 1, 4}, {8 << 20, 1, 9}, {200 << 20, 1, 16}, {200 << 20, 4, 8}, {200 << 20, 100, 1}} {
 		rangeFiles.Add(c.files)
 		if got := g.window(c.rate, 32); got != c.want {
 			t.Errorf("window at %.0f B/s with %d downloads = %d, want %d", c.rate, c.files, got, c.want)
