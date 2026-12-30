@@ -160,7 +160,7 @@ async def tier_kept(pg):
     # A strength picked in the list jumped back to the old one when the list was drawn before the next model list came.
     await two_models(pg)
     await pg.route(path_is("/api/models/again-one/tier"), lambda r: answer(r, {}))
-    await pg.select_option("[data-tier=again-one]", "small"); await until(pg, "$('toast').textContent === 'Tier saved'")
+    await pg.click("#models-list tr:has([data-tier=again-one]) details.menu > summary"); await pg.select_option("[data-tier=again-one]", "small"); await until(pg, "$('toast').textContent === 'Tier saved'")
     await pg.evaluate("() => { models.last_used = { 'again-two': new Date().toISOString() }; renderModels(); }")
     assert await pg.input_value("[data-tier=again-one]") == "small", "back to: " + await pg.input_value("[data-tier=again-one]")
 

@@ -897,7 +897,7 @@ details.live summary { cursor: pointer; font-size: 12px; color: var(--muted); }
 .chip { font-size: 12.5px; padding: 3px 10px; border-radius: 999px; color: var(--muted); }
 .chip.on { border-color: var(--accent); color: var(--accent); background: var(--tint); }
 .cat-rows { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); }
-.cat-row { display: grid; grid-template-columns: minmax(0, 1fr) 70px 170px 290px; gap: 14px; align-items: center; padding: 11px 14px; border-bottom: 1px solid var(--line); }
+.cat-row { display: grid; grid-template-columns: minmax(0, 1fr) 190px 70px 170px; gap: 14px; align-items: center; padding: 11px 14px; border-bottom: 1px solid var(--line); }
 .cat-row:last-child { border-bottom: 0; }
 .cat-row .pill { white-space: normal; overflow-wrap: anywhere; } /* "Recommended · three node names" is wider than a phone */
 .cat-act { display: flex; justify-content: flex-end; } .cat-act > .btns { flex-wrap: nowrap; justify-content: flex-end; }
@@ -909,7 +909,7 @@ details.live summary { cursor: pointer; font-size: 12px; color: var(--muted); }
 .split-menu button { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: 100%; text-align: left; border: 0; white-space: normal; background: none; padding: 7px 10px; }
 .split-menu button:hover { background: var(--tint); }
 .split-menu .sub { margin: 0; white-space: normal; }
-@media (max-width: 860px) { .cat-row { grid-template-columns: minmax(0, 1fr) auto; } .cat-row > span { display: none; } .cat-act .cat-store { display: none; } }
+@media (max-width: 860px) { .cat-row { grid-template-columns: minmax(0, 1fr) auto; gap: 4px 14px; } .cat-row > span { display: none; } .cat-row > .cat-rate { grid-row: 2; grid-column: 1; } .cat-rate .rate-where { display: none; } }
 .recovered-list { margin: 4px 0 8px 18px; padding: 0; }
 .recovered-banner { margin: 0; border-radius: 0; }
 .lost-head { max-width: 860px; display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; justify-content: space-between; }
@@ -1733,16 +1733,42 @@ pre.code .pj-hl { background: var(--tint); display: inline-block; min-width: 100
 .nf .chip.on { background: var(--accent-fill); border-color: var(--accent-fill); color: var(--accent-ink); }
 .nf .chip.on i { color: inherit; opacity: .8; }
 .nf-count { margin: 0 0 8px; }
-#models-list td:nth-child(2) { white-space: nowrap; }
-/* Model library fits a desktop width: Stored puts the network folder's name over a quieter "network folder" line, Status and On nodes stay narrow, and the row
-   buttons stack (the main Load button on top), so the actions column is never cut off. */
-#models-list td.mstat { min-width: 120px; max-width: 170px; }
-#models-list td:first-child { min-width: 240px; } #models-list td:first-child > .sub { overflow-wrap: anywhere; }
-#models-list td.mstore { max-width: 190px; } #models-list td.mstore > span { display: inline-block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; vertical-align: middle; }
-#models-list .holder1 { display: inline-block; max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
-#models-list .macts { max-width: 210px; margin-left: auto; }
-#models-list .macts > button { white-space: nowrap; }
-#models-list .macts > .primary { order: -1; }
+/* Model library: one rating per model, the details behind it. */
+#models-list td:first-child { min-width: 220px; } #models-list td:first-child .mstat { font-size: 12px; margin-top: 3px; }
+#models-list td.mrate, #models-list td.msize { white-space: nowrap; }
+#models-list .mstore, #models-list .mon { font-size: 12px; color: var(--muted); margin-top: 2px; max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#models-list .mon:has(details) { overflow: visible; }
+#models-list .holder1 { display: inline-block; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+#models-list .mon details.holders summary { border: 0; padding: 0; background: none; font-size: 12px; }
+#models-list .macts { flex-wrap: nowrap; }
+.mtag { color: var(--muted); font-size: 12px; margin-left: 8px; font-weight: 400; }
+.rate { display: inline-flex; align-items: flex-end; gap: 2px; height: 14px; flex: none; }
+.rate i { width: 4px; border-radius: 1px; background: color-mix(in srgb, var(--muted) 30%, transparent); }
+.rate i:nth-child(1) { height: 5px; } .rate i:nth-child(2) { height: 7px; } .rate i:nth-child(3) { height: 9px; } .rate i:nth-child(4) { height: 11px; } .rate i:nth-child(5) { height: 14px; }
+.rate.r5 i:nth-child(-n+5), .rate.r4 i:nth-child(-n+4) { background: var(--good); }
+.rate.r3 i:nth-child(-n+3) { background: var(--accent); }
+.rate.r2 i:nth-child(-n+2), .rate.r1 i:nth-child(1) { background: var(--warn); }
+.rate-mark, details.rate-pop > summary { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
+details.rate-pop { position: relative; }
+details.rate-pop > summary { cursor: pointer; list-style: none; padding: 2px 6px; margin-left: -6px; border-radius: 6px; font-size: 13px; }
+details.rate-pop > summary::-webkit-details-marker { display: none; }
+details.rate-pop > summary:hover, details.rate-pop[open] > summary { background: var(--tint); }
+.rate-where { font-size: 12px; color: var(--muted); margin-top: 2px; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rate-list { position: absolute; z-index: 5; left: -6px; top: calc(100% + 4px); width: min(620px, 92vw); max-height: 340px; overflow-y: auto; padding: 8px 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 28px rgba(0, 0, 0, .25); font-size: 12.5px; font-weight: 400; text-align: left; }
+.rate-title { font-weight: 600; font-size: 13px; padding-bottom: 6px; }
+.rate-row { display: grid; grid-template-columns: minmax(0, 1fr) 100px minmax(0, 2fr) auto; gap: 10px; align-items: center; padding: 5px 0; border-top: 1px solid var(--line); }
+.rate-row b { overflow-wrap: anywhere; } .rate-how { color: var(--muted); font-size: 12px; }
+.rate-none { color: var(--muted); border-top: 1px solid var(--line); padding: 6px 0 2px; overflow-wrap: anywhere; }
+.rate-inline { display: flex; align-items: center; gap: 8px; margin-top: 4px; font-family: var(--font, inherit); } .rate-inline .rate-where { margin: 0; }
+.menu-field { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 10px; font-size: 12px; }
+.menu-note { border-top: 1px solid var(--line); padding: 6px 10px 2px; color: var(--muted); font-size: 11px; max-width: 260px; white-space: normal; overflow-wrap: anywhere; }
+@media (max-width: 700px) {
+  #models-list table.lib, #models-list .lib tbody { display: block; } #models-list .lib thead { display: none; }
+  #models-list .lib tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; border-bottom: 1px solid var(--line); padding: 8px 0; }
+  #models-list .lib td { border: 0; padding: 3px 12px; min-width: 0; } #models-list .lib td:first-child, #models-list .lib td.mrate { grid-column: 1 / -1; min-width: 0; }
+  #models-list .lib td.mlu { display: none; }
+  .rate-row { grid-template-columns: minmax(0, 1fr) auto auto; } .rate-how { grid-column: 1 / -1; grid-row: 2; }
+}
 table[data-resize] th { position: relative; }
 table[data-resize][style*="fixed"] td { overflow-wrap: anywhere; } table[data-resize][style*="fixed"] td .pill { white-space: normal; }
 .col-grip { position: absolute; top: 0; right: -4px; width: 8px; height: 100%; cursor: col-resize; z-index: 1; touch-action: none; }
@@ -1793,7 +1819,7 @@ details.menu > summary { border: 1px solid var(--line); border-radius: 8px; padd
 /* An open menu in a table must not be clipped. A table that fits lets it overflow; one that scrolls sideways keeps
    its scroll (switching overflow would jump it back to the left) and the menu is placed with position: fixed (app.js). */
 .table-wrap:not(.hscroll):has(details[open]) { overflow: visible; } .table-wrap:not(.hscroll):has(details[open]) table { overflow: visible; }
-.table-wrap.hscroll details[open] > .menu-list, .table-wrap.hscroll details[open] > .holders-list { position: fixed; }
+.table-wrap.hscroll details[open] > .menu-list, .table-wrap.hscroll details[open] > .holders-list, .table-wrap.hscroll details[open] > .rate-list { position: fixed; }
 .clamp { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .clamp.open { display: block; }
 .more-link { font-size: 12px; margin: 0 0 6px; display: inline-block; }
@@ -2873,7 +2899,6 @@ td.mlu { white-space: nowrap; }
 /* ---- Weekly UI review (2026-12-23) ---- */
 /* Models library on a 1280 px window: the row buttons stay in view when many nodes hold a model */
 details.holders summary { white-space: nowrap; }
-@media (min-width: 861px) and (max-width: 1360px) { #models-list td:first-child { min-width: 200px; } #models-list td.mlu { white-space: normal; min-width: 100px; } #models-list td.mstat { max-width: 140px; } #models-list .prog { min-width: 0; } #models-list .fit-badges .pill { white-space: normal; overflow-wrap: anywhere; border-radius: 12px; } }
 /* Usage: six cards are two rows of three on a window too narrow for one row, not five and one */
 @media (min-width: 861px) and (max-width: 1400px) { #sp-tiles:has(> :nth-child(6)) { grid-template-columns: repeat(3, 1fr); } }
 /* Command palette: a row with a note at its end is as tall as one without */
@@ -3193,3 +3218,5 @@ html.fv-right .fv.beside { left: calc(100vw - var(--fv-w)); }
 .pj-answer + .pj-cards-under { margin-top: -10px; }
 /* Project settings: every section starts at the same height, whether its first line is a label or a note. */
 #pj-set-body [data-sec] > :first-child { margin-top: 12px; }
+#models-list details.holders.chk > summary { border: 0; background: none; padding: 0 4px; margin-left: 4px; color: var(--warn); }
+#models-list details.holders.chk > summary::after { content: none; }

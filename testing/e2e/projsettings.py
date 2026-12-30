@@ -3,6 +3,7 @@
 # Screenshots (light, dark, phone) go to run/projsettings/.
 import asyncio, os, json
 from playwright.async_api import async_playwright
+from pwlaunch import launch
 
 U = "https://127.0.0.1:18460"
 E = os.environ["OUTPOST_E2E_DIR"] + "/"
@@ -13,7 +14,7 @@ async def main():
     os.makedirs(S, exist_ok=True)
     pw = open(E + "pw.txt").read().strip()
     async with async_playwright() as p:
-        b = await p.chromium.launch()
+        b = await launch(p)
         errs = []
         for scheme, vp in (("light", (1280, 800)), ("dark", (1280, 800)), ("dark", (390, 760))):
             ctx = await b.new_context(ignore_https_errors=True, color_scheme=scheme, viewport={"width": vp[0], "height": vp[1]})

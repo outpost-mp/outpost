@@ -95,6 +95,7 @@ async def main():
         assert await pg.locator("#pj-step [data-step='-1']").is_disabled()
         await pg.click("#pj-step [data-step='1']")
         await pg.wait_for_function(f"() => location.hash.endsWith('/pane/{order[1]}')")
+        await pg.wait_for_function(f"() => pjOpenThread() === '{order[1]}'")  # the address changes before the page does
         await pg.locator("#pj-panel-close").focus(); await pg.keyboard.press("Alt+ArrowUp")
         await pg.wait_for_function(f"() => location.hash.endsWith('/pane/{readme}')")
         await pg.evaluate(POST, [f"/api/chats/{readme}/meta", {"resolved": True}])

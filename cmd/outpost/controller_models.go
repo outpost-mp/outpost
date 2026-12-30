@@ -1364,7 +1364,7 @@ func (c *Controller) handleHFFiles(w http.ResponseWriter, r *http.Request) {
 	for _, g := range groups {
 		sort.Strings(g.Files)
 		c.mu.Lock()
-		g.Fits = c.nodeFitsLocked(needOf("", g.Bytes, ctx, nil)) // the headers of a listing are not read
+		g.Fits = c.rateFitsLocked(c.nodeFitsLocked(needOf("", g.Bytes, ctx, nil)), "", g.Bytes, ctx, nil) // the headers of a listing are not read
 		c.mu.Unlock()
 		out = append(out, g)
 	}
@@ -1388,7 +1388,7 @@ func (c *Controller) handleHFFiles(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			c.mu.Lock()
-			res["folder"] = map[string]any{"files": len(files), "bytes": size, "fits": c.vllmFitsLocked([]ModelFile{{Path: "model.safetensors", Bytes: size}})}
+			res["folder"] = map[string]any{"files": len(files), "bytes": size, "fits": c.rateFitsLocked(c.vllmFitsLocked([]ModelFile{{Path: "model.safetensors", Bytes: size}}), "", size, 0, nil)}
 			c.mu.Unlock()
 		}
 	}

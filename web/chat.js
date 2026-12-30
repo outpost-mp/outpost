@@ -787,7 +787,7 @@ $('chat-msgs').addEventListener('scroll', chatJumpSync, { passive: true });
 let chatAtEnd = true;
 $('chat-msgs').addEventListener('scroll', (e) => { const b = e.currentTarget; if (b.clientWidth === chatWide) chatAtEnd = b.scrollHeight - b.scrollTop - b.clientHeight < 60; }, { passive: true });
 let chatWide = 0;
-if (typeof ResizeObserver === 'function') new ResizeObserver(() => { const b = $('chat-msgs'); if (b.clientWidth !== chatWide && chatAtEnd) b.scrollTop = b.scrollHeight; chatWide = b.clientWidth; }).observe($('chat-msgs'));
+if (typeof ResizeObserver === 'function') new ResizeObserver(() => requestAnimationFrame(() => { const b = $('chat-msgs'); if (b.clientWidth !== chatWide && chatAtEnd) b.scrollTop = b.scrollHeight; chatWide = b.clientWidth; })).observe($('chat-msgs')); // a frame later: scrolling inside the observer is what WebKit reports as a loop
 $('chat-jump').addEventListener('click', () => { const box = $('chat-msgs'); box.scrollTo({ top: box.scrollHeight, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); });
 $('chat-msgs').addEventListener('toggle', (e) => { const d = e.target; if (d.dataset && d.dataset.tk) { chatThinkOpen[d.dataset.tk] = d.open; if (d.open && d.dataset.tk === 'live') chatLiveFill(true); } }, true);
 // The toggle event comes a moment after the click. While an answer streams, the live block is redrawn many times a second,
