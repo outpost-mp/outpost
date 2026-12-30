@@ -115,7 +115,7 @@ func saidSentences(text string) []string {
 
 // saidByOwner reports whether a person wrote this message at the web UI, in their own words and not at length.
 func (m ChatMsg) saidByOwner() bool {
-	return m.Role == "user" && (m.ByHand || m.Typed) && !m.Outside && !m.notWritten() && utf8.RuneCountInString(m.Text) <= knownMaxMsg
+	return m.Role == "user" && (m.ByHand || m.Typed) && !m.Picked && !m.Outside && !m.notWritten() && utf8.RuneCountInString(m.Text) <= knownMaxMsg
 }
 
 // ownerSaid collects what the person of the project chat main has said that may answer a question, newest first within

@@ -154,7 +154,8 @@ func (c *Controller) statusNow(p *Project, uid, only string) *StatusPost {
 				r.Ask = askOfAnswer(lastAnswerLocked(th))
 			}
 		}
-		// Its line may repeat what the thread or one of its tasks read, as in statusPostFor.
+		// Its line may repeat what the thread or one of its tasks read, as in statusPostFor, or a
+		// document from a link, which every answer of its chat may repeat (chatOutside).
 		r.outside = works[th.ID].outside || lastAnswerLocked(th).Outside || recentOutsideLocked(th) || docsFromWeb(th.Messages)
 		skip := th.Archived || only == "" && th.Resolved || only != "" && th.ID != only
 		th.mu.Unlock()

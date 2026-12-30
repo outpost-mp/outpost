@@ -141,8 +141,9 @@ func (c *Controller) handleChatEdit(w http.ResponseWriter, r *http.Request) {
 	all := ch.cutTail(i)
 	// The skill picked for it stays, and so does the mark on text from outside: most of the text is still that text.
 	// A clicked choice stays one for the same reason: a model wrote it, so it never becomes the person's typed order (markPicked).
+	// Nor does what a script sent with a token.
 	ch.Messages = append(ch.Messages, ChatMsg{ID: newID("m"), Role: "user", Text: text, Images: old.Images, Docs: old.Docs, ReplyTo: old.ReplyTo,
-		Skill: old.Skill, SkillName: old.SkillName, Outside: old.Outside, NotOwnURLs: old.notOwnURLs(), Edited: old.notWritten(), Picked: old.Picked, ByHand: c.byHand(r) && !old.Picked, At: time.Now(), Alts: all, Ver: len(all)})
+		Skill: old.Skill, SkillName: old.SkillName, Outside: old.Outside, NotOwnURLs: old.notOwnURLs(), Edited: old.notWritten(), Picked: old.Picked, ByHand: c.byHand(r) && !old.Picked && (old.ByHand || old.Typed), At: time.Now(), Alts: all, Ver: len(all)})
 	ch.pickNodeLocked(req.Node, req.Once)
 	c.beginAnswerLocked(ch, nil, 0)
 	writeJSON(w, 200, map[string]bool{"ok": true})

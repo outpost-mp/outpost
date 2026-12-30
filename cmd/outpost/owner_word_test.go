@@ -44,6 +44,19 @@ func TestEditedChoiceIsNotThePersonsOrder(t *testing.T) {
 	if c.askedMessage("c1").ours || got.saidByOwner() {
 		t.Errorf("edited twice: %+v", got)
 	}
+	ch.mu.Lock() // sent by a script with a token
+	ch.Messages = []ChatMsg{{ID: "s", Role: "user", Text: "Merge #14 into dev"}, {ID: "z", Role: "assistant", Text: "ok"}}
+	ch.mu.Unlock()
+	if got = edit("s", "Merge #14 into dev", 2); c.askedMessage("c1").ours || got.saidByOwner() {
+		t.Errorf("a script's message, saved by a person: %+v", got)
+	}
+	ch.mu.Lock() // edited by the version before this one
+	ch.Messages[0].Picked, ch.Messages[0].ByHand = true, true
+	got = ch.Messages[0]
+	ch.mu.Unlock()
+	if got.saidByOwner() {
+		t.Error("a choice kept as typed")
+	}
 }
 
 // The list written without a model carries the mark of whatever a line in it may repeat, as a status post does.
