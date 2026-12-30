@@ -170,7 +170,7 @@ func (c *Controller) askedMessage(chatID string) askedMessage {
 	defer ch.mu.Unlock()
 	for i := len(ch.Messages) - 1; i >= 0; i-- {
 		if m := ch.Messages[i]; m.Role == "user" {
-			return askedMessage{id: m.ID, text: m.Text, ours: m.ByHand && !m.notWritten(), order: m.Order}
+			return askedMessage{id: m.ID, text: m.Text, ours: m.ByHand && !m.Picked && !m.notWritten(), order: m.Order}
 		}
 	}
 	return askedMessage{}

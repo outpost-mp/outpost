@@ -164,7 +164,7 @@ func (c *Controller) ownerSaid(p *Project, main, asks *Chat) []saidLine {
 	}
 	p.mu.Lock()
 	rules, others := p.Instructions, false // others: somebody else may have written them
-	others = !owns(uid, p.Owner) || slices.ContainsFunc(p.Members, func(m ProjectMember) bool { return m.Role != shareUse })
+	others = p.InstrOthers || !owns(uid, p.Owner) || slices.ContainsFunc(p.Members, func(m ProjectMember) bool { return m.Role != shareUse })
 	p.mu.Unlock()
 	for _, s := range saidSentences(rules) {
 		out = append(out, saidLine{text: s, where: knownInRules, unsure: others})

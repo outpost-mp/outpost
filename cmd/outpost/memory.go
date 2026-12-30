@@ -512,7 +512,8 @@ func (c *Controller) handleMemorySuggestion(w http.ResponseWriter, r *http.Reque
 			writeJSON(w, 403, map[string]string{"error": "you can use this project but not change its instructions: ask its owner for Can edit, or save the rule to memory instead"})
 			return
 		}
-		where, err := c.addRuleToInstructions(rulesChat, req.Text)
+		p := c.getProject(rulesChat.ProjectID)
+		where, err := c.addRuleToInstructions(rulesChat, req.Text, p != nil && c.ownerByHand(r, p))
 		if err != nil {
 			code := 500
 			if errors.Is(err, errInstructionsFull) {
