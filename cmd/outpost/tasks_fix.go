@@ -190,13 +190,17 @@ func (c *Controller) testAndFix(ctx context.Context, t *Task) {
 			if why := c.appBroken(ctx, t, plan); why != "" {
 				t.logf("warn", "The tests pass, but the app still does not start.")
 				passed, output = false, why
+				t.mu.Lock()
+				t.TestRan = "" // the tests passed: what fails is the app's start
+				t.mu.Unlock()
 			}
 			if ctx.Err() != nil {
 				return
 			}
 		}
+		ran := fmt.Sprintf("`%s` on %s", clip(oneLine(strings.ReplaceAll(testCmd, "`", "'")), 200), c.nodeLabel(node))
 		t.mu.Lock()
-		t.TestOutput = output
+		t.TestOutput, t.TestRan = output, ran
 		t.mu.Unlock()
 		if passed {
 			t.mu.Lock()

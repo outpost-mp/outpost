@@ -370,7 +370,7 @@ func (c *Controller) handleEditPlan(w http.ResponseWriter, r *http.Request) {
 		t.setAfterPlanLocked(req.After)
 		now := time.Now()
 		t.Approved, t.Status = &now, "running"
-		t.addMsgLocked(TaskMessage{Role: "event", Kind: "event", Text: "You approved the edited plan."})
+		t.addMsgLocked(TaskMessage{Role: "event", Kind: "event", Text: editedPlanEvent})
 		t.mu.Unlock()
 		c.startTask(t, c.execTask)
 	default:

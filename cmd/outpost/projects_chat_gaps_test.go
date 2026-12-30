@@ -501,7 +501,7 @@ func TestStatusPostKindsAndCounts(t *testing.T) {
 		}
 	}
 	two := c.statusPostFor(main.ID, []threadReport{{id: "t1", task: &Task{ID: "t1", Status: "awaiting_answers"}}, {id: "t2", task: &Task{ID: "t2", Status: "awaiting_approval"}}})
-	if two.Summary != "2 things need you." {
+	if two.Summary != `2 things need you. Still waiting for you from before: "Asks".` {
 		t.Errorf("two questions: %q", two.Summary)
 	}
 	if c.statusPostFor(ths[0].ID, items) != nil || c.statusPostFor("chat_gone", items) != nil {

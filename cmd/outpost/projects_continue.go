@@ -9,6 +9,7 @@ package main
 import (
 	"fmt"
 	"log"
+	"slices"
 	"strings"
 	"time"
 )
@@ -147,10 +148,24 @@ func taskDigest(t *Task, id, title, status string) string {
 	fmt.Fprintf(&b, "[From Outpost, not the owner] Task %q (%s) %s.", title, id, status)
 	if status == "done" {
 		b.WriteString(" " + resultText(t))
+		if t.TestRan != "" && (t.TestStatus == "passed" || t.TestStatus == "failing") {
+			// Without this a model says nobody has run the tests, as it ran nothing itself.
+			result := "passed"
+			if t.TestStatus == "failing" {
+				result = "failed"
+			}
+			fmt.Fprintf(&b, " Outpost ran the tests itself (%s), and they %s.", t.TestRan, result)
+		}
 	} else if t.Error != "" {
 		b.WriteString(" " + clip(t.Error, 500))
 	}
 	b.WriteString("\n")
+	// Without this a model that reads "plan first" above the built work says it was built without leave.
+	if slices.ContainsFunc(t.Messages, func(m TaskMessage) bool {
+		return m.Round == t.Round && m.Kind == "event" && approvedPlanEvent(m.Text)
+	}) {
+		b.WriteString("The owner saw this task's plan and approved it, and only then was it built. If they asked to see a plan first, that was done: do not say it was built without their leave, and do not ask whether to keep or undo it for that reason.\n")
+	}
 	var found []string
 	for _, st := range t.Subtasks {
 		if r := strings.TrimSpace(st.Report); r != "" {

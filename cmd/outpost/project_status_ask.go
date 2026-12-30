@@ -186,6 +186,7 @@ func (c *Controller) statusNow(p *Project, uid, only string) *StatusPost {
 			if r.State != state || only == "" && (state == "done" || state == "failed") && now.Sub(r.at) > statusAskRecent {
 				continue
 			}
+			r.StatusItem.outside = r.outside
 			post.Items = append(post.Items, r.StatusItem)
 			post.outside = post.outside || r.outside
 		}
@@ -213,15 +214,25 @@ func threadDoingLocked(th *Chat, now time.Time) string {
 	return s + "."
 }
 
+// listName is mdPlain for a title or a line of the list: underscores inside a file name stay.
+func listName(s string) string {
+	return strings.TrimSpace(strings.Map(func(c rune) rune {
+		if strings.ContainsRune("[]<>|\\", c) {
+			return -1
+		}
+		return c
+	}, stripMarks(s)))
+}
+
 // plainText is the list as text: what Copy gives, and what the model reads on later turns.
 func (p *StatusPost) plainText() string {
 	var b strings.Builder
 	b.WriteString(p.Summary)
 	names := map[string]string{"needs": "needs you", "failed": "failed", "done": "done", "working": "working"}
 	for _, si := range p.Items {
-		fmt.Fprintf(&b, "\n- %s (%s, %s)", mdPlain(si.Title), si.Kind, names[si.State])
+		fmt.Fprintf(&b, "\n- %s (%s, %s)", listName(si.Title), si.Kind, names[si.State])
 		if si.Line != "" {
-			b.WriteString(": " + mdPlain(si.Line))
+			b.WriteString(": " + listName(si.Line))
 		}
 		for _, l := range si.PRs {
 			b.WriteString(" " + l)
