@@ -598,6 +598,9 @@ func pullRequestBody(t *Task, request string) string {
 	default:
 		b.WriteString("not run")
 	}
+	if t.BeforeNote != "" && (t.TestStatus == "passed" || t.TestStatus == "failing") {
+		b.WriteString("\n\n" + t.BeforeNote)
+	}
 	b.WriteString("\n\n---\nOpened by [Outpost](https://github.com/outpost-mp/outpost) for task " + t.ID + ".")
 	return b.String()
 }

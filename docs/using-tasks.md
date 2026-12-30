@@ -282,6 +282,19 @@ affected; an older llama.cpp build that does not take a schema simply answers wi
 prompt ends with the exact file blocks to fill in, and a fix round that has a long test output sees the
 first failing test (pytest, unittest, go test, jest, cargo test) at the top, with "fix this one first".
 
+**Tests that already failed.** When a task's tests fail, the same command is run once more, on the files as they were
+before the task changed them (one extra test run, within the same time limit, only for a task whose tests fail). A test
+that failed there for the same reason is not held against the task: the fix rounds are told to leave it alone, and when
+nothing else fails the tests count as passed. The result always names those tests. When your request is to fix something,
+one fix round first looks whether it is one of them; if the round changes nothing, the result says that the problem, if
+that test showed it, is not fixed. When your request is about failing tests or the build (or names the test), there is no
+such run and every failure counts. A test that now fails for another reason counts, and so does a new one.
+
+The comparison is test by test and works with the output of `go test`, `pytest`, `unittest`, `jest` and `cargo test`.
+It does not set anything aside when it cannot be sure: other runners, a package that does not build, a crash, a
+time-out, output too long to show every failure, a command that stops at the first failure (`-x`, `--bail`) or chains
+several runs with `&&`, and a test whose message differs every time.
+
 **Fix rounds and the test time limit.** By default the planner gets up to 3 fix rounds and one test run
 may take 10 minutes. Change both per task under **Change options** (1 to 8 rounds; 5 to 60 minutes), or
 as a project default in the project's settings (**Settings…** in the project's menu).

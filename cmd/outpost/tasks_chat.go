@@ -654,6 +654,12 @@ func resultText(t *Task) string {
 	default:
 		s = "Done."
 	}
+	if t.BeforeNote != "" && (t.TestStatus == "passed" || t.TestStatus == "failing") {
+		if t.TestStatus == "passed" {
+			s = "Done." + t.triesTextLocked()
+		}
+		s += " " + t.BeforeNote
+	}
 	extra := []string{countOf(n, "subtask")}
 	if t.FixRounds > 0 && t.TestStatus == "passed" {
 		extra = append(extra, countOf(t.FixRounds, "fix round"))

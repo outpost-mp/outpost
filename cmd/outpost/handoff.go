@@ -187,6 +187,9 @@ func (t *Task) handoffText(patchFiles int) string {
 	default:
 		b.WriteString("- The tests were not run (no node could run commands).\n")
 	}
+	if t.BeforeNote != "" && (t.TestStatus == "passed" || t.TestStatus == "failing") {
+		fmt.Fprintf(&b, "- %s\n", t.BeforeNote)
+	}
 	if status == "failed" && t.Error != "" {
 		fmt.Fprintf(&b, "- The last request stopped with an error: %s\n", t.Error)
 	}

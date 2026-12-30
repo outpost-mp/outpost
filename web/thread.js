@@ -658,7 +658,7 @@ function resultCard(t, m) {
   return `<div class="card-msg result ${tone}"><div class="card-head">${head}</div>${lost ? lossBlock(t, m) : ''}<p>${esc(lost ? m.text.replace(/ Look at this first: .*$/s, '') : m.text)}</p>${statsLine(m.stats, m.text)}
     ${files ? `<details class="changed-files"><summary class="hint">${(m.files || []).length} file${(m.files || []).length === 1 ? '' : 's'} ${m.round > 1 ? 'changed in this request' : 'written'}</summary><div class="changed">${files}</div></details>` : ''}
     ${latest ? artifactsBlock(t) : ''}
-    ${latest && t.test_output && t.test_status !== 'passed' ? `<details class="testout"><summary>Last test output</summary><pre class="out">${esc(t.test_output)}</pre></details>` : ''}
+    ${latest && t.test_output && (t.test_status !== 'passed' || t.before_note) ? `<details class="testout"><summary>Last test output</summary><pre class="out">${esc(t.test_output)}</pre></details>` : ''}
     ${resultActions(t, m, latest, lost)}</div>`;
 }
 
