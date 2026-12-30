@@ -16,8 +16,8 @@ func TestSaysStartOnly(t *testing.T) {
 		// a block that only repeats the example starts nothing, so the model is asked again
 		"I've started a task to add it.\n[start task]\nA complete request for the planner: what to change and why, the files involved, how to check it.\n[/start task]": true,
 	} {
-		if got := saysStartOnly("add it", text); got != want {
-			t.Errorf("saysStartOnly(%q) = %v", text, got)
+		if got := claimsStart(text) && !holdsStart("add it", text); got != want {
+			t.Errorf("starts only in words(%q) = %v", text, got)
 		}
 	}
 }
