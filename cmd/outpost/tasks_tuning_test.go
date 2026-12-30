@@ -106,7 +106,15 @@ func TestAddForgottenFiles(t *testing.T) {
 	}
 	for text, want := range map[string]bool{"Add the command to main.go.": true, "Modify the `run` function in `main.go`": true, "Edit the file main.go": true,
 		"Add examples that use main.go": false, "Update the text to match main.go": false, "See main.go": false,
-		"Add an exporter that formats cents with the helper in `store.go`": false, "Add a parser similar to main.go": false} {
+		"Add an exporter that formats cents with the helper in `store.go`": false, "Add a parser similar to main.go": false,
+		"In main.go's run function, add a case for 'export' that calls runExport.": true, "In `main.go`, add the case.": true,
+		"Write the exporter. Then, in main.go, register the command.": true, "2. Inside main.go's `run` function add a case": true,
+		"In main.go, in the switch, add a case": true, "In main.go add a case. Do not change the tests.": true,
+		"Do not change store.go; update main.go to call it.": true, "Write new.go and in main.go call runExport.": true,
+		"In store.go there is a helper, call it from new.go": false, "Read the list the way it is done in main.go and add a header": false,
+		"For example, in main.go, add a case": false, "E.g. in main.go add a case": false, "In main.go, do not add anything": false,
+		"Never edit main.go": false, "You don't need to add it to main.go": false, "In main.go the cases are listed": false,
+		"main.go already exists, no need to change main.go": false} {
 		p := &Plan{Subtasks: []PlanSubtask{{ID: "t1", Files: []string{"new.go"}, Instructions: text}}}
 		if got := len(addForgottenFiles(p, repo)) == 1; got != want {
 			t.Errorf("%q: added %v", text, got)
@@ -471,5 +479,20 @@ func TestPlanFitGoesByTheBiggestContext(t *testing.T) {
 	r.c.warnPlanFit(r.task, r.task.Plan)
 	if !strings.Contains(r.logs(), "shown the places that matter") {
 		t.Errorf("no warning:\n%s", r.logs())
+	}
+}
+
+func TestAddForgottenFilesByName(t *testing.T) {
+	repo := t.TempDir()
+	for f, size := range map[string]int{"cmd/app/main.go": 40000, "a/util.go": 2, "b/util.go": 2} {
+		os.MkdirAll(filepath.Join(repo, filepath.Dir(f)), 0o755)
+		if err := os.WriteFile(filepath.Join(repo, f), []byte(strings.Repeat("x", size)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p := &Plan{Subtasks: []PlanSubtask{{ID: "t1", Files: []string{"new.go"}, Instructions: "In main.go, add the case. Update util.go."}}}
+	addForgottenFiles(p, repo)
+	if want := []string{"new.go", "cmd/app/main.go"}; !slices.Equal(p.Subtasks[0].Files, want) {
+		t.Errorf("files %v, want %v", p.Subtasks[0].Files, want)
 	}
 }
