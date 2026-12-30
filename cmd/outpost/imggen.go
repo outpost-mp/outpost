@@ -10,7 +10,9 @@ import (
 	"fmt"
 	"os"
 	"path"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 )
@@ -51,6 +53,51 @@ type ImageModelDef struct {
 	Sampler   string  `json:"sampler"`
 	Negative  bool    `json:"negative"`   // the model uses a negative prompt
 	ComputeMB int     `json:"compute_mb"` // compute buffer per megapixel, an estimate until a real run on the node reports it
+	// What the newer models need besides (GenTune), and the oldest stable-diffusion.cpp that knows the model: the number in
+	// its release name (master-1218-...). A model with a MinBuild also needs a node that knows GenTune (featGenTune).
+	Tune     GenTune `json:"-"`
+	MinBuild int     `json:"min_build,omitempty"`
+	Untried  bool    `json:"untried,omitempty"` // nobody has run it with stable-diffusion.cpp for Outpost yet; the page says so
+}
+
+// GenTune is what a model asks of sd-server beyond size, steps and guidance. Zero values are left to sd-server.
+type GenTune struct {
+	FlowShift float64   `json:"flow_shift,omitempty"`
+	Scheduler string    `json:"scheduler,omitempty"`
+	Sigmas    []float64 `json:"sigmas,omitempty"`     // a fixed schedule of a distilled model: only for its own number of steps
+	Guidance  float64   `json:"guidance,omitempty"`   // distilled guidance (the FLUX dev models)
+	VAETiling bool      `json:"vae_tiling,omitempty"` // turn latents into pixels in tiles: slower, far less memory
+}
+
+// featGenTune is what a node says when it knows GenTune and the model file arguments in genFlags that came with it.
+const featGenTune = "node.gen.tune"
+
+// tuneFor is a model's GenTune for a picture with that many steps: a fixed schedule only fits its own number.
+func (d *ImageModelDef) tuneFor(steps int) GenTune {
+	t := d.Tune
+	if steps != d.Steps {
+		t.Sigmas = nil
+	}
+	return t
+}
+
+// sdBuildNumber is the number in a stable-diffusion.cpp release name (master-1352-400a530), or 0 when it has none.
+func sdBuildNumber(build string) int {
+	p := strings.Split(build, "-")
+	if len(p) < 3 || p[0] != "master" {
+		return 0
+	}
+	n, err := strconv.Atoi(p[1])
+	if err != nil || n < 0 {
+		return 0
+	}
+	return n
+}
+
+// sdTooOld says whether a build is known to be older than a model needs. A name without a number is not held against it.
+func sdTooOld(build string, d *ImageModelDef) bool {
+	n := sdBuildNumber(build)
+	return n > 0 && n < d.MinBuild
 }
 
 // DefaultHeight is the height the form starts from.
@@ -122,7 +169,229 @@ var imageCatalog = []ImageModelDef{
 		},
 		Size: 832, Height: 480, Frames: 33, FPS: 16, Steps: 20, CFG: 6, Sampler: "euler", Negative: true, ComputeMB: 150,
 	},
+	// ---- Models added in December 2026. File names, sizes and settings were read from Hugging Face and from
+	// stable-diffusion.cpp's own recipes (examples/server/recipes) on 2026-12-30. Untried: see ImageModelDef.
+	{
+		ID: "sd15-q8", Label: "Stable Diffusion 1.5 (Q8)", Kind: genImage, MinBuild: 563,
+		About:   "The classic small model: under 2 GB, made for 512 by 512. Runs on almost anything, a processor included. Older quality.",
+		License: "CreativeML OpenRAIL-M", LicenseURL: "https://huggingface.co/spaces/CompVis/stable-diffusion-license",
+		Files: []ImageFileDef{{Flag: "-m", Repo: "gpustack/stable-diffusion-v1-5-GGUF", Match: "stable-diffusion-v1-5-Q8_0.gguf", Bytes: 1_794 << 20}},
+		Size:  512, Steps: 20, CFG: 7, Sampler: "euler_a", Negative: true, ComputeMB: 2400,
+	},
+	{
+		ID: "sdxl-base-q8", Label: "Stable Diffusion XL base (Q8)", Kind: genImage, MinBuild: 563,
+		About:   "The full SDXL, slower and better than Turbo, at 1024 by 1024. Fits an 8 GB card.",
+		License: "CreativeML OpenRAIL++-M", LicenseURL: "https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0/blob/main/LICENSE.md",
+		Files: []ImageFileDef{{Flag: "-m", Repo: "gpustack/stable-diffusion-xl-base-1.0-GGUF", Match: "stable-diffusion-xl-base-1.0-Q8_0.gguf", Bytes: 4_807 << 20}},
+		Size:  1024, Steps: 25, CFG: 7, Sampler: "euler_a", Negative: true, ComputeMB: 1800,
+	},
+	{
+		ID: "sd35-medium-q8", Label: "Stable Diffusion 3.5 Medium (Q8)", Kind: genImage, Untried: true, MinBuild: 563,
+		About:   "A 2.5B model with its three text encoders in one file. Fits a 12 GB card.",
+		License: "Stability AI Community license", LicenseURL: "https://huggingface.co/stabilityai/stable-diffusion-3.5-medium/blob/main/LICENSE.md", Restricted: true,
+		Files: []ImageFileDef{{Flag: "-m", Repo: "gpustack/stable-diffusion-v3-5-medium-GGUF", Match: "stable-diffusion-v3-5-medium-Q8_0.gguf", Bytes: 9_561 << 20}},
+		Size:  1024, Steps: 20, CFG: 4.5, Sampler: "euler", Negative: true, ComputeMB: 1500,
+	},
+	{
+		ID: "sd35-large-turbo-q4", Label: "Stable Diffusion 3.5 Large Turbo (Q4)", Kind: genImage, Untried: true, MinBuild: 563,
+		About:   "The 8B Stable Diffusion 3.5 in 4 steps, text encoders included in the file. Fits a 16 GB card.",
+		License: "Stability AI Community license", LicenseURL: "https://huggingface.co/stabilityai/stable-diffusion-3.5-large-turbo/blob/main/LICENSE.md", Restricted: true,
+		Files: []ImageFileDef{{Flag: "-m", Repo: "gpustack/stable-diffusion-v3-5-large-turbo-GGUF", Match: "stable-diffusion-v3-5-large-turbo-Q4_0.gguf", Bytes: 11_389 << 20}},
+		Size:  1024, Steps: 4, CFG: 1, Sampler: "euler", ComputeMB: 1500,
+	},
+	{
+		ID: "flux2-klein-4b-q8", Label: "FLUX.2 klein 4B (Q8)", Kind: genImage, MinBuild: 563,
+		About:   "Fast and good: 4 steps, open license. Fits an 8 GB card with the text encoder in system RAM.",
+		License: "Apache-2.0", LicenseURL: "https://huggingface.co/black-forest-labs/FLUX.2-klein-4B",
+		Files: []ImageFileDef{
+			{Flag: "--diffusion-model", Repo: "leejet/FLUX.2-klein-4B-GGUF", Match: "flux-2-klein-4b-Q8_0.gguf", Bytes: 4_101 << 20},
+			flux2VAE,
+			{Flag: "--llm", Repo: "unsloth/Qwen3-4B-GGUF", Match: "Qwen3-4B-Q4_K_M.gguf", Bytes: 2_381 << 20, Aux: true},
+		},
+		Size: 1024, Steps: 4, CFG: 1, Sampler: "euler", ComputeMB: 1300,
+	},
+	{
+		ID: "flux2-klein-9b-q4", Label: "FLUX.2 klein 9B (Q4)", Kind: genImage, Untried: true, MinBuild: 563,
+		About:   "The bigger klein: more detail, still 4 steps. Fits an 8 to 12 GB card.",
+		License: "FLUX non-commercial license", LicenseURL: "https://huggingface.co/black-forest-labs/FLUX.2-klein-9B", Restricted: true,
+		Files: []ImageFileDef{
+			{Flag: "--diffusion-model", Repo: "leejet/FLUX.2-klein-9B-GGUF", Match: "flux-2-klein-9b-Q4_0.gguf", Bytes: 5_356 << 20},
+			flux2VAE,
+			{Flag: "--llm", Repo: "unsloth/Qwen3-8B-GGUF", Match: "Qwen3-8B-Q4_K_M.gguf", Bytes: 4_794 << 20, Aux: true},
+		},
+		Size: 1024, Steps: 4, CFG: 1, Sampler: "euler", ComputeMB: 1300,
+	},
+	{
+		ID: "flux2-dev-q4", Label: "FLUX.2 dev (Q4)", Kind: genImage, Untried: true, MinBuild: 563,
+		About:   "The large FLUX.2: top quality, slow. Needs a 24 GB card and about 16 GB of system RAM for the text encoder.",
+		License: "FLUX non-commercial license", LicenseURL: "https://huggingface.co/black-forest-labs/FLUX.2-dev", Restricted: true,
+		Files: []ImageFileDef{
+			{Flag: "--diffusion-model", Repo: "city96/FLUX.2-dev-gguf", Match: "flux2-dev-Q4_K_M.gguf", Bytes: 19_152 << 20},
+			flux2VAE,
+			{Flag: "--llm", Repo: "unsloth/Mistral-Small-3.2-24B-Instruct-2506-GGUF", Match: "Mistral-Small-3.2-24B-Instruct-2506-Q4_K_M.gguf", Bytes: 13_669 << 20, Aux: true},
+		},
+		Size: 1024, Steps: 20, CFG: 1, Sampler: "euler", ComputeMB: 1500, Tune: GenTune{Guidance: 4},
+	},
+	{
+		ID: "flux3-klein-q8", Label: "FLUX.3 Image klein (Q8)", Kind: genImage, Untried: true, MinBuild: 968,
+		About:   "The newest small FLUX, 16 steps. Fits an 8 to 12 GB card.",
+		License: "FLUX Kommunity License", LicenseURL: "https://huggingface.co/black-forest-labs/flux-3-image-klein/blob/main/LICENSE.md", Restricted: true,
+		Files: []ImageFileDef{
+			{Flag: "--diffusion-model", Repo: "leejet/flux-3-image-klein-GGUF", Match: "flux3-image-klein-Q8_0.gguf", Bytes: 5_867 << 20},
+			flux2VAE,
+			{Flag: "--llm", Repo: "Qwen/Qwen3-VL-4B-Instruct-GGUF", Match: "Qwen3VL-4B-Instruct-Q4_K_M.gguf", Bytes: 2_382 << 20, Aux: true},
+		},
+		Size: 1024, Steps: 16, CFG: 1, Sampler: "euler", ComputeMB: 1300,
+	},
+	{
+		ID: "qwen-image-21-turbo-q4", Label: "Qwen Image 2.1 Turbo (Q4)", Kind: genImage, Untried: true, MinBuild: 959,
+		About:   "8 steps, strong at text in pictures. Can draw on a transparent background when the prompt asks for it. Fits an 8 GB card.",
+		License: "Qwen Research license", LicenseURL: "https://huggingface.co/Qwen/Qwen-Image-2.1-Turbo/blob/main/LICENSE", Restricted: true,
+		Files: []ImageFileDef{
+			{Flag: "--diffusion-model", Repo: "unsloth/Qwen-Image-2.1-Turbo-GGUF", Match: "qwen-image-2.1-turbo-Q4_K_M.gguf", Bytes: 4_005 << 20},
+			qwen21VAE, qwen3VL8B,
+		},
+		Size: 1024, Steps: 8, CFG: 1, Sampler: "euler", ComputeMB: 1300,
+		Tune: GenTune{Sigmas: []float64{1, 0.978453, 0.95418, 0.926626, 0.89508, 0.845148, 0.704534, 0.414568, 0}},
+	},
+	{
+		ID: "qwen-image-21-q4", Label: "Qwen Image 2.1 (Q4)", Kind: genImage, Untried: true, MinBuild: 883,
+		About:   "The full Qwen Image 2.1: 20 steps, follows long prompts, strong at text in pictures. Fits an 8 GB card.",
+		License: "Qwen Research license", LicenseURL: "https://huggingface.co/Qwen/Qwen-Image-2.1/blob/main/LICENSE", Restricted: true,
+		Files: []ImageFileDef{
+			{Flag: "--diffusion-model", Repo: "leejet/Qwen-Image-2.1-GGUF", Match: "qwen_image_2.1-Q4_K.gguf", Bytes: 4_003 << 20},
+			qwen21VAE, qwen3VL8B,
+		},
+		Size: 1024, Steps: 20, CFG: 6, Sampler: "euler", Negative: true, ComputeMB: 1300,
+	},
+	{
+		ID: "ideogram-46-dev-q4", Label: "Ideogram 4.6 dev (Q4)", Kind: genImage, Untried: true, MinBuild: 1218,
+		About:   "Posters, logos and lettering in 12 steps. Fits an 8 to 12 GB card.",
+		License: "Ideogram 4.6 non-commercial license", LicenseURL: "https://huggingface.co/ideogram-ai/Ideogram-4.6-dev/blob/main/model_licenses/LICENSE-IDEOGRAM-4-6-NON-COMMERCIAL", Restricted: true,
+		Files: []ImageFileDef{
+			{Flag: "--diffusion-model", Repo: "leejet/Ideogram-4.6-dev-GGUF", Match: "ideogram_4.6-Q4_K_M.gguf", Bytes: 5_540 << 20},
+			flux2VAE, qwen3VL8B,
+		},
+		Size: 1024, Steps: 12, CFG: 1, Sampler: "euler", ComputeMB: 1300, Tune: GenTune{Scheduler: "logit_normal"},
+	},
+	{
+		ID: "ernie-image-turbo-q4", Label: "ERNIE Image Turbo (Q4)", Kind: genImage, Untried: true, MinBuild: 570,
+		About:   "Baidu's 8B model in 8 steps, open license. Fits an 8 GB card.",
+		License: "Apache-2.0", LicenseURL: "https://huggingface.co/baidu/ERNIE-Image-Turbo",
+		Files: []ImageFileDef{
+			{Flag: "--diffusion-model", Repo: "unsloth/ERNIE-Image-Turbo-GGUF", Match: "ernie-image-turbo-Q4_K_M.gguf", Bytes: 4_787 << 20},
+			flux2VAE,
+			{Flag: "--llm", Repo: "unsloth/Ministral-3-3B-Instruct-2512-GGUF", Match: "Ministral-3-3B-Instruct-2512-Q4_K_M.gguf", Bytes: 2_047 << 20, Aux: true},
+		},
+		Size: 1024, Steps: 8, CFG: 1, Sampler: "euler", ComputeMB: 1300,
+	},
+	{
+		ID: "moss-image-sft-q4", Label: "MOSS Image SFT (Q4)", Kind: genImage, Untried: true, MinBuild: 973,
+		About:   "A 5B model with a Qwen3.5 text encoder, open license. Fits a 6 to 8 GB card.",
+		License: "Apache-2.0", LicenseURL: "https://huggingface.co/OpenMOSS-Team/MOSS-Image-SFT",
+		Files: []ImageFileDef{
+			{Flag: "--diffusion-model", Repo: "leejet/MOSS-Image-SFT-GGUF", Match: "MOSS-Image-SFT-Q4_K.gguf", Bytes: 3_173 << 20},
+			flux2VAE,
+			{Flag: "--llm", Repo: "unsloth/Qwen3.5-9B-GGUF", Match: "Qwen3.5-9B-Q4_K_M.gguf", Bytes: 5_417 << 20, Aux: true},
+			{Flag: "--tokenizer", Repo: "OpenMOSS-Team/MOSS-Image-Base", Match: "tokenizer/tokenizer.json", Bytes: 19 << 20, Aux: true},
+		},
+		Size: 1024, Steps: 20, CFG: 3, Sampler: "euler", Negative: true, ComputeMB: 1300, Tune: GenTune{FlowShift: 5},
+	},
+	{
+		ID: "ovis-image-7b-q4", Label: "Ovis Image 7B (Q4)", Kind: genImage, Untried: true, MinBuild: 563,
+		About:   "Made for text in pictures, open license. 20 steps. Fits an 8 GB card.",
+		License: "Apache-2.0", LicenseURL: "https://huggingface.co/ATH-MaaS/Ovis-Image-7B",
+		Files: []ImageFileDef{
+			{Flag: "--diffusion-model", Repo: "leejet/Ovis-Image-7B-GGUF", Match: "ovis_image-Q4_0.gguf", Bytes: 4_006 << 20},
+			{Flag: "--vae", Repo: "Comfy-Org/z_image_turbo", Match: "ae.safetensors", Bytes: 319 << 20, Aux: true},
+			{Flag: "--llm", Repo: "Comfy-Org/Ovis-Image", Match: "ovis_2.5.safetensors", Bytes: 4_903 << 20, Aux: true},
+		},
+		Size: 1024, Steps: 20, CFG: 5, Sampler: "euler", Negative: true, ComputeMB: 1300,
+	},
+	{
+		ID: "minimax-h3-image-q4", Label: "MiniMax H3 Image (Q4)", Kind: genImage, Untried: true, MinBuild: 1088,
+		About:   "Large pictures, 2048 by 2048, in 6 steps; smaller ones come out grainy. Needs a 24 GB card and about 20 GB of system RAM for the text encoder.",
+		License: "MiniMax H3 Image community license", LicenseURL: "https://huggingface.co/MiniMaxAI/MiniMax-H3-Image/blob/main/LICENSE", Restricted: true,
+		Files: []ImageFileDef{
+			{Flag: "--diffusion-model", Repo: "unsloth/MiniMax-H3-Image-GGUF", Match: "minimax_h3_image_pruned-Q4_K_M.gguf", Bytes: 12_132 << 20},
+			{Flag: "--vae", Repo: "Comfy-Org/MiniMax-H3-Image", Match: "minimax_h3_image_vae_fp16.safetensors", Bytes: 1_114 << 20, Aux: true},
+			miniMaxH3LLM,
+		},
+		Size: 2048, Steps: 6, CFG: 1, Sampler: "euler", ComputeMB: 1000,
+		Tune: GenTune{VAETiling: true, Sigmas: []float64{1, 0.9675236940383911, 0.8875485062599182, 0.75, 0.5327739119529724, 0.23200887441635132, 0}},
+	},
+	{
+		ID: "wan22-ti2v-5b-q8", Label: "Wan 2.2 5B (Q8)", Kind: genVideo, Untried: true, MinBuild: 578,
+		About:   "Clips at 24 frames a second from a prompt. Better than Wan 2.1 1.3B and fits a 12 GB card. Expect many minutes per clip.",
+		License: "Apache-2.0", LicenseURL: "https://huggingface.co/Wan-AI/Wan2.2-TI2V-5B",
+		Files: []ImageFileDef{
+			{Flag: "--diffusion-model", Repo: "unsloth/Wan2.2-TI2V-5B-GGUF", Match: "Wan2.2-TI2V-5B-Q8_0.gguf", Bytes: 5_150 << 20},
+			{Flag: "--vae", Repo: "Comfy-Org/Wan_2.2_ComfyUI_Repackaged", Match: "wan2.2_vae.safetensors", Bytes: 1_344 << 20, Aux: true},
+			umt5XXL,
+		},
+		Size: 832, Height: 480, Frames: 49, FPS: 24, Steps: 20, CFG: 5, Sampler: "euler", Negative: true, ComputeMB: 150, Tune: GenTune{FlowShift: 5, VAETiling: true},
+	},
+	{
+		ID: "wan22-t2v-a14b-q4", Label: "Wan 2.2 text-to-video A14B (Q4)", Kind: genVideo, Untried: true, MinBuild: 578,
+		About:   "The large Wan 2.2: two 14B models that take turns. Best clips of the Wan family. Needs a 16 GB card and about 24 GB of system RAM.",
+		License: "Apache-2.0", LicenseURL: "https://huggingface.co/Wan-AI/Wan2.2-T2V-A14B",
+		Files: []ImageFileDef{
+			{Flag: "--diffusion-model", Repo: "QuantStack/Wan2.2-T2V-A14B-GGUF", Match: "Wan2.2-T2V-A14B-LowNoise-Q4_K_M.gguf", Bytes: 9_203 << 20},
+			{Flag: highNoiseFlag, Repo: "QuantStack/Wan2.2-T2V-A14B-GGUF", Match: "Wan2.2-T2V-A14B-HighNoise-Q4_K_M.gguf", Bytes: 9_203 << 20, Aux: true}, // only one of the two works at a time
+			{Flag: "--vae", Repo: "Comfy-Org/Wan_2.1_ComfyUI_repackaged", Match: "wan_2.1_vae.safetensors", Bytes: 242 << 20, Aux: true},
+			umt5XXL,
+		},
+		Size: 832, Height: 480, Frames: 33, FPS: 16, Steps: 20, CFG: 3, Sampler: "euler", Negative: true, ComputeMB: 200, Tune: GenTune{FlowShift: 12},
+	},
+	{
+		ID: "hunyuan-video-15-q4", Label: "HunyuanVideo 1.5 (Q4)", Kind: genVideo, Untried: true, MinBuild: 788,
+		About:   "Tencent's 8B video model at 480p. Fits a 12 GB card with the text encoders in system RAM. Expect many minutes per clip.",
+		License: "Tencent Hunyuan Community license", LicenseURL: "https://github.com/Tencent-Hunyuan/HunyuanVideo-1.5/blob/master/LICENSE", Restricted: true,
+		Files: []ImageFileDef{
+			{Flag: "--diffusion-model", Repo: "jayn7/HunyuanVideo-1.5_T2V_480p-GGUF", Match: "hunyuanvideo1.5_480p_t2v-Q4_K_M.gguf", Bytes: 4_855 << 20},
+			{Flag: "--vae", Repo: "Comfy-Org/HunyuanVideo_1.5_repackaged", Match: "hunyuanvideo15_vae_fp16.safetensors", Bytes: 2_404 << 20, Aux: true},
+			{Flag: "--llm", Repo: "mradermacher/Qwen2.5-VL-7B-Instruct-GGUF", Match: "Qwen2.5-VL-7B-Instruct.Q4_K_M.gguf", Bytes: 4_466 << 20, Aux: true},
+			{Flag: "--t5xxl", Repo: "Comfy-Org/HunyuanVideo_1.5_repackaged", Match: "byt5_small_glyphxl_fp16.safetensors", Bytes: 418 << 20, Aux: true},
+		},
+		Size: 832, Height: 480, Frames: 49, FPS: 24, Steps: 20, CFG: 6, Sampler: "euler", Negative: true, ComputeMB: 200, Tune: GenTune{FlowShift: 9, VAETiling: true},
+	},
+	{
+		ID: "minimax-h3-q4", Label: "MiniMax H3 (Q4)", Kind: genVideo, Untried: true, MinBuild: 812,
+		About:   "Clips with sound at 24 frames a second. Needs a 16 to 24 GB card and about 32 GB of system RAM.",
+		License: "MiniMax H3 community license", LicenseURL: "https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/main/LICENSE", Restricted: true,
+		Files: []ImageFileDef{
+			{Flag: "--diffusion-model", Repo: "leejet/MiniMax-H3-GGUF", Match: "minimax_h3_fl2va_pruned-Q4_K_M.gguf", Bytes: 10_892 << 20},
+			{Flag: "--vae", Repo: "Comfy-Org/MiniMax-H3", Match: "minimax_h3_video_vae_fp16.safetensors", Bytes: 4_967 << 20, Aux: true},
+			{Flag: "--audio-vae", Repo: "Comfy-Org/MiniMax-H3", Match: "minimax_h3_audio_vae_fp32.safetensors", Bytes: 577 << 20, Aux: true},
+			miniMaxH3LLM,
+		},
+		Size: 864, Height: 480, Frames: 56, FPS: 24, Steps: 20, CFG: 1, Sampler: "euler", ComputeMB: 200, Tune: GenTune{VAETiling: true},
+	},
+	{
+		ID: "ltx-25-distilled-q4", Label: "LTX 2.5 distilled (Q4)", Kind: genVideo, Untried: true, MinBuild: 833,
+		About:   "Clips with sound in 8 steps, quick for its size. Needs a 16 GB card and about 36 GB of system RAM: its text encoder comes as one 26 GB file.",
+		License: "LTX 2.x community license", LicenseURL: "https://github.com/Lightricks/LTX-2/blob/main/LICENSE-2_x", Restricted: true,
+		Files: []ImageFileDef{
+			{Flag: "--diffusion-model", Repo: "unsloth/LTX-2.5-GGUF", Match: "distilled/ltx-2.5-22b-distilled-Q4_K_M.gguf", Bytes: 12_955 << 20},
+			{Flag: "--vae", Repo: "unsloth/LTX-2.5-GGUF", Match: "ltx-2.5-video-vae-conv-bf16.safetensors", Bytes: 1_385 << 20, Aux: true},
+			{Flag: "--audio-vae", Repo: "unsloth/LTX-2.5-GGUF", Match: "ltx-2.5-audio-vae-bf16.safetensors", Bytes: 348 << 20, Aux: true},
+			{Flag: "--llm", Repo: "unsloth/LTX-2.5-GGUF", Match: "gemma4-12b-with-proj-ltx-2.5-bf16.safetensors", Bytes: 25_047 << 20, Aux: true},
+		},
+		Size: 768, Height: 512, Frames: 49, FPS: 24, Steps: 8, CFG: 1, Sampler: "euler", ComputeMB: 200, Tune: GenTune{VAETiling: true},
+	},
 }
+
+// highNoiseFlag takes the second model of a pair that takes turns (Wan 2.2 A14B).
+const highNoiseFlag = "--high-noise-diffusion-model"
+
+// Encoders and VAEs that several models share. Each model's folder holds its own copy.
+var (
+	flux2VAE     = ImageFileDef{Flag: "--vae", Repo: "Comfy-Org/flux2-klein-4B", Match: "flux2-vae.safetensors", Bytes: 321 << 20, Aux: true}
+	qwen21VAE    = ImageFileDef{Flag: "--vae", Repo: "Comfy-Org/Qwen-Image-2.1", Match: "qwen_image_2.1_vae_bf16.safetensors", Bytes: 644 << 20, Aux: true}
+	qwen3VL8B    = ImageFileDef{Flag: "--llm", Repo: "Qwen/Qwen3-VL-8B-Instruct-GGUF", Match: "Qwen3VL-8B-Instruct-Q4_K_M.gguf", Bytes: 4_795 << 20, Aux: true}
+	umt5XXL      = ImageFileDef{Flag: "--t5xxl", Repo: "city96/umt5-xxl-encoder-gguf", Match: "umt5-xxl-encoder-Q8_0.gguf", Bytes: 5_763 << 20, Aux: true}
+	miniMaxH3LLM = ImageFileDef{Flag: "--llm", Repo: "leejet/MiniMax-H3-GGUF", Match: "qwen3vl_32b_minimax_h3-Q4_K_M.gguf", Bytes: 17_374 << 20, Aux: true}
+)
 
 // imageModel finds a catalog entry.
 func imageModel(id string) *ImageModelDef {
@@ -284,7 +553,7 @@ type GenSpec struct {
 	Threads  int      `json:"threads,omitempty"`
 	Frames   int      `json:"frames,omitempty"` // video only
 	FPS      int      `json:"fps,omitempty"`    // video only
-
+	Tune     GenTune  `json:"tune"`
 }
 
 // GenOutput is the result of a generate job.
@@ -338,6 +607,9 @@ func (s *GenSpec) validate() error {
 	if !validSampler(s.Sampler) {
 		return fmt.Errorf("unknown sampler %q", s.Sampler)
 	}
+	if t := s.Tune; t.FlowShift < 0 || t.FlowShift > 1000 || t.Guidance < 0 || t.Guidance > 100 || len(t.Sigmas) > 151 || !validGenScheduler(t.Scheduler) {
+		return fmt.Errorf("bad model settings: update this node's Outpost")
+	}
 	if len(s.Files) == 0 {
 		return fmt.Errorf("the model has no files: remove it and add it again")
 	}
@@ -360,10 +632,14 @@ func validSampler(s string) bool {
 	return false
 }
 
+func validGenScheduler(s string) bool { return s == "" || s == "discrete" || s == "logit_normal" }
+
 // genFlags are the model-file arguments a spec may carry. Nothing else reaches the command line.
 var genFlags = map[string]bool{
 	"-m": true, "--diffusion-model": true, "--vae": true, "--clip_l": true, "--clip_g": true,
 	"--t5xxl": true, "--llm": true, "--clip_vision": true, "--taesd": true,
+	// Known since featGenTune: an older node refuses them.
+	highNoiseFlag: true, "--llm_vision": true, "--tokenizer": true, "--audio-vae": true,
 }
 
 func validGenFlag(f string) bool { return genFlags[f] }
@@ -405,6 +681,15 @@ func notModelFile(lowerPath string) bool {
 // exactly one path. Several candidates are an error rather than a guess.
 func pickRepoFile(paths []string, match string) (string, error) {
 	m := strings.ToLower(match)
+	if slices.Contains(paths, match) {
+		return match, nil // the whole path, which also names a file that is no model by itself (a tokenizer.json)
+	}
+	if strings.Contains(m, "/") { // a whole path, looked for among the files a node stored: they have no folders
+		m = path.Base(m)
+		if i := slices.IndexFunc(paths, func(p string) bool { return strings.ToLower(p) == m }); i >= 0 {
+			return paths[i], nil
+		}
+	}
 	var exact, part []string
 	for _, p := range paths {
 		lp := strings.ToLower(p)
@@ -430,16 +715,12 @@ func pickRepoFile(paths []string, match string) (string, error) {
 	return "", fmt.Errorf("%d files match %q (%s)", len(part), match, strings.Join(part, ", "))
 }
 
-// sdVideoModeArgs are the extra sd-server arguments that start it in video mode.
-// The stable-diffusion.cpp documentation does not say how the server picks video
-// mode, so the default is the CLI's "-M vid_gen" and OUTPOST_SD_VIDEO_ARGS replaces
-// it ("none" for no extra arguments) until it has been checked on a real node.
+// sdVideoModeArgs are extra sd-server arguments for a video model. sd-server needs none: it tells from the model that it
+// makes video, and it refuses the "-M vid_gen" of the command line program sd-cli, which Outpost passed until
+// December 2026 (checked with build 1352). OUTPOST_SD_VIDEO_ARGS adds some for a build that wants them.
 func sdVideoModeArgs() []string {
-	v, ok := os.LookupEnv("OUTPOST_SD_VIDEO_ARGS")
-	if !ok {
-		return []string{"-M", "vid_gen"}
-	}
-	if strings.TrimSpace(v) == "none" {
+	v := strings.TrimSpace(os.Getenv("OUTPOST_SD_VIDEO_ARGS"))
+	if v == "none" {
 		return nil
 	}
 	return strings.Fields(v)

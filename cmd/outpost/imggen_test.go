@@ -246,6 +246,9 @@ func TestSDGenerateCancel(t *testing.T) {
 func genController(t *testing.T) *Controller {
 	c := chatController(t)
 	c.runtimes = map[string]*RuntimeRec{}
+	if c.rtCache == nil {
+		c.rtCache = &runtimeCache{stLoaded: true}
+	}
 	c.liveLocked("n").conn = &nodeConn{} // online; fakeGenNode swaps in a live connection
 	c.loadGens()
 	c.gens.prepStub = func(context.Context, string, *ImageModelDef) error { return nil }

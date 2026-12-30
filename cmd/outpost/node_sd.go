@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -543,18 +544,46 @@ func sdRequestBody(spec GenSpec) map[string]any {
 	if spec.Sampler != "" {
 		sp["sample_method"] = spec.Sampler
 	}
+	t := spec.Tune
+	if t.FlowShift > 0 {
+		sp["flow_shift"] = t.FlowShift
+	}
+	if t.Scheduler != "" {
+		sp["scheduler"] = t.Scheduler
+	}
+	if len(t.Sigmas) > 0 {
+		sp["custom_sigmas"] = t.Sigmas
+	}
+	if t.Guidance > 0 {
+		sp["guidance"].(map[string]any)["distilled_guidance"] = t.Guidance
+	}
 	if spec.Kind == genVideo {
-		return map[string]any{
+		body := map[string]any{
 			"prompt": spec.Prompt, "negative_prompt": spec.Negative,
 			"width": spec.Width, "height": spec.Height, "seed": spec.Seed,
 			"video_frames": spec.Frames, "fps": spec.FPS,
 			"sample_params": sp, "output_format": "webm",
 		}
+		if slices.ContainsFunc(spec.Files, func(f GenArg) bool { return f.Flag == highNoiseFlag }) {
+			// The other model of the pair takes the noisy first part of the same steps (-1) with the same settings.
+			high := map[string]any{"sample_steps": -1, "guidance": sp["guidance"]}
+			if spec.Sampler != "" {
+				high["sample_method"] = spec.Sampler
+			}
+			body["high_noise_sample_params"] = high
+		}
+		if t.VAETiling {
+			body["vae_tiling_params"] = map[string]any{"enabled": true}
+		}
+		return body
 	}
 	body := map[string]any{
 		"prompt": spec.Prompt, "negative_prompt": spec.Negative,
 		"width": spec.Width, "height": spec.Height, "seed": spec.Seed, "batch_count": 1,
 		"sample_params": sp, "output_format": "png", "preview": "proj", "preview_interval": 1,
+	}
+	if t.VAETiling {
+		body["vae_tiling_params"] = map[string]any{"enabled": true}
 	}
 	return body
 }

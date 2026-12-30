@@ -62,10 +62,10 @@ func (c *Controller) noteSDRuns(id, variant, build string, h *Hello, err error) 
 	c.gens.noRun[id+"|"+variant] = sdNoRun{build: build, run: h.RunID, agent: h.AgentVersion, until: time.Now().Add(wait)}
 }
 
-// sdNoRunLocked says whether the program is known not to start on a node. c.mu and gens.mu must be held.
-func (c *Controller) sdNoRunLocked(id, variant string, h *Hello) bool {
+// sdNoRunLocked says whether the program is known not to start on a node, in a build new enough for d. c.mu and gens.mu must be held.
+func (c *Controller) sdNoRunLocked(id, variant string, h *Hello, d *ImageModelDef) bool {
 	k, ok := c.gens.noRun[id+"|"+variant]
-	if !ok || h.SDRuntime != nil && h.SDRuntime.Variant == variant {
+	if !ok || h.SDRuntime != nil && h.SDRuntime.Variant == variant && !sdTooOld(h.SDRuntime.Build, d) {
 		return false
 	}
 	rt := c.runtimes["sd-"+variant]
@@ -152,7 +152,7 @@ func (c *Controller) canDrawLocked(rec *GenRec, def *ImageModelDef, not string) 
 		if n.ID == not || n.noRun || n.Fit == fitNo {
 			return false
 		}
-		if h := c.nodes[n.ID].Hello; !hasFeature(h.Features, "node.gen") || rec.Frames > 0 && !hasFeature(h.Features, "node.video") {
+		if h := c.nodes[n.ID].Hello; !hasFeature(h.Features, "node.gen") || rec.Frames > 0 && !hasFeature(h.Features, "node.video") || def.MinBuild > 0 && !hasFeature(h.Features, featGenTune) {
 			return false // it has to be updated first
 		}
 		if !n.Online {

@@ -7,8 +7,7 @@ minutes. The node keeps the runtime and the model files and deletes every pictur
 has it; results live on the controller under `generations/` and are removed after **30 days** or when they
 pass **5 GB** (oldest first; both limits can be changed, 0 means no limit; a result marked *keep* stays).
 
-Built-in models: FLUX.1 schnell (Apache-2.0), SDXL-Turbo (non-commercial license, needs an accept click) and
-Z-Image Turbo (Apache-2.0). Model files download straight from Hugging Face to the node. The memory estimate
+The built-in models are [listed below](#the-models). Model files download straight from Hugging Face to the node. The memory estimate
 knows that a picture model is several files and that its text encoders can wait in system RAM
 (`--offload-to-cpu`) while the picture is drawn; the real compute buffer a node reports after a run replaces
 the guess for that node and size. Asking for a picture unloads that node's chat model (it loads again on the
@@ -21,14 +20,57 @@ API (same sign-in or API token as the rest): `GET /api/images/models`, `POST /ap
 **Untested on real hardware:** Vulkan on AMD cards, memory numbers, speeds, Windows and macOS. Everything was
 tested against a stand-in `sd-server`.
 
+## The models
+
+Sizes are the whole download, with the text encoders and the VAE each model needs. **Accept** means that the license limits
+what you may do with the results, so an admin accepts it once before the first use. **Tried** says what Outpost's
+developers have seen: *real program* is one small picture or clip made with these files and settings by a real
+`sd-server` (build 1352) on a processor, not on a graphics card; *no* means that the files and settings were only read from
+the model's own page and stable-diffusion.cpp's, and the page marks the model **Not tried yet**. *Not noted* is a model from before this list was kept.
+
+| Model | Id | Makes | Download | Size | License | Tried |
+|---|---|---|---|---|---|---|
+| FLUX.1 schnell (Q8) | `flux1-schnell-q8` | Picture | 24.2 GB | 1024 × 1024 | Apache-2.0 | not noted |
+| SDXL-Turbo | `sdxl-turbo` | Picture | 7.2 GB | 512 × 512 | Stability AI non-commercial research license (**accept**) | not noted |
+| Z-Image Turbo (Q4) | `z-image-turbo-q4` | Picture | 7.1 GB | 1024 × 1024 | Apache-2.0 | not noted |
+| Wan 2.1 text-to-video 1.3B | `wan21-t2v-1.3b` | Video | 9.8 GB | 832 × 480 | Apache-2.0 | no |
+| Stable Diffusion 1.5 (Q8) | `sd15-q8` | Picture | 1.9 GB | 512 × 512 | CreativeML OpenRAIL-M | real program |
+| Stable Diffusion XL base (Q8) | `sdxl-base-q8` | Picture | 5.0 GB | 1024 × 1024 | CreativeML OpenRAIL++-M | real program |
+| Stable Diffusion 3.5 Medium (Q8) | `sd35-medium-q8` | Picture | 10.0 GB | 1024 × 1024 | Stability AI Community license (**accept**) | no |
+| Stable Diffusion 3.5 Large Turbo (Q4) | `sd35-large-turbo-q4` | Picture | 11.9 GB | 1024 × 1024 | Stability AI Community license (**accept**) | no |
+| FLUX.2 klein 4B (Q8) | `flux2-klein-4b-q8` | Picture | 7.1 GB | 1024 × 1024 | Apache-2.0 | real program |
+| FLUX.2 klein 9B (Q4) | `flux2-klein-9b-q4` | Picture | 11.0 GB | 1024 × 1024 | FLUX non-commercial license (**accept**) | no |
+| FLUX.2 dev (Q4) | `flux2-dev-q4` | Picture | 34.8 GB | 1024 × 1024 | FLUX non-commercial license (**accept**) | no |
+| FLUX.3 Image klein (Q8) | `flux3-klein-q8` | Picture | 9.0 GB | 1024 × 1024 | FLUX Kommunity License (**accept**) | no |
+| Qwen Image 2.1 Turbo (Q4) | `qwen-image-21-turbo-q4` | Picture | 9.9 GB | 1024 × 1024 | Qwen Research license (**accept**) | no |
+| Qwen Image 2.1 (Q4) | `qwen-image-21-q4` | Picture | 9.9 GB | 1024 × 1024 | Qwen Research license (**accept**) | no |
+| Ideogram 4.6 dev (Q4) | `ideogram-46-dev-q4` | Picture | 11.2 GB | 1024 × 1024 | Ideogram 4.6 non-commercial license (**accept**) | no |
+| ERNIE Image Turbo (Q4) | `ernie-image-turbo-q4` | Picture | 7.5 GB | 1024 × 1024 | Apache-2.0 | no |
+| MOSS Image SFT (Q4) | `moss-image-sft-q4` | Picture | 9.4 GB | 1024 × 1024 | Apache-2.0 | no |
+| Ovis Image 7B (Q4) | `ovis-image-7b-q4` | Picture | 9.7 GB | 1024 × 1024 | Apache-2.0 | no |
+| MiniMax H3 Image (Q4) | `minimax-h3-image-q4` | Picture | 32.1 GB | 2048 × 2048 | MiniMax H3 Image community license (**accept**) | no |
+| Wan 2.2 5B (Q8) | `wan22-ti2v-5b-q8` | Video | 12.9 GB | 832 × 480 | Apache-2.0 | no |
+| Wan 2.2 text-to-video A14B (Q4) | `wan22-t2v-a14b-q4` | Video | 25.6 GB | 832 × 480 | Apache-2.0 | no |
+| HunyuanVideo 1.5 (Q4) | `hunyuan-video-15-q4` | Video | 12.7 GB | 832 × 480 | Tencent Hunyuan Community license (**accept**) | no |
+| MiniMax H3 (Q4) | `minimax-h3-q4` | Video | 35.5 GB | 864 × 480 | MiniMax H3 community license (**accept**) | no |
+| LTX 2.5 distilled (Q4) | `ltx-25-distilled-q4` | Video | 41.7 GB | 768 × 512 | LTX 2.x community license (**accept**) | no |
+
+Each starts from its own size, steps and other settings. A size far from the one a model was made for gives poor
+pictures.
+
+**Newer models need a newer stable-diffusion.cpp.** Every model above but the first four names the first build that can
+run it. When the copy on the controller is older, the controller fetches the newest build before the first picture and sends
+it to the node. These models also need this version of Outpost, or a newer one, on the node: an older node is left out,
+with "update this node's Outpost to use this model".
+
 ## Using the New image page
 
 Choose **Make an image** in the **＋** menu in Chat (a card offers **Make it** or **More settings…**, which opens this page with your text filled in), or press Ctrl+K and type "image". Type a prompt, choose a model, a size and
 how many pictures, then **Generate**. **Change options** adds steps, cfg, a seed and a negative prompt. Running
 generations show the node and the step; **Stop** cancels them. Finished ones appear under **Results** with
 Download, **Variations** (same settings, new seeds), **Use prompt**, **Keep** (never deleted automatically),
-**Retry failed** and Delete; older ones sit in a compact grid. **Image and video models** at the bottom lists the models,
-their license and which nodes they fit, and downloads one to a node of your choice. A model with a restricted
+**Retry failed** and Delete; older ones sit in a compact grid. **Image and video models** at the bottom lists the models
+of the kind chosen above (Image or Video), their license and which nodes they fit, and downloads one to a node of your choice. A model with a restricted
 license asks for an accept click first. **Settings → Images** sets how long (default 30 days)
 and how much (default 5 GB) to keep. The **search box** above the results finds pictures by prompt, negative
 prompt, model, source or exact seed, among everything still kept (up to 500).
@@ -67,9 +109,9 @@ with the token's name, and follow the same retention rules. `/v1/images/edits` i
 
 ## Video
 
-The **Video** switch on the New image page makes short clips with the same machinery. The built-in model is
-**Wan 2.1 text-to-video 1.3B**; pick a size (832 × 480 is what it was trained at), a length (1, 2, 4 or 5 seconds
-at 16 frames a second) and one or two clips. A clip takes minutes, not seconds, and uses one node for the whole
+The **Video** switch on the New image page makes short clips with the same machinery. The smallest model is
+**Wan 2.1 text-to-video 1.3B**; [the list](#the-models) has the larger ones. Pick a size (the page starts from the
+model's own), a length (1, 2, 4 or 5 seconds, at the model's own 16 or 24 frames a second) and one or two clips. A clip takes minutes, not seconds, and uses one node for the whole
 time; the page shows how long it has been working (sd-server reports no step progress for video). Clips play in
 the page, with Download, Keep and the rest as for pictures, and follow the same retention rules. The node asks
 sd-server for WebM and falls back to AVI if that build has no WebM support. A longer clip needs more memory, so
@@ -77,11 +119,11 @@ the fit check on the Models list and the "no node can run it" message take the l
 pictures too) names every node with its reason: paused, offline, not enough memory, or no picture program for it.
 
 Video is not part of the OpenAI-style API (`/v1/images/generations` refuses video models). It needs nodes on this
-version or newer (`node.video`). **Untested:** all of it on real hardware. Two guesses to check first with
-`sd-server -h` on a node: the arguments that start sd-server in video mode (the node passes `-M vid_gen`; set
-`OUTPOST_SD_VIDEO_ARGS` on the node to change them, or `none` for no extra arguments), and the Hugging Face file
-names in the catalog (Comfy-Org's Wan 2.1 repackaged files and city96's UMT5 encoder). The memory numbers for clips are
+version or newer (`node.video`). **Untested:** all of it on graphics cards and on real nodes. The memory numbers for clips are
 rough guesses.
+
+Versions before this one started the video server with `-M vid_gen`, which current `sd-server` builds refuse, so no clip could
+be made with them: update the node. `OUTPOST_SD_VIDEO_ARGS` on a node adds arguments of your own when a video model starts.
 
 **Picture server key.** When the node's `sd-server` build supports `--api-key-file` (the node asks the binary's own
 `-h` text), the node starts it with a random key kept in a short-lived file that is deleted once the server answers, and

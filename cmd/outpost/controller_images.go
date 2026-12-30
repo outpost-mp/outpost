@@ -212,7 +212,11 @@ func (c *Controller) sdReleases(ctx context.Context, force bool) ([]ghRelease, e
 	rc := &c.gens.sdRel
 	rc.mu.Lock()
 	defer rc.mu.Unlock()
-	if !force && rc.releases != nil && time.Since(rc.checked) < time.Hour {
+	fresh := time.Hour
+	if force {
+		fresh = 10 * time.Minute // GitHub answers 60 questions an hour, and each picture in a queue could ask
+	}
+	if rc.releases != nil && time.Since(rc.checked) < fresh {
 		return rc.releases, nil
 	}
 	base := "https://api.github.com"
@@ -251,8 +255,8 @@ func sdNewest(rels []ghRelease, variant string) (build, name, url string, size i
 }
 
 // ensureSDRuntime makes sure a stable-diffusion.cpp build for variant is on the
-// controller. It is kept next to the llama.cpp builds under the key "sd-<variant>".
-func (c *Controller) ensureSDRuntime(ctx context.Context, variant string) (*RuntimeRec, error) {
+// controller, new enough for d. It is kept next to the llama.cpp builds under the key "sd-<variant>".
+func (c *Controller) ensureSDRuntime(ctx context.Context, variant string, d *ImageModelDef) (*RuntimeRec, error) {
 	key := "sd-" + variant
 	rc := &c.gens.sdRel
 	rc.mu.Lock()
@@ -268,16 +272,19 @@ func (c *Controller) ensureSDRuntime(ctx context.Context, variant string) (*Runt
 	c.mu.Lock()
 	have := c.runtimes[key]
 	c.mu.Unlock()
-	if have != nil {
-		return have, nil // a build is mirrored already; updating it is a deliberate step, not a side effect of a picture
+	if have != nil && !sdTooOld(have.Build, d) {
+		return have, nil // a build is mirrored already, and only a model it is too old for is a reason to fetch another
 	}
-	rels, err := c.sdReleases(ctx, false)
+	rels, err := c.sdReleases(ctx, have != nil)
 	if err != nil {
 		return nil, fmt.Errorf("stable-diffusion.cpp release check failed: %w", err)
 	}
 	build, name, url, size := sdNewest(rels, variant)
 	if build == "" {
 		return nil, fmt.Errorf("no stable-diffusion.cpp release has a %s build", variant)
+	}
+	if sdTooOld(build, d) {
+		return nil, fmt.Errorf("%s needs stable-diffusion.cpp build %d or newer, and the newest for this machine is %s", d.Label, d.MinBuild, build)
 	}
 	dir := filepath.Join(c.runtimeDir(), key)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -299,6 +306,9 @@ func (c *Controller) ensureSDRuntime(ctx context.Context, variant string) (*Runt
 	c.mu.Lock()
 	c.runtimes[key] = rec
 	c.mu.Unlock()
+	if have != nil {
+		dropOldArchives(dir, name, have.Archive)
+	}
 	return rec, nil
 }
 
@@ -413,9 +423,12 @@ func (c *Controller) ensureSDOnNode(ctx context.Context, id string, d *ImageMode
 	if variant == "" {
 		return fmt.Errorf("no stable-diffusion.cpp build for %s: %s", c.nodeLabel(id), note)
 	}
-	if hello.SDRuntime == nil || hello.SDRuntime.Variant != variant {
+	if d.MinBuild > 0 && !hasFeature(hello.Features, featGenTune) {
+		return fmt.Errorf("%s runs an older Outpost that cannot use %s; update it first", c.nodeLabel(id), d.Label)
+	}
+	if hello.SDRuntime == nil || hello.SDRuntime.Variant != variant || sdTooOld(hello.SDRuntime.Build, d) {
 		c.setNodeOp(id, OpStatus{Op: "runtime.sd", Target: variant, State: "preparing"})
-		rt, err := c.ensureSDRuntime(ctx, variant)
+		rt, err := c.ensureSDRuntime(ctx, variant, d)
 		if err != nil {
 			return err
 		}
@@ -424,6 +437,7 @@ func (c *Controller) ensureSDOnNode(ctx context.Context, id string, d *ImageMode
 				return err
 			}
 			c.setNodeOp(id, OpStatus{Op: "runtime.sd", Target: variant, State: "preparing"})
+			c.setServe(id, rt)
 			if err := nc.send("runtime.install", RuntimeInstall{Runtime: "sd", Build: rt.Build, Variant: variant, Archive: rt.Archive, SHA256: rt.SHA256, Bytes: rt.Bytes}); err != nil {
 				return err
 			}
@@ -455,6 +469,16 @@ func (c *Controller) ensureSDOnNode(ctx context.Context, id string, d *ImageMode
 		}
 	}
 	return nil
+}
+
+// dropOldArchives leaves only the named files and runtime.json in dir. The build before the newest stays: a node may be downloading it.
+func dropOldArchives(dir string, keep ...string) {
+	ents, _ := os.ReadDir(dir)
+	for _, e := range ents {
+		if n := e.Name(); !e.IsDir() && n != "runtime.json" && !slices.Contains(keep, n) {
+			os.Remove(filepath.Join(dir, n))
+		}
+	}
 }
 
 func totalFetch(fs []ModelFetchFile) int64 {
@@ -571,10 +595,10 @@ func (c *Controller) genNodesFramesLocked(d *ImageModelDef, w, h, frames int) []
 				gn.HasModel = true
 			}
 		}
-		gn.Ready = hello.SDRuntime != nil && hello.SDRuntime.Variant == variant && gn.HasModel
+		gn.Ready = hello.SDRuntime != nil && hello.SDRuntime.Variant == variant && !sdTooOld(hello.SDRuntime.Build, d) && gn.HasModel
 		hb := c.peekLiveLocked(id).hb
 		crashes := c.sdCrashesLocked(id, d.ID, hello)
-		gn.noRun = crashes || c.sdNoRunLocked(id, variant, hello)
+		gn.noRun = crashes || c.sdNoRunLocked(id, variant, hello, d)
 		gn.Paused = hb != nil && hb.Paused
 		gn.Busy = c.gens.busy[id] || (hb != nil && (hb.InferenceBusy != 0 || hb.GPUGame)) || c.pipelines[id] != nil || lenders[id] != ""
 		gn.brief = gn.Busy && lenders[id] == "" && (hb == nil || !hb.GPUGame)
@@ -591,6 +615,8 @@ func (c *Controller) genNodesFramesLocked(d *ImageModelDef, w, h, frames int) []
 			gn.Why = "update this node's Outpost to make images"
 		case frames > 0 && !hasFeature(hello.Features, "node.video"):
 			gn.Why = "update this node's Outpost to make video"
+		case d.MinBuild > 0 && !hasFeature(hello.Features, featGenTune):
+			gn.Why = "update this node's Outpost to use this model"
 		case gn.Paused:
 			gn.Why = "paused"
 			if hb.resting() {
@@ -606,7 +632,7 @@ func (c *Controller) genNodesFramesLocked(d *ImageModelDef, w, h, frames int) []
 			}
 		}
 		gn.restarts = !gn.Online && time.Since(c.peekLiveLocked(id).lastSeen) < genRestartFor && gn.Fit != fitNo && !gn.noRun && !gn.Paused && (hb == nil || !hb.GPUGame) &&
-			lenders[id] == "" && hasFeature(hello.Features, "node.gen") && (frames == 0 || hasFeature(hello.Features, "node.video"))
+			lenders[id] == "" && hasFeature(hello.Features, "node.gen") && (frames == 0 || hasFeature(hello.Features, "node.video")) && (d.MinBuild == 0 || hasFeature(hello.Features, featGenTune))
 		out = append(out, gn)
 	}
 	sort.Slice(out, func(i, j int) bool { return strings.ToLower(out[i].Name) < strings.ToLower(out[j].Name) })
@@ -842,7 +868,7 @@ func (c *Controller) runGenItem(rec *GenRec, it *GenItem, gn GenNode, def *Image
 	}
 	spec := GenSpec{Kind: rec.Kind, Model: rec.Model, Dir: def.Dir(), Files: args, Offload: gn.Offload, Prompt: rec.Prompt,
 		Negative: rec.Negative, Width: rec.Width, Height: rec.Height, Steps: rec.Steps, CFG: rec.CFG, Sampler: rec.Sampler, Seed: it.Seed,
-		Frames: rec.Frames, FPS: rec.FPS}
+		Frames: rec.Frames, FPS: rec.FPS, Tune: def.tuneFor(rec.Steps)}
 	b, _ := json.Marshal(spec)
 	job := &JobDispatch{Kind: "generate", TimeoutS: int((90 * time.Minute).Seconds()), Spec: b, JobID: newID("job")}
 	c.gens.mu.Lock()
