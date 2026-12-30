@@ -106,6 +106,7 @@ func newBonRig(t *testing.T, nodes map[string]string) *bonRig {
 	t.Helper()
 	c := &Controller{dataDir: t.TempDir(), nodes: map[string]*NodeRec{},
 		models: map[string]*ModelRec{}, pipelines: map[string]*pipeline{}}
+	endWorkAtCleanup(t, c)
 	for id, model := range nodes {
 		c.liveLocked(id).conn = &nodeConn{}
 		c.liveLocked(id).hb = &Heartbeat{InferenceRdy: true, LoadedModel: model}

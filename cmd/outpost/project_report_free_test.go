@@ -108,9 +108,11 @@ func TestTaskOnlyThreadReport(t *testing.T) {
 		"the task failed": {"failed", "", "", "", false, true, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
-			setThreadReportTimes(t, 50*time.Millisecond, time.Millisecond)
+			// The first answers' reports are dropped: posted, they are one or two messages, as busy as the machine is.
+			setThreadReportTimes(t, time.Hour, time.Millisecond)
 			c, p, main, ths, specs := projectWithThreads(t, "JSON flag", "Other")
-			waitChatIdle(t, main, 4)
+			freshReports(t, main)
+			setThreadReportTimes(t, 50*time.Millisecond, 0)
 			th := ths[0]
 			main.mu.Lock()
 			main.Messages = []ChatMsg{{ID: "u", Role: "user", Text: "Add a --json flag to the parser."},
