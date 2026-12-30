@@ -493,7 +493,9 @@ func (c *Controller) visualCheck(ctx context.Context, t *Task) {
 	if len(targets) == 0 {
 		return
 	}
-	t.setStatus("testing")
+	if !t.statusUnlessStopped(ctx, "testing") {
+		return
+	}
 	t.logf("info", "Taking screenshots of %d page(s) at %d px and %d px wide.", len(targets), shotDesktopW, shotPhoneW)
 	shots, err := c.renderShots(ctx, t, targets)
 	if ctx.Err() != nil {
@@ -600,7 +602,7 @@ func (c *Controller) reviewShots(ctx context.Context, t *Task, plan *Plan, shots
 	}
 	files := repoSnapshotFirst(t.repoDir(), budget/2, hint.String())
 	user := t.instructionsBlock() + fmt.Sprintf("Request:\n%s\n\nProject: %s\n%s\n\nScreenshots, in order:\n%s\nProject files:\n%s",
-		roundRequestText(t), plan.Title, plan.Summary, named.String(), files) + t.steeringText()
+		roundRequestText(t)+quotedBlock(t, 6000), plan.Title, plan.Summary, named.String(), files) + t.steeringText()
 	resp, err := c.plannerCall(ctx, t, llmRequest{System: visualSystem, User: user, MaxTokens: t.plannerOut(16000, cloudWriteOut), MinTokens: writeNeed, Temperature: 0.2, Label: fmt.Sprintf("Visual review %d", round), Images: imgs})
 	if err != nil {
 		return nil, "", err

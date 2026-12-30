@@ -60,7 +60,7 @@ async def main():
         long_nodes = []
         await ctx.route("**/api/models", recommend); await ctx.route("**/api/state", long_names)
         await pg.goto(U + "/#/models"); await pg.reload()
-        await pg.locator("#catalog .pill", has_text="Recommended").first.wait_for()
+        await pg.locator("#catalog details.rate-pop").first.wait_for()
         w = await pg.evaluate("document.documentElement.scrollWidth")
         assert w <= 390, f"Models is {w} px wide on a 390 px phone"
         await ctx.unroute("**/api/models", recommend); await ctx.unroute("**/api/state", long_names)

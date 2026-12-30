@@ -84,7 +84,7 @@ func (c *Controller) testAndFix(ctx context.Context, t *Task) {
 	}
 	t.actClear()
 	for round := 0; ; round++ {
-		if ctx.Err() != nil {
+		if ctx.Err() != nil || c.holdForProject(t) {
 			return
 		}
 		if compileOnly {
@@ -109,7 +109,9 @@ func (c *Controller) testAndFix(ctx context.Context, t *Task) {
 		}
 		execs = capable
 		node := c.leastBusyFrom(execs, round)
-		t.setStatus("testing")
+		if !t.statusUnlessStopped(ctx, "testing") {
+			return
+		}
 		doing, what := "Running the tests", "Running tests"
 		if compileOnly {
 			doing, what = "Checking that the code compiles", "Checking that the code compiles"
@@ -237,8 +239,13 @@ func (c *Controller) testAndFix(ctx context.Context, t *Task) {
 		if timedOut != "" {
 			said = timedOut
 		}
+		if c.holdForProject(t) {
+			return
+		}
 		t.logf("warn", "%s; fix round %d of %d.", said, round+1, t.fixLimit())
-		t.setStatus("fixing")
+		if !t.statusUnlessStopped(ctx, "fixing") {
+			return
+		}
 		t.actBegin(fmt.Sprintf("Fix round %d of %d: the planner is reading the failures", round+1, t.fixLimit()), "")
 		if gone := agentSees(t.repoDir(), t.deletedFiles()); len(gone) > 0 {
 			output += "\n(This change deleted " + someOf(gone) + ". What replaces them must behave the same; read_file still shows what they had.)"
@@ -296,7 +303,7 @@ func fixRequest(t *Task, budget int) string {
 		return ""
 	}
 	return fmt.Sprintf("\nWhat the user asked for, in their own words. The code must still do all of this after your fix, and a test that expects something else is wrong:\n%s\n",
-		clipText(req, min(6000, max(1000, budget/6))))
+		clipText(req, min(6000, max(1000, budget/6)))) + quotedBlock(t, min(6000, max(1000, budget/6)))
 }
 
 // testNameRe finds tests that isTestFilePath leaves out, such as test.sh, but not latest.py or inspector.py.
@@ -713,8 +720,9 @@ func (c *Controller) finishTask(t *Task) {
 	}
 	t.mu.Lock()
 	learn := t.ProjectID != "" && t.TestStatus == "failing"
+	pid := t.ProjectID
 	t.mu.Unlock()
-	if learn {
+	if learn && !c.projectPaused(pid) { // a model call of its own: not in a paused project
 		go c.suggestFromFailure(t)
 	}
 	t.logf("info", "Finished. Cloud model cost: %s. Download the result from this page.", fmtUSD(cost))

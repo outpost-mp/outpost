@@ -370,6 +370,20 @@ html.embed .skip-link { display: none; }
 .bubble-edit-actions .hint { flex: 1; min-width: 180px; font-size: 12px; color: var(--muted); }
 .superseded { opacity: .55; }
 .bubble-tag { display: block; font-size: 11.5px; color: var(--muted); margin-bottom: 2px; }
+/* review comments of a pull request (reviewcomments.js) */
+.rv-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.rv-head .card-head { flex: 1; }
+.rv { display: flex; align-items: flex-start; gap: 12px; padding: 9px 0; border-top: 1px solid var(--line); margin-top: 9px; }
+.rv-main { flex: 1; min-width: 0; }
+.rv-who { font-size: 12px; color: var(--muted); }
+.rv-who code { color: var(--ink); }
+button.rv-text, button.rv-text:hover { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; width: 100%; text-align: left; background: none; border: 0; border-radius: 0; padding: 0; margin: 3px 0; font: inherit; color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; }
+button.rv-text.open { display: block; }
+.rv-reply { margin: 4px 0 0 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.rv-side { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; white-space: nowrap; font-size: 12px; }
+.rv-foot { border-top: 1px solid var(--line); padding-top: 9px; margin-top: 9px; }
+.rv-q { display: block; border-left: 3px solid var(--needs); padding: 2px 10px; margin-top: 8px; }
+@media (max-width: 600px) { .rv { flex-direction: column; gap: 6px; } .rv-side { flex-direction: row; align-items: center; gap: 12px; } }
 .said { color: var(--ink); white-space: pre-wrap; }
 .thinking { color: var(--muted); }
 .dots { display: inline-flex; gap: 3px; margin-left: 6px; vertical-align: middle; }
@@ -883,7 +897,7 @@ details.live summary { cursor: pointer; font-size: 12px; color: var(--muted); }
 .chip { font-size: 12.5px; padding: 3px 10px; border-radius: 999px; color: var(--muted); }
 .chip.on { border-color: var(--accent); color: var(--accent); background: var(--tint); }
 .cat-rows { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); }
-.cat-row { display: grid; grid-template-columns: minmax(0, 1fr) 70px 170px 290px; gap: 14px; align-items: center; padding: 11px 14px; border-bottom: 1px solid var(--line); }
+.cat-row { display: grid; grid-template-columns: minmax(0, 1fr) 190px 70px 170px; gap: 14px; align-items: center; padding: 11px 14px; border-bottom: 1px solid var(--line); }
 .cat-row:last-child { border-bottom: 0; }
 .cat-row .pill { white-space: normal; overflow-wrap: anywhere; } /* "Recommended · three node names" is wider than a phone */
 .cat-act { display: flex; justify-content: flex-end; } .cat-act > .btns { flex-wrap: nowrap; justify-content: flex-end; }
@@ -895,7 +909,7 @@ details.live summary { cursor: pointer; font-size: 12px; color: var(--muted); }
 .split-menu button { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: 100%; text-align: left; border: 0; white-space: normal; background: none; padding: 7px 10px; }
 .split-menu button:hover { background: var(--tint); }
 .split-menu .sub { margin: 0; white-space: normal; }
-@media (max-width: 860px) { .cat-row { grid-template-columns: minmax(0, 1fr) auto; } .cat-row > span { display: none; } .cat-act .cat-store { display: none; } }
+@media (max-width: 860px) { .cat-row { grid-template-columns: minmax(0, 1fr) auto; gap: 4px 14px; } .cat-row > span { display: none; } .cat-row > .cat-rate { grid-row: 2; grid-column: 1; } .cat-rate .rate-where { display: none; } }
 .recovered-list { margin: 4px 0 8px 18px; padding: 0; }
 .recovered-banner { margin: 0; border-radius: 0; }
 .lost-head { max-width: 860px; display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; justify-content: space-between; }
@@ -1601,6 +1615,9 @@ pre.code .pj-hl { background: var(--tint); display: inline-block; min-width: 100
 .sc-top h1 .sub { font-weight: 400; text-transform: none; letter-spacing: 0; margin: 0 0 0 8px; }
 .sc-top .spacer, .sc-banner .spacer { flex: 1; }
 .sc-tz { color: var(--muted); font-size: 12.5px; margin: 0 0 14px; }
+.pj-main > .sc-banner { margin: 8px 16px 0; flex-wrap: wrap; }
+.pj-main > .sc-banner > span:nth-child(2) { flex: 1 1 200px; }
+.pj-main > .sc-banner .spacer { display: none; }
 .sc-banner { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border: 1px solid color-mix(in srgb, var(--warn) 45%, var(--line)); background: color-mix(in srgb, var(--warn) 9%, var(--panel)); border-radius: var(--radius); font-size: 13px; margin-bottom: 12px; }
 .sc-list { padding: 0; overflow: hidden; }
 .sc-row { display: grid; grid-template-columns: 14px minmax(0, 1fr) auto auto; gap: 12px; align-items: center; padding: 11px 16px; border-bottom: 1px solid var(--line); }
@@ -1715,16 +1732,42 @@ pre.code .pj-hl { background: var(--tint); display: inline-block; min-width: 100
 .nf .chip.on { background: var(--accent-fill); border-color: var(--accent-fill); color: var(--accent-ink); }
 .nf .chip.on i { color: inherit; opacity: .8; }
 .nf-count { margin: 0 0 8px; }
-#models-list td:nth-child(2) { white-space: nowrap; }
-/* Model library fits a desktop width: Stored puts the network folder's name over a quieter "network folder" line, Status and On nodes stay narrow, and the row
-   buttons stack (the main Load button on top), so the actions column is never cut off. */
-#models-list td.mstat { min-width: 120px; max-width: 170px; }
-#models-list td:first-child { min-width: 240px; } #models-list td:first-child > .sub { overflow-wrap: anywhere; }
-#models-list td.mstore { max-width: 190px; } #models-list td.mstore > span { display: inline-block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; vertical-align: middle; }
-#models-list .holder1 { display: inline-block; max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
-#models-list .macts { max-width: 210px; margin-left: auto; }
-#models-list .macts > button { white-space: nowrap; }
-#models-list .macts > .primary { order: -1; }
+/* Model library: one rating per model, the details behind it. */
+#models-list td:first-child { min-width: 220px; } #models-list td:first-child .mstat { font-size: 12px; margin-top: 3px; }
+#models-list td.mrate, #models-list td.msize { white-space: nowrap; }
+#models-list .mstore, #models-list .mon { font-size: 12px; color: var(--muted); margin-top: 2px; max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#models-list .mon:has(details) { overflow: visible; }
+#models-list .holder1 { display: inline-block; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+#models-list .mon details.holders summary { border: 0; padding: 0; background: none; font-size: 12px; }
+#models-list .macts { flex-wrap: nowrap; }
+.mtag { color: var(--muted); font-size: 12px; margin-left: 8px; font-weight: 400; }
+.rate { display: inline-flex; align-items: flex-end; gap: 2px; height: 14px; flex: none; }
+.rate i { width: 4px; border-radius: 1px; background: color-mix(in srgb, var(--muted) 30%, transparent); }
+.rate i:nth-child(1) { height: 5px; } .rate i:nth-child(2) { height: 7px; } .rate i:nth-child(3) { height: 9px; } .rate i:nth-child(4) { height: 11px; } .rate i:nth-child(5) { height: 14px; }
+.rate.r5 i:nth-child(-n+5), .rate.r4 i:nth-child(-n+4) { background: var(--good); }
+.rate.r3 i:nth-child(-n+3) { background: var(--accent); }
+.rate.r2 i:nth-child(-n+2), .rate.r1 i:nth-child(1) { background: var(--warn); }
+.rate-mark, details.rate-pop > summary { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
+details.rate-pop { position: relative; }
+details.rate-pop > summary { cursor: pointer; list-style: none; padding: 2px 6px; margin-left: -6px; border-radius: 6px; font-size: 13px; }
+details.rate-pop > summary::-webkit-details-marker { display: none; }
+details.rate-pop > summary:hover, details.rate-pop[open] > summary { background: var(--tint); }
+.rate-where { font-size: 12px; color: var(--muted); margin-top: 2px; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rate-list { position: absolute; z-index: 5; left: -6px; top: calc(100% + 4px); width: min(620px, 92vw); max-height: 340px; overflow-y: auto; padding: 8px 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 28px rgba(0, 0, 0, .25); font-size: 12.5px; font-weight: 400; text-align: left; }
+.rate-title { font-weight: 600; font-size: 13px; padding-bottom: 6px; }
+.rate-row { display: grid; grid-template-columns: minmax(0, 1fr) 100px minmax(0, 2fr) auto; gap: 10px; align-items: center; padding: 5px 0; border-top: 1px solid var(--line); }
+.rate-row b { overflow-wrap: anywhere; } .rate-how { color: var(--muted); font-size: 12px; }
+.rate-none { color: var(--muted); border-top: 1px solid var(--line); padding: 6px 0 2px; overflow-wrap: anywhere; }
+.rate-inline { display: flex; align-items: center; gap: 8px; margin-top: 4px; font-family: var(--font, inherit); } .rate-inline .rate-where { margin: 0; }
+.menu-field { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 10px; font-size: 12px; }
+.menu-note { border-top: 1px solid var(--line); padding: 6px 10px 2px; color: var(--muted); font-size: 11px; max-width: 260px; white-space: normal; overflow-wrap: anywhere; }
+@media (max-width: 700px) {
+  #models-list table.lib, #models-list .lib tbody { display: block; } #models-list .lib thead { display: none; }
+  #models-list .lib tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; border-bottom: 1px solid var(--line); padding: 8px 0; }
+  #models-list .lib td { border: 0; padding: 3px 12px; min-width: 0; } #models-list .lib td:first-child, #models-list .lib td.mrate { grid-column: 1 / -1; min-width: 0; }
+  #models-list .lib td.mlu { display: none; }
+  .rate-row { grid-template-columns: minmax(0, 1fr) auto auto; } .rate-how { grid-column: 1 / -1; grid-row: 2; }
+}
 table[data-resize] th { position: relative; }
 table[data-resize][style*="fixed"] td { overflow-wrap: anywhere; } table[data-resize][style*="fixed"] td .pill { white-space: normal; }
 .col-grip { position: absolute; top: 0; right: -4px; width: 8px; height: 100%; cursor: col-resize; z-index: 1; touch-action: none; }
@@ -1775,7 +1818,7 @@ details.menu > summary { border: 1px solid var(--line); border-radius: 8px; padd
 /* An open menu in a table must not be clipped. A table that fits lets it overflow; one that scrolls sideways keeps
    its scroll (switching overflow would jump it back to the left) and the menu is placed with position: fixed (app.js). */
 .table-wrap:not(.hscroll):has(details[open]) { overflow: visible; } .table-wrap:not(.hscroll):has(details[open]) table { overflow: visible; }
-.table-wrap.hscroll details[open] > .menu-list, .table-wrap.hscroll details[open] > .holders-list { position: fixed; }
+.table-wrap.hscroll details[open] > .menu-list, .table-wrap.hscroll details[open] > .holders-list, .table-wrap.hscroll details[open] > .rate-list { position: fixed; }
 .clamp { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .clamp.open { display: block; }
 .more-link { font-size: 12px; margin: 0 0 6px; display: inline-block; }
@@ -2855,7 +2898,6 @@ td.mlu { white-space: nowrap; }
 /* ---- Weekly UI review (2026-12-23) ---- */
 /* Models library on a 1280 px window: the row buttons stay in view when many nodes hold a model */
 details.holders summary { white-space: nowrap; }
-@media (min-width: 861px) and (max-width: 1360px) { #models-list td:first-child { min-width: 200px; } #models-list td.mlu { white-space: normal; min-width: 100px; } #models-list td.mstat { max-width: 140px; } #models-list .prog { min-width: 0; } #models-list .fit-badges .pill { white-space: normal; overflow-wrap: anywhere; border-radius: 12px; } }
 /* Usage: six cards are two rows of three on a window too narrow for one row, not five and one */
 @media (min-width: 861px) and (max-width: 1400px) { #sp-tiles:has(> :nth-child(6)) { grid-template-columns: repeat(3, 1fr); } }
 /* Command palette: a row with a note at its end is as tall as one without */
@@ -3175,3 +3217,5 @@ html.fv-right .fv.beside { left: calc(100vw - var(--fv-w)); }
 .pj-answer + .pj-cards-under { margin-top: -10px; }
 /* Project settings: every section starts at the same height, whether its first line is a label or a note. */
 #pj-set-body [data-sec] > :first-child { margin-top: 12px; }
+#models-list details.holders.chk > summary { border: 0; background: none; padding: 0 4px; margin-left: 4px; color: var(--warn); }
+#models-list details.holders.chk > summary::after { content: none; }

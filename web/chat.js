@@ -388,7 +388,7 @@ $('chat-run').onclick = chatRunToggle;
 
 // Research mode (research.go): lanes while it works, and a record under the report.
 const RS_ICON = { waiting: '·', working: '…', done: '✓', failed: '✗', stopped: '–' };
-const RS_STAGE = { planning: 'Splitting the question…', lanes: 'Researching sub-questions…', writing: 'Writing the report…', done: 'Done', stopped: 'Stopped', failed: 'Failed' };
+const RS_STAGE = { paused: 'Waits for Resume', planning: 'Splitting the question…', lanes: 'Researching sub-questions…', writing: 'Writing the report…', done: 'Done', stopped: 'Stopped', failed: 'Failed' };
 function researchLanes(r, live) {
   return `<ol class="rs-lanes">${(r.lanes || []).map((l) => {
     const stats = [l.node && esc(l.node), l.searches && `${l.searches} search${l.searches === 1 ? '' : 'es'}`, l.pages && `${l.pages} page${l.pages === 1 ? '' : 's'} read`, l.status === 'waiting' && 'waiting for a free node', l.note && esc(l.note)].filter(Boolean).join(' · ');
@@ -405,7 +405,7 @@ const chatRsPane = () => !EMBED && (!chatProject || (page === 'project' && !(cha
 const chatRsHref = (mid) => (chatProject ? `#/projects/${chatProject}/research` : `#/chat/${chatCur.id}/research`) + (mid ? '/' + mid : '');
 function chatRsLine(stage, href, n, q, working) {
   // The same label as a started thread: a curve, the state, what it is, and one dot per sub-question still being worked on.
-  const live = ['planning', 'lanes', 'writing'].includes(stage), bad = stage === 'failed' || stage === 'stopped';
+  const live = ['paused', 'planning', 'lanes', 'writing'].includes(stage), bad = stage === 'failed' || stage === 'stopped';
   const what = q ? `${live ? 'Started research' : 'Research'} · ${esc(q)}` : `${live ? 'Started research' : 'Research'}${n ? ` · ${n} sub-question${n === 1 ? '' : 's'}` : ''}`;
   return `<div class="chat-answer"><div class="pj-lab dn"><span class="pj-curve" aria-hidden="true"></span>${statusIcon(live ? 'work' : bad ? 'failed' : 'done', RS_STAGE[stage] || stage)}<a class="rs-line" href="${href}" title="Open the research in the side pane">${what}</a>${live ? pjBar(working) : `<span class="muted">${bad ? esc(RS_STAGE[stage] || stage) : ''}</span>`}</div></div>`;
 }
@@ -787,7 +787,7 @@ $('chat-msgs').addEventListener('scroll', chatJumpSync, { passive: true });
 let chatAtEnd = true;
 $('chat-msgs').addEventListener('scroll', (e) => { const b = e.currentTarget; if (b.clientWidth === chatWide) chatAtEnd = b.scrollHeight - b.scrollTop - b.clientHeight < 60; }, { passive: true });
 let chatWide = 0;
-if (typeof ResizeObserver === 'function') new ResizeObserver(() => { const b = $('chat-msgs'); if (b.clientWidth !== chatWide && chatAtEnd) b.scrollTop = b.scrollHeight; chatWide = b.clientWidth; }).observe($('chat-msgs'));
+if (typeof ResizeObserver === 'function') new ResizeObserver(() => requestAnimationFrame(() => { const b = $('chat-msgs'); if (b.clientWidth !== chatWide && chatAtEnd) b.scrollTop = b.scrollHeight; chatWide = b.clientWidth; })).observe($('chat-msgs')); // a frame later: scrolling inside the observer is what WebKit reports as a loop
 $('chat-jump').addEventListener('click', () => { const box = $('chat-msgs'); box.scrollTo({ top: box.scrollHeight, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); });
 $('chat-msgs').addEventListener('toggle', (e) => { const d = e.target; if (d.dataset && d.dataset.tk) { chatThinkOpen[d.dataset.tk] = d.open; if (d.open && d.dataset.tk === 'live') chatLiveFill(true); } }, true);
 // The toggle event comes a moment after the click. While an answer streams, the live block is redrawn many times a second,
@@ -1260,7 +1260,8 @@ function chatToTask() {
 
 function chatPlaceholder() {
   const what = !chatProject ? 'Ask anything…' : chatIsThread() ? 'Reply in this thread…' : 'Ask, or say what you want done…';
-  $('chat-text').placeholder = what; // the key badge by Send says which key sends
+  const paused = chatProject && typeof projectById === 'function' && (projectById(chatProject) || {}).paused_at;
+  $('chat-text').placeholder = paused ? 'Paused: work waits for Resume' : what; // the key badge by Send says which key sends
   $('chat-key').textContent = chatCtrlSend() ? 'Ctrl+Enter' : 'Enter';
   $('chat-key').title = chatCtrlSend() ? 'Ctrl+Enter sends, Enter adds a line. Click to make Enter send instead.' : 'Enter sends, Shift+Enter adds a line. Click to require Ctrl+Enter instead.';
 }

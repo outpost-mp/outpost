@@ -180,6 +180,7 @@ type JobRec struct {
 }
 
 type Controller struct {
+	pauseMu       sync.Mutex       // pausing and resuming a project, and holding its tasks (project_pause.go); taken before mu
 	holds         capHolds         // what paid calls under way may still cost (cap_hold.go)
 	began         time.Time        // when this run of the controller started (nodesBackWait); set once, before anything reads it
 	vllmUp        vllmUpdates      // newest vLLM version known (controller_vllm.go)
@@ -738,6 +739,8 @@ func (c *Controller) controllerRoutes() *http.ServeMux {
 	mux.HandleFunc("POST /api/tasks/{id}/undo", c.auth(c.taskAct(c.handleUndoRound)))
 	mux.HandleFunc("POST /api/tasks/{id}/rewind", c.auth(c.taskAct(c.handleRewind)))
 	mux.HandleFunc("GET /api/tasks/{id}/image", c.auth(c.handleTaskImage))
+	mux.HandleFunc("GET /api/tasks/{id}/comments", c.auth(c.handleTaskComments))
+	mux.HandleFunc("POST /api/tasks/{id}/comments/fix", c.authSession(c.taskAct(c.handleFixComments)))
 	mux.HandleFunc("GET /api/tasks/{id}/shot", c.auth(c.handleTaskShot))
 	mux.HandleFunc("POST /api/tasks/{id}/pick", c.auth(c.taskAct(c.handlePickVariant)))
 	mux.HandleFunc("GET /api/tasks/{id}/download", c.auth(c.withTree(c.handleDownloadTask)))

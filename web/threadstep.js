@@ -17,7 +17,7 @@ function pjStepList() {
   const p = projectById(pageArg); if (!p) return [];
   const g = pjGroups(p), at = pjOpenThread();
   const ids = (rows) => rows.filter((r) => r.c).map((r) => r.c.id);
-  const open = ids([...g.pinned, ...g.waiting, ...g.working, ...g.idle]);
+  const open = ids([...g.pinned, ...g.waiting, ...g.paused, ...g.working, ...g.idle]);
   return at && !open.includes(at) ? [...open, ...ids(g.resolved)] : open;
 }
 function pjStep(d) {
