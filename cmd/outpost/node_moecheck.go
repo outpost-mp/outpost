@@ -251,7 +251,13 @@ func (n *Node) freeVRAM(rt *runtimeRecord) (uint64, bool) {
 	if rt == nil {
 		return 0, false
 	}
-	return parseFreeVRAM(serverText(rt.ServerPath, "--list-devices"))
+	list := serverText(rt.ServerPath, "--list-devices")
+	free, ok := parseFreeVRAM(list)
+	if ok {
+		over, _ := othersMemory(list)
+		free -= min(over, free)
+	}
+	return free, ok
 }
 
 // hasServerFlag reports whether this llama-server build lists a flag in its help (cached).

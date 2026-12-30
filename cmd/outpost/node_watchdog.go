@@ -222,17 +222,47 @@ func (l *llamaMgr) healthy() bool {
 	return resp.StatusCode == 200
 }
 
-// computeFailed says whether an error is llama-server's word for a graphics card that did not finish its work.
-func computeFailed(e *ErrInfo) bool {
-	return e != nil && strings.HasSuffix(e.Message, "Compute error.")
+// cardFailed says whether an error is llama-server's word for a graphics card that did not finish its work. Vulkan's own
+// words for a lost card (ErrorDeviceLost) come behind "decode() failed: ".
+func cardFailed(msg string) bool {
+	return strings.HasSuffix(msg, "Compute error.") || strings.Contains(msg, "decode() failed: ")
 }
 
-// afterComputeError looks at the server after that. A card that was lost (a driver update or reset, a laptop that slept)
-// stays lost for a running llama-server (Vulkan, Metal): it answers /health and fails every request from then on. So it is
-// asked something tiny, and started again when that fails too. When it is answered, the request was too much for the
-// card, and its error stays as it is. slot is the one the request had. A pool is left alone (node_poolcheck.go).
-func (l *llamaMgr) afterComputeError(e *ErrInfo, st *kvState, slot int) *ErrInfo {
-	if !computeFailed(e) {
+func computeFailed(e *ErrInfo) bool { return e != nil && cardFailed(e.Message) }
+
+// requestFailed says whether a 500 of llama-server is about the one request or its answer: a text too long for the context,
+// or an answer that the server could not read.
+func requestFailed(msg string) bool {
+	low := strings.ToLower(msg)
+	return strings.Contains(low, "context size") || strings.Contains(low, "parse") || strings.Contains(low, "invalid diff") || strings.Contains(low, "does not match the expected")
+}
+
+// failsAgain notes how a request ended, and says whether it failed with the same 500 as the one before it, with no answer in
+// between: then the server may be failing every request.
+func (l *llamaMgr) failsAgain(out *InferenceOutput, e *ErrInfo) bool {
+	if out == nil && e == nil {
+		return false // stopped by the person: says nothing
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	before := l.failed
+	l.failed = ""
+	if e == nil || e.fault == "" || requestFailed(e.Message) {
+		return false
+	}
+	l.failed = e.fault
+	return before == e.fault
+}
+
+// afterServerError looks at the server after an error that may be its own and not the request's. A card that was lost (a
+// driver update or reset, a laptop that slept) stays lost for a running llama-server (Vulkan, Metal): it answers /health and
+// fails every request from then on. So it is asked something tiny, and started again when that fails too. When it is answered,
+// the request was too much for the card, and its error stays as it is. Any other 500 is looked at once it came twice in a row,
+// because the question costs the chat its cache in the slot; it has to fail with the same words then. slot is the one the
+// request had. A pool is left alone (node_poolcheck.go).
+func (l *llamaMgr) afterServerError(out *InferenceOutput, e *ErrInfo, st *kvState, slot int) *ErrInfo {
+	again := l.failsAgain(out, e)
+	if !computeFailed(e) && !again {
 		return e
 	}
 	l.mu.Lock()
@@ -251,14 +281,21 @@ func (l *llamaMgr) afterComputeError(e *ErrInfo, st *kvState, slot int) *ErrInfo
 		s.owner, s.key, s.rp, s.dirty, s.tokens = "", nil, nil, false, 0
 		l.mu.Unlock()
 	}
-	_, again := l.chatSlot(ctx, spec, func(bool, string) {}, nil, nil, st, slot)
-	// A test question that is turned away or takes too long says nothing about the card. A server that ends at it does.
-	if !computeFailed(again) && (again == nil || !endsSoon(srv)) {
+	_, test := l.chatSlot(ctx, spec, func(bool, string) {}, nil, nil, st, slot)
+	// A test question that is turned away or takes too long says nothing about the server. One that ends at it does.
+	broken := computeFailed(test) || test != nil && test.fault != "" && test.fault == e.fault
+	if !broken && (test == nil || !endsSoon(srv)) {
+		l.mu.Lock()
+		l.failed = "" // it is asked again after two more failures, not after each one
+		l.mu.Unlock()
 		return e
 	}
-	if computeFailed(again) {
-		log.Printf("watchdog: llama-server fails every request with a compute error (its graphics card was lost, most likely); restarting it")
+	if broken {
+		log.Printf("watchdog: llama-server fails every request, also the node's own (%s); restarting it", map[bool]string{true: "its graphics card was lost, most likely", false: "always the same error"}[computeFailed(test)])
 		l.killHungSrv(srv)
+	}
+	if !computeFailed(e) && !computeFailed(test) {
+		return errf("inference_unavailable", true, "the model server failed every request, so it is being started again")
 	}
 	return errf("inference_unavailable", true, "the model server lost its graphics card in the middle of the answer, so it is being started again")
 }

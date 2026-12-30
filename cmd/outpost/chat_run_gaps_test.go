@@ -544,6 +544,14 @@ func TestToolLoopWhenThingsGoWrong(t *testing.T) {
 	if _, _, err, _ := loopWith(t, c, bg, web, hist("q"), []error{unread}, nil); !errors.Is(err, errAgentUnsupported) {
 		t.Errorf("a model that cannot call tools: %v", err)
 	}
+	// llama-server lost a call that it had seen (llama.cpp issue 36078): the model can call tools, so it is asked once more.
+	dropped := errf("inference_failed", false, "model server: Invalid diff: now finding less tool calls!")
+	if out, _, err, seen := loopWith(t, c, bg, web, hist("q"), []error{dropped}, nil, call("web_search"), &InferenceOutput{Text: "ok"}); err != nil || out.Text != "ok" || len(seen) != 3 || len(seen[1].Tools) == 0 {
+		t.Errorf("a dropped call, then a good one: %v %+v after %d requests", err, out, len(seen))
+	}
+	if _, _, err, seen := loopWith(t, c, bg, web, hist("q"), []error{dropped, dropped}, nil, nil); !errors.Is(err, errAgentUnsupported) || len(seen) != 2 {
+		t.Errorf("dropped twice: %v after %d requests", err, len(seen))
+	}
 	// Later on it is told, a set number of times.
 	out, _, err, seen := loopWith(t, c, bg, web, hist("q"), []error{nil, unread}, call("web_search"), nil, &InferenceOutput{Text: "ok"})
 	if err != nil || out.Text != "ok" || !strings.HasPrefix(seen[2].Messages[len(seen[2].Messages)-1].Content, "Your last tool call could not be read.") {

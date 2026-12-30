@@ -78,12 +78,16 @@ func TestUnreadableRepliesAreErrors(t *testing.T) {
 		"a web page":     {"<!DOCTYPE html>\n<html><body>It works!</body></html>\n", "not an answer", true},
 		"only torn ones": {"data: {\"choi\n\ndata: {\"cho\n\ndata: [DONE]\n\n", "not an answer", true},
 		"a bare error":   {piece("Half. ") + `data: {"error":"CUDA out of memory"}` + "\n\n", "CUDA out of memory", false},
+		"a dropped call": {`data: {"error":{"code":500,"message":"Invalid diff: now finding less tool calls!\n  Previous (1):\n    - name: 'save', args: '{\"secret\": 1}'\n"}}` + "\n\n", "Invalid diff: now finding less tool calls!", false},
 		"error, whole":   {`{"error":{"message":"no such model"}}`, "no such model", false},
 		"nothing at all": {"", errModelStopped, true},
 	} {
 		out, e, _, _ := readReply(chatStreamOpts{}, strings.NewReader(tc.body))
 		if out != nil || e == nil || !strings.Contains(e.Message, tc.want) || e.Retryable != tc.retry || isNodeProblem(e) != tc.retry {
 			t.Errorf("%s: %+v, %+v", name, out, e)
+		}
+		if e != nil && strings.Contains(e.Message, "secret") {
+			t.Errorf("%s: the error repeats what the model wrote: %s", name, e.Message)
 		}
 	}
 }
@@ -174,6 +178,14 @@ func TestRefusalsAreShort(t *testing.T) {
 	}
 	if got := serverRefusal("x", "500", []byte(strings.Repeat("é", 5000))); len(got) > 700 {
 		t.Errorf("%d characters", len(got))
+	}
+	if e := refusedErr("x", "501", 501, []byte(`{"error":{"message":"this server does not support chat/completions"}}`)); e.fault != "" {
+		t.Errorf("a restart does not teach a model to chat: %+v", e)
+	}
+	const why = `{"code":500,"message":"failed to get logits","type":"server_error"}`
+	_, inStream, _, _ := readReply(chatStreamOpts{}, strings.NewReader("data: {\"error\":"+why+"}\n\n"))
+	if e := refusedErr("x", "500", 500, []byte(`{"error":`+why+`}`)); inStream == nil || e.fault == "" || e.fault != inStream.fault {
+		t.Errorf("the same fault in two ways: %+v, %+v", e, inStream)
 	}
 	if e := refusedErr("x", "503", 503, nil); !isNodeProblem(e) {
 		t.Error("a server that is still loading must send the work to another node")
