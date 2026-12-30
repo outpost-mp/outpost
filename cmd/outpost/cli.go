@@ -986,7 +986,11 @@ func (c *cliClient) waitTask(id string, approve bool, timeout, poll time.Duratio
 					return cliConnError
 				} else if code == 403 && firstNonEmpty(t.HoldReason, t.OpenAsk) != "" {
 					// The controller decides: only a token made with "May approve held plans" gets past a hold.
-					fmt.Fprintf(errOut, "the plan is held for a click: %s\n%v (task %s)\n", firstNonEmpty(t.HoldReason, t.OpenAsk), apiError(code, b), id)
+					if t.HoldReason == "" { // the refusal names the reason itself
+						fmt.Fprintf(errOut, "%v (task %s)\n", apiError(code, b), id)
+					} else {
+						fmt.Fprintf(errOut, "the plan is held for a click: %s\n%v (task %s)\n", t.HoldReason, apiError(code, b), id)
+					}
 					return cliNeedsYou
 				} else if code/100 != 2 {
 					fmt.Fprintln(errOut, "error:", apiError(code, b))

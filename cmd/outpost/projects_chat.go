@@ -734,8 +734,8 @@ func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *proj
 			return ProjectChatMsg{Who: who, Error: "stopped", Cost: cost, Reads: pr.Notes, Held: joinNotes(files.note(), pr.held)}
 		case aerr != nil:
 			log.Printf("project chat: the model was not asked again: %v", explainErr(aerr))
-		case startingAnswer(r.Text) != "":
-			resp, text, askedAgain = r, startingAnswer(r.Text), true
+		case startingAnswer(last, r.Text) != "":
+			resp, text, askedAgain = r, startingAnswer(last, r.Text), true
 		}
 	}
 	if ws.problem != "" {

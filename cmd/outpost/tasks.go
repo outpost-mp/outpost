@@ -149,8 +149,9 @@ type Task struct {
 	Subtasks     []*SubtaskState `json:"subtasks"`
 	Feedback     string          `json:"feedback,omitempty"`
 	Events       []TaskEvent     `json:"events"`
-	TestStatus   string          `json:"test_status"`            // "" | passed | failing | skipped
-	CompileOnly  bool            `json:"compile_only,omitempty"` // skipped: only compileCheck ran, and it succeeded
+	TestStatus   string          `json:"test_status"`             // "" | passed | failing | skipped
+	CompileOnly  bool            `json:"compile_only,omitempty"`  // skipped: only compileCheck ran, and it succeeded
+	TestsNotRun  bool            `json:"tests_not_run,omitempty"` // skipped: there was a command, and nothing could run it
 	TestOutput   string          `json:"test_output,omitempty"`
 	FixNote      string          `json:"fix_note,omitempty"` // what the last fix round said, while the tests still fail: a follow-up is told
 	roundSaid    string          // the same of the round that is running

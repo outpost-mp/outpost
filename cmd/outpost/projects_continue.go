@@ -117,7 +117,9 @@ func (c *Controller) taskFinishedToChat(t *Task) {
 	// The thread's model carries on only from the first round of a task it started, and only when nothing else of the
 	// project chat is at work: it has one part of the request, and would start the other parts a second time. How any
 	// other task in a thread ended goes straight to the project chat, which sees all of them.
-	carryOn := from && round <= 1 && !c.othersAtWork(t)
+	// A thread whose model was never asked has nothing to carry on with: the project chat started its task, knows the
+	// whole request and is told how it ended. Asking that model too is a second paid answer that says the same.
+	carryOn := from && round <= 1 && !c.onlyStarted(chat) && !c.othersAtWork(t)
 	if ch := c.getChat(chat); !carryOn && (ch == nil || ch.parentID() == "") {
 		return // outside a thread the task's card shows how it ended
 	}

@@ -4,7 +4,7 @@
 #
 #   sh testing/split_test.sh [-race] ./cmd/outpost
 #
-#   SPLIT_JOBS=4      how many processes at once (default: the number of processors, at most 8)
+#   SPLIT_JOBS=4      how many processes at once (default: see where jobs is set below)
 #   SPLIT_SHARD=1/2   run only this part of the tests, for a job on each of several machines (default 1/1: all of them)
 #   SPLIT_KEEP=dir    keep each process's full log there
 #
@@ -40,8 +40,19 @@ pkg=${1:?usage: sh testing/split_test.sh [-race] ./package}
 [ $# = 1 ] || { echo "usage: sh testing/split_test.sh [-race] ./package" >&2; exit 2; } # a -race at the end would be lost
 jobs=${SPLIT_JOBS:-}
 if [ -z "$jobs" ]; then
-	jobs=$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)
+	cpus=$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)
+	jobs=$cpus
 	[ "$jobs" -le 8 ] || jobs=8
+	# The tests mostly wait (timers, the network, the disk), so on Linux without -race several processes per processor
+	# finish far sooner: three, at most 16, and no more than one for each GB of memory that is free. -race keeps one
+	# per processor: it needs far more of both.
+	if [ -z "$race" ] && [ "$(uname)" = Linux ]; then
+		free=$(awk '/^MemAvailable:/ { print int($2 / 1048576) }' /proc/meminfo)
+		more=$((cpus * 3))
+		[ "$more" -le 16 ] || more=16
+		[ "$more" -le "${free:-0}" ] || more=${free:-0}
+		[ "$more" -le "$jobs" ] || jobs=$more
+	fi
 fi
 shard=${SPLIT_SHARD:-1/1}
 part=${shard%/*} parts=${shard#*/}

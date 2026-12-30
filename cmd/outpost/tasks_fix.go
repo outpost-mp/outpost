@@ -56,7 +56,7 @@ func (c *Controller) testAndFix(ctx context.Context, t *Task) {
 	}
 	testCmd, fmtCmd, cmd, compileOnly := choose()
 	t.mu.Lock()
-	t.CompileOnly, t.FixNote = false, "" // a report of an earlier run's last round no longer holds
+	t.CompileOnly, t.TestsNotRun, t.FixNote = false, false, "" // a report of an earlier run's last round no longer holds
 	t.mu.Unlock()
 	if cmd == "" {
 		t.mu.Lock()
@@ -79,7 +79,7 @@ func (c *Controller) testAndFix(ctx context.Context, t *Task) {
 	failed := false
 	notRun := func() {
 		t.mu.Lock()
-		t.TestStatus = "skipped"
+		t.TestStatus, t.TestsNotRun = "skipped", true
 		if failed {
 			t.TestStatus = "failing"
 		}
