@@ -583,6 +583,8 @@ func dropRepeatedSetup(command, setup string) string {
 	return command
 }
 
+var anyCdRe = regexp.MustCompile(`\bcd\s+[^\s;&|]+`)
+
 // run executes a command on an exec node that has the tools it names.
 func (a *agentRun) run(ctx context.Context, command string) string {
 	if command == "" {
@@ -590,11 +592,16 @@ func (a *agentRun) run(ctx context.Context, command string) string {
 	}
 	c, t := a.c, a.t
 	command = dropJobFolderCd(command, func(jobID string) bool { return c.jobOf(jobID, t.ID) })
+	command, sh, n, late := rewriteOwnPaths(command, func(jobID string) bool { return c.jobOf(jobID, t.ID) })
 	if w := outsideWorkspace(command); w != "" {
 		t.logf("info", "%s: skipped a command outside the project (%s): %s", a.label, w, commandLine(command, 120))
 		return scopeRefusal(command, w)
 	}
-	if w := showsHidden(t.repoDir(), command); w != "" {
+	w := showsHidden(t.repoDir(), command)
+	if w == "" && n > 0 { // a rewritten full path is from the project folder, whatever cd came before it
+		w = showsHidden(t.repoDir(), anyCdRe.ReplaceAllString(command, "true"))
+	}
+	if w != "" {
 		return hiddenFile(t.repoDir(), w)
 	}
 	risks := commandRisks(command)
@@ -612,6 +619,7 @@ func (a *agentRun) run(ctx context.Context, command string) string {
 	}
 	setup := c.agentSetupCommand(t)
 	command = dropRepeatedSetup(command, setup)
+	sh = dropRepeatedSetup(sh, setup)
 	execs := c.execNodesFor(t)
 	if len(execs) == 0 {
 		note := c.noExecNote(t, "commands cannot run")
@@ -632,7 +640,13 @@ func (a *agentRun) run(ctx context.Context, command string) string {
 		limit = 10 * time.Second
 	}
 	t.logf("info", "%s: run on %s: %s", a.label, c.nodeLabel(node), commandLine(command, 160))
-	out, res, err := c.runExecJobFiles(ctx, node, c.setupArgv(node, setup != "", setup, command), inputs, srcs, nil, t.Title+" · agent run", limit)
+	send := command // what was checked
+	if n > 0 && sh != "" && c.shellOf(node) == shellSh {
+		send = inRunningCopy(sh)
+	} else if late {
+		return "skipped: this command was not run because it uses a full path into the project after changing folder. Use a path relative to the folder you are in."
+	}
+	out, res, err := c.runExecJobFiles(ctx, node, c.setupArgv(node, setup != "", setup, send), inputs, srcs, nil, t.Title+" · agent run", limit)
 	status := ""
 	if res != nil {
 		status = res.Status
