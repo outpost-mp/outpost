@@ -56,7 +56,7 @@ type clockWatch struct {
 	saved    time.Duration
 	disagree bool                 // most nodes agree on another day
 	tidied   bool                 // what is dated in the future was cleared since the last jump
-	last     time.Time            // the newest time looked at, with the program's own seconds in it
+	ownClock bool                 // counts with this machine's own clock, not a test's
 	count    func() time.Duration // monotonic; tests replace both
 	uptime   func() time.Duration
 }
@@ -72,10 +72,11 @@ func (w *clockWatch) start(dir string, now time.Time) {
 	defer w.mu.Unlock()
 	w.path = filepath.Join(dir, "clock.json")
 	if w.count == nil {
+		w.ownClock = true
 		w.count, w.uptime = func() time.Duration { return time.Duration(monoNow()) }, platform.MachineUptime
 	}
 	at := w.count()
-	w.wall, w.mono, w.up, w.stepped, w.last = now.Round(0), at, w.uptime(), at, now
+	w.wall, w.mono, w.up, w.stepped = now.Round(0), at, w.uptime(), at
 	var f clockFile
 	if b, err := os.ReadFile(w.path); err == nil && json.Unmarshal(b, &f) == nil && !f.Seen.IsZero() {
 		if f.HoldS > 0 {
@@ -98,18 +99,22 @@ func (w *clockWatch) saveLocked(now time.Time) {
 	w.files.write(w.path, b, 0o600, keepPlain) // not here: w.mu is taken with c.mu held
 }
 
+// readNow is the time to look at, when w.mu is held. A caller read its time before it waited for that lock: taken
+// for the present it would look like a clock set back. So the clock is read again (a test's clock is taken at its word).
+func (w *clockWatch) readNow(now time.Time) time.Time {
+	if w.ownClock && time.Since(now) > 0 {
+		return time.Now()
+	}
+	return now
+}
+
 // lookLocked notices a jump since the last look and returns the seconds counted so far.
 func (w *clockWatch) lookLocked(now time.Time) time.Duration {
 	if w.wall.IsZero() {
 		return 0
 	}
+	now = w.readNow(now)
 	at := w.count()
-	// A caller that read the time and then waited for a lock is late, the clock was not set back: the program's own
-	// seconds inside both times, which setting the clock does not move, say which was read first.
-	if now != now.Round(0) && w.last != w.last.Round(0) && now.Before(w.last) {
-		return at
-	}
-	w.last = now
 	real, wall := at-w.mono, now.Round(0).Sub(w.wall)
 	if (wall - real).Abs() < clockStep {
 		return at
@@ -172,6 +177,7 @@ func (c *Controller) clockTick(now time.Time) {
 	mid, same := agreedSkew(skews)
 	w := &c.clk
 	w.mu.Lock()
+	now = w.readNow(now)
 	at := w.lookLocked(now)
 	w.disagree = same >= 2 && mid.Abs() >= clockBigStep
 	if same >= 1 && mid.Abs() < clockOffShow && at-w.stepped >= clockStep { // reports from before a jump say nothing about it

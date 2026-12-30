@@ -81,6 +81,23 @@ func TestConnectorWithANewAddressForgetsTheOldTools(t *testing.T) {
 	}
 }
 
+// A new address takes people's "Always allow" with it, also when the new server has tools of the very same shape.
+func TestConnectorWithANewAddressDropsPeoplesAlwaysAllow(t *testing.T) {
+	c, _, _, _, id := connFixture(t)
+	x := c.connByID(id)
+	key := connKind(id, x.Tools[0].Name, x.toolSig(x.Tools[0]))
+	c.users[1].Prefs.AlwaysAllow = []string{key, "other"}
+	twin := newStubMCP(t)
+	rec := httptest.NewRecorder()
+	connMux(c).ServeHTTP(rec, httptest.NewRequest("POST", "/api/connectors/"+id, strings.NewReader(`{"url":"`+twin.srv.URL+`","header_value":"Bearer secret"}`)))
+	if got := c.connByID(id); rec.Code != 200 || len(got.Tools) != 2 {
+		t.Fatalf("edit: %d %s", rec.Code, rec.Body)
+	}
+	if got := c.users[1].Prefs.AlwaysAllow; len(got) != 1 || got[0] != "other" {
+		t.Errorf("kept: %v", got)
+	}
+}
+
 // A node's job output is bounded also when it is made of empty pieces and long stream names.
 func TestJobOutputBoundsWhatANodeSends(t *testing.T) {
 	g := newNodeLink(t)
@@ -113,19 +130,21 @@ func TestJobOutputBoundsWhatANodeSends(t *testing.T) {
 // A time read before a long wait for a lock is not a clock that was set back.
 func TestAnOldTimeIsNoClockJump(t *testing.T) {
 	var w clockWatch
-	before := time.Now()
-	start := before
-	var mono time.Duration
-	w.count, w.uptime = func() time.Duration { return mono }, func() time.Duration { return 0 }
-	w.start(t.TempDir(), start)
-	mono = clockSteadyFor + time.Minute
-	later := before.Add(mono)
-	if !w.steady(later) {
-		t.Fatal("not steady to begin with")
-	}
-	w.settled(before) // the caller that waited
-	if !w.steady(later) {
+	w.start(t.TempDir(), time.Now())
+	stepped := w.stepped
+	late := time.Now().Add(-90 * time.Second) // as read by a caller that then waited 90 s
+	w.settled(late)
+	w.steady(time.Now())
+	if w.stepped != stepped {
 		t.Error("the old time was taken for a clock set back")
+	}
+	c := &Controller{dataDir: t.TempDir()}
+	c.clk.start(c.dataDir, time.Now())
+	stepped = c.clk.stepped
+	c.clockTick(time.Now().Add(-90 * time.Second))
+	c.clk.steady(time.Now())
+	if c.clk.stepped != stepped {
+		t.Error("a late tick was taken for a clock set back and forward")
 	}
 }
 
