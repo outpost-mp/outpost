@@ -21,6 +21,7 @@ type (
 
 const (
 	imageTokenChars = llm.ImageTokenChars
+	charsPerToken   = llm.CharsPerToken
 	webSearchUSD    = llm.WebSearchUSD
 	webSearchUses   = llm.WebSearchUses
 	fileFormatHelp  = llm.FileFormatHelp

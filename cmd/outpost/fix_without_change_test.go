@@ -109,7 +109,7 @@ func TestFollowUpIsToldWhatTheFixRoundsFound(t *testing.T) {
 	r := newFixRig(t, []ExecOutput{{StdoutTail: "OK"}}, []string{""})
 	r.task.FixNote = "The number pattern has ^ and the y flag."
 	r.task.Round = 2
-	if p := r.c.plannerPrompt(r.task, 50000, nil); !strings.Contains(p, "It reported") || !strings.Contains(p, r.task.FixNote) {
+	if p := r.c.plannerPrompt(r.task, 50000); !strings.Contains(p, "It reported") || !strings.Contains(p, r.task.FixNote) {
 		t.Errorf("follow-up prompt:\n%s", p)
 	}
 }

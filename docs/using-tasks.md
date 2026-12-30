@@ -104,6 +104,8 @@ Each task is a conversation:
 3. **The plan appears as a card.** `code`, **bold**, lists and fenced code in your messages and in the plan's wording are shown formatted. Approve it, adjust the cap, or reply with changes ("use SQLite
    instead", "drop the web UI") and it revises the plan. Nothing runs until you approve, except
    for a task the project conversation started for you (see Projects below) and scheduled runs.
+   When a subtask's instructions change a file of the project that no subtask lists ("In main.go, add a case"),
+   that subtask gets the file before you see the plan, and the task's activity log says so (English wording only).
    If that answer had read web pages or a document added from a link, the plan waits for you too ("Waiting for you: this answer read web pages…"). The same hold applies in the next two requests after such an answer, to a report from a finished task that read outside text, and to a thread's answer that did. In the list of threads that the project chat always sees, the text of such an answer is left out, so it holds nothing by itself; the model reads the thread when your question needs it. A `[start task]` or `[start thread]` block quoted inside a code fence or a `>` quote starts nothing. Of the web links in a request that the conversation's model wrote, the planner reads only those you gave yourself or that the answer's own web search found; links you type while the plan or a question waits for you, or in a follow-up when the task is done, are read too; at most five links are read at a time, the newest messages first. If a link in the request was left out, the task's activity log names it.
    The card also says roughly how long the first pass will take, for example "about 9 min on 4
    nodes (writing 8 min, tests 1 min)", and each subtask shows "~3 min on gpu-desktop". The estimate
@@ -369,7 +371,7 @@ continues with whatever it changed. Investigations a plan would run side by side
 - **`run`** executes a command on an exec-enabled node with a fresh copy of the project, on a node
   that has the tools the command names (see the Nodes page). Nothing persists between runs, so the
   agent chains steps with `&&`. A command that names a folder outside the project (`/tmp`, `../`) is not run (regular expressions and comments in `node -e` code are not read as folders); a
-  leading `cd` into the folder of one of this task's earlier runs is left out and the rest runs. With no node that runs commands the agent is told so and reads the code instead.
+  leading `cd` into the folder of one of this task's earlier runs is left out and the rest runs. Full paths into those folders also work elsewhere in a command and reach the file in the copy the command runs in, also after a `cd` (not after a `cd` on a Windows node, or in a command with `$`, backticks, `#`, a here-document or a path inside a quoted command line: such a command is not run). A folder of another task's run, or a mistyped one, is still refused. With no node that runs commands the agent is told so and reads the code instead.
 - **`browse`** opens a page of the project in headless Chromium on an exec node and returns it as text: every
   link, button and field has a number in square brackets, plus the console errors and failed requests. The agent
   passes `actions` (click or type by number, press Enter, wait; at most 20) to use the page. Each call starts
@@ -409,7 +411,10 @@ continues with whatever it changed. Investigations a plan would run side by side
 **Large projects.** When a project's files are too big to paste into the planner's window, the
 planner gets an index instead: each file's path, size, first comment line and top-level
 functions and types (read with Go's own parser for `.go`, simple patterns for JS, Python and CSS).
-It can ask once for the files it wants by name. Workers get the full content of the files they
+When even that is long, the files that share words with your request come first and in detail, then every folder with
+as many file names as fit, so naming the page, feature or file you mean helps. The planner can ask up to three times for files
+it wants to read, or for one folder's own index. With Claude, also through OpenRouter, what it was sent before is then read from
+Claude's cache at a small part of the price; the task's log shows how much. Workers get the full content of the files they
 change and only the declarations of files they depend on. Put a `.outpostignore` in the project
 (like `.gitignore`: `#` comments, `!` to re-include, `dir/`, `*.log`, `**/` for any number of folders, as in `**/secrets/*.env`; one difference: `docs/**` hides every folder named `docs`, not only the top one) to keep folders such as
 `vendor/` or `dist/` out of prompts; they stay in the project for builds and tests. `.git/` and
