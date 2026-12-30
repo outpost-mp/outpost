@@ -64,6 +64,11 @@ release, checks them against `SHA256SUMS.sig` (`.github/release-programs.sh`), b
 makes the package private: make it public once in the package's settings on GitHub. To build an image yourself:
 `CGO_ENABLED=0 go build -o image/outpost-linux-amd64 ./cmd/outpost && docker build -t outpost -f container/Dockerfile image`.
 
+**Two informational checks in CI.** `gosec` (`.github/gosec-new.sh`) reports only the findings a change adds. `secrets`
+(`.github/secret-scan.sh`) runs gitleaks over the whole history and prints where, never what; add a made-up test value to
+`.gitleaks.toml`, and revoke a real one first. Neither holds back a merge or a promotion. The weekly **llama.cpp watch**
+workflow opens one issue for each thing Outpost is waiting for in llama.cpp.
+
 **A failed release build** is run again once by the workflow **Retry failed release build** (`.github/retry-release.sh`),
 while `main` is still at that commit; a failed build runs again with its tests, so only one that passes them is published. A second failure
 stays red. To try later, run **Build binaries** on `main` by hand.

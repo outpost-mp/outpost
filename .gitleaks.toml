@@ -1,0 +1,17 @@
+# For .github/secret-scan.sh (CI). Gitleaks' own rules, minus the made-up values the tests need and the public half of
+# the release signing key. Each entry is one exact value: add a new one only after checking that it opens nothing.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "made-up test values and the public release key"
+regexTarget = "secret"
+regexes = [
+  '''^D3uH2zcCT/GP\+fE9GGHMKG20mTBMltSmYWKusUF6ZAA=$''',
+  '''^MTIzNDU2Nzg5MDEyMzQ1Njc4$''',
+  '''^bm90IGVuY3J5cHRlZCB3aXRoIHRoaXMga2V5IGF0IGFsbA==$''',
+  '''^ghp_abcdefghijklmnop1234$''',
+  '''^s3cr3t-t0ken-abcdef$''',
+  '''^0123456789abcdef0123456789abcdef$''',
+  '''^-----BEGIN OPENSSH PRIVATE KEY-----\\n" \+ base64\.b64encode\(\(mark\("deploykey"\) \* 6\)\.encode\(\)\)\.decode\(\) \+ "\\n-----END OPENSSH PRIVATE KEY-----$''',
+]
