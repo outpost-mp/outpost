@@ -142,6 +142,7 @@ type threadWork struct {
 	prs     []string
 	outside bool // what line, ask or last say may come from outside text
 	built   []builtPlan
+	files   []string // what the tasks that ended wrote
 }
 
 // threadWorks maps a chat's id to the state of the tasks it started, for one person's tasks in the project. It takes
@@ -177,6 +178,7 @@ func (c *Controller) threadWorks(p *Project, uid string) map[string]threadWork {
 			w.working = true
 		default:
 			t.mu.Lock()
+			w.files = append(w.files, t.Touched...)
 			w.unclean = w.unclean || t.Status != "done" || t.TestStatus != "passed" || t.Held
 			t.mu.Unlock()
 			w.last, w.lastAt = &si, time.Time{}

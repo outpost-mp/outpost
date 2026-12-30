@@ -123,6 +123,9 @@ func (c *Controller) taskFinishedToChat(t *Task) {
 		label = "Task " + status + ": " + title
 	}
 	digest, outside := taskDigest(t, id, title, status), c.taskOutside(t)
+	if s := c.changedAgainst(t); s != "" {
+		digest = strings.TrimSpace(strings.TrimSuffix(digest, continueAsk)) + "\n\nSay this to the owner first: " + s + "\n\n" + continueAsk
+	}
 	if ch := c.getChat(chat); ch != nil {
 		ch.mu.Lock()
 		project, parent, thTitle := ch.ParentID == "", ch.ParentID, ch.Title

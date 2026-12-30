@@ -80,7 +80,7 @@ func splitShortTasks(text string) (string, []string) {
 // unreadBlock reports whether text, outside code fences and quoted lines, still holds what looks like an action block.
 func unreadBlock(text string) bool {
 	masked, _ := maskQuoted(text)
-	return unreadBlockRe.MatchString(masked)
+	return unreadBlockRe.MatchString(masked) || toolTagLineRe.MatchString(masked)
 }
 
 // newActionBlock builds the reader for the block called name ("start task"). A missing closing tag is

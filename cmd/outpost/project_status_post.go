@@ -48,7 +48,8 @@ type StatusItem struct {
 	Ask   *AskCard `json:"ask,omitempty"`   // the question it waits with, answered on the page (project_ask.go)
 	Work  bool     `json:"work,omitempty"`  // a thread that ran a task, whose next step the project chat may start
 
-	outside bool // statusNow: this row's text may come from outside the cluster
+	files   []string // what a thread's tasks wrote, for the model
+	outside bool     // statusNow: this row's text may come from outside the cluster
 }
 
 var (
@@ -178,7 +179,7 @@ func (c *Controller) statusPostFor(parent string, items []threadReport) *StatusP
 			si.State, si.Line = "failed", "Could not answer: "+clip(it.errText, statusLineLen)
 		}
 		if l := works[it.id].last; l != nil && it.worked {
-			si.Check = l.Check
+			si.Check, si.files = strings.TrimSpace(l.Check+" "+c.changedAgainst(c.getTask(l.ID))), works[it.id].files
 		}
 		si.PRs = addPRs(prLinkRe.FindAllString(it.text, -1), works[it.id].prs...)
 		si.Work = it.worked
@@ -412,6 +413,9 @@ func (p *StatusPost) modelNote() string {
 		}
 		if si.Check != "" {
 			fmt.Fprintf(&b, "\nThe owner sees beside %q: %s Do not claim otherwise.", si.Title, si.Check)
+		}
+		if len(si.files) > 0 {
+			fmt.Fprintf(&b, "\nFiles that the work in %q wrote, from Outpost's own record: %s. Do not leave out one that the owner would not expect.", si.Title, fewOf(slices.Compact(sortedCopy(si.files))))
 		}
 		asks = asks || si.Ask != nil
 	}

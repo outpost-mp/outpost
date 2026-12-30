@@ -200,8 +200,8 @@ func askOfTaskLocked(t *Task) *AskCard {
 			return &AskCard{Kind: "questions", Task: t.ID, Msg: m.ID, Text: m.Text, Questions: m.Questions}
 		case m.Kind == "plan" && m.Plan != nil && t.Status == "awaiting_approval":
 			a := &AskCard{Kind: "plan", Task: t.ID, Msg: m.ID, Text: m.Plan.Summary, Questions: []Question{{ID: "plan", Question: "Start this plan?"}}}
-			if t.HoldReason != "" {
-				a.Text = strings.TrimSpace(a.Text + "\n\n" + upperFirst(t.HoldReason) + ".")
+			if why := t.clickHoldLocked(); why != "" {
+				a.Text = strings.TrimSpace(a.Text + "\n\n" + upperFirst(why) + ".")
 			}
 			if t.PlanOnly && t.Round == 1 {
 				a.Text = strings.TrimSpace(a.Text + "\n\n" + upperFirst(planOnlyHold) + ".")

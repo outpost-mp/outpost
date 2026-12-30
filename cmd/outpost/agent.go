@@ -1043,7 +1043,7 @@ When you are done, answer in two or three sentences saying what was wrong and wh
 // agentFix runs one fix round as an agent. It returns the files changed, with an error the ones changed before it.
 func (c *Controller) agentFix(ctx context.Context, t *Task, plan *Plan, cmd, output string, history []string, round int) ([]string, error) {
 	var b strings.Builder
-	b.WriteString(t.instructionsBlock())
+	b.WriteString(t.instructionsBlock() + c.limitsBlock(t))
 	fmt.Fprintf(&b, "Project: %s\n%s\n%s\nTest command: %s\n", plan.Title, plan.Summary, fixRequest(t, c.plannerBudget(t)), cmd)
 	shown := output
 	if len(shown) > 8000 {
@@ -1121,7 +1121,7 @@ When you are done, answer in a few sentences saying what you built or changed an
 // subtasks that depend on it.
 func (c *Controller) investigate(ctx context.Context, t *Task, spec PlanSubtask, node string) error {
 	var b strings.Builder
-	b.WriteString(t.instructionsBlock())
+	b.WriteString(t.instructionsBlock() + c.limitsBlock(t))
 	t.mu.Lock()
 	plan := t.Plan
 	t.mu.Unlock()

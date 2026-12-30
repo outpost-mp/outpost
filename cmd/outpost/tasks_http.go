@@ -175,6 +175,7 @@ type createOpts struct {
 	FromChat   bool     // the project conversation started it: its first plan starts on its own (autoApproveHold)
 	HoldReason string   // when set, the first plan waits for the owner anyway (Task.HoldReason)
 	PlanOnly   bool     // the owner asked for a plan: it waits for them (Task.PlanOnly)
+	OpenAsk    string   // the owner still owes an answer (Task.OpenAsk)
 	ChatID     string   // the conversation that started it
 	Chain      []string // saved tasks already run in this chain (chains.go)
 	// Written: a model wrote the request, not the person. Planning then reads only the addresses in it that
@@ -279,7 +280,7 @@ func (c *Controller) createTask(req createReq, files []attachedFile, opt createO
 	review := req.Review == nil || *req.Review
 	t = &Task{Owner: owner, ProjectID: req.Project, ID: newID("task"), Prompt: strings.TrimSpace(req.Prompt), Planner: req.Planner, AfterPlan: req.AfterPlan, ClaudeModel: req.ClaudeModel, ORModel: req.ORModel, Review: review,
 		Instructions: joinInstructions(set.Instructions, projectInstructions(proj)), Mockup: req.Mockup, TestFirst: req.TestFirst, MaxFix: clampFixRounds(req.FixRounds), TestMinutes: clampTestMinutes(req.TestMinutes), CapUSD: req.CapUSD, Status: "planning", Created: time.Now(), Subtasks: []*SubtaskState{}, Events: []TaskEvent{}, Round: 1,
-		NodeLabel: normLabel(req.NodeLabel), Unattended: opt.Unattended, Template: opt.Template, FromChat: opt.FromChat, HoldReason: opt.HoldReason, PlanOnly: opt.PlanOnly, ChatID: opt.ChatID, Chain: opt.Chain}
+		NodeLabel: normLabel(req.NodeLabel), Unattended: opt.Unattended, Template: opt.Template, FromChat: opt.FromChat, HoldReason: opt.HoldReason, PlanOnly: opt.PlanOnly, OpenAsk: opt.OpenAsk, ChatID: opt.ChatID, Chain: opt.Chain}
 	t.dir = filepath.Join(c.tasksDir(), t.ID)
 	if proj != nil {
 		t.repo = proj.repoDir()
@@ -874,7 +875,7 @@ func (c *Controller) approvePlan(t *Task, o approveOpts) (int, string) {
 		t.mu.Unlock()
 		return 409, "this task is not waiting for approval"
 	}
-	if t.HoldReason != "" && o.HeldBlocked {
+	if t.clickHoldLocked() != "" && o.HeldBlocked {
 		// The hold asks for a person: a script with an ordinary token must not click it away.
 		t.mu.Unlock()
 		return 403, heldPlanRefusal
