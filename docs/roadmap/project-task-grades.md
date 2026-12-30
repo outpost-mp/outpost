@@ -104,3 +104,5 @@ The second part's two runs after the second tuning passed 88% of the checks, aga
 ## Why the wrong tasks were wrong (2026-12-26)
 
 All 20 tasks that were wrong in runs 388, 392, 395, 495 and 500 were read again. In about 14 the plan itself carried the fault: the planner had written the logic into the instructions with one wrong detail, and workers and tests copied it (own tests passed in 18 of 20). The rest: weak tests in tests-for-code, a fix round that broke working code, a plan over the length limit. The change made from it scored worse on the cluster (12 of 27 tasks right against 16) and was taken out again; the numbers are in [plans-leave-logic-to-request.md](plans-leave-logic-to-request.md).
+
+The next thing measured: examples written from the request alone, in [check-against-the-request.md](check-against-the-request.md).

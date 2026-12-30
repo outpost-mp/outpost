@@ -22,6 +22,23 @@ Only a graded task is deleted. One that could not be graded (no result, no node 
 Outpost, because it may have cost money: the output names it, and you delete it by hand. A controller that stops answering is
 waited for, up to 6 hours.
 
+## The check against the request (measured only)
+
+`request_check.py` measures a check that Outpost does not have: a loaded local model sees only the request and writes a few
+examples of what must happen, a second call drops those the person did not ask for, and the rest run against the finished
+files. No result, file or task changes. Off unless asked for:
+
+```sh
+python3 testing/grade_tasks.py run --tasks go-lru,py-dice --keep DIR --request-check    # after each task is scored
+python3 testing/grade_tasks.py request-check DIR                                        # tasks saved earlier with --keep
+python3 testing/grade_tasks.py request-check-report DIR/request-checks.jsonl
+```
+
+Every example also runs against the set's right answer, so the report says which alarms were true. The figure that decides
+whether the check is worth building in: how many right results it flags against how many wrong ones it catches for a right
+reason. A run adds its lines to the file, so several runs of the same tasks count together, apart for each model. Why and what came out:
+[../../docs/roadmap/check-against-the-request.md](../../docs/roadmap/check-against-the-request.md).
+
 ## What a result means
 
 | Class | Meaning |
