@@ -25,27 +25,28 @@ import (
 )
 
 type taskSummary struct {
-	ID          string     `json:"id"`
-	Title       string     `json:"title"`
-	Status      string     `json:"status"`
-	Planner     string     `json:"planner"`
-	CostUSD     float64    `json:"cost_usd"`
-	CapUSD      float64    `json:"cap_usd"`
-	Done        int        `json:"done"`
-	Total       int        `json:"total"`
-	TestStatus  string     `json:"test_status"`
-	Created     time.Time  `json:"created"`
-	Ended       *time.Time `json:"ended,omitempty"`
-	ResultBytes int64      `json:"result_bytes"`
-	NeedsYou    bool       `json:"needs_you"` // waiting for answers, approval, a higher cap or a resume
-	Round       int        `json:"round"`
-	ProjectID   string     `json:"project_id,omitempty"`
-	ChatID      string     `json:"chat_id,omitempty"` // the conversation that started it
-	Updated     time.Time  `json:"updated"`
-	Pinned      bool       `json:"pinned,omitempty"`
-	GroupID     string     `json:"group_id,omitempty"`
-	AutoResume  bool       `json:"auto_resume,omitempty"` // interrupted, resuming on its own once its node is back
-	CapKind     string     `json:"cap_kind,omitempty"`    // paused_cap: "monthly", "project", "credit" or "down" (tasks.go)
+	ID            string     `json:"id"`
+	Title         string     `json:"title"`
+	Status        string     `json:"status"`
+	Planner       string     `json:"planner"`
+	CostUSD       float64    `json:"cost_usd"`
+	CapUSD        float64    `json:"cap_usd"`
+	Done          int        `json:"done"`
+	Total         int        `json:"total"`
+	TestStatus    string     `json:"test_status"`
+	Created       time.Time  `json:"created"`
+	Ended         *time.Time `json:"ended,omitempty"`
+	ResultBytes   int64      `json:"result_bytes"`
+	NeedsYou      bool       `json:"needs_you"` // waiting for answers, approval, a higher cap or a resume
+	Round         int        `json:"round"`
+	ProjectID     string     `json:"project_id,omitempty"`
+	ChatID        string     `json:"chat_id,omitempty"` // the conversation that started it
+	Updated       time.Time  `json:"updated"`
+	Pinned        bool       `json:"pinned,omitempty"`
+	GroupID       string     `json:"group_id,omitempty"`
+	AutoResume    bool       `json:"auto_resume,omitempty"` // interrupted, resuming on its own once its node is back
+	ProjectPaused bool       `json:"project_paused,omitempty"`
+	CapKind       string     `json:"cap_kind,omitempty"` // paused_cap: "monthly", "project", "credit" or "down" (tasks.go)
 	// Resolved: marked resolved and nothing happened since (no new message,
 	// no later end, not running and not waiting on the person).
 	Resolved bool `json:"resolved,omitempty"`
@@ -53,7 +54,7 @@ type taskSummary struct {
 
 func (t *Task) summaryLocked() taskSummary {
 	s := taskSummary{ID: t.ID, Title: t.Title, Status: t.Status, Planner: t.Planner, CostUSD: t.CostUSD, CapUSD: t.CapUSD,
-		ProjectID: t.ProjectID, ChatID: t.ChatID, Total: len(t.Subtasks), TestStatus: t.TestStatus, Created: t.Created, Ended: t.Ended, ResultBytes: t.ResultBytes, Round: t.Round, Updated: t.Created, Pinned: t.Pinned, GroupID: t.GroupID, AutoResume: t.AutoResume, CapKind: t.CapKind}
+		ProjectID: t.ProjectID, ChatID: t.ChatID, Total: len(t.Subtasks), TestStatus: t.TestStatus, Created: t.Created, Ended: t.Ended, ResultBytes: t.ResultBytes, Round: t.Round, Updated: t.Created, Pinned: t.Pinned, GroupID: t.GroupID, AutoResume: t.AutoResume, ProjectPaused: t.ProjectPaused, CapKind: t.CapKind}
 	switch {
 	case t.Status == "interrupted" && t.AutoResume:
 		s.NeedsYou = false // resuming on its own

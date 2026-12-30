@@ -16,6 +16,9 @@ import (
 	"time"
 )
 
+// pauseResearchPoll is how often research that waits for a paused project looks again. A variable for tests.
+var pauseResearchPoll = time.Second
+
 const msgProjectPaused = "This project is paused. Resume the project to go on with its tasks."
 
 // projectPausedLocked is projectPaused for a caller that holds c.mu.

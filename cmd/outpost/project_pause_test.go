@@ -166,3 +166,17 @@ func TestScheduleSkipsAPausedProject(t *testing.T) {
 		t.Fatalf("%d tasks, runs %+v", len(c.tasks), tpl.Runs)
 	}
 }
+
+// Outpost starts no answer of its own in a paused project: the caller says the result without a model.
+func TestPausedProjectAsksNoModelOnItsOwn(t *testing.T) {
+	c := testController(t)
+	p := pausedProject(t, c)
+	if err := c.pauseProject(p, "", false); err != nil {
+		t.Fatal(err)
+	}
+	ch := &Chat{ID: "chat_pause", ProjectID: p.ID}
+	c.chats = map[string]*Chat{ch.ID: ch}
+	if c.continueProjectStatus(ch.ID, "Task finished", "done", false, nil) || len(ch.Messages) != 0 {
+		t.Fatalf("an answer was started: %+v", ch.Messages)
+	}
+}
