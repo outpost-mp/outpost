@@ -9,6 +9,7 @@ package main
 import (
 	"encoding/json"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -142,6 +143,37 @@ func closingParagraph(lines []string) (at int, text string) {
 		return 0, ""
 	}
 	return at, text
+}
+
+// leaveAskRe: a question that asks for leave to build what was planned, which starting the plan settles.
+var leaveAskRe = regexp.MustCompile(`(?i)\bapprov(?:e|al)\b|\bgo[ -]ahead\b|\bproceed\b|\b(?:start|build|run|implement) (?:it|this|that|the plan|the task|on (?:it|this|that))\b|\b(?:this|the) plan (?:look|sound)s? (?:good|right|ok(?:ay)?)\b`)
+
+// builtPlan is a task whose plan was started, by the owner or on its own.
+type builtPlan struct {
+	task string
+	at   time.Time
+}
+
+// settles reports whether m's question is over without an answer in words: it asked for leave to build, and a plan of
+// this thread was started since it was asked, or is the one that m itself started.
+func (w threadWork) settles(m ChatMsg) bool {
+	if !leaveAskRe.MatchString(lastQuestion(m.Text)) {
+		return false
+	}
+	return slices.ContainsFunc(w.built, func(b builtPlan) bool { return b.at.After(m.At) || slices.Contains(m.Tasks, b.task) })
+}
+
+// closeSettled closes the card of a question that a started plan settled. msgs are of a chat whose lock is held.
+func (a *AskCard) closeSettled(w threadWork, msgs []ChatMsg) {
+	if a.Closed {
+		return
+	}
+	for _, m := range msgs {
+		if m.ID == a.Msg {
+			a.Closed = w.settles(m)
+			return
+		}
+	}
 }
 
 // askOfAnswer is the card for a thread whose last answer ends with a question.
@@ -278,7 +310,11 @@ func (c *Controller) chatForPage(ch *Chat) []byte {
 		}
 	}
 	ch.mu.Unlock()
-	var facts []string // for a card that may be offered as one
+	var facts []string              // for a card that may be offered as one
+	var works map[string]threadWork // for questions that a started plan settled
+	if p := c.getProject(pid); project && p != nil {
+		works = c.threadWorks(p, uid)
+	}
 	remember := project && c.memoryOn()
 	if remember {
 		facts = c.mem().forScope(uid, pid)
@@ -300,6 +336,7 @@ func (c *Controller) chatForPage(ch *Chat) []byte {
 			} else if th := c.getChat(post.Items[i].ID); th != nil {
 				th.mu.Lock()
 				a.answeredIn(th.Messages)
+				a.closeSettled(works[th.ID], th.Messages)
 				if k := th.msgIndex(a.Msg); k >= 0 {
 					a.Acts = th.Messages[k].Acts
 				}
@@ -334,6 +371,7 @@ func (c *Controller) chatForPage(ch *Chat) []byte {
 			if rest, q, ok := splitAsk(m.Text); ok {
 				a := &AskCard{Kind: "reply", Msg: m.ID, Text: rest, Questions: []Question{q}, Acts: m.Acts}
 				a.answeredIn(kept)
+				a.closeSettled(works[ch.ID], kept)
 				if remember {
 					a.offerMemory(facts)
 				}
