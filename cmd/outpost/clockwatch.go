@@ -56,6 +56,7 @@ type clockWatch struct {
 	saved    time.Duration
 	disagree bool                 // most nodes agree on another day
 	tidied   bool                 // what is dated in the future was cleared since the last jump
+	last     time.Time            // the newest time looked at, with the program's own seconds in it
 	count    func() time.Duration // monotonic; tests replace both
 	uptime   func() time.Duration
 }
@@ -74,7 +75,7 @@ func (w *clockWatch) start(dir string, now time.Time) {
 		w.count, w.uptime = func() time.Duration { return time.Duration(monoNow()) }, platform.MachineUptime
 	}
 	at := w.count()
-	w.wall, w.mono, w.up, w.stepped = now.Round(0), at, w.uptime(), at
+	w.wall, w.mono, w.up, w.stepped, w.last = now.Round(0), at, w.uptime(), at, now
 	var f clockFile
 	if b, err := os.ReadFile(w.path); err == nil && json.Unmarshal(b, &f) == nil && !f.Seen.IsZero() {
 		if f.HoldS > 0 {
@@ -103,6 +104,12 @@ func (w *clockWatch) lookLocked(now time.Time) time.Duration {
 		return 0
 	}
 	at := w.count()
+	// A caller that read the time and then waited for a lock is late, the clock was not set back: the program's own
+	// seconds inside both times, which setting the clock does not move, say which was read first.
+	if now != now.Round(0) && w.last != w.last.Round(0) && now.Before(w.last) {
+		return at
+	}
+	w.last = now
 	real, wall := at-w.mono, now.Round(0).Sub(w.wall)
 	if (wall - real).Abs() < clockStep {
 		return at

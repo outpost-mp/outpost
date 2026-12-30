@@ -79,10 +79,10 @@ func (w *statusWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 // Unwrap lets http.ResponseController reach the real writer (deadlines).
 func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
-// loggedPath is the path as logged: an invite link's token signs its person in until it is used, and this log is
 // requestLogf writes one request line. Tests replace it.
 var requestLogf = log.Printf
 
+// loggedPath is the path as logged: an invite link's token signs its person in until it is used, and this log is
 // what people paste into bug reports.
 func loggedPath(path string) string {
 	if strings.HasPrefix(path, "/api/invite/") {
