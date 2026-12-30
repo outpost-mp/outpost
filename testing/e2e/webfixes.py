@@ -59,14 +59,14 @@ async def main():
         h = await pg.evaluate("location.hash"); shown = await pg.evaluate(SHOWN)
         assert "settings" not in h and shown != "settings", f"address {h}, page shown {shown}"
 
-        # Project Settings: "Connect a git repository…" shows the fields.
+        # Project Settings, Repository: a project without one shows the connect fields.
         pid = (await pg.evaluate(POST, ["/api/projects", {"name": "Web fixes"}]))["id"]
         await pg.goto(U + "/#/projects"); await pg.wait_for_selector(f".pj-card-wrap[data-proj='{pid}']")
         await pg.locator(f".pj-card-wrap[data-proj='{pid}']").click(button="right")
         await pg.locator("[data-pctx=settings]").wait_for()
         await pg.evaluate("() => document.querySelector('[data-pctx=settings]').click()")
-        await pg.wait_for_selector("#modal-pj-settings:not(.hidden) [data-act=project-git-show]")
-        await pg.click("#modal-pj-settings [data-act=project-git-show]")
+        await pg.wait_for_selector("#modal-pj-settings:not(.hidden) [data-psec=repo]")
+        await pg.click("#modal-pj-settings [data-psec=repo]")
         await pg.wait_for_selector("#modal-pj-settings [data-pf=cg_url]", state="visible")
         assert not errs, errs
         print("webfixes ok"); await b.close()

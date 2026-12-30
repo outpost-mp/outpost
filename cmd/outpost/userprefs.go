@@ -122,6 +122,12 @@ func (c *Controller) handlePrefs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	me := c.me(r)
+	// As on the card itself (handleChatPrompt): a script with a token may take an "Always allow" back, never give one.
+	byToken := c.viaTokenOnly(r)
+	if byToken && req.AlwaysAllow != nil && c.addsAlwaysAllow(me.ID, *req.AlwaysAllow) {
+		writeJSON(w, 403, map[string]string{"error": "\"Always allow\" is for a person: click it on the card in the web UI (an API token can only take it back)"})
+		return
+	}
 	if req.ChatInstructions != nil {
 		old, _, _ := c.prefsFor(me.ID)
 		defer c.dropCopiedChatInstr(me.ID, old) // runs after the locks below are released
@@ -190,7 +196,7 @@ func (c *Controller) handlePrefs(w http.ResponseWriter, r *http.Request) {
 		var keep []string
 		connectorKeys := 0 // at most maxConnectorKeys "mcp:" keys; the built-in action kinds are not counted
 		for _, k := range *req.AlwaysAllow {
-			if slices.Contains(keep, k) {
+			if slices.Contains(keep, k) || byToken && !slices.Contains(u.Prefs.AlwaysAllow, k) { // the second: taken back since the check above
 				continue
 			}
 			if slices.Contains(actionKinds, k) {
@@ -206,6 +212,16 @@ func (c *Controller) handlePrefs(w http.ResponseWriter, r *http.Request) {
 	c.mu.Unlock()
 	c.usersSavedNow()
 	writeJSON(w, 200, c.prefsView(me.ID))
+}
+
+// addsAlwaysAllow reports whether list holds a kind of action that the person has not allowed.
+func (c *Controller) addsAlwaysAllow(uid string, list []string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	u := c.userByIDLocked(ownerID(uid))
+	return u != nil && slices.ContainsFunc(list, func(k string) bool {
+		return (slices.Contains(actionKinds, k) || strings.HasPrefix(k, "mcp:")) && !slices.Contains(u.Prefs.AlwaysAllow, k)
+	})
 }
 
 // prefsView is what /api/me shows: the person's own values, and the cluster's as the placeholder for each.

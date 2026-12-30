@@ -77,11 +77,12 @@ async def main():
         await sp.reload(); await sp.wait_for_selector("#pj-name")
         await sp.click("#pj-name-btn"); await sp.locator("#proj-ctx [data-pctx=settings-all]").click()
         await sp.wait_for_selector("#modal-pj-settings:not(.hidden)")
+        await sp.click("#pj-set-body [data-psec=checks]")
         assert await sp.input_value("[data-pf=test_command]") == "make test"
         for k in ("test_command", "format_command"):
             assert await sp.locator(f"[data-pf={k}]").get_attribute("readonly") is not None, k
         assert await sp.locator("[data-pf=agent_commands]").is_disabled()
-        await sp.fill("#pj-edit-instr", "Be very brief.")
+        await sp.click("#pj-set-body [data-psec=general]"); await sp.fill("#pj-edit-instr", "Be very brief.")
         await sp.locator("[data-act=project-save]").click()
         await sp.wait_for_selector("#modal-pj-settings", state="hidden")
         got = [p for p in (await pg.evaluate(GET, "/api/projects"))["body"] if p["id"] == pid][0]

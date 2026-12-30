@@ -52,6 +52,7 @@ async def main():
         await pg.evaluate("() => closeModal('modal-newproj')")
         await pg.evaluate("(p) => { Object.assign(projectById(p), {git_url: 'https://example.local/a.git', git_branch: 'outpost', git_base: 'dev'}); openPjSettings(p); }", pid)
         assert await pg.input_value("#pj-set-base") == "dev"
+        await pg.click("#pj-set-body [data-psec=repo]")
         await pg.fill("#pj-set-base", "")
         await pg.click("#pj-set-body [data-act=project-save]")
         await pg.wait_for_selector("text=New work now starts from main")

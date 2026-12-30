@@ -48,10 +48,13 @@ async def main():
         pid = (await pg.evaluate("() => location.hash")).split("/")[2]
 
         await pg.evaluate("(p) => openPjSettings(p)", pid)
-        assert "one is saved" in await pg.inner_text("#pj-set-body label[for=pj-set-token]")
+        await pg.click("#pj-set-body [data-psec=repo]")
+        assert "One is saved" in await pg.inner_text("#pj-set-body [data-secret=git_token]")
+        await pg.click("#pj-set-body [data-psec=checks]")
         await pg.click("#pj-set-suggest button")  # the seed has a Makefile with a test target
         assert await pg.input_value("#pj-set-body [data-pf=test_command]") == "make test"
         await pg.fill("#pj-set-body [data-pf=test_command]", "")
+        await pg.click("#pj-set-body [data-psec=repo]"); await pg.click("[data-secret=git_token] [data-sdo=replace]")
         await pg.fill("#pj-set-token", "good"); await pg.click("[data-act=project-save]")
         await pg.wait_for_selector("#modal-pj-settings", state="hidden")
 
