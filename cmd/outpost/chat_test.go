@@ -123,6 +123,7 @@ func chatController(t *testing.T) *Controller {
 	c.settings.MemorySuggestOff = true    // tests that count calls; memory_test.go turns it on
 	c.settings.ChatClusterToolsOff = true // likewise; cluster_tools_test.go turns the tools on
 	c.settings.ChatSkillsOff = true       // likewise; skills_chat_test.go turns skills on
+	dropThreadReportsAtCleanup(t, c)      // nothing is saved or reported once the test, and its temp folder, are over
 	return c
 }
 

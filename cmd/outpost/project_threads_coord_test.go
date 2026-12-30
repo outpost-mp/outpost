@@ -57,8 +57,14 @@ func dropThreadReportsAtCleanup(t *testing.T, c *Controller) {
 	t.Helper()
 	t.Cleanup(func() {
 		c.chatMu.Lock()
+		old := c.chats
 		c.chats = map[string]*Chat{}
 		c.chatMu.Unlock()
+		for _, ch := range old { // a report being noted right now is saved first; nothing is saved after this
+			ch.mu.Lock()
+			ch.deleted = true
+			ch.mu.Unlock()
+		}
 		threadReports.Lock()
 		for id, b := range threadReports.m {
 			if b.c == c {
@@ -95,6 +101,16 @@ func projectWithThreads(t *testing.T, titles ...string) (*Controller, *Project, 
 		th := c.getChat(tid)
 		waitChatIdle(t, th, 2)
 		ths = append(ths, th)
+	}
+	// An answer is idle a moment before its report is noted in the project chat, which writes the chat file: wait for
+	// that, so a test may then set up the chat by hand.
+	for end := time.Now().Add(time.Second); time.Now().Before(end); time.Sleep(time.Millisecond) {
+		main.mu.Lock()
+		n := len(main.Unreported)
+		main.mu.Unlock()
+		if n == len(ths) {
+			break
+		}
 	}
 	return c, p, main, ths, specs
 }

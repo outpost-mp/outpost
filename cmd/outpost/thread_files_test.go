@@ -127,10 +127,10 @@ func TestFilesStayOffAPaidThread(t *testing.T) {
 	_, note := c.sendToThreads(p, "chat_main", "uA", []toThreadBlock{{ref: "chat_paid", message: "here"}}, false)
 	th.mu.Lock()
 	defer th.mu.Unlock()
-	if len(th.queued) != 1 || len(th.queued[0].Docs) != 0 || !strings.Contains(note, "not passed") {
-		t.Errorf("queued %+v, note %q", th.queued, note)
+	if len(th.Queued) != 1 || len(th.Queued[0].Docs) != 0 || !strings.Contains(note, "not passed") {
+		t.Errorf("queued %+v, note %q", th.Queued, note)
 	}
-	th.queued = nil
+	th.Queued = nil
 	// Neither is another paid service than the one that answered, nor a model picked while the files waited.
 	if filesAllowed("claude", "openrouter") || !filesAllowed("claude", "claude") || !filesAllowed("claude", "") {
 		t.Error("filesAllowed")
@@ -141,11 +141,11 @@ func TestFilesStayOffAPaidThread(t *testing.T) {
 	c.sendToThreads(p, "chat_main", "uA", []toThreadBlock{{ref: "chat_wait", message: "here"}}, false)
 	th.mu.Lock()
 	waiting.mu.Lock()
-	if len(waiting.queued) != 1 || len(waiting.queued[0].Docs) != 1 {
-		t.Fatalf("queued %+v", waiting.queued)
+	if len(waiting.Queued) != 1 || len(waiting.Queued[0].Docs) != 1 {
+		t.Fatalf("queued %+v", waiting.Queued)
 	}
 	waiting.Node, waiting.Busy = "cloud:claude:claude-opus-5-6", ""
-	copied := filepath.Join(waiting.docsDir(), waiting.queued[0].Docs[0].File)
+	copied := filepath.Join(waiting.docsDir(), waiting.Queued[0].Docs[0].File)
 	waiting.mu.Unlock()
 	c.deliverQueued(waiting)
 	waiting.mu.Lock()
