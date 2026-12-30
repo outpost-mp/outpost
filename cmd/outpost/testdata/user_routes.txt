@@ -134,6 +134,7 @@ POST /api/chats/{id}/opinion
 POST /api/chats/{id}/prompt
 POST /api/chats/{id}/react
 POST /api/chats/{id}/regenerate
+POST /api/chats/{id}/schedule
 POST /api/chats/{id}/runcode
 POST /api/chats/{id}/seen
 POST /api/chats/{id}/stash

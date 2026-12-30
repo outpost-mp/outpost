@@ -195,6 +195,9 @@ func (c *Controller) createTask(req createReq, files []attachedFile, opt createO
 			owner = ownerID(o)
 		}
 	}
+	if opt.Template != "" && !opt.Written {
+		opt.Written, opt.Known = c.templateWritten(opt.Template)
+	}
 	if req.Project != "" && (proj == nil || (owner != "" && c.projectAccess(owner, proj) == "")) {
 		return nil, 404, errors.New(gone("project"))
 	}

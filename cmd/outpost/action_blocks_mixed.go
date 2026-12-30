@@ -14,16 +14,16 @@ const toolTag = `<[ \t]*/?[ \t]*(?:tool_call|(?:function|parameter)(?:[ \t]*=[^>
 
 var (
 	// mixedOpenRe opens a block as if it were a function of that name, at the start of a line.
-	mixedOpenRe = regexp.MustCompile(`(?im)^[ \t]*(?:<tool_call>\s*)?<[ \t]*function[ \t]*=[ \t]*["'\[]?[ \t]*(start|to)[ _\-]*(task|thread|research)[ \t]*["']?[ \t]*[\]>]+`)
+	mixedOpenRe = regexp.MustCompile(`(?im)^[ \t]*(?:<tool_call>\s*)?<[ \t]*function[ \t]*=[ \t]*["'\[]?[ \t]*(start|to|schedule)[ _\-]*(task|thread|research)[ \t]*["']?[ \t]*[\]>]+`)
 	mixedEndRe  = regexp.MustCompile(`(?i)<[ \t]*/[ \t]*(?:function|tool_call)[ \t]*>`)
 	// blockParamRe is a parameter that the block writes as a line of its own; the text of any other is the block's text.
-	blockParamRe = regexp.MustCompile(`(?i)<[ \t]*parameter[ \t]*=[ \t]*["']?(title|brief|thread|message)["']?[ \t]*[\]>][ \t]*\n?`)
+	blockParamRe = regexp.MustCompile(`(?i)<[ \t]*parameter[ \t]*=[ \t]*["']?(title|brief|thread|message|when)["']?[ \t]*[\]>][ \t]*\n?`)
 	toolTagRe    = regexp.MustCompile(`(?i)` + toolTag)
 	// toolTagEndRe are such tags on lines of their own, or left at the very end.
 	toolTagEndRe = regexp.MustCompile(`(?im)(?:^[ \t]*(?:` + toolTag + `[ \t]*)+$|(?:\s*` + toolTag + `)+\s*\z)`)
 	// toolTagLineRe is what is left of a call that nothing could read, at the start of a line.
 	toolTagLineRe = regexp.MustCompile(`(?im)^ {0,3}(?:<tool_call>|<[ \t]*function[ \t]*=)`)
-	anyBlockTagRe = regexp.MustCompile(`(?im)(?:\[|<)[ \t]*(/?)[ \t]*(?:start[ _\-]*(?:task|thread|research)|to[ _\-]*thread)[ \t]*(?:\]|>)`)
+	anyBlockTagRe = regexp.MustCompile(`(?im)(?:\[|<)[ \t]*(/?)[ \t]*(?:start[ _\-]*(?:task|thread|research)|to[ _\-]*thread|schedule[ _\-]*task)[ \t]*(?:\]|>)`)
 )
 
 // plainBlockTags rewrites the blocks of an answer that are written as tool calls. text has its quoted parts masked.
@@ -52,6 +52,9 @@ func plainBlockTags(text string) string {
 			return "\n" + strings.ToUpper(k[:1]) + strings.ToLower(k[1:]) + ": "
 		})
 		body = strings.TrimSpace(toolTagRe.ReplaceAllString(body, "\n"))
+		if name == "schedule task" {
+			body = strings.Replace(body, "Brief: ", "", 1)
+		}
 		block := "\n[" + name + "]\n" + body + "\n[/" + name + "]\n"
 		if body == "" {
 			block = "\n"
@@ -60,7 +63,7 @@ func plainBlockTags(text string) string {
 		from = len(head) + len(block)
 	}
 	if anyBlockTagRe.MatchString(text) { // stray closing tags in or behind a block
-		for _, b := range []*actionBlock{taskBlockRe, threadBlockRe, toThreadBlockRe, researchBlockRe} {
+		for _, b := range []*actionBlock{taskBlockRe, threadBlockRe, toThreadBlockRe, researchBlockRe, scheduleBlockRe} {
 			for _, m := range b.FindAllStringSubmatch(text, -1) {
 				if clean := toolTagEndRe.ReplaceAllString(m[1], ""); clean != m[1] {
 					text = strings.Replace(text, m[1], clean, 1)

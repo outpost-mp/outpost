@@ -28,8 +28,9 @@ func holdsStart(text string) bool {
 	rest, research := splitResearchBlocks(rest)
 	rest, threads := splitThreadBlocks(rest)
 	rest, sends := splitToThreadBlocks(rest)
+	rest, scheds := splitScheduleBlocks(rest)
 	_, short := splitShortTasks(rest)
-	return len(asks)+len(threads)+len(sends)+len(short) > 0 || research != ""
+	return len(asks)+len(threads)+len(sends)+len(scheds)+len(short) > 0 || research != ""
 }
 
 // mayAskAgain: the answer is to something the owner wrote, and starts no work a second time (Regenerate).

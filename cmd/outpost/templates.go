@@ -21,6 +21,7 @@ import (
 	"log"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -74,11 +75,15 @@ type Template struct {
 	LastTask string     `json:"last_task,omitempty"`
 	LastNote string     `json:"last_note,omitempty"` // why the last scheduled run did not start, or started late
 	Paused   *time.Time `json:"paused,omitempty"`    // the schedule is kept but does not run; when it was paused
-	Headless bool       `json:"headless,omitempty"`  // every run, scheduled or started by hand or a token, is unattended: no questions, the plan approves itself
-	Runs     []TplRun   `json:"runs,omitempty"`      // the last maxTplRuns runs, newest first
-	Then     string     `json:"then,omitempty"`      // another saved task of the same person that starts when a run of this one ends (chains.go)
-	ThenWhen string     `json:"then_when,omitempty"` // "passed" (the default: done, tests not failing) or "always" (also after a failure)
-	Triggers []Trigger  `json:"triggers,omitempty"`  // events that start it on its own (triggers.go)
+	// ModelWrote: a chat model wrote the request (project_schedule.go). Planning then opens only the addresses in it
+	// that the person gave (OwnURLs). Cleared when the person writes the request themselves.
+	ModelWrote bool      `json:"model_wrote,omitempty"`
+	OwnURLs    []string  `json:"own_urls,omitempty"`
+	Headless   bool      `json:"headless,omitempty"`  // every run, scheduled or started by hand or a token, is unattended: no questions, the plan approves itself
+	Runs       []TplRun  `json:"runs,omitempty"`      // the last maxTplRuns runs, newest first
+	Then       string    `json:"then,omitempty"`      // another saved task of the same person that starts when a run of this one ends (chains.go)
+	ThenWhen   string    `json:"then_when,omitempty"` // "passed" (the default: done, tests not failing) or "always" (also after a failure)
+	Triggers   []Trigger `json:"triggers,omitempty"`  // events that start it on its own (triggers.go)
 
 	lateFrom time.Time // memory only: a run missed while the controller was off, caught up by runDue
 }
@@ -432,6 +437,7 @@ func (c *Controller) handleNewTemplate(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 409, map[string]string{"error": fmt.Sprintf("at most %d saved tasks; delete one first", maxTemplates)})
 		return
 	}
+	c.markWrittenLocked(t)
 	c.templates = append(c.templates, t)
 	c.saveTemplatesLocked()
 	c.mu.Unlock()
@@ -484,6 +490,9 @@ func (c *Controller) handleEditTemplate(w http.ResponseWriter, r *http.Request) 
 		cp.Name = strings.TrimSpace(*req.Name)
 	}
 	if req.Request != nil {
+		if cp.ModelWrote { // the addresses the person adds are theirs; what the model wrote stays its own
+			cp.OwnURLs = append(slices.Clone(cp.OwnURLs), addedURLs(cp.Request.Prompt, req.Request.Prompt)...)
+		}
 		nr := *req.Request
 		nr.Prompt = strings.TrimSpace(nr.Prompt)
 		nr.Images = nil

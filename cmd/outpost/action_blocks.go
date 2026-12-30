@@ -24,7 +24,7 @@ var (
 	unreadBlockRe = regexp.MustCompile(`(?im)^ {0,3}(?:\*\*)?(?:\[|<)[ \t]*` + unreadName + `[ \t]*(?:[:=][^\]>\n]*)?(?:\]|>)(?:\*\*)?(?:[ \t]*\r?$|[^\n]*(?:\[|<)[ \t]*/[ \t]*` + unreadName + `[ \t]*(?:\]|>)[ \t]*\r?$)`)
 )
 
-const unreadName = `(?:(?:start|new|create|begin|open)[ _\-]*(?:a[ _\-]*)?(?:task|thread|research)s?|(?:send[ _\-]*)?to[ _\-]*thread|task|research)`
+const unreadName = `(?:(?:start|new|create|begin|open)[ _\-]*(?:a[ _\-]*)?(?:task|thread|research)s?|schedule[ _\-]*(?:a[ _\-]*)?(?:task|thread)|(?:send[ _\-]*)?to[ _\-]*thread|task|research)`
 
 // unreadBlockNote goes above an answer that still holds such a line.
 const unreadBlockNote = "**Outpost could not read a block in this answer, so nothing was started for it.** To have that done, ask for it again."

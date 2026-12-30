@@ -356,6 +356,9 @@ func (s *webStats) knownURL(key string) bool {
 	return s != nil && key != "" && (s.userURLs[key] || s.foundURLs[key])
 }
 
+// userURL reports whether the person gave the address; a search result is not theirs.
+func (s *webStats) userURL(key string) bool { return s != nil && key != "" && s.userURLs[key] }
+
 // taint records that outside text is in this answer.
 func (s *webStats) taint() {
 	if s == nil {

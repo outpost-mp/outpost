@@ -58,6 +58,8 @@ type ProjectChatMsg struct {
 	Threads []string `json:"threads,omitempty"`
 	// SentTo are the ones of Threads that were there already: the answer sent them a message instead of starting them.
 	SentTo []string `json:"sent_to,omitempty"`
+	// Schedules are the schedules this answer proposes, shown as cards (project_schedule.go).
+	Schedules []ScheduleCard `json:"schedules,omitempty"`
 }
 
 type projectChat struct {
@@ -741,7 +743,7 @@ func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *proj
 	if ws.tainted() || pr.outside {
 		outsideFrom(ctx).set() // the answer is saved with the mark, so the next turns still ask first
 	}
-	scope.known = ws.knownURL
+	scope.known, scope.own = ws.knownURL, ws.userURL
 	msg := c.projectBlocks(p, pc.chatID, text, scope, ws.tainted() || pr.outside || chatOutside(pc.conv))
 	guardEmptyAnswer(&msg, 0)
 	if askedAgain {
@@ -793,6 +795,7 @@ func (c *Controller) projectBlocks(p *Project, chatID, text string, scope offerS
 	reply, rq := splitResearchBlocks(reply)
 	reply, threads := splitThreadBlocks(reply)
 	reply, sends := splitToThreadBlocks(reply)
+	reply, scheds := splitScheduleBlocks(reply)
 	reply, short := splitShortTasks(reply)
 	asks = append(asks, short[:min(len(short), maxChatTasks-len(asks))]...)
 	reply, rq = restore(reply), restore(rq)
@@ -805,15 +808,25 @@ func (c *Controller) projectBlocks(p *Project, chatID, text string, scope offerS
 	for i := range sends {
 		sends[i].message = restore(sends[i].message)
 	}
+	for i := range scheds {
+		scheds[i] = restore(scheds[i])
+	}
 	owner, _ := c.ownerAsk(chatID)
 	asks, saidStart := dropSaidStarts(asks)
 	asks, threads, sends, rq, copied := dropTemplates(owner, asks, threads, sends, rq)
+	asks, threads, alsoNow := notAlsoNow(owner, scheds, asks, threads)
 	asks, threads, routed := c.routeBlocks(chatID, asks, threads)
+	cards, noSchedule := scheduleCards(scheds, scope.own, tainted)
+	if alsoNow && len(cards) > 0 {
+		noSchedule = joinNotes(noSchedule, "Not started now: it runs at the scheduled time.")
+	} else if alsoNow {
+		noSchedule = joinNotes(noSchedule, "Nothing was started either.")
+	}
 	var pick *routePick
 	if owner != "" {
 		// decide.go: a sure pick of the routing model corrects the blocks, if its thread still exists for this person
 		pick = c.takeRouteDecision(chatID, owner)
-		if pk := pick; pk != nil && (pk.threadID == "" || c.routeThreadOK(p, chatID, pk.threadID)) && !c.routeSendStands(p, chatID, owner, sends) {
+		if pk := pick; pk != nil && len(scheds) == 0 && (pk.threadID == "" || c.routeThreadOK(p, chatID, pk.threadID)) && !c.routeSendStands(p, chatID, owner, sends) {
 			var note string
 			asks, threads, sends, note = applyRoutePick(pk, owner, asks, threads, sends)
 			if note != "" {
@@ -822,7 +835,7 @@ func (c *Controller) projectBlocks(p *Project, chatID, text string, scope offerS
 		}
 	}
 	reply, offer := c.takeOffer(reply, scope)
-	msg := ProjectChatMsg{Text: reply, Offer: offer, Note: joinNotes(routed, saidStart)}
+	msg := ProjectChatMsg{Text: reply, Offer: offer, Note: joinNotes(routed, saidStart), Schedules: cards}
 	if rq != "" {
 		if c.projectWebOn() {
 			msg.research = rq
@@ -944,12 +957,15 @@ func (c *Controller) projectBlocks(p *Project, chatID, text string, scope offerS
 			msg.Text = fmt.Sprintf("Started %d tasks:", len(msg.Tasks))
 		}
 	}
+	if msg.Text == "" && len(msg.Schedules) > 0 {
+		msg.Text = "Here is the schedule. Nothing is saved until you click Save schedule:"
+	}
 	if msg.Text == "" && msg.research != "" {
 		msg.Text = "Starting research on: " + msg.research
 	}
 	// What Outpost says about the answer goes above it, so that a question at its end stays a card.
 	said := ""
-	nothing := msg.Error == "" && msg.research == "" && len(msg.Tasks)+len(msg.Threads) == 0
+	nothing := msg.Error == "" && msg.research == "" && len(msg.Tasks)+len(msg.Threads)+len(scheds) == 0
 	if ch := c.getChat(chatID); ch != nil && owner != "" && msg.Text != "" && msg.Offer == nil && nothing {
 		said = c.notPassedOn(p, ch, owner, pick)
 	}
@@ -960,6 +976,10 @@ func (c *Controller) projectBlocks(p *Project, chatID, text string, scope offerS
 	} else if said == "" && owner != "" && nothing && claimsStart(msg.Text) {
 		said = startedNothingNote
 	}
+	if len(scheds) == 0 && owner != "" && recurringAsk(owner) && scheduledSaidRe.MatchString(msg.Text) {
+		said = joinParagraphs(said, scheduledNothingNote)
+	}
+	said = joinParagraphs(noSchedule, said)
 	if waits != "" && len(msg.Tasks)+len(msg.Threads) > 0 {
 		said = joinParagraphs(openAskNote(waits), said)
 	}
@@ -1043,6 +1063,7 @@ func transcriptParts(msgs []ProjectChatMsg, budget int, after map[string]string)
 		if len(m.Tasks) > 0 {
 			line += "\n(started task " + strings.Join(m.Tasks, ", ") + ")"
 		}
+		line += schedulesSummary(m.Schedules)
 		if m.Role == "user" && len(m.Threads) > 0 {
 			line += "\n(a thread works on this: " + strings.Join(m.Threads, ", ") + ")"
 		}
@@ -1124,6 +1145,7 @@ When a task or research you started finishes, a message marked "From Outpost" te
 	if s := strings.TrimSpace(instr); s != "" {
 		fmt.Fprintf(&b, "\nProject instructions (the owner's standing rules; follow them in every answer, also where they differ from the guidance above):\n%s\n", clip(s, 3000))
 	}
+	b.WriteString(scheduleGuidance)
 	return b.String()
 }
 
