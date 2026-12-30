@@ -379,6 +379,7 @@ type projectView struct {
 	SharedBy      string              `json:"shared_by,omitempty"` // the owner's name, for a project shared with you
 	SharedWith    int                 `json:"shared_with,omitempty"`
 	Virtual       bool                `json:"virtual,omitempty"` // the Inbox (projects_inbox.go)
+	Threads       *threadCounts       `json:"threads,omitempty"` // projects_counts.go
 }
 
 // projectViews are the user's real projects; projectList (projects_inbox.go) puts the Inbox in front for the API.
@@ -433,6 +434,7 @@ func (c *Controller) projectViews(uid string) []projectView {
 			out[len(out)-1].MonthSpentUSD = c.spendLedger().projectTotal(p.ID, time.Now())
 		}
 	}
+	c.countThreads(uid, ps, out) // before the sort: out is still in the order of ps
 	// By ID where names are equal: an order that changes by chance would send the whole list to every open page each second.
 	slices.SortFunc(out, func(a, b projectView) int {
 		return cmp.Or(cmp.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)), cmp.Compare(a.ID, b.ID))

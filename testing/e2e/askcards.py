@@ -94,6 +94,18 @@ async def main():
         await row.hover(); await row.locator("[data-act=proj-th-resolve]").click()
         await pg.wait_for_function("(id) => pjConvs.find((c) => c.id === id).resolved", arg=th)
         assert not await pg.locator(f"#pj-threads .g-idle .pj-conv-row[data-chat='{th}']").count()
+        # the project's card counts its threads; a link to a deleted thread lands in the project chat
+        await pg.goto(U + "/#/projects")
+        mine = pg.locator(".pj-card-link", has_text="Coordinator")
+        await mine.locator(".pj-card-pills >> text=/idle|resolved|needs you/").first.wait_for()
+        assert "resolved" in await mine.inner_text(), await mine.inner_text()
+        await ph.goto(U + "/#/projects/" + pid + "/chats/chat_gone")
+        await ph.wait_for_selector("text=That conversation was deleted.")
+        await ph.wait_for_function("(p) => location.hash === '#/projects/' + p", arg=pid)
+        await pg.goto(U + "/#/projects/" + pid); await pg.wait_for_selector("#chat-msgs .chat-answer")
+        await pg.evaluate("(p) => { location.hash = '#/projects/' + p + '/pane/chat_gone'; }", pid)
+        await pg.wait_for_selector("text=That conversation was deleted.")
+        await pg.wait_for_function("(p) => location.hash === '#/projects/' + p", arg=pid)
         # another project, where the owner said it before the thread asked: the project chat answers and says so
         pid2 = (await pg.evaluate(POST, ["/api/projects", {"name": "Said before"}]))["id"]
         await pg.goto(U + "/#/projects/" + pid2); await pg.wait_for_selector(".pj-starter")
