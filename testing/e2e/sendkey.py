@@ -21,7 +21,7 @@ async def main():
         await login(pg)
         pid = (await pg.evaluate(POST, ["/api/projects", {"name": "Send key"}]))["id"]
         posts = []
-        pg.on("request", lambda r: r.method == "POST" and not r.url.endswith("/warm") and posts.append(r.url))  # /api/chats/warm is a prewarm, not a send
+        pg.on("request", lambda r: r.method == "POST" and not r.url.endswith(("/warm", "/seen")) and posts.append(r.url))  # a prewarm and "read up to here" are not sends
         async def tries(url_part, sel, text, route):
             # returns (enter_sent, ctrl_enter_sent) for the box at sel
             out = []

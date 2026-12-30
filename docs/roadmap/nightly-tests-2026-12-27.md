@@ -16,3 +16,8 @@ a project's conversations, a page still loading).
 2026-12-29, scheduled run: an empty branch label (from the per-task branches) kept its gap in the task bar and cut a long task
 name in the pane beside a chat (`web/style.css`); the robot no longer calls the cap box lost when the plan card left because
 the plan was approved.
+
+**2026-12-30.** The run after the next promotion was red. Test faults: `sendkey.py` counted the new "read up to here"
+request as a send, `projsettings.py` started Chromium in the WebKit job, and `TestGPUCheckRunsOnceForTwoLoads` let the
+node write after the test had ended. The chat now scrolls to its end a frame after a change of width, because WebKit
+reported "ResizeObserver loop" (seen only on GitHub). The stop tests and `waitmark.py` were already fixed on dev.
