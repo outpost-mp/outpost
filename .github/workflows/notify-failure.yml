@@ -19,6 +19,7 @@ on:
       - Container image
       - Container image test
       - Release check
+      - llama.cpp watch
     types: [completed]
 
 permissions:

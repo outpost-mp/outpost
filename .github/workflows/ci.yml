@@ -190,3 +190,43 @@ jobs:
           go-version-file: go.mod
       - name: govulncheck
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+
+  gosec:
+    # Informational: only findings the change adds, compared with the commit before it (.github/gosec-new.sh). The whole
+    # tree has hundreds of findings read as harmless in earlier security scans, so a full list would say nothing.
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # the commit to compare with
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: gosec, new findings only
+        env:
+          # A push can carry several commits, so compare with where the branch was. A pull request is checked out as its
+          # merge, whose first parent is its base; its own "before" is only the previous push to it.
+          BEFORE: ${{ github.event_name == 'push' && github.event.before || '' }}
+        run: sh .github/gosec-new.sh "$BEFORE"
+
+  secrets:
+    # Informational for now: secrets in any commit of the history that .gitleaks.toml does not list as made up. The log
+    # names the file, line and commit, never the value.
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: gitleaks over the whole history
+        run: sh .github/secret-scan.sh
