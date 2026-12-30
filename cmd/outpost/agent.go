@@ -583,8 +583,6 @@ func dropRepeatedSetup(command, setup string) string {
 	return command
 }
 
-var anyCdRe = regexp.MustCompile(`\bcd\s+[^\s;&|]+`)
-
 // run executes a command on an exec node that has the tools it names.
 func (a *agentRun) run(ctx context.Context, command string) string {
 	if command == "" {
@@ -592,16 +590,12 @@ func (a *agentRun) run(ctx context.Context, command string) string {
 	}
 	c, t := a.c, a.t
 	command = dropJobFolderCd(command, func(jobID string) bool { return c.jobOf(jobID, t.ID) })
-	command, sh, n, late := rewriteOwnPaths(command, func(jobID string) bool { return c.jobOf(jobID, t.ID) })
+	command, sh, hid, n, late := rewriteOwnPaths(command, func(jobID string) bool { return c.jobOf(jobID, t.ID) })
 	if w := outsideWorkspace(command); w != "" {
 		t.logf("info", "%s: skipped a command outside the project (%s): %s", a.label, w, commandLine(command, 120))
 		return scopeRefusal(command, w)
 	}
-	w := showsHidden(t.repoDir(), command)
-	if w == "" && n > 0 { // a rewritten full path is from the project folder, whatever cd came before it
-		w = showsHidden(t.repoDir(), anyCdRe.ReplaceAllString(command, "true"))
-	}
-	if w != "" {
+	if w := showsHidden(t.repoDir(), hid); w != "" {
 		return hiddenFile(t.repoDir(), w)
 	}
 	risks := commandRisks(command)
