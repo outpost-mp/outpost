@@ -234,6 +234,7 @@ $('thread').addEventListener('input', (e) => {
 });
 
 function renderTask(t) {
+  loadComments(t);
   setHTML('tv-title', esc(t.title || firstWords(t.prompt)));
   setHTML('tv-status', `${statusIcon(taskIconKey({ ...t, needs_you: (['awaiting_answers', 'awaiting_approval', 'paused_cap', 'interrupted'].includes(t.status) && !resuming(t) && !t.project_paused) || (t.status === 'done' && t.held) || (t.messages || []).some((m) => m.pending) }))}${esc(statusWord(t))}`);
   $('tv-status').className = 'status-chip';
@@ -286,6 +287,8 @@ function threadItems(t) {
   if (loose.length) items.push({ key: 'live-loose', cls: 'card-row', html: `<div class="card-msg quiet"><div class="card-head">${loose.map(([, c]) => esc(c.node ? `Writing on ${c.node}` : 'Working')).join(' · ')}</div>${loose.map(([id, c]) => livePane(c, id)).join('')}</div>` });
   const tail = statusCard(t);
   if (tail) items.push(tail);
+  const comments = commentsCard(t);
+  if (comments) items.push(comments);
   return items;
 }
 
@@ -293,7 +296,7 @@ function threadItems(t) {
 let editing = null;   // { id, text } while a message is open in the editor
 const PENCIL = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11.5 2.5l2 2L5 13l-3 1 1-3z"/></svg>';
 function canEditMsg(t, m) {
-  if (m.role !== 'user' || m.superseded || (m.kind !== 'text' && m.kind !== 'answers')) return false;
+  if (m.role !== 'user' || m.superseded || m.quotes || (m.kind !== 'text' && m.kind !== 'answers')) return false;
   const live = (t.messages || []).filter((x) => x.round === m.round && x.role === 'user' && !x.superseded && (x.kind === 'text' || x.kind === 'answers'));
   if (t.status === 'awaiting_answers' || t.status === 'awaiting_approval') return m.round === (t.round || 1) && !t.approved;
   if (['done', 'failed', 'cancelled', 'interrupted'].includes(t.status)) return !!live[0] && live[0].id === m.id;
@@ -319,7 +322,7 @@ function msgItem(t, m, liveQuestions, livePlan) {
     }
     const edited = m.edited ? '<span class="edited-mark">edited</span>' : '';
     const btn = canEditMsg(t, m) ? `<button class="msg-tool" data-act="task-msg-edit" data-msg="${esc(m.id)}" title="Edit message" aria-label="Edit message">${PENCIL}</button>` : '';
-    return { key, cls: 'from-user', html: `<div class="bubble-row">${btn}<div class="bubble">${tag}${mdTyped(m.text)}${pics}${edited}</div></div>` };
+    return { key, cls: 'from-user', html: `<div class="bubble-row">${btn}<div class="bubble">${m.quotes ? quotedRequest(m) : tag + mdTyped(m.text)}${pics}${edited}</div></div>` };
   }
   if (m.role === 'event' || m.kind === 'event') return { key, cls: 'event-row' + (/but the push failed|^Pull request: (?!https?:)/.test(m.text || '') ? ' event-bad' : ''), html: `<span>${esc(m.text)}</span>` };
   switch (m.kind) {

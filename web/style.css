@@ -370,6 +370,20 @@ html.embed .skip-link { display: none; }
 .bubble-edit-actions .hint { flex: 1; min-width: 180px; font-size: 12px; color: var(--muted); }
 .superseded { opacity: .55; }
 .bubble-tag { display: block; font-size: 11.5px; color: var(--muted); margin-bottom: 2px; }
+/* review comments of a pull request (reviewcomments.js) */
+.rv-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.rv-head .card-head { flex: 1; }
+.rv { display: flex; align-items: flex-start; gap: 12px; padding: 9px 0; border-top: 1px solid var(--line); margin-top: 9px; }
+.rv-main { flex: 1; min-width: 0; }
+.rv-who { font-size: 12px; color: var(--muted); }
+.rv-who code { color: var(--ink); }
+button.rv-text, button.rv-text:hover { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; width: 100%; text-align: left; background: none; border: 0; border-radius: 0; padding: 0; margin: 3px 0; font: inherit; color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; }
+button.rv-text.open { display: block; }
+.rv-reply { margin: 4px 0 0 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.rv-side { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; white-space: nowrap; font-size: 12px; }
+.rv-foot { border-top: 1px solid var(--line); padding-top: 9px; margin-top: 9px; }
+.rv-q { display: block; border-left: 3px solid var(--needs); padding: 2px 10px; margin-top: 8px; }
+@media (max-width: 600px) { .rv { flex-direction: column; gap: 6px; } .rv-side { flex-direction: row; align-items: center; gap: 12px; } }
 .said { color: var(--ink); white-space: pre-wrap; }
 .thinking { color: var(--muted); }
 .dots { display: inline-flex; gap: 3px; margin-left: 6px; vertical-align: middle; }

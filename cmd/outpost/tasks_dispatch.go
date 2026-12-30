@@ -800,6 +800,7 @@ func (c *Controller) subtaskPrompt(t *Task, spec PlanSubtask, budget, answer int
 	if req := roundRequestText(t); req != "" {
 		fmt.Fprintf(&b, "\nWhat the user asked for, in their own words. Do only your own subtask, but where this is more exact than your instructions (names, formats, examples), follow this:\n%s\n", clipText(req, min(6000, max(1000, budget/6))))
 	}
+	b.WriteString(quotedBlock(t, min(6000, max(1000, budget/6))))
 	b.WriteString("\nAll subtasks (other workers write the files not assigned to you):\n")
 	for _, s := range plan.Subtasks {
 		fmt.Fprintf(&b, "- %s %s: %s\n", s.ID, s.Title, strings.Join(s.Files, ", "))

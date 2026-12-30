@@ -51,6 +51,8 @@ type TaskMessage struct {
 	Own   string `json:"own,omitempty"`
 	// Known: the project chat gave this answer for the owner, from what they had said (project_known.go).
 	Known *KnownAnswer `json:"known,omitempty"`
+	// Quotes: review comments by other people that this request quotes (review_fix.go); Own is the app's line above them.
+	Quotes []reviewQuote `json:"quotes,omitempty"`
 }
 
 type Question struct {
@@ -318,7 +320,10 @@ func (c *Controller) plannerPrompt(t *Task, budget int, want []string) string {
 		}
 		switch {
 		case m.Role == "user":
-			fmt.Fprintf(&b, "User: %s\n", m.Text)
+			fmt.Fprintf(&b, "User: %s\n", m.quotesLeftOut())
+			if len(m.Quotes) > 0 {
+				fmt.Fprintf(&b, "%s\n%s\n", quotedHead, m.quotedText())
+			}
 			if len(m.Images) > 0 {
 				fmt.Fprintf(&b, "(The user attached %d image(s) to this message; they are shown with this request. Use what they show, e.g. a screenshot of a bug or a design to match.)\n", len(m.Images))
 			}
@@ -474,6 +479,11 @@ func (t *Task) noteWhileHeld(text string, imgNames []string, steered func()) boo
 
 // startFollowUp begins a new round on a finished task's files.
 func (c *Controller) startFollowUp(t *Task, text string, imgNames []string, mixed bool) {
+	c.startFollowUpMsg(t, TaskMessage{Role: "user", Kind: "text", Text: text, Images: imgNames, Mixed: mixed}, "")
+}
+
+// startFollowUpMsg is startFollowUp for a message that is already made; note, when set, is a line under it.
+func (c *Controller) startFollowUpMsg(t *Task, m TaskMessage, note string) {
 	next, local := c.localAfter(t) // stopped before its node took over: the follow-up is not paid for either
 	t.mu.Lock()
 	if local {
@@ -487,7 +497,10 @@ func (c *Controller) startFollowUp(t *Task, text string, imgNames []string, mixe
 	t.Looked = false
 	t.BuildStatus, t.BuildOutput = "", ""
 	t.Declined = false
-	t.addMsgLocked(TaskMessage{Role: "user", Kind: "text", Text: text, Images: imgNames, Mixed: mixed})
+	t.addMsgLocked(m)
+	if note != "" {
+		t.addMsgLocked(TaskMessage{Role: "event", Kind: "event", Text: note})
+	}
 	t.mu.Unlock()
 	c.replan(t, "Planning the follow-up on the existing project.")
 }

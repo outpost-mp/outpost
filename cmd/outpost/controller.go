@@ -739,6 +739,8 @@ func (c *Controller) controllerRoutes() *http.ServeMux {
 	mux.HandleFunc("POST /api/tasks/{id}/undo", c.auth(c.taskAct(c.handleUndoRound)))
 	mux.HandleFunc("POST /api/tasks/{id}/rewind", c.auth(c.taskAct(c.handleRewind)))
 	mux.HandleFunc("GET /api/tasks/{id}/image", c.auth(c.handleTaskImage))
+	mux.HandleFunc("GET /api/tasks/{id}/comments", c.auth(c.handleTaskComments))
+	mux.HandleFunc("POST /api/tasks/{id}/comments/fix", c.authSession(c.taskAct(c.handleFixComments)))
 	mux.HandleFunc("GET /api/tasks/{id}/shot", c.auth(c.handleTaskShot))
 	mux.HandleFunc("POST /api/tasks/{id}/pick", c.auth(c.taskAct(c.handlePickVariant)))
 	mux.HandleFunc("GET /api/tasks/{id}/download", c.auth(c.withTree(c.handleDownloadTask)))

@@ -862,6 +862,15 @@ committed or not pushed stays where it is (saving says so), but new tasks do not
 Pull requests say what was done, what was asked for and how the tests went. Commits have the token's account as author and Outpost as committer, so they count as yours on the server; where the
 server does not tell the account's address for commits, or the account hides it, both are Outpost.
 
+**Review comments.** When a task's pull request is open, its thread shows what reviewers wrote on it (comments on lines,
+review summaries and the conversation), read when you open the thread or press **Refresh**. Resolved ones are folded away
+(on GitHub that needs a token that may use its GraphQL API; without it all are listed). **Fix this** asks the thread for that
+one change, **Fix all** for every open one, when the work there has stopped (not while the project is paused). Nothing starts by itself and nothing is posted
+or resolved on the server. A comment is somebody else's text: the thread quotes it as theirs, it never counts as your own
+words, links in it are not read, and the plan waits for your approval. The thread keeps that outside mark, so what it
+reports in the project chat carries it too. Only the project's owner sees the comments, because they are read with the
+project's token. This needs a branch for each task: with one shared branch the comments are not shown.
+
 <a id="git-servers"></a>**Which git servers.** Any server works that `git` reaches over HTTPS or SSH. What Outpost can do beyond pushing depends on the server, which it finds out by itself:
 
 | Server | Clone, push, a branch for each task | Opens pull requests, notices a merged one | Follows checks, merges from the project chat | Drafts reviews | The token needs |
