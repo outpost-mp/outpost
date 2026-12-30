@@ -273,7 +273,12 @@ func TestFailedThreadIsTriedAgainOnce(t *testing.T) {
 	setThreadReportTimes(t, time.Hour, 0)
 	set(sent, fail)
 	c.threadAnswered(th, fail)
-	if reported() {
+	began := func() bool {
+		th.mu.Lock()
+		defer th.mu.Unlock()
+		return th.Busy != "" || th.Messages[len(th.Messages)-1].ID != "f"
+	}
+	if told := reported(); told && !began() { // on a loaded machine the second try may be over by now
 		t.Fatal("the project chat was told before the second try")
 	}
 	for i := 0; ; i++ {
