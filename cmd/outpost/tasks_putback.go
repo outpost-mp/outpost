@@ -33,6 +33,7 @@ func writeFilesErr(w http.ResponseWriter, err error) {
 func (c *Controller) holdProject(t *Task) (release func(), err error) {
 	p, slot := c.getProject(t.ProjectID), c.taskSlot(t)
 	if p == nil || slot == nil {
+		t.waitStopped() // a run stopped a moment ago may still put its best try back (tasks_tries.go)
 		return func() {}, nil
 	}
 	if t.GitBranch != "" {

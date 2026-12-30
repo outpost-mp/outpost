@@ -1238,6 +1238,7 @@ func (c *Controller) handleResumeTask(w http.ResponseWriter, r *http.Request) {
 // restartTask moves an interrupted or failed task back to where it stopped and
 // starts it again; note is what the thread shows.
 func (c *Controller) restartTask(t *Task, status, from, note string) {
+	t.endTry()
 	t.mu.Lock()
 	t.Error = ""
 	from = t.resumeFromLocked(status, from)

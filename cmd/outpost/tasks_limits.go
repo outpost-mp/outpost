@@ -32,10 +32,13 @@ func clampTestMinutes(n int) int {
 // fixLimit is the number of fix rounds for this task.
 func (t *Task) fixLimit() int {
 	t.mu.Lock()
-	n := t.MaxFix
+	n, later := t.MaxFix, t.TryNow > 0
 	t.mu.Unlock()
 	if n <= 0 {
-		return maxFixRounds
+		n = maxFixRounds
+	}
+	if later { // tasks_tries.go
+		n = min(n, laterFixRounds)
 	}
 	return n
 }

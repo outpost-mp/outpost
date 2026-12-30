@@ -246,7 +246,7 @@ func (c *Controller) appBroken(ctx context.Context, t *Task, plan *Plan) string 
 	if len(tail) > 3000 {
 		tail = "…" + strings.ToValidUTF8(tail[len(tail)-3000:], "")
 	}
-	return fmt.Sprintf("The tests pass, but the program does not work: started with `%s`, it does not answer at %s. What it printed:\n%s\n\nFind out why by running it, fix the code, and add a test that starts it.", targets[0].Cmd, targets[0].URL, tail)
+	return fmt.Sprintf(appBrokenSaid+": started with `%s`, it does not answer at %s. What it printed:\n%s\n\nFind out why by running it, fix the code, and add a test that starts it.", targets[0].Cmd, targets[0].URL, tail)
 }
 
 // runCollectJob runs an exec job and returns the files it collected (small

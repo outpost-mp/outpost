@@ -608,7 +608,7 @@ function progressCard(t) {
   if (t.activity) phase = '';   // the "Tests and fixes" card below says it in more detail
   else if (t.status === 'testing') phase = 'Running the tests…';
   else if (t.status === 'building') phase = 'Building…';
-  else if (t.status === 'fixing') phase = `Tests failed; fixing (round ${t.fix_rounds + 1} of ${t.max_fix_rounds || 3}). The fixer reads, edits and re-runs on its own.`;
+  else if (t.status === 'fixing') phase = t.try_now ? `Tests failed; starting over another way (try ${t.try_now}).` : `Tests failed; fixing (round ${t.fix_rounds + 1} of ${t.max_fix_rounds || 3}). The fixer reads, edits and re-runs on its own.`;
   else if (t.status === 'running' && !t.workers_online) phase = 'Waiting for a node with a model ready. Load one on the Nodes page.';
   const head = t.status === 'running' || t.status === 'testing' || t.status === 'building' || t.status === 'fixing'
     ? `Working · ${done} of ${specs.length} subtasks done` : `${done} of ${specs.length} subtasks done`;
@@ -629,7 +629,7 @@ function activityCard(t) {
     return `<li class="${ACT_CLS[x.status] || 'p-done'}"><span class="p-ico" aria-hidden="true">${ACT_ICO[x.status] || ''}</span><span class="p-title" dir="auto">${esc(x.text)}</span><span class="p-who">${dur}</span></li>`;
   }).join('');
   const round = t.status === 'fixing' || t.fix_rounds ? ` · fix round ${Math.min(a.round, a.max_rounds)} of ${a.max_rounds}` : '';
-  return `<div class="card-msg progress activity"><div class="card-head">Tests and fixes${round}</div>
+  return `<div class="card-msg progress activity"><div class="card-head">Tests and fixes${t.try_now ? ` · try ${t.try_now}` : ''}${round}</div>
     <ul class="p-list">${rows}</ul>${a.stall ? `<p class="card-note stall">⚠ ${esc(a.stall)}</p>` : ''}</div>`;
 }
 function tickElapsed() {

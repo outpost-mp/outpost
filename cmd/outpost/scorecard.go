@@ -63,7 +63,7 @@ func (c *Controller) recordScorecard(t *Task) {
 	if t.Plan != nil {
 		lang = scoreLang(t.Plan.Language)
 	}
-	roundClean := t.TestStatus != "failing" && t.FixRounds == 0
+	roundClean := t.TestStatus != "failing" && t.FixRounds == 0 && len(t.Tries) == 0
 	type item struct {
 		model             string
 		clean             bool

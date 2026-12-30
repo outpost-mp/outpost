@@ -380,6 +380,9 @@ func (t *Task) undoRound(n int) (count int, err error) {
 		if t.FileOpsRound == n {
 			t.FileOpsFor = nil // the plan's deletes and renames are undone too
 		}
+		if t.TryRound == n {
+			t.TryNow = 0 // nothing of a further try is left to end (tasks_tries.go)
+		}
 		t.mu.Unlock()
 	}()
 	dir := t.roundDir(n)
