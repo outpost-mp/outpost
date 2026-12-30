@@ -7,6 +7,7 @@ package main
 //     command that explores / or ../ is refused before it runs.
 
 import (
+	"bytes"
 	"fmt"
 	"path"
 	"regexp"
@@ -120,9 +121,16 @@ func outsideWorkspace(command string) string {
 	return ""
 }
 
+// inlineCodeRe is a command that gives a program its code on the command line.
+var inlineCodeRe = regexp.MustCompile(`\b(node|nodejs|python[0-9.]*)\s+(-[A-Za-z]*[cep]|--eval|--print)\s`)
+
 // scopeRefusal is the tool result for a command that was not run.
-func scopeRefusal(word string) string {
-	return fmt.Sprintf("skipped: this command was not run because it uses %q, which is outside the project. Only the project folder exists on the build node, and every command starts there: use relative paths, and use the list_files and search tools to look around.", word)
+func scopeRefusal(command, word string) string {
+	hint := ""
+	if inlineCodeRe.MatchString(command) {
+		hint = " If that is part of your inline code and not a path, write the code another way (new RegExp(\"...\") instead of /.../, or string joining instead of a \"/\" on its own), or run the project's own tests instead."
+	}
+	return fmt.Sprintf("skipped: this command was not run because it uses %q, which is outside the project. Only the project folder exists on the build node, and every command starts there: use relative paths, and use the list_files and search tools to look around.", word) + hint
 }
 
 // jobFolderCdRe matches a command that first changes into the folder of a job on a node (<data>/work/ws_<job id>), and
@@ -227,9 +235,13 @@ func blankCodeSlashes(command string) string {
 			i += 2
 		}
 		if i < len(words) && codeProgramRe.MatchString(text(i)) {
+			node := strings.Contains(path.Base(text(i)), "node")
 			for i++; i < len(words) && text(i)[0] == '-'; i++ {
 				if codeOptionRe.MatchString(text(i)) {
 					if i++; i < len(words) {
+						if node {
+							maskRegexes(out[words[i].from:words[i].to])
+						}
 						blankSlashesIn(out[words[i].from:words[i].to])
 					}
 					break
@@ -303,6 +315,111 @@ func maskSedSlashes(word []byte) {
 	for _, i := range slashes {
 		word[i] = '_'
 	}
+}
+
+// maskRegexes puts "_" for the regular expressions and comments of JavaScript in one word of a command, which must be
+// one text in quotes. Neither is a path, but cmdWordRe cuts "/([0-9]+)/" at the bracket and leaves a "/" of its own. It
+// stops where it cannot tell what is what, which leaves the check as strict as before.
+func maskRegexes(word []byte) {
+	n, q := len(word), word[0]
+	if q != '\'' && q != '"' || quoteEnd(string(word), 0) != n-1 {
+		return
+	}
+	code := word[1 : n-1]
+	// In double quotes the shell rewrites some of the text before node sees it.
+	if q == '"' && (shellExpandsRe.Match(code) || bytes.Contains(code, []byte(`\\`)) || bytes.Contains(code, []byte(`\"`))) {
+		return
+	}
+	mask := func(from, to int) {
+		for k := from; k < to; k++ {
+			if code[k] != '\n' {
+				code[k] = '_'
+			}
+		}
+	}
+	prev := byte(0) // the last byte that was code, 0 at the start
+	for i := 0; i < len(code); i++ {
+		switch c := code[i]; {
+		case c == ' ' || c == '\t' || c == '\n' || c == '\r':
+			continue
+		case c == '\'' || c == '"' || c == '`':
+			j := quoteEndJS(code, i)
+			if j < 0 || c == '`' && bytes.Contains(code[i:j], []byte("${")) {
+				return
+			}
+			i = j
+		case c == '/' && i+1 < len(code) && code[i+1] == '/':
+			j := bytes.IndexByte(code[i:], '\n')
+			if j < 0 {
+				j = len(code) - i
+			}
+			mask(i, i+j)
+			i += j - 1
+			continue
+		case c == '/' && i+1 < len(code) && code[i+1] == '*':
+			j := bytes.Index(code[i+2:], []byte("*/"))
+			if j < 0 {
+				return
+			}
+			mask(i, i+j+4)
+			i += j + 3
+			continue
+		case c == '/' && (strings.IndexByte("=(,:[!&|?{;>\x00", prev) >= 0 || bytes.HasSuffix(bytes.TrimRight(code[:i], " "), []byte("return"))):
+			j := regexEnd(code, i)
+			if j < 0 {
+				return
+			}
+			mask(i, j)
+			i = j - 1
+		}
+		prev = code[i]
+	}
+}
+
+// shellExpandsRe is what sh replaces inside double quotes: a variable, a command.
+var shellExpandsRe = regexp.MustCompile("`|\\$[A-Za-z0-9_{(@*#?$!-]")
+
+// quoteEndJS is where the JavaScript string that opens at i closes, -1 when it does not.
+func quoteEndJS(code []byte, i int) int {
+	for j := i + 1; j < len(code); j++ {
+		switch code[j] {
+		case '\\':
+			j++
+		case code[i]:
+			return j
+		}
+	}
+	return -1
+}
+
+// regexEnd is the end, flags included, of the regular expression that opens at i, -1 when what stands there is not one
+// that is closed on its line and followed by what may follow one. So the "/" of a path in a later string, as in
+// "a = /x + read('/etc/y')", is not taken for its end.
+func regexEnd(code []byte, i int) int {
+	class := false
+	for j := i + 1; j < len(code) && code[j] != '\n'; j++ {
+		switch code[j] {
+		case '\\':
+			j++
+		case '[':
+			class = true
+		case ']':
+			class = false
+		case '/':
+			if class {
+				continue
+			}
+			k := j + 1
+			for k < len(code) && strings.IndexByte("dgimsuvy", code[k]) >= 0 {
+				k++
+			}
+			if k < len(code) && strings.IndexByte(" \t\r\n.,;)]}:?&|=!", code[k]) < 0 {
+				return -1
+			}
+			return k
+		}
+	}
+	return -1
 }
 
 // blankSlashesIn blanks them in one word of a command, which must be one text in quotes, those included.

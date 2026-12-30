@@ -31,10 +31,13 @@ Output only the files you change or add, each one complete.
 ` + editFormatHelp + `
 Use edit blocks, not a complete file, to change a file of more than about 150 lines and every file that is not shown in full.`
 
-// errFixUnfinished: a node's model ran out of length or time before it changed a file. That is not the planner
+// errFixUnfinished: a node's model was cut off or stopped before it changed a file. That is not the planner
 // finding nothing to fix, so the rounds that are left still run. A paid planner's round ends the fixing as before:
 // another one costs money.
-var errFixUnfinished = errors.New("the fix round ran out of room before changing a file")
+var errFixUnfinished = errors.New("the fix round ended before changing a file")
+
+// maxFixSaid is how much of a round's closing words the next one and a follow-up are given.
+const maxFixSaid = 600
 
 func (c *Controller) testAndFix(ctx context.Context, t *Task) {
 	t.mu.Lock()
@@ -71,6 +74,9 @@ func (c *Controller) testAndFix(ctx context.Context, t *Task) {
 		return
 	}
 	var history []string
+	t.mu.Lock()
+	t.FixNote = ""
+	t.mu.Unlock()
 	nodeRetries, plannerRetries := 0, 0
 	// notRun is the status when the tests cannot be run now: tests that already failed stay failing.
 	failed := false
@@ -206,7 +212,7 @@ func (c *Controller) testAndFix(ctx context.Context, t *Task) {
 		t.mu.Unlock()
 		if passed {
 			t.mu.Lock()
-			t.TestStatus = "passed"
+			t.TestStatus, t.FixNote = "passed", ""
 			if compileOnly { // no test ran, so none passed
 				t.TestStatus, t.CompileOnly = "skipped", true
 			}
@@ -250,6 +256,9 @@ func (c *Controller) testAndFix(ctx context.Context, t *Task) {
 		if gone := agentSees(t.repoDir(), t.deletedFiles()); len(gone) > 0 {
 			output += "\n(This change deleted " + someOf(gone) + ". What replaces them must behave the same; read_file still shows what they had.)"
 		}
+		t.mu.Lock()
+		t.roundSaid = ""
+		t.mu.Unlock()
 		changed, err := c.fixOnce(ctx, t, plan, withFormatNote(cmd, fmtCmd), output, history, round)
 		if err != nil {
 			switch {
@@ -263,10 +272,11 @@ func (c *Controller) testAndFix(ctx context.Context, t *Task) {
 			case errors.Is(err, errFixUnfinished) && round+1 < t.fixLimit():
 				t.mu.Lock()
 				t.FixRounds++
+				said := t.roundSaid
 				t.mu.Unlock()
-				history = append(history, fmt.Sprintf("round %d changed nothing: it ran out of room or time first, so think briefly and change the file early", round+1))
-				t.actEnd("warn", fmt.Sprintf("Fix round %d ran out of room before changing a file", round+1))
-				t.logf("warn", "Fix round %d ran out of room before changing a file; going on to the next round.", round+1)
+				history = append(history, fmt.Sprintf("round %d changed nothing: it was stopped or cut off first, so think briefly and change the file early", round+1)+roundReport(said))
+				t.actEnd("warn", fmt.Sprintf("Fix round %d ended before changing a file", round+1))
+				t.logf("warn", "Fix round %d ended before changing a file; going on to the next round.", round+1)
 				continue
 			case errors.Is(err, errFixUnfinished): // the last round: nothing left to try
 			default:
@@ -278,21 +288,31 @@ func (c *Controller) testAndFix(ctx context.Context, t *Task) {
 			t.mu.Lock()
 			t.TestStatus = "failing"
 			t.mu.Unlock()
-			t.actEnd("bad", fmt.Sprintf("Fix round %d: the planner proposed no change", round+1))
-			t.logf("warn", "The planner did not propose a fix. The result is available with the failing tests.")
+			t.actEnd("bad", fmt.Sprintf("Fix round %d: no file was changed", round+1))
+			t.logf("warn", "Fix round %d changed no file. The result is available with the failing tests.", round+1)
 			c.finishTask(t)
 			return
 		}
 		t.mu.Lock()
 		t.FixRounds++
+		said = t.roundSaid
 		t.mu.Unlock()
-		history = append(history, fmt.Sprintf("round %d changed %s", round+1, strings.Join(changed, ", ")))
+		history = append(history, fmt.Sprintf("round %d changed %s", round+1, strings.Join(changed, ", "))+roundReport(said))
 		t.actEnd("ok", fmt.Sprintf("Fix round %d changed %s", round+1, strings.Join(changed, ", ")))
 		t.logf("info", "Fix round %d changed: %s", round+1, strings.Join(changed, ", "))
 		if tests := changedTests(changed); len(tests) > 0 {
 			t.logf("warn", "Fix round %d also changed tests (%s). Check that they still expect what you asked for.", round+1, strings.Join(tests, ", "))
 		}
 	}
+}
+
+// roundReport is what a fix round said at its end, for the prompt of a later one. What it found out is otherwise lost,
+// and the next round looks for it again.
+func roundReport(said string) string {
+	if said == "" {
+		return ""
+	}
+	return ". It reported: " + clip(oneLine(said), maxFixSaid)
 }
 
 // fixRequest is the user's request for a fix prompt. Without it a fixer has only the plan's summary to tell

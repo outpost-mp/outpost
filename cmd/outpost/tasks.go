@@ -152,6 +152,8 @@ type Task struct {
 	TestStatus   string          `json:"test_status"`            // "" | passed | failing | skipped
 	CompileOnly  bool            `json:"compile_only,omitempty"` // skipped: only compileCheck ran, and it succeeded
 	TestOutput   string          `json:"test_output,omitempty"`
+	FixNote      string          `json:"fix_note,omitempty"` // what the last fix round said, while the tests still fail: a follow-up is told
+	roundSaid    string          // the same of the round that is running
 	TestRan      string          `json:"test_ran,omitempty"`     // the command of the last test run and the node it ran on
 	BuildStatus  string          `json:"build_status,omitempty"` // "" | passed | failed | skipped
 	BuildOutput  string          `json:"build_output,omitempty"`
