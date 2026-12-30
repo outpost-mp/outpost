@@ -79,6 +79,11 @@ func TestReviewFixKeepsTheOutsideMark(t *testing.T) {
 		t.Fatalf("while working: %d %s", w.Code, w.Body)
 	}
 	task.Status = "done"
+	c.projects["p1"].paused.Store(true)
+	if w := fix(`{"ids":["line-11"]}`); w.Code != 409 || task.Round != 1 {
+		t.Fatalf("in a paused project: %d %s", w.Code, w.Body)
+	}
+	c.projects["p1"].paused.Store(false)
 	if w := fix(`{"ids":["line-99"]}`); w.Code != 409 {
 		t.Fatalf("an unknown comment: %d %s", w.Code, w.Body)
 	}

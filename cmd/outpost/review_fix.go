@@ -248,6 +248,13 @@ func (c *Controller) handleFixComments(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]string{"error": fmt.Sprintf("at most %d comments at once", maxFixAtOnce)})
 		return
 	}
+	t.mu.Lock()
+	pid := t.ProjectID
+	t.mu.Unlock()
+	if c.projectPaused(pid) { // no new request, not even a held one
+		writeJSON(w, 409, map[string]string{"error": msgProjectPaused})
+		return
+	}
 	if !t.canFix() {
 		writeJSON(w, 409, map[string]string{"error": fixLater})
 		return

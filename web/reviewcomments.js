@@ -25,13 +25,14 @@ function loadComments(t, again) {
   });
 }
 
-const rvStopped = (t) => ['done', 'failed', 'cancelled', 'interrupted'].includes(t.status);
+const rvPaused = (t) => !!(typeof projectById === 'function' && (projectById(t.project_id) || {}).paused_at);
+const rvStopped = (t) => ['done', 'failed', 'cancelled', 'interrupted'].includes(t.status) && !rvPaused(t);
 
 function rvRow(t, c, host) {
   const where = c.path ? `<code>${esc(c.path)}${c.line ? ':' + c.line : ''}</code>` : c.kind === 'summary' ? 'review summary' : 'comment';
   const more = (c.replies || []).length;
   const side = c.sent ? `<span class="rv-who">Sent in request ${c.sent}</span>`
-    : `<button type="button" class="small" data-rv="fix" data-id="${esc(c.id)}"${rvStopped(t) && !rvSending ? '' : ' disabled title="When the work in this thread has stopped"'}>Fix this</button>`;
+    : `<button type="button" class="small" data-rv="fix" data-id="${esc(c.id)}"${rvStopped(t) && !rvSending ? '' : ` disabled title="${rvPaused(t) ? 'The project is paused' : 'When the work in this thread has stopped'}"`}>Fix this</button>`;
   const link = /^https?:/.test(c.url || '') ? `<a href="${esc(c.url)}" target="_blank" rel="noopener">Open on ${esc(host)}</a>` : '';
   const replies = more ? `<div class="rv-who">${more === 1 ? '1 reply' : more + ' replies'}${rvOpen.has(c.id) ? '' : ': click the text to read'}</div>${rvOpen.has(c.id) ? c.replies.map((r) => `<div class="rv-reply"><span class="rv-who">${esc(r.author)}</span> ${esc(r.body)}</div>`).join('') : ''}` : '';
   return `<div class="rv"><div class="rv-main"><div class="rv-who">${esc(c.author)} · ${where}${c.outdated ? ' · line has changed since' : ''}</div>
