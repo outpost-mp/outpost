@@ -60,7 +60,7 @@ or node area has its own prefix, and each test file sits beside the file it test
 | `embed.go`, `bundled/` | The root package that embeds `web/`, the licence, the notices, libgomp and libatomic |
 | `docs/`, `testing/`, `scripts/`, `.github/` | Documentation, the rig and lab scripts, helper scripts, CI and release workflows |
 
-`CLAUDE.md` holds the same information in a form aimed at AI coding tools, with the owner's
+A longer list by area is in [docs/CODE-MAP.md](docs/CODE-MAP.md). `CLAUDE.md` holds the rules in a form aimed at AI coding tools, with the owner's
 standing preferences. It is checked into the repository and worth a read.
 
 ## Rules that keep the project working
