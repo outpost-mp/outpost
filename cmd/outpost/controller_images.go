@@ -161,6 +161,7 @@ func (c *Controller) loadGens() {
 	if c.loadList("image settings", c.genSettingsPath(), "The defaults are in use.", func(b []byte) error { return json.Unmarshal(b, &g.settings) }) != nil {
 		g.settings = genSettings{RetentionDays: genDefaultDays, MaxGB: genDefaultGB}
 	}
+	dropLoneInputs(c.genDir())
 	loadItems(c, "image", c.genDir(), "meta.json", func(r *GenRec) string { return r.ID }, func(_ string, rec *GenRec) {
 		rec.Items = slices.DeleteFunc(rec.Items, func(it *GenItem) bool { return it == nil })
 		for _, it := range rec.Items {
@@ -758,7 +759,7 @@ func (c *Controller) dispatchGens() (waiting bool) {
 				continue
 			}
 			i := slices.IndexFunc(rec.Items, func(it *GenItem) bool { return it.Status == "queued" })
-			def := imageModel(rec.Model)
+			def := rec.model()
 			if i < 0 || def == nil {
 				continue
 			}
@@ -1096,6 +1097,7 @@ func (c *Controller) newGen(req GenRequest, source string) (*GenRec, error) {
 	if err != nil {
 		return nil, err
 	}
+	def = def.startingFrom(input != nil)
 	if input != nil && req.Width == 0 && req.Height == 0 {
 		req.Width, req.Height = sizeLike(def, input)
 	}

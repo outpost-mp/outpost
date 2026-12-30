@@ -276,7 +276,7 @@ var imageCatalog = []ImageModelDef{
 		Size: 1024, Steps: 12, CFG: 1, Sampler: "euler", ComputeMB: 1300, Tune: GenTune{Scheduler: "logit_normal"},
 	},
 	{
-		ID: "ernie-image-turbo-q4", Label: "ERNIE Image Turbo (Q4)", Kind: genImage, Untried: true, MinBuild: 570,
+		ID: "ernie-image-turbo-q4", Label: "ERNIE Image Turbo (Q4)", Kind: genImage, MinBuild: 570,
 		About:   "Baidu's 8B model in 8 steps, open license. Fits an 8 GB card.",
 		License: "Apache-2.0", LicenseURL: "https://huggingface.co/baidu/ERNIE-Image-Turbo",
 		Files: []ImageFileDef{
@@ -287,7 +287,7 @@ var imageCatalog = []ImageModelDef{
 		Size: 1024, Steps: 8, CFG: 1, Sampler: "euler", ComputeMB: 1300,
 	},
 	{
-		ID: "moss-image-sft-q4", Label: "MOSS Image SFT (Q4)", Kind: genImage, Untried: true, MinBuild: 973,
+		ID: "moss-image-sft-q4", Label: "MOSS Image SFT (Q4)", Kind: genImage, MinBuild: 973,
 		About:   "A 5B model with a Qwen3.5 text encoder, open license. Fits a 6 to 8 GB card.",
 		License: "Apache-2.0", LicenseURL: "https://huggingface.co/OpenMOSS-Team/MOSS-Image-SFT",
 		Files: []ImageFileDef{

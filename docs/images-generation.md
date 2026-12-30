@@ -46,8 +46,8 @@ the model's own page and stable-diffusion.cpp's, and the page marks the model **
 | Qwen Image 2.1 Turbo (Q4) | `qwen-image-21-turbo-q4` | Picture | 9.2 GB | 1024 × 1024 | Qwen Research license (**accept**) | real program |
 | Qwen Image 2.1 (Q4) | `qwen-image-21-q4` | Picture | 9.2 GB | 1024 × 1024 | Qwen Research license (**accept**) | real program |
 | Ideogram 4.6 dev (Q4) | `ideogram-46-dev-q4` | Picture | 10.4 GB | 1024 × 1024 | Ideogram 4.6 non-commercial license (**accept**) | real program |
-| ERNIE Image Turbo (Q4) | `ernie-image-turbo-q4` | Picture | 7.0 GB | 1024 × 1024 | Apache-2.0 | no |
-| MOSS Image SFT (Q4) | `moss-image-sft-q4` | Picture | 8.7 GB | 1024 × 1024 | Apache-2.0 | no |
+| ERNIE Image Turbo (Q4) | `ernie-image-turbo-q4` | Picture | 7.0 GB | 1024 × 1024 | Apache-2.0 | real program |
+| MOSS Image SFT (Q4) | `moss-image-sft-q4` | Picture | 8.7 GB | 1024 × 1024 | Apache-2.0 | real program |
 | Ovis Image 7B (Q4) | `ovis-image-7b-q4` | Picture | 9.0 GB | 1024 × 1024 | Apache-2.0 | no |
 | FLUX.1 Kontext dev (Q4) | `flux1-kontext-q4` | Picture | 11.6 GB | 1024 × 1024 | FLUX non-commercial license (**accept**) | no |
 | Qwen Image Edit 2509 (Q4) | `qwen-image-edit-2509-q4` | Picture | 17.6 GB | 1024 × 1024 | Apache-2.0 | no |
@@ -77,11 +77,12 @@ chosen the New image page shows **Add a picture** (you can also paste one into t
 - **Bring a picture to life:** Wan 2.2 image-to-video needs one as the first frame of the clip; Wan 2.2 5B can use one.
 
 The size follows the shape of your picture; you can choose another. The picture may be PNG, JPEG, WebP, BMP or TIFF, up to
-5 MB (the page makes larger photos smaller). It is stored on the controller beside the results, only its owner sees it, and it is
+5 MB and 16 million pixels (the page makes larger photos smaller). It is stored on the controller beside the results, only its owner sees it, and it is
 deleted with them. A node gets it with the job and never writes it to its disk. **Variations** and **Use prompt** bring it along.
 
 In the API it is `image` in `POST /api/images` (base64 or a `data:` address); without `width` and `height` the size follows it.
-`GET /api/images/{id}/input` gives it back. Nodes need this version (`node.gen.input`) for every model that takes a picture.
+`GET /api/images/{id}/input` gives it back. Only nodes with this version (`node.gen.input`) are given a picture; without one, older
+nodes go on working with the models that can do both.
 
 ## Where the model files are kept
 

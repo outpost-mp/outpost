@@ -12,7 +12,8 @@ FLUX.3 klein, Qwen Image 2.1 and its Turbo, and Wan 2.2 5B, as stable-diffusion.
   request's folder, served only to the owner (`GET /api/images/{id}/input`) and deleted with the request (`gen_input.go`).
 - **To the node** it goes inside the job (`GenSpec.Input`) and on to `sd-server` as `ref_images` or `init_image`. It is never
   written there.
-- **Older nodes** would ignore the picture and draw something else, so every model that takes one asks for `node.gen.input`.
+- **Older nodes** would ignore the picture and draw something else, so a request with one goes only to nodes that report
+  `node.gen.input`. Requests without one still go to older nodes.
 - **The page:** an **Add a picture** button while such a model is chosen, paste into the prompt, and a size with the shape of the
   picture. Models that need one are never chosen by themselves, nor offered by the chat.
 

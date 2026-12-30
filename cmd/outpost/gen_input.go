@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	_ "image/jpeg" // for DecodeConfig
+	_ "image/png"
 	"math"
 	"net/http"
 	"os"
@@ -18,8 +20,8 @@ import (
 // The picture is kept beside the results of its request on the controller and goes when they go. A node gets it inside
 // the job, passes it to sd-server in memory and never writes it down.
 
-// featGenInput is what a node says when it knows GenSpec.Input. Every model that takes a picture asks for it, whether a
-// request has one or not: a node that ignored the picture would draw something else without a word.
+// featGenInput is what a node says when it knows GenSpec.Input. A request with a picture goes only there: a node that
+// ignored the picture would draw something else without a word. Without one, older nodes go on working.
 const featGenInput = "node.gen.input"
 
 // How a model uses a picture (ImageModelDef.Input).
@@ -29,12 +31,15 @@ const (
 )
 
 // maxGenInput is the largest picture a request may start from.
-const maxGenInput = maxImageBytes
+const (
+	maxGenInput       = maxImageBytes
+	maxGenInputPixels = 16_000_000 // as in imageToPNG
+)
 
 // needsFeature is what a node must know, besides pictures and video, before it is given d. Empty: nothing.
 func (d *ImageModelDef) needsFeature() string {
 	switch {
-	case d.Input != "":
+	case d.Input == inputRequired:
 		return featGenInput
 	case d.MinBuild > 0:
 		return featGenTune
@@ -47,6 +52,19 @@ func (d *ImageModelDef) nodeKnows(features []string) bool {
 	f := d.needsFeature()
 	return f == "" || hasFeature(features, f)
 }
+
+// startingFrom is d for a request with or without a picture: with one, the node must know pictures.
+func (d *ImageModelDef) startingFrom(picture bool) *ImageModelDef {
+	if d == nil || !picture || d.Input != inputOptional {
+		return d
+	}
+	x := *d
+	x.Input = inputRequired
+	return &x
+}
+
+// model is the model of a request as its nodes are chosen for it. nil when Outpost no longer has it.
+func (rec *GenRec) model() *ImageModelDef { return imageModel(rec.Model).startingFrom(rec.Input != "") }
 
 // readGenInput checks the picture of a request: PNG or JPEG bytes and their file name. No picture gives nil.
 func readGenInput(d *ImageModelDef, data string) (raw []byte, name string, err error) {
@@ -65,16 +83,23 @@ func readGenInput(d *ImageModelDef, data string) (raw []byte, name string, err e
 	if raw, err = base64.StdEncoding.DecodeString(imgs[0].B64); err != nil {
 		return nil, "", err
 	}
-	if len(raw) > maxGenInput*2 { // a small WebP can be a large PNG
-		return nil, "", errors.New("the picture is too large: make it smaller first")
-	}
 	switch imgs[0].Media {
 	case "image/png":
-		return raw, "input.png", nil
+		name = "input.png"
 	case "image/jpeg":
-		return raw, "input.jpg", nil
+		name = "input.jpg"
+	default:
+		return nil, "", errors.New("the picture must be a PNG, JPEG, WebP, BMP or TIFF file")
 	}
-	return nil, "", errors.New("the picture must be a PNG, JPEG, WebP, BMP or TIFF file")
+	// A small file can hold a huge picture, which the node would unpack in memory.
+	conf, _, err := image.DecodeConfig(bytes.NewReader(raw))
+	if err != nil || conf.Width <= 0 || conf.Height <= 0 {
+		return nil, "", errors.New("the picture could not be read: save it again as PNG or JPEG")
+	}
+	if int64(conf.Width)*int64(conf.Height) > maxGenInputPixels {
+		return nil, "", fmt.Errorf("the picture is too large (%d × %d): at most %d million pixels", conf.Width, conf.Height, maxGenInputPixels/1_000_000)
+	}
+	return raw, name, nil
 }
 
 // sizeLike is a size with the shape of the picture and about as many pixels as the model is made for.
@@ -110,13 +135,25 @@ func validInput(s string) error {
 	if s == "" {
 		return nil
 	}
-	if len(s) > base64.StdEncoding.EncodedLen(maxGenInput*2) {
+	if len(s) > base64.StdEncoding.EncodedLen(maxGenInput) {
 		return errors.New("the picture is too large")
 	}
 	if _, err := base64.StdEncoding.DecodeString(s); err != nil {
 		return errors.New("the picture is damaged")
 	}
 	return nil
+}
+
+// dropLoneInputs removes the pictures of requests that were cut off before their record was saved: nothing points to
+// them, so nobody could see or delete them. A folder with anything else in it stays.
+func dropLoneInputs(genDir string) {
+	ents, _ := os.ReadDir(genDir)
+	for _, e := range ents {
+		dir := filepath.Join(genDir, e.Name())
+		if in, err := os.ReadDir(dir); err == nil && len(in) == 1 && (in[0].Name() == "input.png" || in[0].Name() == "input.jpg") {
+			os.RemoveAll(dir)
+		}
+	}
 }
 
 // addInput puts the picture into a request to sd-server: the first frame of a clip, or what an edit model looks at.

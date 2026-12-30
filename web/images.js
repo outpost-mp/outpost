@@ -32,6 +32,7 @@ let imgStoreIn = ''; // the network folder that kept models go to; empty: the co
 let imgFor = ''; // the model the size and length lists were last set for
 const imgSizeList = (k) => imgSizes[k].map(([v, l]) => `<option value="${v}">${l}</option>`).join('');
 let imgInput = null; // the picture to start from: { name, data } (tools.js, readImage)
+let imgInputTurn = 0; // counts choices of a picture, so that one that is still being read cannot replace a later one
 // The picture, and the button for it: only with a model that can use one.
 function imgInputRender(m) {
   const on = !!(m && m.input);
@@ -44,9 +45,25 @@ async function imgTakePicture(file) {
   const err = $('img-err'); err.classList.add('hidden');
   try {
     if (!file || !/^image\//.test(file.type) || file.type === 'image/gif') throw new Error('Choose a PNG, JPEG, WebP, BMP or TIFF picture.');
-    imgInput = await readImage(file);
-    imgInputRender(imgSel()); imgSizeLike();
+    const turn = ++imgInputTurn, got = await imgSmaller(await readImage(file)); if (turn !== imgInputTurn) return;
+    imgInput = got; imgInputRender(imgSel()); imgSizeLike();
   } catch (x) { err.textContent = x.message; err.classList.remove('hidden'); }
+}
+// A photo with more pixels than a model looks at, or a kind that grows when the controller turns it into PNG, becomes a JPEG of at most 2048.
+function imgSmaller(p) {
+  return new Promise((resolve) => {
+    const im = new Image();
+    im.onerror = () => resolve(p); // not a kind this browser shows, such as TIFF: the controller reads it
+    im.onload = () => {
+      const k = Math.min(1, 2048 / Math.max(im.width, im.height));
+      if (k === 1 && /^data:image\/(png|jpeg)/.test(p.data)) return resolve(p);
+      const c = document.createElement('canvas'), g = c.getContext('2d');
+      c.width = Math.max(1, Math.round(im.width * k)); c.height = Math.max(1, Math.round(im.height * k));
+      g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(im, 0, 0, c.width, c.height);
+      resolve({ name: p.name, data: c.toDataURL('image/jpeg', 0.92) });
+    };
+    im.src = p.data;
+  });
 }
 // A result has the shape of the picture it starts from, with about as many pixels as the model is made for.
 function imgSizeLike() {
@@ -61,7 +78,7 @@ function imgSizeLike() {
   im.src = imgInput.data;
 }
 $('img-file').addEventListener('change', () => { const f = $('img-file').files[0]; $('img-file').value = ''; if (f) imgTakePicture(f); });
-$('img-input').addEventListener('click', (e) => { if (!e.target.closest('#img-input-x')) return; imgInput = null; const m = imgSel(); imgInputRender(m); if (m) imgDefaults(m); $('img-prompt').focus(); });
+$('img-input').addEventListener('click', (e) => { if (!e.target.closest('#img-input-x')) return; imgInputTurn++; imgInput = null; const m = imgSel(); imgInputRender(m); if (m) imgDefaults(m); $('img-prompt').focus(); });
 $('img-prompt').addEventListener('paste', (e) => {
   const f = [...(e.clipboardData && e.clipboardData.files) || []].find((x) => /^image\//.test(x.type)), m = imgSel();
   if (f && m && m.input) { e.preventDefault(); imgTakePicture(f); }
@@ -69,9 +86,14 @@ $('img-prompt').addEventListener('paste', (e) => {
 // The picture an earlier request started from, for Variations and Use prompt.
 async function imgInputOf(g) {
   if (!g.input) return null;
-  const r = await fetch(`/api/images/${encodeURIComponent(g.id)}/input`); if (!r.ok) throw new Error('The picture this started from is gone.');
-  const b = await r.blob();
-  return readImage(new File([b], g.input, { type: b.type }));
+  const r = await fetch(`/api/images/${encodeURIComponent(g.id)}/input`);
+  if (!r.ok) throw new Error(r.status === 404 ? 'The picture this started from is gone.' : 'The picture this started from could not be read. Reload the page and try again.');
+  const b = await r.blob(); // as it was stored: another round of JPEG would change it
+  return new Promise((resolve, reject) => {
+    const fr = new FileReader();
+    fr.onerror = () => reject(new Error('The picture this started from could not be read.')); fr.onload = () => resolve({ name: g.input, data: fr.result });
+    fr.readAsDataURL(b);
+  });
 }
 const imgPickOr = (id, v, text) => { const l = $(id); if (![...l.options].some((o) => o.value === v)) l.add(new Option(text, v)); l.value = v; };
 // A model draws well only near the size it was trained at, and clips differ in frames a second: start from its own numbers.
@@ -230,10 +252,13 @@ document.addEventListener('click', async (e) => {
       case 'del': if (!await askConfirm('Delete these images?')) return; await api(`/api/images/${id}`, { method: 'DELETE' }); break;
       case 'again': if (g) { const from = await imgInputOf(g); await post('/api/images', { image: from ? from.data : undefined, model: g.model, prompt: g.prompt, negative: g.negative, width: g.width, height: g.height, steps: g.steps, cfg: g.cfg, sampler: g.sampler, count: g.count, frames: g.frames, fps: g.fps }); toast('Queued'); } break;
       case 'reuse': if (g) {
+        const turn = ++imgInputTurn; let from = null;
+        try { from = await imgInputOf(g); } catch (x) { toast(x.message); }
+        if (turn !== imgInputTurn) break; // another one was chosen meanwhile
+        imgInput = from;
         $('img-prompt').value = g.prompt; $('img-neg').value = g.negative || '';
         imgSetKind(g.kind === 'video' ? 'video' : 'image');
         if (imgModels.some((m) => m.id === g.model)) $('img-model').value = g.model;
-        imgInput = null; try { imgInput = await imgInputOf(g); } catch (x) { toast(x.message); }
         const its = imgSel(); if (its) { imgDefaults(its); imgInputRender(its); } // first, or the next redraw would put the size back
         // Made through the API: a size that is not in the list.
         imgPickOr('img-size', g.width + 'x' + g.height, `${g.width} × ${g.height}`); if (g.frames) imgPickOr('img-len', String(g.frames), `${g.frames} frames`);

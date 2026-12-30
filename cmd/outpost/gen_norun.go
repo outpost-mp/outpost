@@ -178,7 +178,7 @@ func (c *Controller) failHopelessLocked() (changed []*GenRec) {
 		return nil
 	}
 	for _, rec := range c.gens.recs {
-		def := imageModel(rec.Model)
+		def := rec.model()
 		if def == nil || !slices.ContainsFunc(rec.Items, func(it *GenItem) bool { return it.Status == "queued" }) || c.canDrawLocked(rec, def, "") {
 			continue
 		}
@@ -200,7 +200,7 @@ func (c *Controller) failHopelessLocked() (changed []*GenRec) {
 // retrySD forgets which nodes the program does not start on when no other node can make the picture now: somebody
 // pressed Retry, perhaps after installing what was missing.
 func (c *Controller) retrySD(rec *GenRec) {
-	def := imageModel(rec.Model)
+	def := rec.model()
 	if def == nil {
 		return
 	}
