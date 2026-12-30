@@ -366,12 +366,13 @@ func TestDeployKeyIsWrittenOnlyForTheRemoteAndSweptAtStart(t *testing.T) {
 func TestLlamaArgumentsThatRecordPromptsAreRefused(t *testing.T) {
 	for _, a := range [][]string{{"--verbose"}, {"-v"}, {"--log-file=/tmp/x"}, {"--log-file", "/tmp/x"}, {"--log_file", "/tmp/x"}, {"--api-key=abc"}, {"--api_key", "abc"}, {"--api-key-file", "f"},
 		{"-lv", "4"}, {"--verbosity", "5"}, {"--log-verbosity=9"}, {"--verbosity"}, {"--log-prompts-dir", "/tmp"},
-		{"--cache-disk", "/tmp"}, {"--cache-disk=/tmp"}, {"--cache_disk", "/tmp"}, {"-cdisk", "/tmp"}} {
+		{"--cache-disk", "/tmp"}, {"--cache-disk=/tmp"}, {"--cache_disk", "/tmp"}, {"-cdisk", "/tmp"},
+		{"-lcd", "/tmp/x"}, {"--lookup-cache-dynamic=/tmp/x"}, {"--kv-offload-dir", "/tmp"}} {
 		if tellingArg(append([]string{"-c", "4096"}, a...)) == "" {
 			t.Errorf("%v is let through", a)
 		}
 	}
-	for _, a := range [][]string{{"--mlock", "--threads", "8", "-ngl", "99"}, {"--verbosity", "0"}, {"-lv", "1"}, {"--log-verbosity=3"}, {"--cache-ram", "512"}} {
+	for _, a := range [][]string{{"--mlock", "--threads", "8", "-ngl", "99"}, {"--verbosity", "0"}, {"-lv", "1"}, {"--log-verbosity=3"}, {"--cache-ram", "512"}, {"-lcs", "/tmp/x"}, {"--no-kv-offload"}} {
 		if bad := tellingArg(append([]string{"-c", "4096"}, a...)); bad != "" {
 			t.Errorf("%v: %s is refused", a, bad)
 		}

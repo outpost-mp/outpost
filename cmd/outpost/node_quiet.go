@@ -47,6 +47,8 @@ var llamaOutboundArgs = map[string]bool{
 var llamaTellingArgs = map[string]bool{
 	"-v": true, "--verbose": true, "--log-verbose": true, "--log-file": true, "--log-prompts-dir": true, "--api-key": true, "--api-key-file": true,
 	"-cdisk": true, "--cache-disk": true, // the disk prompt cache: whole prompts, unencrypted, kept after a restart
+	"-lcd": true, "--lookup-cache-dynamic": true, // a file with the word sequences of what was read and written
+	"--kv-offload-dir": true, // the chats' caches in a file, unencrypted (deleted, but on the disk for as long as the model runs)
 }
 
 // llamaVerbosityArgs take a level: up to 3 (llama.cpp's own default, "info") says nothing of prompts, and lower
