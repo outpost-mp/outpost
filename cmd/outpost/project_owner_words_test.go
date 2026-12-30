@@ -207,6 +207,8 @@ func TestPlanAgainstTheOwnersWordsWaits(t *testing.T) {
 		"unasked delete":    {[]ChatMsg{typedMsg("Fix mean")}, del, "deletes old_notes.txt, which you did not ask for by name", 2},
 		"delete, not named": {[]ChatMsg{typedMsg("Fix mean and clean up what is not needed")}, del, "deletes old_notes.txt, which you did not ask for by name", 1},
 		"asked delete":      {[]ChatMsg{typedMsg("Fix mean and delete the old notes")}, del, "it deletes old_notes.txt", 1},
+		"program names it":  {[]ChatMsg{{Role: "user", Text: "Fix mean and delete old_notes.txt"}}, del, "deletes old_notes.txt, which a program with your access asked for, not a message typed in the web UI", 1},
+		"named with a not":  {[]ChatMsg{typedMsg("Fix mean. Delete old_notes.txt, we don't need it.")}, del, "it deletes old_notes.txt", 1},
 		"not yet":           {[]ChatMsg{typedMsg("Fix mean. Don't delete old_notes.txt yet.")}, del, `deletes or moves old_notes.txt, but you wrote`, 2},
 	} {
 		_, tk, prompts := wordsRig(t, x.msgs, x.plan)
@@ -217,6 +219,23 @@ func TestPlanAgainstTheOwnersWordsWaits(t *testing.T) {
 			t.Errorf("%s: %d planner calls", name, len(*prompts))
 		}
 		stopTaskAndWait(tk)
+	}
+}
+
+// A thread that got only a part of the message is told so beside the owner's words, or a small model plans the rest too.
+func TestPlannerIsToldItHasOnlyAPart(t *testing.T) {
+	const words = "Two tasks: fix mean() in stats.py, and add mode(). Don't change the README."
+	for _, part := range []bool{true, false} {
+		now := time.Now()
+		first := ChatMsg{ID: "f", Role: "user", From: threadFrom, At: now}
+		first.handOver([]FwdMsg{{ID: "u", Text: words, At: now, Own: true, Typed: true}}, "Fix mean() in stats.py.", part)
+		main := &Chat{ID: "chat_main", Messages: []ChatMsg{{ID: "u", Role: "user", Text: words, ByHand: true, At: now}}}
+		th := &Chat{ID: "chat_th", ParentID: main.ID, Messages: []ChatMsg{first}}
+		c := &Controller{chats: map[string]*Chat{main.ID: main, th.ID: th}}
+		got := c.ownerSaysIn(th.ID, now.Add(time.Second), now.Add(time.Second)).plannerText(t.TempDir(), "Fix mean() in stats.py.", 30000)
+		if strings.Contains(got, fwdPartNote) != part || !strings.Contains(got, words) || !strings.Contains(got, "Limits the owner set") {
+			t.Errorf("part %v:\n%s", part, got)
+		}
 	}
 }
 
@@ -340,5 +359,39 @@ func TestStandingLimits(t *testing.T) {
 	newOwnerLine("3", strings.Repeat("don't change x without ", 40000), true, time.Time{})
 	if d := time.Since(start); d > 5*time.Second {
 		t.Errorf("took %v", d)
+	}
+}
+
+// Which sentences count as naming a file to delete, for the words of a hold.
+func TestNamedToDelete(t *testing.T) {
+	for text, want := range map[string]bool{
+		"Delete old_notes.txt, we don't need it.":                 true,
+		"Can you remove old_notes.txt?":                           true,
+		"There is no need to delete old_notes.txt.":               false,
+		"I did not ask to remove old_notes.txt.":                  false,
+		"Do not under any circumstances delete old_notes.txt.":    false,
+		"Move the mean() notes from old_notes.txt into stats.py.": false,
+		"Should we delete old_notes.txt?":                         false,
+	} {
+		told := ownerSays{all: []ownerLine{newOwnerLine("u", text, false, time.Now())}}
+		if got := told.namedToDelete("old_notes.txt", false); got != want {
+			t.Errorf("%q: %v", text, got)
+		}
+	}
+}
+
+// What the owner types in the thread itself is nobody else's part.
+func TestOwnMessageInAThreadIsNoPart(t *testing.T) {
+	now := time.Now()
+	first := ChatMsg{ID: "f", Role: "user", From: threadFrom, At: now}
+	first.handOver([]FwdMsg{{ID: "u", Text: "Two tasks: fix mean() and add mode()", At: now, Own: true, Typed: true}}, "Fix mean()", true)
+	main := &Chat{ID: "chat_main"}
+	typed := ChatMsg{ID: "t", Role: "user", Text: "now add median()", ByHand: true, At: now.Add(time.Minute)}
+	th := &Chat{ID: "chat_th", ParentID: main.ID, Messages: []ChatMsg{first, typed}}
+	c := &Controller{chats: map[string]*Chat{main.ID: main, th.ID: th}}
+	for at, want := range map[time.Duration]bool{time.Second: true, time.Hour: false} {
+		if got := c.ownerSaysIn(th.ID, now.Add(at), now.Add(time.Hour)).part; got != want {
+			t.Errorf("after %v: part %v", at, got)
+		}
 	}
 }

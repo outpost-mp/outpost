@@ -882,8 +882,9 @@ func (c *Controller) approvePlan(t *Task, o approveOpts) (int, string) {
 	}
 	if t.clickHoldLocked() != "" && o.HeldBlocked {
 		// The hold asks for a person: a script with an ordinary token must not click it away.
+		why := t.heldRefusalLocked()
 		t.mu.Unlock()
-		return 403, heldPlanRefusal
+		return 403, why
 	}
 	if o.OnlyPlan != "" && planFingerprintLocked(t) != o.OnlyPlan {
 		t.mu.Unlock()

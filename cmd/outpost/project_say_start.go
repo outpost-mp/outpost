@@ -18,11 +18,12 @@ const (
 	sayStartClip   = 4000 // of the first answer, as it is given back to the model
 )
 
-// saysStartOnly reports whether an answer says that it is starting work and holds nothing that would start it.
-func saysStartOnly(text string) bool { return claimsStart(text) && !holdsStart(text) }
+// saysStartOnly reports whether an answer to owner says that it is starting work and holds nothing that would start it.
+func saysStartOnly(owner, text string) bool { return claimsStart(text) && !holdsStart(owner, text) }
 
-// holdsStart reports whether text has a block that starts or passes on work, read as projectBlocks reads it.
-func holdsStart(text string) bool {
+// holdsStart reports whether text has a block that starts or passes on work, read as projectBlocks reads it: a block
+// that only repeats the example in the instructions starts nothing.
+func holdsStart(owner, text string) bool {
 	masked, _ := maskQuoted(text)
 	rest, asks := splitTaskBlocks(plainBlockTags(masked))
 	rest, research := splitResearchBlocks(rest)
@@ -30,12 +31,13 @@ func holdsStart(text string) bool {
 	rest, sends := splitToThreadBlocks(rest)
 	rest, scheds := splitScheduleBlocks(rest)
 	_, short := splitShortTasks(rest)
-	return len(asks)+len(threads)+len(sends)+len(scheds)+len(short) > 0 || research != ""
+	asks, threads, sends, research, _ = dropTemplates(owner, append(asks, short...), threads, sends, research)
+	return len(asks)+len(threads)+len(sends)+len(scheds) > 0 || research != ""
 }
 
 // mayAskAgain: the answer is to something the owner wrote, and starts no work a second time (Regenerate).
 func (c *Controller) mayAskAgain(chatID, text string) bool {
-	if owner, _ := c.ownerAsk(chatID); owner == "" || !saysStartOnly(text) {
+	if owner, _ := c.ownerAsk(chatID); owner == "" || !saysStartOnly(owner, text) {
 		return false
 	}
 	ids, _, tasks, _ := c.earlierWork(chatID)
@@ -66,12 +68,13 @@ func (c *Controller) askNodeAgain(ctx context.Context, chatID, pref string, hist
 		log.Printf("chat %s: the model was not asked again: %v", chatID, explainErr(err))
 		return ""
 	}
-	return startingAnswer(out.Text)
+	owner, _ := c.ownerAsk(chatID)
+	return startingAnswer(owner, out.Text)
 }
 
 // startingAnswer is the second answer when it can be used: it holds a block that starts something.
-func startingAnswer(text string) string {
-	if !holdsStart(text) {
+func startingAnswer(owner, text string) string {
+	if !holdsStart(owner, text) {
 		return ""
 	}
 	return strings.TrimSpace(text)
