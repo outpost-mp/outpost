@@ -448,6 +448,10 @@ def agent_turn(self, body):
         # The project chat takes a follow-up for a new task, the mistake a routing model corrects (routedecide.py).
         stream_tool_calls(self, [], "I will add that.\n\n[start task]\nAdd the install steps to the README.\n[/start task]")
         return
+    if "This is the project chat" in system and "every monday" in last_user.lower():  # a schedule in words (schedchat.py)
+        stream_tool_calls(self, [], "I put up a card for that.\n\n[schedule task]\nWhen: every Monday at 09:00\nTitle: Check dependencies\n"
+            "List the outdated and unused dependencies of this project and write them to DEPENDENCIES.md.\n[/schedule task]")
+        return
     if "This is a thread of the project chat" in system:
         # A thread (projthreads.py): answer the brief in full.
         stream_tool_calls(self, [], "I read the README. It is missing an install section and a usage example.")

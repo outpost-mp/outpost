@@ -74,11 +74,15 @@ type Template struct {
 	LastTask string     `json:"last_task,omitempty"`
 	LastNote string     `json:"last_note,omitempty"` // why the last scheduled run did not start, or started late
 	Paused   *time.Time `json:"paused,omitempty"`    // the schedule is kept but does not run; when it was paused
-	Headless bool       `json:"headless,omitempty"`  // every run, scheduled or started by hand or a token, is unattended: no questions, the plan approves itself
-	Runs     []TplRun   `json:"runs,omitempty"`      // the last maxTplRuns runs, newest first
-	Then     string     `json:"then,omitempty"`      // another saved task of the same person that starts when a run of this one ends (chains.go)
-	ThenWhen string     `json:"then_when,omitempty"` // "passed" (the default: done, tests not failing) or "always" (also after a failure)
-	Triggers []Trigger  `json:"triggers,omitempty"`  // events that start it on its own (triggers.go)
+	// ModelWrote: a chat model wrote the request (project_schedule.go). Planning then opens only the addresses in it
+	// that the person gave (OwnURLs). Cleared when the person writes the request themselves.
+	ModelWrote bool      `json:"model_wrote,omitempty"`
+	OwnURLs    []string  `json:"own_urls,omitempty"`
+	Headless   bool      `json:"headless,omitempty"`  // every run, scheduled or started by hand or a token, is unattended: no questions, the plan approves itself
+	Runs       []TplRun  `json:"runs,omitempty"`      // the last maxTplRuns runs, newest first
+	Then       string    `json:"then,omitempty"`      // another saved task of the same person that starts when a run of this one ends (chains.go)
+	ThenWhen   string    `json:"then_when,omitempty"` // "passed" (the default: done, tests not failing) or "always" (also after a failure)
+	Triggers   []Trigger `json:"triggers,omitempty"`  // events that start it on its own (triggers.go)
 
 	lateFrom time.Time // memory only: a run missed while the controller was off, caught up by runDue
 }
@@ -484,6 +488,9 @@ func (c *Controller) handleEditTemplate(w http.ResponseWriter, r *http.Request) 
 		cp.Name = strings.TrimSpace(*req.Name)
 	}
 	if req.Request != nil {
+		if req.Request.Prompt != cp.Request.Prompt { // the person wrote it now
+			cp.ModelWrote, cp.OwnURLs = false, nil
+		}
 		nr := *req.Request
 		nr.Prompt = strings.TrimSpace(nr.Prompt)
 		nr.Images = nil

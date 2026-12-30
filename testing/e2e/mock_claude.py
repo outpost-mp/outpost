@@ -113,6 +113,9 @@ class H(BaseHTTPRequestHandler):
         elif "This is the project chat" in sys0 and "compare the stores" in lastq.lower():
             thread_text = ("I started two threads.\n\n[start thread]\nTitle: Pick a store\nBrief: Find out which store suits the notes.\n[/start thread]\n\n"
                 "[start thread]\nTitle: Review the README\nBrief: Read README.md and list what is missing.\n[/start thread]")
+        elif "This is the project chat" in sys0 and "every monday" in lastq.lower():  # a schedule in words (schedchat.py)
+            thread_text = ("I put up a card for that.\n\n[schedule task]\nWhen: every Monday at 09:00\nTitle: Check dependencies\n"
+                "List the outdated and unused dependencies of this project and write them to DEPENDENCIES.md.\n[/schedule task]")
         elif "This is the project chat" in sys0 and lastq.lower().startswith(("build ", "plan ")):
             thread_text = "I'll build that in a thread.\n\n[start task]\n" + lastq.split("\n")[0].strip() + "\n[/start task]"
         elif "This is the project chat" in sys0 and "[From Outpost, not the owner] A thread answered" in lastq:

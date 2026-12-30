@@ -607,6 +607,13 @@ name and the request text; the options stay as saved (use *Edit in a chat first*
 them). **Pause all** at the top stops every schedule at once without changing them, with a banner while it
 is on and *Resume all*; Run now still works. Saved tasks with no schedule are listed underneath.
 
+**Asked for in a project chat.** Say what should repeat and when ("check the dependencies every Monday at 9"). A card
+under the answer shows the request and the times; **Save schedule** saves it as a saved task with a schedule in that
+project, and nothing is saved before that click. Only the chat's owner, signed in to the web UI, can click it. Times are
+every few hours, daily, weekdays or chosen days, weekly or monthly, by the controller's clock; 9:00 when you give none.
+Anything else ("every other Monday", a single date) makes no card, and the answer says so. The runs plan on your nodes,
+never on Claude or OpenRouter. Change or remove it on the Scheduled page.
+
 ## Projects, attachments and git
 
 To link your own repository and get a pull request for each change, follow [Work on your own repository](own-repository.md).

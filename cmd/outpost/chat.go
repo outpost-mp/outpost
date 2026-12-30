@@ -99,6 +99,8 @@ type ChatMsg struct {
 	Research *ResearchRun `json:"research,omitempty"`
 	// Offer is a setting that blocked this answer, shown as a card until answered (setting_offers.go).
 	Offer *SettingOffer `json:"offer,omitempty"`
+	// Schedules are the schedules this answer proposes, shown as cards (project_schedule.go).
+	Schedules []ScheduleCard `json:"schedules,omitempty"`
 	// Project conversations (chat_project.go): tasks this answer started, the files and pages it
 	// looked at, a research report's question and the Stash resource it was saved as, and the
 	// cost of a cloud planner's answer. Old versions ignore them.
@@ -399,6 +401,7 @@ func (c *Controller) chatRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/chats/{id}/doc", c.auth(c.handleChatDoc))
 	mux.HandleFunc("POST /api/chats/doc-url", c.auth(c.handleChatDocURL))
 	mux.HandleFunc("POST /api/speech/transcribe", c.auth(c.handleSpeechTranscribe))
+	mux.HandleFunc("POST /api/chats/{id}/schedule", c.authSession(c.handleScheduleCard))
 	mux.HandleFunc("POST /api/chats/{id}/runcode", c.auth(c.handleChatRunCode))
 	mux.HandleFunc("POST /api/chats/{id}/netopen", c.auth(c.handleChatNetOpen))
 	mux.HandleFunc("POST /api/setting-offer", c.auth(c.handleSettingOffer))
@@ -1160,7 +1163,7 @@ func chatHistoryDocs(msgs []ChatMsg, load func(string) string, doc func(DocInfo)
 				text += "\n\n" + docBlock(d, doc(d))
 			}
 		}
-		text += runsSummary(m.Runs)
+		text += runsSummary(m.Runs) + schedulesSummary(m.Schedules)
 		out = append(out, ChatMessage{Role: m.Role, Content: text, Images: imgOf[i], typed: typed, quote: quote, codeDoc: codeDoc, carried: m.Role == "user" && (len(m.Docs) > 0 || len(m.Images) > 0 || m.notWritten()), auto: m.Role == "user" && (m.Auto != "" || m.From != ""), reported: m.Picked || m.notWritten(), ownURLs: m.OwnURLs, notOwnURLs: m.NotOwnURLs})
 		if m.Role == "user" && len(m.Threads) > 0 {
 			out = append(out, ChatMessage{Role: "assistant", Content: "(A thread works on this; its result is reported below.)"})

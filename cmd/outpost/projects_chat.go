@@ -58,6 +58,8 @@ type ProjectChatMsg struct {
 	Threads []string `json:"threads,omitempty"`
 	// SentTo are the ones of Threads that were there already: the answer sent them a message instead of starting them.
 	SentTo []string `json:"sent_to,omitempty"`
+	// Schedules are the schedules this answer proposes, shown as cards (project_schedule.go).
+	Schedules []ScheduleCard `json:"schedules,omitempty"`
 }
 
 type projectChat struct {
@@ -793,6 +795,7 @@ func (c *Controller) projectBlocks(p *Project, chatID, text string, scope offerS
 	reply, rq := splitResearchBlocks(reply)
 	reply, threads := splitThreadBlocks(reply)
 	reply, sends := splitToThreadBlocks(reply)
+	reply, scheds := splitScheduleBlocks(reply)
 	reply, short := splitShortTasks(reply)
 	asks = append(asks, short[:min(len(short), maxChatTasks-len(asks))]...)
 	reply, rq = restore(reply), restore(rq)
@@ -805,15 +808,29 @@ func (c *Controller) projectBlocks(p *Project, chatID, text string, scope offerS
 	for i := range sends {
 		sends[i].message = restore(sends[i].message)
 	}
+	for i := range scheds {
+		scheds[i] = restore(scheds[i])
+	}
 	owner, _ := c.ownerAsk(chatID)
 	asks, saidStart := dropSaidStarts(asks)
 	asks, threads, sends, rq, copied := dropTemplates(owner, asks, threads, sends, rq)
 	asks, threads, routed := c.routeBlocks(chatID, asks, threads)
+	cards, noSchedule := scheduleCards(scheds, scope.known, tainted)
+	// A model that also started a task for the same words would run it at once, unasked.
+	ran := len(asks)
+	if !nowRe.MatchString(owner) {
+		asks = slices.DeleteFunc(asks, func(a string) bool {
+			return slices.ContainsFunc(cards, func(s ScheduleCard) bool { return sameWords(a, s.Prompt) })
+		})
+	}
+	if ran > len(asks) {
+		noSchedule = joinNotes(noSchedule, "Not started now: it runs at the scheduled time.")
+	}
 	var pick *routePick
 	if owner != "" {
 		// decide.go: a sure pick of the routing model corrects the blocks, if its thread still exists for this person
 		pick = c.takeRouteDecision(chatID, owner)
-		if pk := pick; pk != nil && (pk.threadID == "" || c.routeThreadOK(p, chatID, pk.threadID)) && !c.routeSendStands(p, chatID, owner, sends) {
+		if pk := pick; pk != nil && len(scheds) == 0 && (pk.threadID == "" || c.routeThreadOK(p, chatID, pk.threadID)) && !c.routeSendStands(p, chatID, owner, sends) {
 			var note string
 			asks, threads, sends, note = applyRoutePick(pk, owner, asks, threads, sends)
 			if note != "" {
@@ -822,7 +839,7 @@ func (c *Controller) projectBlocks(p *Project, chatID, text string, scope offerS
 		}
 	}
 	reply, offer := c.takeOffer(reply, scope)
-	msg := ProjectChatMsg{Text: reply, Offer: offer, Note: joinNotes(routed, saidStart)}
+	msg := ProjectChatMsg{Text: reply, Offer: offer, Note: joinNotes(routed, saidStart), Schedules: cards}
 	if rq != "" {
 		if c.projectWebOn() {
 			msg.research = rq
@@ -944,12 +961,15 @@ func (c *Controller) projectBlocks(p *Project, chatID, text string, scope offerS
 			msg.Text = fmt.Sprintf("Started %d tasks:", len(msg.Tasks))
 		}
 	}
+	if msg.Text == "" && len(msg.Schedules) > 0 {
+		msg.Text = "Here is the schedule. Nothing is saved until you click Save schedule:"
+	}
 	if msg.Text == "" && msg.research != "" {
 		msg.Text = "Starting research on: " + msg.research
 	}
 	// What Outpost says about the answer goes above it, so that a question at its end stays a card.
 	said := ""
-	nothing := msg.Error == "" && msg.research == "" && len(msg.Tasks)+len(msg.Threads) == 0
+	nothing := msg.Error == "" && msg.research == "" && len(msg.Tasks)+len(msg.Threads)+len(scheds) == 0
 	if ch := c.getChat(chatID); ch != nil && owner != "" && msg.Text != "" && msg.Offer == nil && nothing {
 		said = c.notPassedOn(p, ch, owner, pick)
 	}
@@ -960,6 +980,10 @@ func (c *Controller) projectBlocks(p *Project, chatID, text string, scope offerS
 	} else if said == "" && owner != "" && nothing && claimsStart(msg.Text) {
 		said = startedNothingNote
 	}
+	if len(scheds) == 0 && owner != "" && recurringRe.MatchString(owner) && scheduledSaidRe.MatchString(msg.Text) {
+		said = joinParagraphs(said, scheduledNothingNote)
+	}
+	said = joinParagraphs(noSchedule, said)
 	if waits != "" && len(msg.Tasks)+len(msg.Threads) > 0 {
 		said = joinParagraphs(openAskNote(waits), said)
 	}
@@ -1124,6 +1148,7 @@ When a task or research you started finishes, a message marked "From Outpost" te
 	if s := strings.TrimSpace(instr); s != "" {
 		fmt.Fprintf(&b, "\nProject instructions (the owner's standing rules; follow them in every answer, also where they differ from the guidance above):\n%s\n", clip(s, 3000))
 	}
+	b.WriteString(scheduleGuidance)
 	return b.String()
 }
 
