@@ -526,7 +526,7 @@ func (c *Controller) readyImageModel() (model, why string) {
 	defer c.gens.mu.Unlock()
 	for i := range imageCatalog {
 		d := &imageCatalog[i]
-		if d.Kind != genImage || d.Restricted && c.gens.settings.Accepted[d.ID].IsZero() {
+		if d.Kind != genImage || d.Input == inputRequired || d.Restricted && c.gens.settings.Accepted[d.ID].IsZero() {
 			continue
 		}
 		nodes := c.genNodesFramesLocked(d, d.Size, d.DefaultHeight(), d.Frames)

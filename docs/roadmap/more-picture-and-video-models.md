@@ -20,5 +20,5 @@ picture with a real `sd-server` and which have never been run.
 - **The page** starts from the size and frame rate of the model chosen, lists only models of the kind chosen, and marks those
   nobody has run as "Not tried yet" (`Untried`; remove it once a model has worked).
 
-**Not in the list:** HunyuanVideo 1.0 (stable-diffusion.cpp runs only 1.5), and models that work from a picture (FLUX.1 Kontext,
-Qwen Image Edit, Wan image-to-video), which need a way to send one.
+**Not in the list:** HunyuanVideo 1.0 (stable-diffusion.cpp runs only 1.5). Models that work from a picture came after:
+`start-from-a-picture.md`.

@@ -159,9 +159,11 @@
         <p class="new-sub" id="img-sub"></p>
         <div class="composer big">
           <textarea id="img-prompt" aria-label="Describe the picture" rows="3" placeholder="Describe the picture. For example: a lighthouse on a cliff at dusk, oil painting."></textarea>
+          <div class="img-strip" id="img-input"></div>
           <div class="composer-bar">
             <div class="kind-switch" role="group" aria-label="Kind"><button type="button" id="img-k-image" class="on" aria-pressed="true">Image</button><button type="button" id="img-k-video" aria-pressed="false">Video</button></div>
             <select id="img-model" class="chip-select" aria-label="Image model"></select>
+            <label class="chip-select attach hidden" id="img-add"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-clip"/></svg> <span id="img-add-n">Add a picture</span><input type="file" id="img-file" accept="image/*" class="hidden"></label>
             <select id="img-size" class="chip-select" aria-label="Size">
               <option value="512x512">512 × 512</option><option value="768x768">768 × 768</option><option value="1024x1024" selected>1024 × 1024</option>
               <option value="1024x768">1024 × 768 wide</option><option value="768x1024">768 × 1024 tall</option>

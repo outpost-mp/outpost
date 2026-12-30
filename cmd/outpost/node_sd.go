@@ -575,7 +575,7 @@ func sdRequestBody(spec GenSpec) map[string]any {
 		if t.VAETiling {
 			body["vae_tiling_params"] = map[string]any{"enabled": true}
 		}
-		return body
+		return addInput(body, spec)
 	}
 	body := map[string]any{
 		"prompt": spec.Prompt, "negative_prompt": spec.Negative,
@@ -585,7 +585,7 @@ func sdRequestBody(spec GenSpec) map[string]any {
 	if t.VAETiling {
 		body["vae_tiling_params"] = map[string]any{"enabled": true}
 	}
-	return body
+	return addInput(body, spec)
 }
 
 func (n *Node) runGenerate(ctx context.Context, jd JobDispatch, res *JobResult, dir string) {

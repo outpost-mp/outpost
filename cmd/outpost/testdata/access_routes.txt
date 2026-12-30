@@ -97,6 +97,7 @@ account                  GET /api/images/models
 account                  GET /api/images/settings
 own:gen                  GET /api/images/{id}
 own:gen                  GET /api/images/{id}/files/{index}
+own:gen                  GET /api/images/{id}/input
 link                     GET /api/invite/{token}
 admin                    GET /api/jobs/{id}
 admin                    GET /api/jobs/{id}/file
