@@ -295,6 +295,7 @@ func callOpenRouter(ctx context.Context, key, model string, req Request) (*Respo
 		lost.CacheRead += u.CacheRead
 		lost.CostUSD += u.CostUSD
 	}
+	broke := 0
 	for attempt := 0; attempt < maxTries; attempt++ {
 		orDiscard(req.Live).Reset()
 		hr, _ := http.NewRequestWithContext(ctx, "POST", openRouterBaseURL()+"/v1/chat/completions", bytes.NewReader(b))
@@ -393,8 +394,10 @@ func callOpenRouter(ctx context.Context, key, model string, req Request) (*Respo
 			if got.broke {
 				if got.chars > 0 || !got.refused || ctx.Err() != nil {
 					addLost(openRouterBrokenCost(ctx, key, model, req, got))
+					broke++
 				} else if u, ok := openRouterLookup(ctx, key, got.id); ok {
 					addLost(u)
+					broke++
 				}
 				if ctx.Err() != nil {
 					return spent(ctx.Err())
@@ -432,6 +435,10 @@ func callOpenRouter(ctx context.Context, key, model string, req Request) (*Respo
 				return spent(ce)
 			}
 			lastErr = ce
+			// A broken answer that is billed is not asked for over and over (as with Claude).
+			if broke >= maxBrokenTries {
+				return spent(ce)
+			}
 		}
 		if err := waitRetry(ctx, attempt); err != nil {
 			return spent(err)

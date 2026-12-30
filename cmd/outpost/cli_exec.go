@@ -367,7 +367,7 @@ var cliCommands = map[string][]string{
 	"spending":   nil,
 	"updates":    nil,
 	"completion": {"bash", "zsh", "powershell"},
-	"launch":     {"claude", "codex", "opencode"},
+	"launch":     {"claude", "codex", "opencode", "hermes", "openclaw"},
 	"version":    nil,
 	"help":       nil,
 }

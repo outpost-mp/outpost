@@ -449,9 +449,13 @@ func (l *spendLedger) tidyFuture(now time.Time) {
 		for _, d := range m.Days {
 			day.Claude, day.OpenRouter, day.Calls = day.Claude+d.Claude, day.OpenRouter+d.OpenRouter, day.Calls+d.Calls
 		}
+		for id, usd := range m.Projects {
+			to.addProject(id, usd)
+		}
 		for id, t := range m.Tasks {
 			if had := to.Tasks[id]; had != nil {
 				had.Calls, had.In, had.Out, had.USD = had.Calls+t.Calls, had.In+t.In, had.Out+t.Out, had.USD+t.USD
+				had.ClaudeUSD, had.ORUSD = had.ClaudeUSD+t.ClaudeUSD, had.ORUSD+t.ORUSD
 			} else {
 				to.Tasks[id] = t
 			}

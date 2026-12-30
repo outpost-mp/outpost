@@ -164,6 +164,9 @@ func (s *bgStore) set(name, by string, text *string, off *bool, reset bool) (bgE
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	old, had := s.edits[name]
+	if err := os.MkdirAll(filepath.Dir(s.path), 0o700); err != nil { // before anything changes here
+		return old, err
+	}
 	e := old
 	if reset {
 		e.Text = ""
@@ -183,9 +186,6 @@ func (s *bgStore) set(name, by string, text *string, off *bool, reset bool) (bgE
 		delete(s.edits, name)
 	} else {
 		s.edits[name] = e
-	}
-	if err := os.MkdirAll(filepath.Dir(s.path), 0o700); err != nil {
-		return old, err
 	}
 	b, _ := json.MarshalIndent(s.edits, "", "  ")
 	if err := writeFileAtomicTwice(s.path, b, 0o600); err != nil {

@@ -63,9 +63,15 @@ func UsageCost(model string, in, out, cacheW, cacheR int) float64 {
 }
 
 // EstimateCost gives an upper-bound guess for a call that may write up to maxOut tokens: every one of them (a model's
-// thinking counts among them), and the input at the price of writing it to the cache.
+// thinking counts among them), and the input at the price of writing it to the cache, or at the long-prompt price
+// where that is higher.
 func EstimateCost(model string, inputChars, maxOut int) float64 {
-	return UsageCost(model, 0, maxOut, inputChars/3, 0)
+	in := inputChars / 3
+	est := UsageCost(model, 0, maxOut, in, 0)
+	if p := PriceOf(model); p.LongIn > p.CacheWrite && in > 100000 {
+		est += float64(in) * (p.LongIn - p.CacheWrite) / 1e6
+	}
+	return est
 }
 
 type claudeError struct {
@@ -219,7 +225,7 @@ func callClaude(ctx context.Context, key, model string, req Request) (*Response,
 					} `json:"usage"`
 				}
 				if err := json.Unmarshal(raw, &out); err != nil {
-					return nil, fmt.Errorf("the Claude API sent an answer that cannot be read (%v): try again", err)
+					return spent(fmt.Errorf("the Claude API sent an answer that cannot be read (%v): try again", err))
 				}
 				var text strings.Builder
 				var calls []ToolCall
@@ -238,6 +244,11 @@ func callClaude(ctx context.Context, key, model string, req Request) (*Response,
 				r := &Response{Text: text.String(), Cut: cutStop(out.StopReason), StopReason: out.StopReason, Calls: calls, InTokens: out.Usage.In, OutTokens: out.Usage.Out,
 					CacheRead: out.Usage.CacheR, CacheWrite: out.Usage.CacheW, Model: model,
 					ModelMax: modelMax, WebSearches: out.Usage.Server.Searches, ElapsedSecond: time.Since(start).Seconds()}
+				r.InTokens += lost.InTokens // what broken tries before this one had used
+				r.OutTokens += lost.OutTokens
+				r.CacheRead += lost.CacheRead
+				r.CacheWrite += lost.CacheWrite
+				r.WebSearches += lost.WebSearches
 				r.CostUSD = UsageCost(model, r.InTokens, r.OutTokens, r.CacheWrite, r.CacheRead) + float64(r.WebSearches)*WebSearchUSD
 				return r, nil
 			}
