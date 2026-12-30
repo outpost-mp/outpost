@@ -276,13 +276,18 @@ func TestMkdirForGivesOnlyNewFolders(t *testing.T) {
 	os.Mkdir(lib, 0o700)
 	var given []string
 	chown := func(d string) error { given = append(given, d); return nil }
-	dir := filepath.Join(lib, "Logs", "Outpost")
+	hr, err := os.OpenRoot(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hr.Close()
+	dir := filepath.Join("Library", "Logs", "Outpost")
 	for range 2 { // the second time there is nothing new
-		if err := mkdirFor(dir, chown); err != nil {
+		if err := mkdirFor(hr, dir, chown); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if !slices.Equal(given, []string{dir, filepath.Join(lib, "Logs")}) {
+	if !slices.Equal(given, []string{dir, filepath.Join("Library", "Logs")}) {
 		t.Errorf("given away: %v", given)
 	}
 }

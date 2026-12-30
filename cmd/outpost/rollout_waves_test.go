@@ -414,18 +414,18 @@ func TestUpdateEverythingSaysWhatWasLeft(t *testing.T) {
 	}
 	c.rollout = &rolloutState{State: "done", Started: now, Ended: &now, tested: map[string]string{"other-system": "x"}, Left: []string{p + " (busy)"}}
 	c.everything = &everythingState{State: "nodes", Started: now}
-	c.runEverything([]string{"a", "b"}, true)
+	c.runEverything(c.rollout, []string{"a", "b"}, true)
 	if e := waitEverything(t, c); e.State != "failed" || !strings.Contains(e.Text, "could try v9.9.9 first") || *restarts != 0 {
 		t.Errorf("untried build: %+v, %d restarts", e, *restarts)
 	}
 	c.everything = &everythingState{State: "nodes", Started: now}
-	c.runEverything([]string{"a", "b"}, false)
+	c.runEverything(c.rollout, []string{"a", "b"}, false)
 	if e := waitEverything(t, c); e.State != "done" || !strings.Contains(e.Text, "1 node could not be updated: "+p+" (busy)") {
 		t.Errorf("left: %+v", e)
 	}
 	c.nodes["a"].Hello.AgentVersion = "9.9.9" // from an earlier update
 	c.everything = &everythingState{State: "nodes", Started: now}
-	c.runEverything([]string{"b"}, true)
+	c.runEverything(c.rollout, []string{"b"}, true)
 	if e := waitEverything(t, c); e.State != "done" || *restarts != 1 {
 		t.Errorf("tried earlier: %+v, %d restarts", e, *restarts)
 	}

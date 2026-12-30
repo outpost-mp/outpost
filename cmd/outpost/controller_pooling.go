@@ -58,7 +58,7 @@ func (c *Controller) disablePooling() {
 	for id, n := range c.nodes {
 		pooled := len(n.Pool) > 0
 		if pooled {
-			if p := c.pipelines[id]; p != nil {
+			if p := c.pipelines[id]; p != nil && !p.release { // a release is only a copy to the node
 				p.cancel()
 				cancelled = append(cancelled, p)
 			}

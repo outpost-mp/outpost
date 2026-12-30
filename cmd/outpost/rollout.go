@@ -178,18 +178,28 @@ func (c *Controller) canaryInfoLocked(id string) canaryInfo {
 
 // startRollout updates ids one node per system first. It returns the id of the first of those nodes.
 func (c *Controller) startRollout(ids []string) (string, error) {
+	r, err := c.beginRollout(ids)
+	if err != nil {
+		return "", err
+	}
+	return r.Canary, nil
+}
+
+// beginRollout is startRollout for a caller that waits for the end: it must look at the rollout returned here, because
+// c.rollout may be somebody else's by then. The fields are written under c.mu.
+func (c *Controller) beginRollout(ids []string) (*rolloutState, error) {
 	if len(ids) == 0 {
-		return "", errors.New("no node needs an update")
+		return nil, errors.New("no node needs an update")
 	}
 	c.mu.Lock()
 	if c.rollout.running() {
 		c.mu.Unlock()
-		return "", errors.New("an update is already rolling out; wait for it to finish")
+		return nil, errors.New("an update is already rolling out; wait for it to finish")
 	}
 	keys, groups := c.platformGroupsLocked(ids)
 	if len(keys) == 0 {
 		c.mu.Unlock()
-		return "", errors.New("no node needs an update")
+		return nil, errors.New("no node needs an update")
 	}
 	run := &rolloutRun{groups: groups, serves: map[string]string{}, touched: map[string]bool{},
 		tested: map[string]string{}, version: map[string]string{}, pools: map[string]bool{}, failing: map[string]bool{}, gaveUp: map[string]bool{}}
@@ -218,7 +228,7 @@ func (c *Controller) startRollout(ids []string) (string, error) {
 		c.mu.Lock()
 		c.rollout = prev // keep the last run's record on the page
 		c.mu.Unlock()
-		return "", errors.New("could not start the first update: " + strings.Join(failures, "; "))
+		return nil, errors.New("could not start the first update: " + strings.Join(failures, "; "))
 	}
 	text := "Updating " + strings.Join(namesOf(infos), ", ") + " first"
 	if len(failures) > 0 {
@@ -230,12 +240,13 @@ func (c *Controller) startRollout(ids []string) (string, error) {
 		rest += len(groups[k])
 	}
 	c.mu.Lock()
-	c.rollout = &rolloutState{State: "canary", Canary: infos[0].id, CanaryName: infos[0].name, Version: infos[0].version, Rest: rest, Wave: idsOf(infos),
+	r := &rolloutState{State: "canary", Canary: infos[0].id, CanaryName: infos[0].name, Version: infos[0].version, Rest: rest, Wave: idsOf(infos),
 		Started: c.rollout.Started, Text: text, tested: map[string]string{}}
+	c.rollout = r
 	c.addCanariesLocked(infos)
 	c.mu.Unlock()
 	go c.runRollout(run, infos)
-	return infos[0].id, nil
+	return r, nil
 }
 
 // addCanariesLocked notes first nodes in the state the page shows.

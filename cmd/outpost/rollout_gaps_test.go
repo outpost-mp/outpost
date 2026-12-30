@@ -296,7 +296,7 @@ func TestUpdateEverythingAfterTheNodes(t *testing.T) {
 		c, restarts := everythingRig(t)
 		tc.set(c)
 		c.everything = &everythingState{State: "nodes", Started: time.Now()}
-		go c.runEverything([]string{"a"}, true)
+		go c.runEverything(c.rollout, []string{"a"}, true)
 		if tc.press != "" {
 			waitHold(t, c, "waiting")
 			if e := func() everythingState { c.mu.Lock(); defer c.mu.Unlock(); return *c.everything }(); e.Ended != nil {
