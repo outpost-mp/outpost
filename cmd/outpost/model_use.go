@@ -422,7 +422,7 @@ func (c *Controller) modelCleanupPreview(cutoff time.Time, u *modelUseStore) ([]
 			}
 			// A helper model is in use without being "loaded"; a network folder that is offline cannot serve
 			// the model again; and in Local-only mode Hugging Face cannot either.
-			if isAuxName(sm.Name) || m.Offline || (localOnly && m.Storage != "controller") {
+			if isAuxName(sm.Name) || m.kind() == kindPicture || m.Offline || (localOnly && m.Storage != "controller") {
 				continue
 			}
 			if m.CheckCopies && filesDiffer(m.Files, sm.Files) {

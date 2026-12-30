@@ -458,7 +458,11 @@ func (c *Controller) ensureSDOnNode(ctx context.Context, id string, d *ImageMode
 			return err
 		}
 		if m != nil {
-			return c.ensureModelOnNode(ctx, id, m)
+			if err = c.ensureModelOnNode(ctx, id, m); err == nil || ctx.Err() != nil {
+				return err
+			}
+			// Its files are damaged, or the network folder went away just now: a picture does not depend on it.
+			log.Printf("%s downloads %s itself: %v", c.nodeLabel(id), d.Label, explainErr(err))
 		}
 		fetch, err := c.resolveImageFiles(ctx, d)
 		if err != nil {

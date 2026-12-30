@@ -76,9 +76,10 @@ library, so that it crosses the internet once:
   New image page, stores it on the controller's own disk instead.
 
 The card shows the copy and its progress, and the model is listed on the Models page with the tag **Pictures**, where you can
-pause, resume or remove it. If the network folder is away, or the download to it is paused or has failed, a node fetches the
+pause, resume or remove it. If the network folder is away, the download to it is paused or has failed, or the copy cannot be read, a node fetches the
 model from Hugging Face itself, so a picture still gets made. A model that a node already has is not copied into the folder by
-itself: press the button for that. Models that share a text encoder each keep their own copy of it.
+itself: press the button for that. Models that share a text encoder each keep their own copy of it. A node that runs out of disk space may remove a picture model that the library
+holds, as it does with chat models, and copy it again later.
 
 ## Using the New image page
 

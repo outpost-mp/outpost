@@ -66,6 +66,8 @@ func newPictureHub(t *testing.T, c *Controller) *pictureHub {
 	return h
 }
 
+func (h *pictureHub) read() int { h.mu.Lock(); defer h.mu.Unlock(); return h.gets }
+
 func pictureStore(t *testing.T, share bool) (*Controller, *pictureHub, string, *ImageModelDef, func() []string) {
 	old := pictureWaitTick
 	pictureWaitTick = 10 * time.Millisecond
@@ -96,7 +98,7 @@ func (c *Controller) testModel(name string) ModelRec {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if m := c.models[name]; m != nil {
-		return ModelRec{Name: m.Name, Status: m.Status, Error: m.Error, Files: m.Files, Share: m.Share, HFFiles: m.HFFiles, HFRepos: m.HFRepos, Picture: m.Picture}
+		return ModelRec{Name: m.Name, Status: m.Status, Error: m.Error, Files: m.Files, Share: m.Share, Storage: m.Storage, HFFiles: m.HFFiles, HFRepos: m.HFRepos, Picture: m.Picture}
 	}
 	return ModelRec{}
 }
@@ -112,8 +114,8 @@ func TestPictureModelIsKeptInTheNetworkFolder(t *testing.T) {
 		}
 	}
 	m := c.testModel(d.Dir())
-	if m.Status != "ready" || m.Share != "s1" || !m.Picture || len(m.Files) != len(d.Files) || h.gets != len(d.Files) {
-		t.Fatalf("%d files read, %+v", h.gets, m)
+	if m.Status != "ready" || m.Share != "s1" || !m.Picture || len(m.Files) != len(d.Files) || h.read() != len(d.Files) {
+		t.Fatalf("%d files read, %+v", h.read(), m)
 	}
 	for i, f := range m.Files {
 		b, err := os.ReadFile(filepath.Join(root, d.Dir(), f.Path))
@@ -144,6 +146,13 @@ func TestPictureModelIsKeptInTheNetworkFolder(t *testing.T) {
 
 	// It is read back after a restart as what it is.
 	c.modelSavedNow(d.Dir())
+	p := c.modelRecordPath(d.Dir())
+	b, _ := os.ReadFile(p)
+	var rec map[string]any
+	json.Unmarshal(b, &rec)
+	delete(rec, "hf_repos") // an older version does not know them, and saved the record
+	b, _ = json.Marshal(rec)
+	os.WriteFile(p, b, 0o644)
 	c.mu.Lock()
 	c.models = map[string]*ModelRec{}
 	c.mu.Unlock()
@@ -160,7 +169,7 @@ func TestPictureModelWithoutANetworkFolder(t *testing.T) {
 	if err := c.ensureSDOnNode(ctx, "n", d); err != nil {
 		t.Fatal(err)
 	}
-	if s := seen(); len(s) != 1 || !strings.HasPrefix(s[0], "model.fetch") || h.gets != 0 || strings.Contains(s[0], "repoPath") {
+	if s := seen(); len(s) != 1 || !strings.HasPrefix(s[0], "model.fetch") || h.read() != 0 || strings.Contains(s[0], "repoPath") {
 		t.Fatalf("sent %v", s)
 	}
 	req := httptest.NewRequest("POST", "/", nil)
@@ -178,7 +187,8 @@ func TestPictureModelWithoutANetworkFolder(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(c.modelsStoreDir(), d.Dir(), c.testModel(d.Dir()).Files[0].Path)); err != nil {
 		t.Error(err)
 	}
-	if c.freeControllerCopy("n", d.Dir()); c.testModel(d.Dir()).Status != "ready" {
+	c.freeControllerCopy("n", d.Dir())
+	if m := c.testModel(d.Dir()); m.Storage != "controller" {
 		t.Error("the copy was freed: there is no way back for it")
 	}
 }
@@ -186,7 +196,9 @@ func TestPictureModelWithoutANetworkFolder(t *testing.T) {
 // Trouble with the library's copy does not stop a picture: the node fetches the model itself.
 func TestPictureModelFallsBackToTheNode(t *testing.T) {
 	c, h, _, d, seen := pictureStore(t, true)
+	h.mu.Lock()
 	h.fail = true
+	h.mu.Unlock()
 	if err := c.ensureSDOnNode(context.Background(), "n", d); err != nil {
 		t.Fatal(err)
 	}
@@ -215,6 +227,23 @@ func TestPictureModelFallsBackToTheNode(t *testing.T) {
 	}
 	if s := seen(); len(s) != 3 || !strings.HasPrefix(s[1], "model.fetch") || !strings.HasPrefix(s[2], "model.fetch") {
 		t.Errorf("the folder away, then other files: %v", s)
+	}
+}
+
+// A copy that cannot be sent (its files are damaged, or the folder went away just now) is no reason to make no picture.
+func TestPictureModelThatCannotBeCopied(t *testing.T) {
+	c, _, _, d, _ := pictureStore(t, true)
+	seen := sdNode(t, c, "n", func(kind string) string {
+		if kind == "model.push" {
+			return "the copy is damaged"
+		}
+		return ""
+	})
+	if err := c.ensureSDOnNode(context.Background(), "n", d); err != nil {
+		t.Fatal(err)
+	}
+	if s := seen(); len(s) != 2 || !strings.HasPrefix(s[0], "model.push") || !strings.HasPrefix(s[1], "model.fetch") {
+		t.Errorf("sent %v", s)
 	}
 }
 

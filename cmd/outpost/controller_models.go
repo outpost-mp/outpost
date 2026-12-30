@@ -507,6 +507,7 @@ func (c *Controller) loadModels() {
 			m.Files, m.HFFiles, m.Status, m.WaitNet, m.Repo = nil, nil, "failed", false, "" // nothing left that Retry could work from
 			m.Error = "the saved file list of this model is damaged; remove the model and add it again"
 		}
+		m.fillPictureRepos()
 		resume := m.ResumeOnStart
 		m.ResumeOnStart = false // the mark is for this start only (markDownloadsForResume)
 		if m.Status == "downloading" && m.Storage != "direct" && resume {

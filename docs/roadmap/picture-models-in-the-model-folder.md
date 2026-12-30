@@ -19,5 +19,8 @@ never got a copy.
 - **The folder scan** counts files of any type in an `img-<id>` folder; elsewhere it still looks only at GGUF files. Without
   this the encoders in safetensors files would have looked deleted two minutes after the download.
 
+**Going back to an older Outpost:** nothing is deleted, but that version lists these records as chat models, and marks those in
+a network folder as failed. After updating again, press **Retry** on them.
+
 **Choices:** each model keeps its own copy of a shared encoder (simple to remove, some disk space lost); a model that a node
 already has is not copied back into the folder.

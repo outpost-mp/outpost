@@ -36,6 +36,18 @@ func (m *ModelRec) repoOf(i int) string {
 	return m.Repo
 }
 
+// fillPictureRepos puts back the repositories of a record that an older version of Outpost saved without them.
+func (m *ModelRec) fillPictureRepos() {
+	d := imageModel(strings.TrimPrefix(m.Name, "img-"))
+	if m.Source != sourcePicture || d == nil || len(m.HFRepos) == len(m.HFFiles) || len(d.Files) != len(m.HFFiles) {
+		return
+	}
+	m.HFRepos = nil
+	for _, f := range d.Files {
+		m.HFRepos = append(m.HFRepos, f.Repo)
+	}
+}
+
 // imageStored is what the New image page says about the library's copy.
 type imageStored struct {
 	Status     string `json:"status"`
@@ -53,6 +65,9 @@ func (c *Controller) imageStoredLocked(d *ImageModelDef) *imageStored {
 		return nil
 	}
 	s := &imageStored{Status: m.Status, BytesDone: m.BytesDone, BytesTotal: m.BytesTotal, Error: m.Error, Offline: m.Offline}
+	if m.Share != "" {
+		s.Folder = "(removed in Settings)"
+	}
 	for _, sh := range c.settings.ModelShares {
 		if sh.ID == m.Share {
 			s.Folder = sh.Name
@@ -105,7 +120,7 @@ func (c *Controller) storePicture(ctx context.Context, d *ImageModelDef, again b
 		return old, nil
 	}
 	if old != nil { // from another version's list, or in a network folder that is no longer set
-		m.Stale, m.running = staleFiles(old, m), old.running
+		m.Stale, m.running, m.Pinned, m.PinnedAt = staleFiles(old, m), old.running, old.Pinned, old.PinnedAt
 	}
 	m.setKindFlags()
 	c.placeDownloadLocked(m)
