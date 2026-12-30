@@ -1774,7 +1774,7 @@ func (c *Controller) chatNodeVision(id string) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	m := c.models[name]
-	return name != "" && m != nil && m.hasVision()
+	return name != "" && m != nil && m.hasVision() && !c.noPicturesLocked(id, name)
 }
 
 // nodeMayBecomeReady reports whether any connected, unpaused node with a model

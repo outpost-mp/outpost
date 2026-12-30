@@ -141,7 +141,7 @@ func (c *Controller) onlyAlwaysReadyLocked(id string) string {
 			return false
 		}
 		ok, _ := c.roleServesLocked(cfg, need, hb.LoadedModel) // a loaded fallback fills the role too
-		return ok
+		return ok && !(need == needVision && c.noPicturesLocked(node, hb.LoadedModel))
 	}
 	for _, cfg := range roleLineup(c.settings.Roles) {
 		need := roleNeed(cfg.Role)

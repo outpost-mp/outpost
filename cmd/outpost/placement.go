@@ -353,7 +353,7 @@ func (c *Controller) roleStatusLocked() []RoleStatus {
 			}
 			if need := roleNeed(cfg.Role); need != "" {
 				ok, fb := c.roleServesLocked(cfg, need, hb.LoadedModel)
-				if !ok {
+				if !ok || need == needVision && c.noPicturesLocked(id, hb.LoadedModel) {
 					continue
 				}
 				rn := RoleNode{Node: id, Name: n.Name, Model: hb.LoadedModel, Fallback: fb}

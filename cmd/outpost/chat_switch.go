@@ -382,6 +382,13 @@ func (c *Controller) planOnNodeFilter(id string, n *NodeRec, hb *Heartbeat, need
 	other := false
 	for _, o := range opts {
 		if o.Fit == fitNo || (only != "" && o.Name != only) {
+			if o.Name == only && o.BuildNote != "" {
+				return nil, "it " + o.BuildNote
+			}
+			continue
+		}
+		// A model whose pictures do not work there does not answer a message with a picture.
+		if need == needVision && (o.BuildNote != "" || c.noPicturesLocked(id, o.Name)) {
 			continue
 		}
 		switch {
@@ -567,7 +574,7 @@ func (c *Controller) chatSwitch(ctx context.Context, chatID, pref string, hist [
 	for _, id := range c.workerNodes() {
 		c.mu.Lock()
 		hb := c.peekLiveLocked(id).hb
-		ok := hb != nil && c.servesNeedLocked(cfg, need, hb.LoadedModel)
+		ok := hb != nil && c.servesNeedLocked(cfg, need, hb.LoadedModel) && !(need == needVision && c.noPicturesLocked(id, hb.LoadedModel))
 		c.mu.Unlock()
 		if ok {
 			return need, "", nil // a suitable model is loaded: nothing to do
@@ -677,6 +684,9 @@ func (c *Controller) chatSwitch(ctx context.Context, chatID, pref string, hist [
 		return need, "", &ChatMsg{Role: "assistant", Error: "stopped"}
 	case err != nil:
 		failed := fmt.Sprintf("Could not load %s on %s (%v)", plan.Label, plan.NodeName, err)
+		return c.loadFallbackAfter(ctx, chatID, need, chain, plan, failed, admin, mode)
+	case need == needVision && c.cameUpWithoutPictures(plan):
+		failed := fmt.Sprintf("%s runs on %s without pictures, because its picture part did not load there", plan.Label, plan.NodeName)
 		return c.loadFallbackAfter(ctx, chatID, need, chain, plan, failed, admin, mode)
 	case fbWhy != "":
 		return need, fmt.Sprintf("Loaded the fallback %s on %s for this %s message: %s.", plan.Label, plan.NodeName, need, fbWhy), nil

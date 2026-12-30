@@ -464,8 +464,14 @@ func (c *Controller) loadPipeline(ctx context.Context, id string, ml ModelLoad) 
 }
 
 // runtimeCtxFor is ctx for the install of llama.cpp for a model: one that needs a special build gets the newest release,
-// not the settled one.
-func runtimeCtxFor(ctx context.Context, model string) context.Context {
+// not the settled one. One that needs a certain build or newer gets the newest when the settled one is older.
+func (c *Controller) runtimeCtxFor(ctx context.Context, model string) context.Context {
+	c.mu.Lock()
+	need := c.llamaNeedLocked(model).top()
+	c.mu.Unlock()
+	if need > 0 {
+		ctx = wantAtLeastBuild(ctx, need)
+	}
 	if ce := catalogEntry(model); ce != nil && ce.NeedsBuild != "" {
 		return wantNewestBuild(ctx)
 	}
@@ -488,6 +494,9 @@ func (c *Controller) loadPipelineOn(ctx context.Context, id string, ml ModelLoad
 	}
 	if m.Format == modelFormatHF { // a Hugging Face folder model: vLLM, not llama.cpp (controller_vllm.go)
 		return c.loadVLLMPipeline(ctx, id, m, ml)
+	}
+	if err := c.buildRefusal(ctx, id, ml.Name); err != nil {
+		return err // before anything is downloaded
 	}
 	// 1. llama.cpp (one build across a pool, so the RPC protocol matches)
 	c.mu.Lock()
@@ -523,7 +532,7 @@ func (c *Controller) loadPipelineOn(ctx context.Context, id string, ml ModelLoad
 	}
 	pr.build, pr.stage = build, "install"
 	c.setFreshBuild(id, nil)
-	if err := c.installRuntimeOn(runtimeCtxFor(ctx, ml.Name), id, build); err != nil {
+	if err := c.installRuntimeOn(c.runtimeCtxFor(ctx, ml.Name), id, build); err != nil {
 		return err
 	}
 	fresh := c.takeFreshBuild(id) // set when this load switched the node to another llama.cpp build

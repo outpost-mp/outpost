@@ -32,9 +32,11 @@ type LoadOption struct {
 	SpeedNote string  `json:"speed_note,omitempty"`   // e.g. "Expect ~7.9 tok/s (...)", with a plain warning when slow
 	// ExpertsInRAM: a mixture-of-experts model that runs with its experts, or those that do not fit the GPU, in system RAM and the rest in VRAM (the node does that on its own when it loads it).
 	ExpertsInRAM bool `json:"experts_in_ram,omitempty"`
-	shape        *ModelShape
-	other        bool  // OnNode, but that copy is of another file under this name (model_other_copy.go)
-	ramOnly      int64 // the part of Need that stays in system RAM on a node with a GPU
+	// BuildNote says what the node's llama.cpp is too old for: the whole model (Fit is then "no") or its pictures.
+	BuildNote string `json:"build_note,omitempty"`
+	shape     *ModelShape
+	other     bool  // OnNode, but that copy is of another file under this name (model_other_copy.go)
+	ramOnly   int64 // the part of Need that stays in system RAM on a node with a GPU
 }
 
 // need is Need as the fit check takes it.
@@ -88,6 +90,7 @@ func (c *Controller) loadOptionsTarget(id string, maxRecommended int, target flo
 		catalog[cat[i].ID] = &cat[i]
 	}
 	var opts []LoadOption
+	top := c.llamaCeilingLocked(n)
 	add := func(o LoadOption) {
 		o.OnNode = onNode[o.Name]
 		o.other = o.OnNode && c.otherCopyLocked(id, c.models[o.Name])
@@ -96,6 +99,14 @@ func (c *Controller) loadOptionsTarget(id string, maxRecommended int, target flo
 		o.Fit = fitNo
 		if buildOK {
 			o.Fit = n.fitFor(need, vram, ram)
+		}
+		needs := c.llamaNeedLocked(o.Name)
+		if o.BuildNote = cannotLoadText(needs, top); o.BuildNote != "" {
+			o.Fit = fitNo
+		} else if o.Fit != fitNo {
+			if o.BuildNote = noPicturesText(needs, top); o.BuildNote != "" {
+				o.Vision = false
+			}
 		}
 		opts = append(opts, o)
 	}
@@ -163,6 +174,7 @@ func loadGroupOrder(g string) int {
 // handleLoadOptions answers GET /api/nodes/{id}/load-options for the Load model dialog.
 func (c *Controller) handleLoadOptions(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	c.lookUpCompat()
 	var target float64
 	if v := r.URL.Query().Get("target_tps"); v != "" {
 		t, err := strconv.ParseFloat(v, 64)

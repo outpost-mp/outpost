@@ -303,7 +303,7 @@ var controllerMapKeys = map[string]string{
 	"catShapes": "catalog model", "joinCodes": "join code", "loginFails": "sign-in key", "loginBusy": "sign-in key",
 	"jobs": "job", "forgotten": "deleted item", "releases": "platform", "models": "model", "runtimes": "llama.cpp variant",
 	"tasks": "task", "modelServes": "model", "releasing": "model", "projects": "project", "chats": "chat",
-	"apiLoads": "model", "apiFails": "model", "kvRecs": "chat",
+	"picFail": "model and llama.cpp build", "apiLoads": "model", "apiFails": "model", "kvRecs": "chat",
 }
 
 var controllerNodeMapsAllowed = []string{"nodes", "lives", "pipelines", "repinAcks"}
