@@ -24,7 +24,7 @@ With OUTPOST_LAB_PASSWORD (and OUTPOST_LAB_USER; default the admin) the read-onl
 pages are clicked through too, and signs out at the end. Writes stay blocked. Saved model calls (other people's
 prompts) and the settings export (keys) are never opened (WITHHELD).
 
-Writes <outdir>/report.json and report.txt plus a screenshot per page and mode (dark, light, phone).
+Writes <outdir>/report.json, report.txt and short.txt (the last two hold nothing of the cluster's: lab_scrub.py) plus a screenshot per page and mode (dark, light, phone).
 Env: UIPASS_PAGES (comma list to limit pages), UIPASS_MAX_CLICKS (per page, default 300), UIPASS_DEPTH
 (how many levels below the page's own controls to go: menu items, then the dialog one opens; default 2), UIPASS_WORKERS (pages clicked through at the same time, default 3).
 """
@@ -33,9 +33,12 @@ from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlparse
 from playwright.sync_api import sync_playwright
 
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))  # -I leaves it out
+import lab_scrub
+
 URL = (os.environ.get("OUTPOST_URL") or os.environ["OUTPOST_LAB_URL"]).rstrip("/")
 TOKEN = (os.environ.get("OUTPOST_TOKEN") or os.environ["OUTPOST_LAB_TOKEN"]).strip()
-SESSION = "" if os.environ.get("UIPASS_OWN") else os.environ.get("UIPASS_SESSION", "")  # the signed-in session's cookie value; main() sets it, workers inherit it
+SESSION = "" if os.environ.get("UIPASS_OWN") else os.environ.get("UIPASS_SESSION", "")  # the signed-in session's cookie, name=value; main() sets it, workers inherit it
 WITHHELD = re.compile(r"/api/(calls(/.*)?|config/export)")
 FINGERPRINT = os.environ.get("OUTPOST_LAB_FINGERPRINT", "").replace(":", "").strip().lower()
 OUT = (sys.argv[1] if len(sys.argv) > 1 else "uipass-out").rstrip("/") + "/"
@@ -61,6 +64,7 @@ def short(u):
 MAX_CLICKS = int(os.environ.get("UIPASS_MAX_CLICKS", "300"))
 WORKERS = int(os.environ.get("UIPASS_WORKERS", "3"))
 PAGE_MINUTES = 60
+SHORT = 30  # kinds of finding listed in the log
 PARENT = os.getppid()  # a worker whose run was stopped stops too
 OWN = json.loads(os.environ.get("UIPASS_OWN") or "null")
 # What may be sent to an item of our own: (kind, last part of /api/<kind>/<id>/<last>, method) and the body fields it may
@@ -175,9 +179,9 @@ class Pass:
             self.withheld.append(path)
             return route.fulfill(status=404, content_type="application/json", body='{"error":"not opened by the click-through"}')
         h = {k: v for k, v in req.headers.items() if k.lower() != "cookie"}
-        h.update({"cookie": "outpost_session=" + SESSION} if SESSION else {"authorization": "Bearer " + TOKEN})
+        h.update({"cookie": SESSION} if SESSION else {"authorization": "Bearer " + TOKEN})
         try:
-            if path == "/api/state/events":  # session-only stream: the page falls back to polling /api/state
+            if path == "/api/state/events" and not SESSION:  # session-only stream: the page falls back to polling /api/state
                 return route.abort()
             if not path.startswith("/api/") or path.endswith("/events"):
                 return route.continue_(headers=h)
@@ -369,7 +373,7 @@ def crawl_page(p, page, report, save):
             path[0] = {**path[0], "late": True}
             last.append(path)
             continue
-        row = {"page": page, "parent": " > ".join(name(x) for x in path[:-1]), "el": c}
+        row = {"page": page, "parent": " > ".join(name(x) for x in path[:-1]), "parents": path[:-1], "el": c}
         rows.append(row)
         if SKIP_TEXT.match(c["text"]) or (c["href"].startswith("http") and not same_origin(c["href"])):
             row["result"] = "skipped (sign out or off-site link)"
@@ -492,7 +496,7 @@ def start(pw, args, insecure, mode):
     b = pw.chromium.launch(args=args, env=browser_env())
     ctx = b.new_context(ignore_https_errors=insecure, viewport={"width": w, "height": h}, color_scheme=scheme, accept_downloads=True)  # the UI has no service worker, which would slip past the block below
     if SESSION:  # for the event streams, which the browser opens itself
-        ctx.add_cookies([{"name": "outpost_session", "value": SESSION, "url": URL, "httpOnly": True, "secure": True, "sameSite": "Strict"}])
+        ctx.add_cookies([{"name": SESSION.split("=", 1)[0], "value": SESSION.split("=", 1)[1], "url": URL, "httpOnly": True, "secure": True, "sameSite": "Strict"}])
     p = Pass(ctx, name)
     p.goto("chat")
     p.ls = p.pg.evaluate("Object.fromEntries(Object.entries(localStorage))")
@@ -500,13 +504,14 @@ def start(pw, args, insecure, mode):
 
 
 def sign_in():
-    """Sign in with the lab password over the pinned connection; the session's cookie value. Never retried: a wrong
+    """Sign in with the lab password over the pinned connection; the session's cookie, name=value. Never retried: a wrong
     password counts towards the controller's lockout."""
     if PIN["insecure"]:
         sys.exit("OUTPOST_LAB_PASSWORD needs OUTPOST_LAB_FINGERPRINT: the password is not sent to an unchecked controller")
     body = json.dumps({"name": os.environ.get("OUTPOST_LAB_USER", ""), "password": os.environ["OUTPOST_LAB_PASSWORD"]}).encode()
     status, rh, _ = fetch_pinned("POST", URL + "/api/login", {"Content-Type": "application/json", "Origin": ORIGIN}, body)
-    m = re.search(r"outpost_session=([^;]+)", next((v for k, v in rh.items() if k.lower() == "set-cookie"), ""))
+    # under the name the controller gave it: the browser sends its own jar on the event streams, whatever a route says
+    m = re.search(r"((?:__Host-)?outpost_session=[^;]+)", next((v for k, v in rh.items() if k.lower() == "set-cookie"), ""))
     if status != 200 or not m:
         sys.exit(f"signing in with OUTPOST_LAB_PASSWORD answered {status}; unset it to run with the token only")
     return m[1]
@@ -514,7 +519,7 @@ def sign_in():
 
 def sign_out():
     try:
-        status, _, _ = fetch_pinned("POST", URL + "/api/logout", {"Content-Type": "application/json", "Origin": ORIGIN, "cookie": "outpost_session=" + SESSION}, b"{}")
+        status, _, _ = fetch_pinned("POST", URL + "/api/logout", {"Content-Type": "application/json", "Origin": ORIGIN, "cookie": SESSION}, b"{}")
     except Exception as e:
         status = str(e)[:100]
     if status != 200:
@@ -590,6 +595,7 @@ def run(args, insecure):
         for mode in MODES:
             b, p = start(pw, args, insecure, mode)
             if parts is None:
+                names = own_names()  # now, before the pages change anything
                 pages, st = pages_to_visit(p)
                 report["version"] = st.get("version") or st.get("controller_version") or ""
                 parts = pool.map(run_worker, enumerate(pages))  # clicks run beside the page loads below
@@ -604,39 +610,73 @@ def run(args, insecure):
                 report["loads"].append({**row, **p.drain()})
             session_only.update(p.session_only)
             b.close()
+        names |= own_names()  # and what appeared during the run
         for part in parts:
             report["pages"].update(part["pages"]); report["rows"] += part["rows"]; session_only.update(part["session_only"])
     report["session_only"] = sorted(session_only)  # 404 in the page, not a failure
-    with open(OUT + "report.json", "w") as f:
+    with open(OUT + "report.json", "w") as f:  # everything, for whoever is on the runner; it is not uploaded
         json.dump(report, f, indent=1)
+    write_report(report, lab_scrub.Scrub(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "web"), names))
+
+
+def own_names():
+    """Every chat title, machine name and the like the controller knows, so that the report can leave them out."""
+    h = {"cookie": SESSION} if SESSION else {"authorization": "Bearer " + TOKEN}
+    names = set()
+    for path in ("state", "chats", "projects", "users", "skills", "connectors", "groups", "me"):
+        try:
+            status, _, body = fetch_pinned("GET", URL + "/api/" + path, h)
+            if status == 200:
+                lab_scrub.private_names(json.loads(body), names)
+        except Exception:
+            pass  # control text is left out anyway unless it is the web UI's own
+    return names
+
+
+def write_report(report, scrub):
+    """report.txt (the whole list) and short.txt (the same findings, grouped, for the log). Both may leave the lab:
+    nothing of the cluster's goes into them (lab_scrub.py)."""
     lines = [f"version {report.get('version')}", "signed in with " + ("a session" if SESSION else "an API token")]
+    groups = {}  # problem -> where it was seen
+
+    def found(who, probs):
+        lines.append(who + ": " + "; ".join(probs))
+        for what in probs:
+            groups.setdefault(what, []).append(who)
+
     for l in report["loads"]:
         probs = [f"overflow {l['overflow_px']}px"] if l["overflow_px"] > 1 else []
-        probs += l["errors"] + l["bad"]
+        probs += [scrub.text(x) for x in l["errors"] + l["bad"]]
         if probs:
-            lines.append(f"LOAD {l['page']} [{l['mode']}]: " + "; ".join(probs))
+            found(f"LOAD {scrub.page(l['page'])} [{l['mode']}]", probs)
     for r in report["rows"]:
         el = r.get("el", {})
-        who = f"{r['page']} :: {(r['parent'] + ' > ') if r.get('parent') else ''}{name(el) if el else ''}"
+        path = r.get("parents", []) + ([el] if el else [])
+        who = f"{scrub.page(r['page'])} :: " + " > ".join(scrub.control(c) for c in path)
         probs = []
         if r.get("flag"): probs.append(r["flag"])
-        if str(r.get("result", "")).startswith(("click failed", "crawl error")): probs.append(r["result"])
-        probs += r.get("errors", []) + r.get("bad", [])
+        if str(r.get("result", "")).startswith(("click failed", "crawl error")): probs.append(scrub.text(r["result"]))
+        probs += [scrub.text(x) for x in r.get("errors", []) + r.get("bad", [])]
         if probs:
-            lines.append("CLICK " + who + ": " + "; ".join(probs))
+            found("CLICK " + who, probs)
     gone = [r for r in report["rows"] if r.get("result") == "gone"]
     if gone:
-        lines.append(f"not reached ({len(gone)}): " + "; ".join(sorted({f"{r['page']} {r['el'].get('text') or r['el'].get('label') or r['el'].get('id')}" for r in gone})[:40]))
-    lines.append("session-only routes, not tested: " + (", ".join(report["session_only"]) or "none"))
+        lines.append(f"not reached ({len(gone)}): " + "; ".join(sorted({f"{scrub.page(r['page'])} {scrub.control(r['el'])}" for r in gone})[:40]))
+    lines.append("session-only routes, not tested: " + (", ".join(sorted({scrub.text(x) for x in report["session_only"]})) or "none"))
     for pg, x in report["pages"].items():
-        lines.append(f"page {pg}: {x['clicks']} clicks, {x['found']} controls found, {x['dropped']} over the limit and not clicked, {x['seconds']} s")
+        lines.append(f"page {scrub.page(pg)}: {x['clicks']} clicks, {x['found']} controls found, {x['dropped']} over the limit and not clicked, {x['seconds']} s")
     sent = [w for r in report["rows"] + report["loads"] for w in r.get("writes", [])]
     if OWN:
         lines.append(f"writes sent to our own items: {len(sent)}, refused: {sum(1 for w in sent if w >= '4')}")
     n = sum(1 for r in report["rows"] if r.get("result") != "gone" and not str(r.get("result", "")).startswith(("skipped", "crawl error", "click failed")))
     lines.append(f"{n} clicks over {len(report['pages'])} pages")
-    lines = [re.sub(r"\b\d{1,3}(\.\d{1,3}){3}\b", "<ip>", l) for l in lines]  # the sessions list shows addresses
-    open(OUT + "report.txt", "w").write("\n".join(lines) + "\n")
+    with open(OUT + "report.txt", "w") as f:
+        f.write("\n".join(lines) + "\n")
+    short = [f"{len(at)} x {what} (first: {at[0]})" for what, at in sorted(groups.items(), key=lambda g: -len(g[1]))]
+    if len(short) > SHORT:
+        short = short[:SHORT] + [f"and {len(short) - SHORT} more kinds: see report.txt"]
+    with open(OUT + "short.txt", "w") as f:
+        f.write("".join(x + "\n" for x in short))
     if not os.environ.get("UIPASS_QUIET"):
         print("\n".join(lines[-60:]))
 
