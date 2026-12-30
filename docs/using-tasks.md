@@ -876,7 +876,9 @@ report or routed message, and needs a model that can call tools.
 and to start one on a branch, with inputs. It works with GitHub Actions on the project's own repository (the token needs
 *Actions* read and write), and with a second server for checks that run elsewhere, such as a mirror on your own Gitea or
 Forgejo: an admin who owns the project picks a saved HTTP API and the repository there under **Project settings →
-Workflows on another server**. What that server ran on a pull request's commit is shown beside the other checks. Starting
+Workflows on another server**. What that server ran on a pull request's commit is shown beside the other checks. Outpost
+looks at the newest 50 runs there: when the server has more and does not pick out the commit's own (older Gitea and Forgejo
+versions only list the newest jobs), its result counts as unknown and the merge card always comes. Starting
 shows a card with the workflow, branch and every input (or runs without it, see below), only for a message you typed;
 it is recorded in the audit log, and the token never reaches a model.
 

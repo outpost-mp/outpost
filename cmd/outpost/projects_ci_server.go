@@ -22,6 +22,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -124,9 +125,13 @@ type workflowRun struct {
 	Number                        int
 }
 
-// Runs lists recent runs, newest first. branch and sha narrow the list when given.
-func (s workflowServer) Runs(ctx context.Context, branch, sha string) ([]workflowRun, error) {
-	q := url.Values{"per_page": {"50"}, "limit": {"50"}} // GitHub's name and Gitea's
+// runsPage is how many runs are asked for at once; a server may give fewer.
+const runsPage = 50
+
+// Runs lists recent runs, newest first. branch and sha narrow the list when given. cut is how many runs of the
+// server were looked at when it has more than those, else 0: a run that is not in the list may then still exist.
+func (s workflowServer) Runs(ctx context.Context, branch, sha string) (runs []workflowRun, cut int, err error) {
+	q := url.Values{"per_page": {strconv.Itoa(runsPage)}, "limit": {strconv.Itoa(runsPage)}} // GitHub's name and Gitea's
 	if branch != "" {
 		q.Set("branch", branch)
 	}
@@ -149,21 +154,25 @@ func (s workflowServer) Runs(ctx context.Context, branch, sha string) ([]workflo
 		Number     int    `json:"run_number"`
 	}
 	var list struct {
-		Runs []run `json:"workflow_runs"`
+		Total *int  `json:"total_count"`
+		Runs  []run `json:"workflow_runs"`
 	}
 	jobs := false
 	status, b, err := s.do(ctx, http.MethodGet, "/actions/runs?"+q.Encode(), nil)
 	if status == 404 {
 		jobs = true // older Gitea and Forgejo list runs under this name only
-		status, b, err = s.do(ctx, http.MethodGet, "/actions/tasks?limit=50", nil)
+		status, b, err = s.do(ctx, http.MethodGet, "/actions/tasks?limit="+strconv.Itoa(runsPage), nil)
 	}
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	if json.Unmarshal(b, &list) != nil {
-		return nil, fmt.Errorf("%s's list of runs could not be read (HTTP %d)", s.name, status)
+	if json.Unmarshal(b, &list) != nil || list.Runs == nil && list.Total == nil { // {} is no empty list
+		return nil, 0, fmt.Errorf("%s's list of runs could not be read (HTTP %d)", s.name, status)
 	}
-	var out []workflowRun
+	// The count is the server's own, and tells a full page from the whole list where the server sends it.
+	if n := len(list.Runs); list.Total != nil && *list.Total > n || n >= runsPage && (list.Total == nil || *list.Total != n) {
+		cut = n
+	}
 	for _, r := range list.Runs {
 		r.SHA = firstNonEmpty(r.SHA, r.CommitSHA)
 		if (branch != "" && r.Branch != branch) || (sha != "" && r.SHA != sha) { // not every server filters
@@ -178,10 +187,10 @@ func (s workflowServer) Runs(ctx context.Context, branch, sha string) ([]workflo
 		if jobs {
 			job = r.Name
 		}
-		out = append(out, workflowRun{Name: firstNonEmpty(file, id, r.Name, r.Title), Job: job, Event: r.Event, Branch: r.Branch, SHA: r.SHA,
+		runs = append(runs, workflowRun{Name: firstNonEmpty(file, id, r.Name, r.Title), Job: job, Event: r.Event, Branch: r.Branch, SHA: r.SHA,
 			State: firstNonEmpty(r.Conclusion, r.Status), URL: firstNonEmpty(r.URL, r.OtherURL), Number: r.Number})
 	}
-	return out, nil
+	return runs, cut, nil
 }
 
 var workflowDirs = []string{".gitea/workflows", ".forgejo/workflows", ".github/workflows"}
