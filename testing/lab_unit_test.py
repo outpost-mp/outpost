@@ -27,6 +27,7 @@ import bench_history
 import grade_tasks
 import lab_bench
 import lab_datadir
+import lab_features
 import lab_install
 import lab_issue
 import lab_pool
@@ -260,6 +261,39 @@ def result(**kw):
     return {**rec, **kw}
 
 
+class GraphicsCards(unittest.TestCase):
+    """testing/lab_features.py: what counts as a graphics card a node cannot use."""
+
+    def check(self, hello, heartbeat=None, prefs=None):
+        said = []
+        lab = types.SimpleNamespace(say=lambda *a: None, fail=said.append)
+        lab_features.check_gpus(lab, [{"name": "a", "hello": hello, "heartbeat": heartbeat or {}, "load_prefs": prefs}], ["off"])
+        return said
+
+    def test_what_fails(self):
+        card = [{"name": "RTX", "vendor": "nvidia"}]
+        cuda, cpu = {"variant": "linux-x64-cuda"}, {"variant": "linux-x64-cpu"}
+        self.assertEqual(self.check({"gpus": card, "os": "linux", "runtime": cuda}), [])
+        self.assertEqual(self.check({"os": "linux", "runtime": cpu}), [])  # a node without a card
+        self.assertIn("not found", self.check({"missing_gpus": card})[0])
+        self.assertIn("not usable", self.check({"gpu_trouble": "driver updated"})[0])
+        self.assertIn("without the graphics card", self.check({"gpus": card}, {"loaded_without_gpu": True, "loaded_model": "m"})[0])
+        self.assertIn("processor-only", self.check({"gpus": card, "os": "windows", "runtime": cpu})[0])
+        self.assertEqual(self.check({"gpus": card, "os": "linux", "runtime": cpu}, prefs={"gpu_layers": "0"}), [])
+        self.assertEqual(self.check({"gpus": card, "os": "linux", "runtime": cpu, "gpu_check": {"slower": True}}), [])
+
+
+class FixRoundTask(unittest.TestCase):
+    def test_the_tests_can_all_pass(self):
+        """The long fix-round check asks a model to pass tests that one solution here passes."""
+        src = os.path.join(os.path.dirname(os.path.abspath(__file__)), "lab_checks", "fix_rounds")
+        with tempfile.TemporaryDirectory() as d:
+            shutil.copy(os.path.join(src, "test_ledger.py"), d)
+            shutil.copy(os.path.join(src, "ledger_reference.py"), os.path.join(d, "ledger.py"))
+            r = subprocess.run([sys.executable, "-B", "-m", "unittest", "test_ledger"], cwd=d, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr[-2000:])
+
+
 class BenchHistory(unittest.TestCase):
     def slower(self, history, **kw):
         return [(r[0], r[4]) for r in bench_history.compare(history, result(**kw))]
@@ -475,6 +509,23 @@ class SoakJudging(unittest.TestCase):
         s.call = lambda *a, **k: (409, {"error": "the node is offline"})
         self.assertFalse(s.post("/api/nodes/n/load", "unload", {}, fine="already setting up a model"))
         self.assertEqual(len(s.failures), 2)
+
+    def test_unload_while_the_node_is_away(self):
+        """The refused Unload of an offline node must leave its saved load settings (PR 1219)."""
+        prefs = {"name": "m", "ctx": 4096}
+
+        def run(after, unload=409):
+            s = lab_soak.Soak(types.SimpleNamespace(say=lambda *a: None))
+            seen = iter([{"id": "n", "online": False}])
+            node = {"id": "n", "online": True, "load_prefs": after, "heartbeat": {"loaded_model": "m", "inference_ready": True}}
+            s.state = lambda: {"nodes": [next(seen, node)]}
+            s.call = lambda method, path, *a, **k: (unload if path.endswith("unload") else 200, {})
+            return s.unload_while_away("n", "m", prefs), s.failures
+        self.assertEqual(run(dict(prefs)), (True, []))
+        done, failures = run(None)
+        self.assertIn("name 'm' is now None", failures[0])
+        done, failures = run(dict(prefs), unload=500)
+        self.assertIn("returned 500", failures[0])
 
     def test_upgrade_hours(self):
         day = 1_800_000_000 // 86400 * 86400

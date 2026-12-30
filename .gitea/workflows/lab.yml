@@ -136,6 +136,9 @@ jobs:
           OUTPOST_LAB_PROXMOX_URL: ${{ github.event_name == 'workflow_dispatch' && contains(github.event.inputs.stages, 'round') && github.event.inputs.cluster != 'lab2' && secrets.OUTPOST_LAB_PROXMOX_URL || '' }}
           OUTPOST_LAB_PROXMOX_TOKEN: ${{ github.event_name == 'workflow_dispatch' && contains(github.event.inputs.stages, 'round') && github.event.inputs.cluster != 'lab2' && secrets.OUTPOST_LAB_PROXMOX_TOKEN || '' }}
           OUTPOST_LAB_PROXMOX_FINGERPRINT: ${{ github.event_name == 'workflow_dispatch' && contains(github.event.inputs.stages, 'round') && github.event.inputs.cluster != 'lab2' && secrets.OUTPOST_LAB_PROXMOX_FINGERPRINT || '' }}
+          # The live tier's pull request checks make throwaway repositories on this server (testing/LAB.md). By hand, main cluster.
+          OUTPOST_LAB_GITEA_URL: ${{ vars.OUTPOST_LAB_GITEA_URL || github.server_url }}
+          OUTPOST_LAB_GITEA_TOKEN: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.cluster != 'lab2' && secrets.OUTPOST_LAB_GITEA_TOKEN || '' }}
           OUTPOST_LAB_SNAPSHOT_VMS: ${{ vars.OUTPOST_LAB_SNAPSHOT_VMS }}
           OUTPOST_LAB_UPDATE_NODE: ${{ github.event.inputs.update_node }}
           OUTPOST_LAB_POOL_MAIN: ${{ github.event.inputs.pool_main }}
