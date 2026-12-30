@@ -47,7 +47,7 @@ var notifyEvents = []struct {
 	{"plan", "A plan is ready to approve"},
 	{"done", "A task finished"},
 	{"failed", "A task or thread failed"},
-	{"cap", "The spending cap paused a task"},
+	{"cap", "A task paused (spending cap, or Claude unavailable)"},
 	{"stalled", "A task has made no progress for 15 minutes"},
 	{"node_offline", "A node has been offline for 5 minutes"},
 	{"backup_failed", "A nightly backup failed its check"},

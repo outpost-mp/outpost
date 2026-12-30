@@ -428,6 +428,9 @@ and wait until the node shows it as ready. While its first model is still downlo
 **"GitHub answers only 60 requests an hour from one internet address".** GitHub's limit for lookups without an account; every
 machine behind your router counts as one address. Nothing is wrong with the cluster: the message says when to try again.
 
+**A task says Paused: no credit, or Paused: not answering.** Claude or OpenRouter could not do the next call.
+Nothing is lost. See [When Claude is unavailable](using-tasks.md#working-with-tasks).
+
 **A task is paused at the cap.** A Claude or OpenRouter task reached its spending cap, or this month's cap. Raise it,
 or finish with a local planner. See [Claude usage and the spending cap](chat-and-api.md#claude-usage-and-the-spending-cap).
 

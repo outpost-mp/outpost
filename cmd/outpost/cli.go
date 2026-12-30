@@ -1040,6 +1040,12 @@ func (c *cliClient) waitTask(id string, approve bool, timeout, poll time.Duratio
 
 // capAdvice names the spending cap a task is paused at, and what lets it go on.
 func capAdvice(kind string) string {
+	if kind == "credit" {
+		return "an account without credit: add credit, then resume it in the web UI, or pick a planner on a node there"
+	}
+	if kind == "down" {
+		return "a cloud service that is not answering: resume it in the web UI, or pick a planner on a node there"
+	}
 	if kind == "monthly" {
 		return "the monthly spending cap: raise it in Settings, or pick a planner on a node for the task in the web UI"
 	}
