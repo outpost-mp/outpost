@@ -869,6 +869,20 @@ class TaskGrades(unittest.TestCase):
             self.assertEqual((rec["class"], rec["kept"]), ("not scored", "t1"), rec)
             self.assertFalse([c for c in calls if c[0] == "DELETE"])
 
+    def test_a_follow_up_whose_answer_was_lost_is_not_sent_twice(self):
+        sent, messages = [], []
+
+        def call(method, path, body=None, timeout=60):
+            if method == "POST":
+                sent.append(body["text"])
+                messages.append({"text": body["text"]})
+                return 0, {"error": "the answer was lost"}
+            return 200, {"status": "done", "messages": messages}
+        r = runner.Runner(types.SimpleNamespace(call=call), None, lambda *a: None)
+        with unittest.mock.patch.object(runner.time, "sleep", lambda s: None):
+            r.follow("t1", types.SimpleNamespace(followups=["and more"]), {"questions": 0})
+        self.assertEqual(sent, ["and more"])
+
     def test_a_sweep_deletes_only_graded_tasks(self):
         deleted, said = [], []
         tasks = [{"id": "a", "title": runner.MARK + "x"}, {"id": "b", "title": runner.GRADED + "y"}, {"id": "c", "title": "mine"}]

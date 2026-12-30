@@ -60,6 +60,7 @@ class Runner:
     def __init__(self, user, admin, say, planner="auto", minutes=60, keep="", review=None, label=""):
         self.user, self.admin, self.say, self.planner, self.minutes, self.keep, self.review, self.label = user, admin, say, planner, minutes, keep, review, label
         self.every = 5
+        self.gone = False  # a whole LOST_WAIT went by without an answer: the calls after it do not wait again
 
     def through(self, send, what, failed):
         """send() until the controller answers, for LOST_WAIT at most. Returns (what send returned, seconds waited); failed(error)
@@ -71,7 +72,9 @@ class Runner:
             except (OSError, http.client.HTTPException) as e:
                 res = failed(e)
             waited = time.time() - start
-            if res[0] not in AWAY or waited >= LOST_WAIT:
+            away = res[0] in AWAY
+            if not away or waited >= LOST_WAIT or self.gone:
+                self.gone = away
                 return res, waited
             if waited >= 60 and not said:
                 said = True
@@ -116,12 +119,17 @@ class Runner:
             req["review"] = self.review
         if self.label:
             req["node_label"] = self.label
-        if t.seed:
-            data, ctype = multipart(req, taskset.zip_files({"start/" + k: v for k, v in t.seed.items()}))  # Outpost takes off one shared top folder: ours, not the project's
-            code, _, raw = self.user.raw("POST", "/api/tasks", data=data, ctype=ctype)
-            res = json.loads(raw or b"null")
-        else:
-            code, res = self.user.call("POST", "/api/tasks", req)
+        try:  # never sent twice: that would make, and pay for, a second task
+            if t.seed:
+                data, ctype = multipart(req, taskset.zip_files({"start/" + k: v for k, v in t.seed.items()}))  # Outpost takes off one shared top folder: ours, not the project's
+                code, _, raw = self.user.raw("POST", "/api/tasks", data=data, ctype=ctype)
+                res = json.loads(raw or b"null")
+            else:
+                code, res = self.user.call("POST", "/api/tasks", req)
+        except (OSError, http.client.HTTPException, ValueError) as e:
+            code, res = 0, str(e)
+        if code == 0:
+            raise Lost(f"no answer when the task was sent ({str(res)[:200]}): it may have been made all the same, look in Outpost")
         if code != 200:
             raise Lost(f"the task was refused ({code}): {str(res)[:200]}")
         self.call(self.user, "POST", f"/api/tasks/{res['id']}/meta", {"title": MARK + t.id})
@@ -130,12 +138,15 @@ class Runner:
     def follow(self, tid, t, rec):
         """Answers what the task asks until it ends; sends the follow-ups. Returns the task as it ended."""
         end, left, answered = time.time() + self.minutes * 60 * (1 + len(t.followups)), list(t.followups), set()
-        while time.time() < end:
-            (code, d), waited = self.through(lambda: self.user.call("GET", f"/api/tasks/{tid}"), f"GET /api/tasks/{tid}", lambda e: (0, str(e)))
-            if code != 200:
-                raise Lost(f"GET /api/tasks/{tid} returned {code}: {str(d)[:200]}")
-            if waited >= 15:
-                end += waited  # the time without the controller does not count against the task
+        last = time.time()
+        while True:
+            now = time.time()
+            if now - last > 60:
+                end += now - last  # the time without the controller, in whatever call, does not count against the task
+            last = now
+            if now >= end:
+                break
+            d = self.ok(self.user, "GET", f"/api/tasks/{tid}")
             st = d.get("status")
             if st == "awaiting_approval":
                 rec["fallback_plan"] = bool((d.get("plan") or {}).get("fallback")) or rec["fallback_plan"]
@@ -146,7 +157,16 @@ class Runner:
                 self.user.call("POST", f"/api/tasks/{tid}/answers", {"answers": {q["id"]: q.get("recommended") or (q.get("options") or [""])[:1] for q in qs}})
             elif st in ENDED:
                 if st == "done" and left:
-                    self.ok(self.user, "POST", f"/api/tasks/{tid}/messages", {"text": left.pop(0)})
+                    # Not through ok(): a message that arrived though its answer was lost must not start a second round.
+                    # The next turn of this loop waits for the controller and looks whether the task has it.
+                    if any(m.get("text") == left[0] for m in d.get("messages") or []):
+                        left.pop(0)
+                        continue
+                    code, res = self.user.call("POST", f"/api/tasks/{tid}/messages", {"text": left[0]})
+                    if code == 200:
+                        left.pop(0)
+                    elif code not in AWAY:
+                        raise Lost(f"the follow-up was refused ({code}): {str(res)[:200]}")
                     time.sleep(2)
                     continue
                 if st == "interrupted" and d.get("auto_resume"):
@@ -168,20 +188,33 @@ class Runner:
         nid = grading_node(state_nodes, t.needs)
         if not nid:
             raise Lost("no node that allows commands has " + ", ".join(["python", *t.needs]))
-        for _ in range(20):  # the node may be at its job limit for a moment
-            code, res = self.call(self.admin, "POST", f"/api/nodes/{nid}/jobs", {"command": "python3 grade.py", "input_name": "grade.py",
-                                  "input_text": taskset.grade_script(project_zip, t.check), "timeout_s": 900})
-            if code != 409:
+        script = taskset.grade_script(project_zip, t.check)
+        for _ in range(3):  # a controller that restarted has forgotten the job: the checks cost nothing, so they start again
+            for _ in range(20):  # the node may be at its job limit for a moment
+                code, res = self.call(self.admin, "POST", f"/api/nodes/{nid}/jobs", {"command": "python3 grade.py", "input_name": "grade.py",
+                                      "input_text": script, "timeout_s": 900})
+                if code != 409:
+                    break
+                time.sleep(15)
+            if code != 200:
+                raise Lost(f"the checks could not start: {code} {str(res)[:200]}")
+            job, last = res["job_id"], time.time()
+            end = last + 1000
+            while True:
+                code, j = self.call(self.admin, "GET", f"/api/jobs/{job}")
+                if code != 200 or j.get("status") not in ("dispatched", "running"):
+                    break
+                now = time.time()
+                if now - last > 60:
+                    end += now - last
+                last = now
+                if now >= end:
+                    break
+                time.sleep(2)
+            if code != 404:
                 break
-            time.sleep(15)
         if code != 200:
-            raise Lost(f"the checks could not start: {code} {str(res)[:200]}")
-        end = time.time() + 1000
-        while time.time() < end:
-            j = self.ok(self.admin, "GET", f"/api/jobs/{res['job_id']}")
-            if j.get("status") not in ("dispatched", "running"):
-                break
-            time.sleep(2)
+            raise Lost(f"the checks could not be read: {code} {str(j)[:200]}")
         out = "".join(c.get("data", "") for c in j.get("chunks") or []) or (j.get("exec_output") or {}).get("stdout_tail", "")
         line = [l for l in out.splitlines() if l.startswith("GRADE ")]
         if not line:
@@ -230,8 +263,11 @@ class Runner:
             rec.update({"class": "not scored", "why": str(e)[:300]})
         finally:
             if graded:
-                self.call(self.user, "POST", f"/api/tasks/{tid}/meta", {"title": GRADED + t.id})
-                self.drop(tid)
+                try:  # tried once, so that the score is not held back; a task that keeps its old title is kept
+                    self.user.call("POST", f"/api/tasks/{tid}/meta", {"title": GRADED + t.id})
+                    self.drop(tid)
+                except (OSError, http.client.HTTPException) as e:
+                    self.say("warn", f"task {tid} could not be deleted: {e}")
             elif tid:
                 rec["kept"] = tid
                 self.say("warn", f"{t.id} was not graded: its task {tid} is kept")
