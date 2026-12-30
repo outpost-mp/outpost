@@ -154,12 +154,8 @@ func (c *Controller) statusNow(p *Project, uid, only string) *StatusPost {
 				r.Ask = askOfAnswer(lastAnswerLocked(th))
 			}
 		}
-		for i := len(th.Messages) - 1; i >= 0; i-- {
-			if m := th.Messages[i]; m.Role == "assistant" {
-				r.outside = m.Outside
-				break
-			}
-		}
+		// Its line may repeat what the thread or one of its tasks read, as in statusPostFor.
+		r.outside = works[th.ID].outside || lastAnswerLocked(th).Outside || recentOutsideLocked(th) || docsFromWeb(th.Messages)
 		skip := th.Archived || only == "" && th.Resolved || only != "" && th.ID != only
 		th.mu.Unlock()
 		if skip {
@@ -180,7 +176,7 @@ func (c *Controller) statusNow(p *Project, uid, only string) *StatusPost {
 		if s.Resolved || only != "" && from != only || only == "" && listed[from] { // a thread's line says what its tasks do
 			continue
 		}
-		rows = append(rows, row{taskStatusItem(t), at, false})
+		rows = append(rows, row{taskStatusItem(t), at, c.taskOutside(t)})
 	}
 	sort.SliceStable(rows, func(i, j int) bool { return rows[i].at.After(rows[j].at) })
 	post := &StatusPost{Items: []StatusItem{}}

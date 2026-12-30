@@ -79,7 +79,11 @@ type saidLine struct {
 	text, where string
 	msg         string // the message it stands in, of the project chat
 	whole       bool   // a decision: the question it answered stands in it
+	unsure      bool   // may be in somebody else's words: it can point another way, but is never given as an answer
 }
+
+// mayGive reports whether the sentence may be handed on: all of it reaches the thread, not only the choice it names.
+func (l saidLine) mayGive() bool { return !l.unsure && !knownRiskRe.MatchString(l.text) }
 
 // decided is the answer part of a decision.
 func (l saidLine) decided() string {
@@ -133,19 +137,21 @@ func (c *Controller) ownerSaid(p *Project, main, asks *Chat) []saidLine {
 	for _, th := range c.projectThreads(p, uid) {
 		th.mu.Lock()
 		if th.ParentID == id {
-			asked := "" // an answer that was changed stands after the thread went on
-			for _, m := range th.Messages {
+			asked, outside := "", false // an answer that was changed stands after the thread went on
+			for i, m := range th.Messages {
 				switch {
 				case m.Role == "assistant":
 					if asksBack(m.Text) {
 						asked = lastQuestion(m.Text)
+						sofar := &Chat{Messages: th.Messages[:i+1]} // as it was then: by now the page may be many turns back
+						outside = recentOutsideLocked(sofar) || docsFromWeb(sofar.Messages)
 					}
 				case m.Card && m.Role == "user" && m.From == "" && m.Auto == "":
 					if !m.ByHand && !m.Typed || m.Outside {
 						continue // sent by a program
 					}
 					if s := decisionText(asked, m.Text); s != "" {
-						out = append(out, saidLine{text: s, where: knownInCard, whole: true})
+						out = append(out, saidLine{text: s, where: knownInCard, whole: true, unsure: outside}) // the question is quoted with the answer
 					}
 				case th == asks && m.saidByOwner():
 					for _, s := range saidSentences(m.Text) {
@@ -157,10 +163,11 @@ func (c *Controller) ownerSaid(p *Project, main, asks *Chat) []saidLine {
 		th.mu.Unlock()
 	}
 	p.mu.Lock()
-	rules := p.Instructions
+	rules, others := p.Instructions, false // others: somebody else may have written them
+	others = !owns(uid, p.Owner) || slices.ContainsFunc(p.Members, func(m ProjectMember) bool { return m.Role != shareUse })
 	p.mu.Unlock()
 	for _, s := range saidSentences(rules) {
-		out = append(out, saidLine{text: s, where: knownInRules})
+		out = append(out, saidLine{text: s, where: knownInRules, unsure: others})
 	}
 	if c.memoryOn() {
 		for _, f := range c.mem().forScope(uid, p.ID) {
@@ -212,7 +219,8 @@ func optionWords(q Question) []map[string]bool {
 }
 
 // knownCandidates are the sentences that could answer q, and the choice they all name (-1 for a question without
-// choices). None when what the owner said points more than one way.
+// choices). None when what the owner said points more than one way. A sentence that also speaks of something risky is
+// weighed but never given (mayGive).
 func knownCandidates(q Question, said []saidLine) (lines []saidLine, option int) {
 	option = -1
 	asked := tellingWords(q.Question)
@@ -234,7 +242,7 @@ func knownCandidates(q Question, said []saidLine) (lines []saidLine, option int)
 	}
 	if len(q.Options) == 0 {
 		for _, l := range said {
-			if shared(l.text) >= 2 && plain(l) && len(lines) < knownMaxLines {
+			if shared(l.text) >= 2 && plain(l) && l.mayGive() && len(lines) < knownMaxLines {
 				lines = append(lines, l)
 			}
 		}
@@ -268,7 +276,7 @@ func knownCandidates(q Question, said []saidLine) (lines []saidLine, option int)
 			return nil, -1
 		default:
 			option = named
-			if len(lines) < knownMaxLines {
+			if len(lines) < knownMaxLines && l.mayGive() {
 				lines = append(lines, l)
 			}
 		}
@@ -341,7 +349,14 @@ func knownVerdict(text string) int {
 
 // text is what the thread or the task reads.
 func (k *KnownAnswer) text() string {
-	return fmt.Sprintf("The owner already said this %s: “%s” So the answer is: %s. %s", k.Where, k.Quote, strings.TrimRight(k.Answer, "."), knownNoOrder)
+	from := "The owner already said this " + k.Where
+	switch k.Where { // kept by the owner, but perhaps in the words of a suggestion they accepted
+	case knownInRules:
+		from = "The project's instructions say"
+	case knownInMemory:
+		from = "The project's memory says"
+	}
+	return fmt.Sprintf("%s: “%s” So the answer is: %s. %s", from, k.Quote, strings.TrimRight(k.Answer, "."), knownNoOrder)
 }
 
 // mayKnow reports whether a chat's question may be looked up: a thread of a project chat whose recent work read
