@@ -557,8 +557,8 @@ and fails when a node got slower twice in a row. Refused on a scheduled run. See
 
 **`testing/model_library.py LIST.json`** (not a stage) **downloads a list of models and checks each on a node**: it fills the network
 folder ticked **Download here** two downloads at a time, and for each model loads it on the best idle node, asks fixed questions
-with known answers for its type (chat, code with a tool call, pictures, translation, embedding, reranker, speech, decision), unloads
-it, deletes the node's copy and loads the node's own model back. It never starts without such a folder, never copies a model that
+with known answers for its type (chat, code with a tool call, pictures, translation, embedding, reranker, speech, decision; a picture or clip
+from picture and video models), unloads it, deletes the node's copy and loads the node's own model back. It never starts without such a folder, never copies a model that
 would push a node over its storage limit (Outpost would delete the owner's models to make room), and stops when a node could not be
 put back. Results go to a JSON file and a progress page, which `OUTPOST_LIBRARY_PROJECT` also puts into a project's Artifacts; models with a result are skipped on the next start. A coding model's test
 function runs as a command on a Linux node that allows commands, in its sandbox. The header lists the variables and the format of the list.

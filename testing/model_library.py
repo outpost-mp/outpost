@@ -11,8 +11,10 @@ node back first) and start it again: models with a result are skipped.
 LIST.json is a list of models, checked in this order:
   {"name": "qwen3.5-0.8b-q8_0", "type": "Chat", "gb": 0.9, "repo": "owner/name", "files": ["x.gguf"], "mmproj": "mmproj.gguf"}
 "catalog_id" may stand in place of repo, files and mmproj. "check": false downloads a model without loading it. Types:
-Chat, Code, Vision, Translation, Embedding, Reranker, "Speech to text", Decision, Picture, Video. A model that is not in the catalog is added to Outpost with the type given here. Picture and Video
-models are not downloaded here: "name" is the id of one that Outpost offers and a node already has.
+Chat, Code, Vision, Translation, Embedding, Reranker, "Speech to text", Decision, Picture, Video. A model that is not in the catalog is added to Outpost with the type given here. For
+Picture, "Picture edit" and Video "name" is the id of a model that Outpost offers (docs/images-generation.md) and nothing else is
+needed. One whose license asks to be accepted is downloaded only: a person accepts it on the New image page, never this script.
+Look at the files these models make: they are saved in the folder "pictures" beside the results.
 
 Variables (the first three as in lab_smoke.py):
   OUTPOST_LIBRARY_STATE      results file, default model-library-results.json beside the list; a .md table is written next to it
@@ -191,6 +193,25 @@ def picture_problem(data):
     return "the picture is one flat colour" if len(zlib.compress(raw)) < len(raw) / 200 else ""
 
 
+def key(m):
+    """The model's name in Outpost's library and on nodes."""
+    return ("img-" if m["type"] in PICTURES else "") + m["name"]
+
+
+def picture_fits(view):
+    """The nodes of GET /api/images/models as choose_node reads them. While a node could draw with its graphics card alone,
+    the slower ones are left out, and so are processors while any card could: they take hours."""
+    nodes = view.get("nodes") or []
+    stays = {"offline", "paused", "busy", "a game is running"}  # what passes by itself; any other reason is a no
+
+    def no(n):
+        return n.get("fit") == "no" or not n.get("can_run") and not any((n.get("why") or "").startswith(x) for x in stays)
+    speed = {"vram": 5, "split": 3, "ram": 1}
+    best = max([speed.get(n.get("fit"), 0) for n in nodes if not no(n)] or [0])
+    return [{"node_id": n["id"], "fit": "no" if no(n) or speed.get(n["fit"], 0) < best else n["fit"], "online": n.get("online"),
+             "build_note": n.get("why") or "another node is much faster", "rating": speed.get(n.get("fit"), 0), "tps": n.get("vram") or 0} for n in nodes]
+
+
 def in_hours(span, hour):
     a, b = (int(x) for x in span.split("-"))
     return a <= hour < b if a < b else hour >= a or hour < b
@@ -203,7 +224,7 @@ def choose_node(model, nodes, fits, held=()):
     size = model["bytes"]
     for n in nodes:
         name, hb, hello = n.get("name"), n.get("heartbeat") or {}, n.get("hello") or {}
-        on_disk = model["name"] in {m.get("name") for m in hello.get("models") or []}
+        on_disk = key(model) in {m.get("name") for m in hello.get("models") or []}
         f, st = fit_of.get(n.get("id")), hb.get("storage") or {}
         limit, used = (n.get("storage_limit_gb") or 0) * 2 ** 30, st.get("total") or 0
         why = ""
@@ -280,7 +301,7 @@ class Library:
         code, res = self.lab.call(method, path, body, timeout=timeout)
         if code == 0:
             raise NotNow(f"the controller did not answer: {(res or {}).get('error')}")
-        if code != 200:
+        if code not in (200, 202):
             raise Failed(f"{path.split('?')[0]} returned {code}: {(res or {}).get('error', res)}")
         return res
 
@@ -312,7 +333,7 @@ class Library:
         """Notes what is downloading now and how fast, for the page."""
         now, sample, lines = time.time(), {}, []
         for m in self.todo:
-            r = lib.get(m["name"]) or {}
+            r = lib.get(key(m)) or {}
             if r.get("status") not in ("downloading", "paused"):
                 continue
             got, total = r.get("bytes_done") or 0, r.get("bytes_total") or 0
@@ -321,7 +342,7 @@ class Library:
             speed = f", {(got - b0) / (now - t0) / 1e6:.0f} MB/s" if now > t0 and got > b0 else ""
             lines.append(f"{'Downloading' if r['status'] == 'downloading' else 'Paused'}: {m['name']}, {100 * got / total if total else 0:.0f}% of {total / 1e9:.1f} GB{speed}")
         self.sample, self.now = sample, lines
-        self.stored = sum((lib.get(m["name"]) or {}).get("status") == "ready" for m in self.todo)
+        self.stored = sum((lib.get(key(m)) or {}).get("status") == "ready" for m in self.todo)
 
     def publish(self, every=0):
         """Writes the page beside the results and into the project; every: not sooner than this many seconds after the last time."""
@@ -366,18 +387,18 @@ class Library:
         if st.get("restart_hold"):
             return self.once("feed", "the controller waits for transfers so that it can restart: no new downloads until it has")
         with self.lock:
-            want = [m for m in self.queue if m["type"] not in PICTURES]
+            want = list(self.queue)
         # Counted over the whole library: the owner's own downloads share the line too.
         room = self.parallel - sum(r.get("status") in ("downloading", "resolving") for r in lib.values())
         coming = sum(max(0, (r.get("bytes_total") or 0) - (r.get("bytes_done") or 0)) for r in lib.values() if r.get("status") in ("downloading", "resolving"))
         for m in want:
             if room <= 0:
                 return
-            r = lib.get(m["name"])
+            r = lib.get(key(m))
             if r and r.get("status") == "failed" and self.downloads.get(m["name"], 0) < 3:
-                self.ok("POST", f"/api/models/{quote(m['name'])}/retry", {})
+                self.ok("POST", f"/api/models/{quote(key(m))}/retry", {})
             elif r and r.get("status") == "paused" and "restart" in (r.get("error") or ""):
-                self.ok("POST", f"/api/models/{quote(m['name'])}/resume", {})
+                self.ok("POST", f"/api/models/{quote(key(m))}/resume", {})
             elif r or self.downloads.get(m["name"], 0) >= 3:
                 continue
             elif (m.get("gb") or 0) >= self.big and not in_hours(self.hours, time.localtime().tm_hour):
@@ -387,15 +408,19 @@ class Library:
                 sh = self.folder()
                 if (sh.get("free") or 0) - coming - (m.get("gb") or 0) * 1e9 < self.keep_free:
                     raise NotNow(f"folder {sh['name']} would have less than {self.keep_free / 1e9:.0f} GB free")
-                body = {"catalog_id": m["catalog_id"]} if m.get("catalog_id") else {"repo": m["repo"], "files": m["files"], "mmproj": m.get("mmproj") or "",
+                body = {"catalog_id": m["catalog_id"]} if m.get("catalog_id") else {"repo": m.get("repo"), "files": m.get("files"), "mmproj": m.get("mmproj") or "",
                                                                                                     "name": m["name"], "kind": KINDS.get(m["type"], "chat")}
                 try:
-                    res = self.ok("POST", "/api/models", {**body, "storage": "controller"})
+                    if m["type"] in PICTURES:
+                        self.ok("POST", f"/api/images/models/{quote(m['name'])}/store", {})
+                        res = self.library().get(key(m)) or {}
+                    else:
+                        res = self.ok("POST", "/api/models", {**body, "storage": "controller"})
                 except Failed as e:
                     self.record(m, "fails", detail=f"download refused: {e}")
                     continue
                 if res.get("share") != sh["id"]:
-                    self.ok("DELETE", f"/api/models/{quote(m['name'])}")
+                    self.ok("DELETE", f"/api/models/{quote(key(m))}")
                     raise NotNow("the download did not go to the network folder, so it was removed again")
                 self.lab.say("info", f"{m['name']}: downloading {m.get('gb')} GB")
             self.downloads[m["name"]] = self.downloads.get(m["name"], 0) + 1
@@ -421,10 +446,9 @@ class Library:
             return self.once("next", "the controller is about to restart: no new checks until it has")
         use, skip = names("OUTPOST_LIBRARY_NODES"), names("OUTPOST_LIBRARY_SKIP_NODES")
         nodes = [n for n in st.get("nodes") or [] if (not use or n["name"].lower() in use) and n["name"].lower() not in skip]
+        views = {}
         for m in list(self.queue):
-            if m["type"] in PICTURES:
-                return m, None, None
-            r = lib.get(m["name"])
+            r = lib.get(key(m))
             if r and r.get("status") == "failed" and self.downloads.get(m["name"], 0) >= 3:
                 self.record(m, "fails", detail="download failed: " + (r.get("error") or "no detail"))
             if not r or r.get("status") != "ready":
@@ -433,6 +457,15 @@ class Library:
                 self.record(m, "stored", detail="downloaded, not loaded")
                 continue
             m["bytes"] = r.get("bytes_total") or int((m.get("gb") or 0) * 1e9)
+            if m["type"] in PICTURES:
+                views = views or {v["id"]: v for v in self.ok("GET", "/api/images/models").get("models") or []}
+                r["view"] = v = views.get(m["name"]) or {}
+                if not nodes:
+                    continue
+                if not v.get("accepted"):
+                    self.record(m, "stored", detail="downloaded, not checked: its license has to be accepted on the New image page first")
+                    continue
+                r["fits"] = picture_fits(v)
             n, why = choose_node(m, nodes, r.get("fits"), self.held.get(m["name"], ()))
             if n:
                 return m, r, n
@@ -543,43 +576,68 @@ class Library:
             raise Failed(detail)
         return detail
 
-    def check_picture(self, m):
-        """Asks a picture or video model that a node already has for one file, and looks at the file."""
-        body = {"model": m["name"], "prompt": "a red apple on a white table, photo", "count": 1, "seed": 7}
+    def check_picture(self, m, view, node):
+        """Puts the model on the node, asks for one file and looks at it."""
+        name, end = m["name"], time.time() + self.load_timeout
+
+        def there():
+            v = next((v for v in self.ok("GET", "/api/images/models").get("models") or [] if v["id"] == name), {})
+            return {n["id"] for n in v.get("nodes") or [] if n.get("has_model")}, {n["id"] for n in v.get("nodes") or [] if n.get("ready")}
+        had, ready = there()
+        if node["id"] not in ready:
+            before = ((self.ok("GET", "/api/state").get("ops") or {}).get(node["id"]) or {}).get("updated")
+            self.ok("POST", f"/api/images/models/{quote(name)}/install", {"node": node["id"]})
+            while node["id"] not in there()[1]:
+                op = (self.ok("GET", "/api/state").get("ops") or {}).get(node["id"]) or {}
+                if op.get("state") == "failed" and op.get("updated") != before:
+                    raise Failed(f"not installed: {op.get('error') or 'no detail'}")
+                if time.time() > end:
+                    raise Failed(f"not installed within {self.load_timeout} s")
+                time.sleep(POLL)
+        body = {"model": name, "prompt": "a red apple on a white table, photo", "count": 1, "seed": 7}
+        if view.get("input"):  # it changes a picture (required) or can
+            body.update(prompt="make the circles green", image=base64.b64encode(test_pictures()[1][0]).decode())
         g = self.ok("POST", "/api/images", body)
         gid, end = g.get("id") or (g.get("gen") or {}).get("id"), time.time() + 3600
         while time.time() < end:
             g = self.ok("GET", f"/api/images/{gid}")
             it = ((g.get("gen") or g).get("items") or [{}])[0]
+            if it.get("node") and it["node"] != node["id"] and it["node"] not in had and it["node"] + "/" + key(m) not in self.left:
+                self.left[it["node"] + "/" + key(m)] = time.time()  # Outpost chose another node, which now has a copy too
+                self.save_left()
             if it.get("status") in ("failed", "cancelled"):
                 raise Failed(f"{it['status']}: {it.get('error') or 'no detail'}")
             if it.get("status") == "done":
                 with self.raw("GET", f"/api/images/{gid}/files/0", timeout=300) as r:
                     data = r.read()
-                bad = "" if it.get("ext") not in (None, "", "png") else picture_problem(data)
-                if len(data) < 1000 and not FAKE:
-                    bad = f"the file has only {len(data)} bytes"
+                folder = os.path.join(os.path.dirname(os.path.abspath(self.path)), "pictures")
+                os.makedirs(folder, exist_ok=True)
+                with open(os.path.join(folder, f"{name}.{re.sub('[^a-z0-9]', '', it.get('ext') or '') or 'png'}"), "wb") as f:
+                    f.write(data)
+                bad = f"the file has only {len(data)} bytes" if len(data) < 1000 else "" if it.get("ext") not in (None, "", "png") else picture_problem(data)
                 if bad and not FAKE:
                     raise Failed(bad)
-                return {"node": it.get("node_name"), "detail": f"made a file of {len(data) / 1e6:.1f} MB in {it.get('seconds') or 0:.0f} s; look at it in Images"}
+                return {"node": it.get("node_name") or node["name"], "detail": f"made a file of {len(data) / 1e6:.1f} MB in {it.get('seconds') or 0:.0f} s; look at it"}
             time.sleep(POLL)
-        self.lab.call("DELETE", f"/api/images/{gid}")
+        self.lab.call("POST", f"/api/images/{gid}/cancel", {})
         raise Failed("no file within an hour")
 
     def check(self, m, rec, node):
         """Runs one model on one node and always puts the node back."""
         import lab_bench
         import lab_pool
-        lab, name = self.lab, m["name"]
+        lab, name = self.lab, key(m)
         had, prefs = lab_pool._loaded(node), node.get("load_prefs") or {}
         was_there = name in {x.get("name") for x in (node.get("hello") or {}).get("models") or []} and node["id"] + "/" + name not in self.left
         self.checking = f"Checking: {name} on {node['name']}, since {time.strftime('%H:%M')}"
         self.publish(every=60)
         lab.say("info", f"{name}: checking on {node['name']}" + (f" (it had {had} loaded)" if had else ""))
         fit = next((f for f in rec.get("fits") or [] if f.get("node_id") == node["id"]), {})
-        out = {"node": node["name"], "expected_tps": round(fit["tps"], 1) if fit.get("tps") and m["type"] not in AUX else None}
+        out = {"node": node["name"], "expected_tps": round(fit["tps"], 1) if fit.get("tps") and m["type"] not in AUX + PICTURES else None}
         try:
-            if m["type"] in AUX:
+            if m["type"] in PICTURES:
+                out.update(self.check_picture(m, rec["view"], node))
+            elif m["type"] in AUX:
                 out["detail"] = self.check_aux(m, node)
             else:
                 if had != name:
@@ -593,7 +651,7 @@ class Library:
                 if tps and fit.get("tps") and not 0.5 <= tps / fit["tps"] <= 2:
                     out["detail"] += f"; speed is far from the {fit['tps']:.1f} tok/s Outpost expected"
         finally:
-            self.put_back(node, name, had, prefs, was_there, m["type"] in AUX)
+            self.put_back(node, name, had, prefs, was_there, m["type"] in AUX + PICTURES)
         return out
 
     def wait_ready(self, node, name):
@@ -677,19 +735,15 @@ class Library:
                     m, rec, node = got
                     before = len(self.lab.failures)
                     try:
-                        if m["type"] in PICTURES:
-                            self.record(m, "works", **self.check_picture(m))
-                        else:
-                            self.record(m, "works", **self.check(m, rec, node))
+                        self.record(m, "works", **self.check(m, rec, node))
                     except Failed as e:
                         # One bad node must not condemn a model: a second node is asked before it counts as failing.
                         held = self.held.setdefault(m["name"], {})
-                        if node:
-                            held[node["id"]] = f"{node['name']}: {e}"
-                        if node and len(held) < 2 and self.other_node(m, held):
+                        held[node["id"]] = f"{node['name']}: {e}"
+                        if len(held) < 2 and any(f.get("online") and f.get("fit") != "no" and f["node_id"] not in held for f in rec["fits"]):
                             self.lab.say("warn", f"{m['name']} failed on {node['name']} ({e}); one more try on another node")
                         else:
-                            self.record(m, "fails", node=node and node["name"], detail=" / ".join(held.values()) or str(e))
+                            self.record(m, "fails", node=node["name"], detail=" / ".join(held.values()))
                     if len(self.lab.failures) > before:
                         self.lab.say("FAIL", "stopping: a node was not put back as it was")
                         return
@@ -704,10 +758,6 @@ class Library:
             except (Failed, NotNow):
                 pass  # the page keeps what was known last
             self.publish()
-
-    def other_node(self, m, held):
-        fits = (self.library().get(m["name"]) or {}).get("fits") or []
-        return any(f.get("online") and f.get("fit") != "no" and f["node_id"] not in held for f in fits)
 
 
 def names(var):
