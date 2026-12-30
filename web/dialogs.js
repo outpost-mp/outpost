@@ -346,6 +346,12 @@ document.addEventListener('change', async (e) => {
     try { await post(`/api/models/${encodeURIComponent(tier.dataset.tier)}/tier`, { tier: tier.value }); const m = ((models && models.models) || []).find((x) => x.name === tier.dataset.tier); if (m) m.tier = tier.value; toast('Tier saved'); } catch (err) { toast(err.message); $('models-list')._h = null; renderModels(); }
     return;
   }
+  const kind = e.target.closest('[data-kind]');
+  if (kind) {
+    try { await post(`/api/models/${encodeURIComponent(kind.dataset.kind)}/kind`, { kind: kind.value }); toast('Type saved'); models = await api('/api/models'); } catch (err) { toast(err.message); $('models-list')._h = null; }
+    renderModels();
+    return;
+  }
   const pz = e.target.closest('[data-pause]');
   if (pz) { const v = pz.value; pz.value = ''; if (v) pauseNode(pz.dataset.pause, v); return; } // back to Pause…, so the same choice works again after Cancel
   const sl = e.target.closest('[data-storage-limit]');
@@ -440,7 +446,7 @@ document.addEventListener('click', async (e) => {
         const bad = res.filter((r) => r.status === 'rejected').length;
         toast(bad ? `Started on ${countOf(fits.length - bad, 'node')}; ${bad} failed to start` : `Loading on ${fits.map((f) => f.name).join(', ')}; progress shows in each node's details`); break;
       }
-      case 'hf-add': { const g = hfGroups[+el.dataset.i]; await post('/api/models', { repo: hfRepo, files: g.files, mmproj: ($('hf-mmproj') || {}).value || '', storage: el.dataset.storage }); toast(el.dataset.storage === 'direct' ? 'Added. Nodes download it when you load it.' : 'Downloading to the controller'); break; }
+      case 'hf-add': { const g = hfGroups[+el.dataset.i]; await post('/api/models', { repo: hfRepo, files: g.files, mmproj: ($('hf-mmproj') || {}).value || '', kind: ($('hf-kind') || {}).value || '', storage: el.dataset.storage }); toast(el.dataset.storage === 'direct' ? 'Added. Nodes download it when you load it.' : 'Downloading to the controller'); break; }
       case 'model-store-all': {
         const list = storeAllList(); if (!list.length) break;
         const total = list.reduce((a, m) => a + (m.bytes_total || 0), 0);
