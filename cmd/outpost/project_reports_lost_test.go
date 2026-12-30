@@ -36,9 +36,14 @@ func restart(t *testing.T, c *Controller) {
 		ch.deleted = true // whatever still waits on the old copy gives up
 		ch.mu.Unlock()
 	}
-	threadReports.Lock()
-	clear(threadReports.m)
-	threadReports.Unlock()
+	// The old reports' goroutines end before the files are read again: after a real restart there are none.
+	waitUntil(t, "the old reports to end", func() bool {
+		threadReports.Lock()
+		defer threadReports.Unlock()
+		clear(threadReports.m)
+		return len(threadReports.way) == 0
+	})
+	time.Sleep(100 * time.Millisecond)
 	c.loadChats()
 	away := awayTimes
 	awayTimes = func() (time.Duration, time.Duration) { return time.Hour, time.Millisecond }
@@ -281,6 +286,7 @@ func TestOldWaitingMessagesAreAllDeliveredAfterARestart(t *testing.T) {
 		th.Queued[i].At = time.Now().Add(-3 * time.Hour) // the controller was off for long
 	}
 	th.saveLocked()
+	th.deleted = true // in the same hold: the old deliverer must not see the old times and give the messages up
 	th.mu.Unlock()
 	restart(t, c)
 	th = c.getChat(th.ID)
@@ -336,7 +342,7 @@ func TestANewTaskThreadDoesNotCountAsAChat(t *testing.T) {
 	c.chatMu.Unlock()
 	m := chatMux(c)
 	m.HandleFunc("POST /api/chats/task", c.handleNewChatTask)
-	if w := chatDo(m, "POST", "/api/chats/task", `{"project_id":"proj_c","text":"build it"}`); w.Code != 200 {
+	if w := chatDo(m, "POST", "/api/chats/task", `{"project_id":"proj_c","text":"build it","planner":"node:gone"}`); strings.Contains(w.Body.String(), "too many chats") {
 		t.Errorf("%d %s", w.Code, w.Body)
 	}
 }

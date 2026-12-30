@@ -57,8 +57,14 @@ func dropThreadReportsAtCleanup(t *testing.T, c *Controller) {
 	t.Helper()
 	t.Cleanup(func() {
 		c.chatMu.Lock()
+		old := c.chats
 		c.chats = map[string]*Chat{}
 		c.chatMu.Unlock()
+		for _, ch := range old { // a report being noted right now is saved first; nothing is saved after this
+			ch.mu.Lock()
+			ch.deleted = true
+			ch.mu.Unlock()
+		}
 		threadReports.Lock()
 		for id, b := range threadReports.m {
 			if b.c == c {
