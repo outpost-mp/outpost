@@ -366,3 +366,35 @@ func TestFetchStartsAfreshForANewerFile(t *testing.T) {
 		t.Fatalf("the next try: %+v %v", res, err)
 	}
 }
+
+// The hashes of a file go when the file is no longer served, also when that happens while they are worked out.
+func TestHashesGoWithTheFile(t *testing.T) {
+	src, _, _ := makeFile(t, 3*testChunk)
+	served := true
+	s := &Server{Chunk: testChunk, Resolve: func(string) (string, bool) { return src, served }}
+	list := func() {
+		t.Helper()
+		if _, err := s.chunkList("m/f.gguf", src); err != nil {
+			t.Fatal(err)
+		}
+	}
+	list()
+	if s.Known() != 1 {
+		t.Fatalf("%d files known, want 1", s.Known())
+	}
+	s.Forget(src)
+	if s.Known() != 0 {
+		t.Error("known after Forget")
+	}
+	served = false // taken back while the hashes are worked out, after Forget
+	list()
+	if s.Known() != 0 {
+		t.Error("known although it is not served any more")
+	}
+	served = true
+	list()
+	os.Remove(src)
+	if _, err := s.chunkList("m/f.gguf", src); err == nil || s.Known() != 0 {
+		t.Errorf("a file that is gone: %v, %d known", err, s.Known())
+	}
+}

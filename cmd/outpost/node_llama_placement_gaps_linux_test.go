@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -41,6 +42,25 @@ func runTimedLlamaServer(args []string) {
 		if r.Header.Get("Authorization") != "Bearer "+os.Getenv("LLAMA_API_KEY") {
 			w.WriteHeader(401)
 			return
+		}
+		body, _ := io.ReadAll(r.Body)
+		if strings.Contains(string(body), personAsks) { // node_trials_linux_test.go: an answer that takes a while
+			fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"hel\"}}]}\n\n")
+			w.(http.Flusher).Flush()
+			time.Sleep(time.Second)
+			fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"lo\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
+			return
+		}
+		// The file "hold" beside the speeds names an option: a server that has it says in "held" that it is being timed,
+		// and does not answer while the file is there.
+		dir := filepath.Dir(os.Getenv("OUTPOST_FAKE_SPEEDS"))
+		for {
+			b, err := os.ReadFile(filepath.Join(dir, "hold"))
+			if err != nil || !slices.Contains(args, string(b)) || r.Context().Err() != nil {
+				break
+			}
+			_ = os.WriteFile(filepath.Join(dir, "held"), nil, 0o644)
+			time.Sleep(10 * time.Millisecond)
 		}
 		if speed == "0" {
 			w.WriteHeader(500)

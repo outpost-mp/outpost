@@ -242,6 +242,7 @@ func (n *Node) stopServers(forgetLending bool) {
 	n.leaving.Store(true)
 	n.mcpEnd()
 	n.cancelTune() // a tuning run's benchmark program
+	n.bench.stop()
 	if n.llama != nil {
 		n.llama.stop()
 	}

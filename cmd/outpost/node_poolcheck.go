@@ -67,9 +67,17 @@ func poolLongFor(ctx int) int {
 // testingLocked says that the server's model is still being tested: only the test may ask it. l.mu must be held.
 func (l *llamaMgr) testingLocked() bool { return l.testing != 0 && l.testing == l.epoch }
 
-// errPoolTesting is the answer to a request that comes meanwhile.
-func errPoolTesting() *ErrInfo {
-	return errf("inference_unavailable", true, "the pooled model is still being tested: it is ready in a few minutes")
+// testingErrLocked is the answer to a request that comes while only the node itself may ask the server, or nil. l.mu must
+// be held, up to the step that counts the request: one that is taken during a speed check is cut off when the check stops
+// that server. Also between two servers of a check, when there is none.
+func (l *llamaMgr) testingErrLocked() *ErrInfo {
+	switch {
+	case l.testingLocked():
+		return errf("inference_unavailable", true, "the pooled model is still being tested: it is ready in a few minutes")
+	case l.checking > 0 && l.cold == nil:
+		return errf("inference_unavailable", true, "the node is still finding the fastest settings for this model: it is ready in a few minutes")
+	}
+	return nil
 }
 
 // poolProofFor is how long an answer to the long question counts: a helper's driver, say, can change unseen.

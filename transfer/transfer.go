@@ -219,7 +219,7 @@ func (s *Server) Handler() http.Handler {
 		if !ok {
 			return
 		}
-		cl, err := s.chunkList(p)
+		cl, err := s.chunkList(r.PathValue("id"), p)
 		if err != nil {
 			http.Error(w, "unavailable", http.StatusNotFound)
 			return
@@ -243,10 +243,29 @@ func (s *Server) lookup(w http.ResponseWriter, r *http.Request) (string, bool) {
 	return p, true
 }
 
-// chunkList hashes the file's chunks once and caches the result until it changes.
-func (s *Server) chunkList(path string) (*ChunkList, error) {
+// Forget drops what is kept of these files (chunkList). Call it when they are no longer served: after Resolve stopped
+// finding them, or a list that is being worked out just then would stay.
+func (s *Server) Forget(paths ...string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, p := range paths {
+		delete(s.hashes, p)
+	}
+}
+
+// Known is how many files the server keeps the chunk hashes of.
+func (s *Server) Known() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.hashes)
+}
+
+// chunkList hashes the chunks of the file that id stands for once and caches the result until it changes or is no
+// longer served.
+func (s *Server) chunkList(id, path string) (*ChunkList, error) {
 	st, err := os.Stat(path)
 	if err != nil {
+		s.Forget(path)
 		return nil, err
 	}
 	chunk := s.Chunk
@@ -278,6 +297,9 @@ func (s *Server) chunkList(path string) (*ChunkList, error) {
 	s.mu.Lock()
 	s.hashes[path] = &hashList{size: st.Size(), mtime: st.ModTime(), hs: hs}
 	s.mu.Unlock()
+	if _, ok := s.Resolve(id); !ok { // taken back while this ran, and Forget may have passed
+		s.Forget(path)
+	}
 	return &ChunkList{Size: st.Size(), Chunk: chunk, Hashes: hs}, nil
 }
 

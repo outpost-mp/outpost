@@ -106,7 +106,7 @@ func TestNodeCollectsOnlyPlainFilesOnce(t *testing.T) {
 		t.Errorf("too much together: %v", e)
 	}
 	n.artifacts = map[string]string{"job1/a": "/x", "job10/a": "/y"}
-	n.dropArtifacts("job1")
+	n.dropArtifacts("ws_job1")
 	if _, ok := n.resolveArtifact("art/job10/a"); !ok || len(n.artifacts) != 1 {
 		t.Errorf("another job's files were dropped: %v", n.artifacts)
 	}

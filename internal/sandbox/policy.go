@@ -57,6 +57,7 @@ type Policy struct {
 	RW       []string `json:"rw"`       // read/write folders
 	Net      bool     `json:"net"`      // network allowed
 	FSize    int64    `json:"fsize"`    // largest file a job may write, bytes
+	Own      []string `json:"own"`      // those of RW that Outpost makes when they are missing; what the node's owner listed is not made
 	Argv     []string `json:"argv"`     // command, resolved against PATH inside the child
 	Env      []string `json:"env"`      // the whole environment of the command
 	Landlock bool     `json:"landlock"` // parent found Landlock; the child must apply it
@@ -188,7 +189,8 @@ func Build(in Input) *Policy {
 	if in.StoreDir != "" {
 		p.RO = append(p.RO, in.StoreDir)
 	}
-	p.RW = append([]string{in.Dir, tmp, in.CacheDir}, sandboxDevRW...)
+	p.Own = []string{in.Dir, tmp, in.CacheDir}
+	p.RW = slices.Concat(p.Own, sandboxDevRW)
 	for _, d := range in.ExtraRW {
 		// Absolute device files or folders only; "/" or "/dev" would undo the narrowing.
 		if d = filepath.Clean(d); filepath.IsAbs(d) && d != "/" && d != "/dev" {

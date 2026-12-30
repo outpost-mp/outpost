@@ -23,6 +23,7 @@ import (
 const (
 	endLimit      = 60 * time.Second // below the 90 seconds after which systemd kills everything
 	endLimitLocal = 12 * time.Second // the controller kills its built-in node after 15 (runLocalNodeOnce)
+	endSweepWait  = time.Second      // for the last look at the work folder: the time to end can be over by then
 )
 
 // end stops everything this node runs, and then this process with exit. It does not return. Whoever comes second waits
@@ -36,7 +37,14 @@ func (n *Node) end(forgetLending bool, limit time.Duration, exit func()) {
 	case <-time.After(limit):
 		log.Printf("the node could not stop everything within %s; killing what is left", limit)
 	}
-	n.kids.killAll() // also one that somebody else is still stopping
+	swept := make(chan struct{})
+	go func() { n.sweepWorkRoot(); close(swept) }() // jobs that ended since stopEverything looked, or all when it had no time for that
+	n.kids.killAll()                                // also one that somebody else is still stopping
+	select {
+	case <-swept:
+	case <-time.After(endSweepWait):
+		log.Printf("the work folder is not empty yet; the node deletes the rest at its next start")
+	}
 	_ = os.Remove(controlPath(n.dataDir))
 	exit()
 	select {} // exit ends the process
@@ -49,6 +57,7 @@ func (n *Node) stopEverything(forgetLending bool) {
 	n.leaving.Store(true) // now, not only in stopServers: a server that ends meanwhile must not be started again
 	n.cancelAll()
 	n.waitJobsEnd()
+	n.sweepWorkRoot() // before the model servers, which can take all the time there is
 	n.stopServers(forgetLending)
 	for i := 0; i < 50 && n.tuning(); i++ { // the benchmark program of a tuning run is killed by the run itself
 		time.Sleep(100 * time.Millisecond)
@@ -58,7 +67,6 @@ func (n *Node) stopEverything(forgetLending bool) {
 		n.conn.CloseNow()
 	}
 	n.connMu.Unlock()
-	n.sweepWorkRoot()
 }
 
 // stopSignals is the watch for signals that ask this process to end.

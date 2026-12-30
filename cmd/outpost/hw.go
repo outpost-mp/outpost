@@ -420,6 +420,12 @@ func linuxIntegratedGPUs(discrete []string) []GPUInfo {
 func linuxGPUs(devs []string) []GPUInfo {
 	out := []GPUInfo{}
 	smi := nvidiaSMI()
+	nv := 0
+	for _, dev := range devs {
+		if readUint(filepath.Join(dev, "vendor")) == 0x10de {
+			nv++
+		}
+	}
 	for _, dev := range devs {
 		g := GPUInfo{}
 		switch readUint(filepath.Join(dev, "vendor")) {
@@ -435,7 +441,7 @@ func linuxGPUs(devs []string) []GPUInfo {
 		}
 		g.VRAMBytes = readUint(filepath.Join(dev, "mem_info_vram_total"))
 		if g.Vendor == "nvidia" && g.VRAMBytes == 0 {
-			g.VRAMBytes = nvidiaVRAMTotal(devSlot(dev), smi, len(devs) == 1)
+			g.VRAMBytes = nvidiaVRAMTotal(devSlot(dev), smi, nv == 1)
 		}
 		g.Name = gpuName(dev)
 		out = append(out, g)
