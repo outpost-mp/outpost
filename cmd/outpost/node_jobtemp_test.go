@@ -21,7 +21,14 @@ func TestTemporaryFilesWithoutTheSandboxGoWithTheJob(t *testing.T) {
 	n.workRoot = filepath.Join(t.TempDir(), "a folder whose path is long", "work") // as "Application Support" on a Mac
 	machine := t.TempDir()
 	t.Setenv("TMPDIR", machine)
-	dead, others := filepath.Join("/tmp", jobTmpLinks+randHex(8)), filepath.Join("/tmp", jobTmpLinks+randHex(8))
+	// The links are made in /tmp. These are in a folder of the test's own: the tests may run in a job themselves,
+	// where /tmp takes no new files.
+	if in := jobTmpLinksIn.get(); in != "/tmp" {
+		t.Fatalf("the links are made in %s", in)
+	}
+	links := t.TempDir()
+	swap(t, jobTmpLinksIn, links)
+	dead, others := filepath.Join(links, jobTmpLinks+randHex(8)), filepath.Join(links, jobTmpLinks+randHex(8))
 	for link, to := range map[string]string{dead: n.wsDir("ws_gone.tmp"), others: filepath.Join(machine, "gone")} {
 		if err := os.Symlink(to, link); err != nil {
 			t.Fatal(err)
@@ -46,7 +53,7 @@ func TestTemporaryFilesWithoutTheSandboxGoWithTheJob(t *testing.T) {
 	if !fileExists(filepath.Join(sandbox.TmpDir(n.wsDir("ws_1")), "t")) {
 		t.Errorf("the file is not beside the job's folder; TMPDIR was %q", at)
 	}
-	if len(at) > 40 || strings.Contains(at, " ") {
+	if filepath.Dir(at) != links || len("/tmp/"+filepath.Base(at)) > 40 || strings.Contains(at, " ") {
 		t.Errorf("TMPDIR %q: a unix socket's path in it would be too long, or a script without quotes would fail", at)
 	}
 	if got := run("j2", "ws_1", `cat "$TMPDIR/t"; ls -A`, nil); got != "x" {

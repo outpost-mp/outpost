@@ -135,7 +135,7 @@ func TestNodeThatLostItsCardGetsWorkLast(t *testing.T) {
 // that is started again after a crash does not go to a software renderer.
 func TestBrokenCardBesideCPUGraphics(t *testing.T) {
 	brokenDriver(t)
-	fakeDRM(t, []map[string]string{{"vendor": "0x1002", "mem_info_vram_total": "2147483648"}, {"vendor": "0x10de"}})
+	fakeCards(t, []map[string]string{{"vendor": "0x1002", "mem_info_vram_total": "2147483648"}, {"vendor": "0x10de"}})
 	hw := detectHardware()
 	if len(hw.GPUs) != 0 || len(hw.Unusable) != 1 || len(hw.Integrated) != 1 || hw.GPUTrouble != troubleUpdated {
 		t.Fatalf("GPUs %v, integrated %v, unusable %v, %q", hw.GPUs, hw.Integrated, hw.Unusable, hw.GPUTrouble)

@@ -7,12 +7,12 @@ import (
 )
 
 // vulkanICDDirs are where Linux Vulkan drivers register themselves (one *.json file each).
-var vulkanICDDirs = []string{"/usr/share/vulkan/icd.d", "/etc/vulkan/icd.d", "/usr/local/share/vulkan/icd.d", "/usr/local/etc/vulkan/icd.d"}
+var vulkanICDDirs = swappableOf([]string{"/usr/share/vulkan/icd.d", "/etc/vulkan/icd.d", "/usr/local/share/vulkan/icd.d", "/usr/local/etc/vulkan/icd.d"})
 
 // icdFileNames lists the installed Vulkan driver files, lower-cased.
 func icdFileNames() []string {
 	var out []string
-	for _, d := range vulkanICDDirs {
+	for _, d := range vulkanICDDirs.get() {
 		files, _ := filepath.Glob(filepath.Join(d, "*.json"))
 		for _, f := range files {
 			out = append(out, strings.ToLower(filepath.Base(f)))

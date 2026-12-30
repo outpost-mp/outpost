@@ -320,6 +320,7 @@ after the third try; that try only runs a little differently.
 **When the tests fail**, the planner gets its fix rounds (3 unless changed). Each round sees the test output and
 which files earlier rounds changed, and your request in your own words, and works as an agent (below). It treats the tests as the
 specification and only edits a test that is clearly wrong or expects something you did not ask for. When it changes a test, the task's log says so.
+One command of an agent is stopped after 5 minutes. When the last test run took longer than 4 minutes, the round is told not to run the whole test command (Outpost runs it after the round anyway) and to run single tests.
 A round that changes no file is reminded once to make the change. Half way through its tool calls or time it is told to write its best fix, and a round that is stopped with nothing written (the same call over and over, out of calls or out of time) gets one short last turn to write it. What a round says at its end is given to the next round, and to a follow-up if the tests still fail. With a local planner, a round that still changed nothing because it was stopped or cut off does not end the fixing: the rounds that are left still run. When the plan makes a web app and it does not start, that gets
 fix rounds too, even if the tests pass (unless the node lacks a package it needs, or the port is taken).
 Where the fix is one request with no tools, a file too large to be in that request is left as it is, also
