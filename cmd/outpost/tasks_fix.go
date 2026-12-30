@@ -109,7 +109,9 @@ func (c *Controller) testAndFix(ctx context.Context, t *Task) {
 		}
 		execs = capable
 		node := c.leastBusyFrom(execs, round)
-		t.setStatus("testing")
+		if !t.statusUnlessStopped(ctx, "testing") {
+			return
+		}
 		doing, what := "Running the tests", "Running tests"
 		if compileOnly {
 			doing, what = "Checking that the code compiles", "Checking that the code compiles"
@@ -241,7 +243,9 @@ func (c *Controller) testAndFix(ctx context.Context, t *Task) {
 			return
 		}
 		t.logf("warn", "%s; fix round %d of %d.", said, round+1, t.fixLimit())
-		t.setStatus("fixing")
+		if !t.statusUnlessStopped(ctx, "fixing") {
+			return
+		}
 		t.actBegin(fmt.Sprintf("Fix round %d of %d: the planner is reading the failures", round+1, t.fixLimit()), "")
 		if gone := agentSees(t.repoDir(), t.deletedFiles()); len(gone) > 0 {
 			output += "\n(This change deleted " + someOf(gone) + ". What replaces them must behave the same; read_file still shows what they had.)"
@@ -716,8 +720,9 @@ func (c *Controller) finishTask(t *Task) {
 	}
 	t.mu.Lock()
 	learn := t.ProjectID != "" && t.TestStatus == "failing"
+	pid := t.ProjectID
 	t.mu.Unlock()
-	if learn {
+	if learn && !c.projectPaused(pid) { // a model call of its own: not in a paused project
 		go c.suggestFromFailure(t)
 	}
 	t.logf("info", "Finished. Cloud model cost: %s. Download the result from this page.", fmtUSD(cost))

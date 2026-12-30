@@ -120,6 +120,7 @@ type Task struct {
 	KeepOpen   bool       `json:"keep_open,omitempty"`   // reopened by hand: the 24 h auto-resolve of successful tasks leaves it alone
 	Status     string     `json:"status"`
 	PausedFrom string     `json:"paused_from,omitempty"`
+	ciPending  *ciPending // a CI fix that has changed nothing yet (projects_ci.go)
 	// ProjectPaused: while interrupted, because its project is paused (project_pause.go).
 	ProjectPaused bool             `json:"project_paused,omitempty"`
 	CapKind       string           `json:"cap_kind,omitempty"`   // while paused_cap: "" = this task's cap, "monthly" = the monthly cap (spend.go), "project" = the project's (project_cap.go); "credit" or "down" = no cap: the paid service cannot be used (llm.Away)
@@ -513,6 +514,12 @@ func (c *Controller) loadTasks() {
 			t.Events = append(t.Events, TaskEvent{Time: time.Now(), Level: "warn", Text: msg})
 			t.saveLocked()
 		case "interrupted":
+			// A restart between a Resume and the task's own start left it marked: it is an interrupted task.
+			if p := c.projects[t.ProjectID]; t.ProjectPaused && (p == nil || !p.paused.Load()) {
+				t.ProjectPaused = false
+				t.AutoResume = autoResumeEligible(t) && !c.settings.AutoResumeOff
+				t.saveLocked()
+			}
 			// Interrupted by an earlier restart and still waiting: keep waiting
 			// only if it may resume on its own.
 			if t.AutoResume && (!autoResumeEligible(t) || c.settings.AutoResumeOff) {

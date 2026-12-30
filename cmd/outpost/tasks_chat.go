@@ -409,6 +409,9 @@ func (c *Controller) takeTaskMessage(t *Task, status, text string, imgNames []st
 		steered()
 		t.mu.Unlock()
 	}
+	if status == "interrupted" && t.noteWhileHeld(text, imgNames, steered) {
+		return status, true
+	}
 	switch status {
 	case "awaiting_answers":
 		marked()
@@ -447,6 +450,26 @@ func (c *Controller) takeTaskMessage(t *Task, status, text string, imgNames []st
 		return "", false
 	}
 	return status, true
+}
+
+// noteWhileHeld keeps a message for a task that waits for its project's Resume, as for one that runs: without this it
+// would count as a follow-up to an ended request and drop the plan.
+func (t *Task) noteWhileHeld(text string, imgNames []string, steered func()) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.Status != "interrupted" || !t.ProjectPaused {
+		return false
+	}
+	steered()
+	if t.Approved != nil && t.PausedFrom != "planning" {
+		t.Steering = append(t.Steering, text)
+		t.addMsgLocked(TaskMessage{Role: "user", Kind: "steer", Text: text, Images: imgNames})
+	} else {
+		t.Queued = append(t.Queued, QueuedNote{ID: fmt.Sprintf("q%d", time.Now().UnixNano()), Text: text, Images: imgNames})
+	}
+	t.addMsgLocked(TaskMessage{Role: "event", Kind: "event", Text: "Noted. It is used when the project is resumed."})
+	t.saveLocked()
+	return true
 }
 
 // startFollowUp begins a new round on a finished task's files.

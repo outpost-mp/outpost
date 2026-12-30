@@ -492,7 +492,7 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 				t.mu.Unlock()
 				continue
 			}
-			if m.err != nil && paused {
+			if m.err != nil && c.projectPaused(pid) {
 				t.mu.Lock()
 				st := state[m.id]
 				st.Status, st.Node, st.NodeName, st.Started = "pending", "", "", nil // tried again after Resume

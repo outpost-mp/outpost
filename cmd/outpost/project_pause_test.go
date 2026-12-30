@@ -180,3 +180,36 @@ func TestPausedProjectAsksNoModelOnItsOwn(t *testing.T) {
 		t.Fatalf("an answer was started: %+v", ch.Messages)
 	}
 }
+
+// A message to a held task is a note for it, not a follow-up that drops its plan.
+func TestNoteToAHeldTaskKeepsThePlan(t *testing.T) {
+	c := testController(t)
+	pausedProject(t, c)
+	tk := pauseTask(t, c, "t1", "interrupted")
+	tk.ProjectPaused, tk.PausedFrom = true, "running"
+	now := time.Now()
+	tk.Plan, tk.Approved = &Plan{}, &now
+	if _, ok := c.takeTaskMessage(tk, "interrupted", "use tabs", nil); !ok || tk.Plan == nil || len(tk.Steering) != 1 || tk.Status != "interrupted" {
+		t.Fatalf("ok %v, plan %v, steering %v, status %q", ok, tk.Plan, tk.Steering, tk.Status)
+	}
+}
+
+// A CI fix that a pause catches before it changed anything goes back to the watch, and its attempt is not counted.
+func TestPauseTakesBackACIFixThatChangedNothing(t *testing.T) {
+	c := testController(t)
+	p := pausedProject(t, c)
+	tk := pauseTask(t, c, "t1", "queued")
+	tk.Round, tk.CIFixRun, tk.CIFixes = 1, 1, 1
+	tk.ciPending = &ciPending{p: p, sha: "abc", round: 1}
+	if err := c.pauseProject(p, "", false); err != nil {
+		t.Fatal(err)
+	}
+	if !c.holdForProject(tk) {
+		t.Fatal("not held")
+	}
+	tk.mu.Lock()
+	defer tk.mu.Unlock()
+	if tk.Status != "done" || tk.ProjectPaused || tk.CIFixRun != 0 || tk.CIFixes != 0 {
+		t.Fatalf("status %q, held %v, run %d, fixes %d", tk.Status, tk.ProjectPaused, tk.CIFixRun, tk.CIFixes)
+	}
+}

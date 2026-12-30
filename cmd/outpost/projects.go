@@ -302,7 +302,10 @@ func (c *Controller) execTask(ctx context.Context, t *Task) {
 			<-slot
 			return
 		}
-		t.setStatus("running")
+		if !t.statusUnlessStopped(ctx, "running") {
+			<-slot
+			return
+		}
 	}
 	t.setHoldsProject(true)
 	defer func() {

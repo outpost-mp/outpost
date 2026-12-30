@@ -68,7 +68,9 @@ func (c *Controller) holdTask(t *Task) bool {
 	if t.deleted || taskEnded(t.Status) {
 		return false
 	}
-	t.holdLocked()
+	if !c.dropPendingCIFixLocked(t) {
+		t.holdLocked()
+	}
 	return true
 }
 
