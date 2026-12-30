@@ -32,17 +32,22 @@ Rules:
 
 Write only the examples, no other text. Each has this form, with your own text in place of what is in [brackets]:
 
-<<<EXAMPLE [language]>>>
+<<<EXAMPLE LANGUAGE>>>
 SAYS: [the words of the request, copied exactly, on one line]
 SO: [these inputs give this result, worked out from those words; two sentences at most]
 CODE:
 [code for exactly these inputs, which loads or runs what the request names and calls expect with the result]
 <<<END>>>
 
-The language is python, node or go. The code of every example calls expect at least once. These helpers are there already:
-- python: a script that imports the project's own modules. expect(got, want) compares. expect_error(SomeError, function, arguments...) wants that error. sh(program, argument, argument, stdin="", env={}) runs the very command the request gives, each word a string of its own, and returns an object with .code, .out and .err. Use python also for command line programs in any language. The helpers need no import.
-- node: an ES module. expect(got, want) compares deeply. await expectError(() => ...) wants an error. Load the project's modules with: const { name } = await load("./file.js");
-- go: the inside of a test function in the package of the project's root folder, with t *testing.T. expect(t, got, want) compares. Put a line such as: import "time" first for each package you use, except testing."""
+The language is LANGUAGE for all of them. The code of every example calls expect at least once. HELP"""
+
+# One language for all examples of a task, chosen here (language): left to itself a model loads a Go package from Python.
+HELP = {
+    "python": """Each is a script. These helpers are there already, without an import: expect(got, want) compares. expect_error(SomeError, function, arguments...) wants that error. sh(program, argument, argument, stdin="", env={}) runs the very command the request gives, in whatever language the program is written, each word a string of its own, and returns an object with .code, .out and .err. Import all else you use, such as datetime. Import what the project offers from its own modules.""",
+    "node": """Each is an ES module. These helpers are there already, without an import: expect(got, want) compares deeply. await expectError(() => ...) wants an error. sh(program, argument, argument, {stdin: "", env: {}}) runs the very command the request gives, each word a string of its own, and returns an object with .code, .out and .err. Load the project's modules with: const { name } = await load("./file.js");""",
+    "go": """Each is one function func TestExample(t *testing.T) in the package of the project's root folder, with the imports it needs above it. This helper is there already: expect(t, got, want) compares.""",
+}
+
 
 AGREE = """Someone made a request. Another person wrote examples to check the finished work with. Some of the examples are wrong. Say for each whether the work must pass it.
 
@@ -95,23 +100,34 @@ def sh(*argv, stdin='', env=None):
     r = subprocess.run(argv, input=stdin, capture_output=True, text=True, timeout=25, env={**os.environ, **(env or {})})
     r.code, r.out, r.err = r.returncode, r.stdout, r.stderr
     return r
+subprocess.sh = sh
 """
 JS = """import _assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
-const require = createRequire(import.meta.url);
+globalThis.require = createRequire(import.meta.url);
 const _show = v => { try { return (JSON.stringify(v) ?? String(v)).slice(0, 140); } catch { return String(v); } };
 const _no = (got, want) => { console.error('EXPECTED ' + _show(want) + ' GOT ' + _show(got)); process.exit(3); };
-let _ran = 0;
+globalThis._ran = 0;
 process.on('exit', c => { if (!c && !_ran) { console.error('nothing was compared'); process.exitCode = 4; } });
 process.on('uncaughtException', e => { if (e?.code === 'ERR_ASSERTION') _no(e.actual, e.expected); console.error(e?.stack || String(e)); process.exit(1); });
-const expect = (got, want) => { _ran++; try { _assert.deepStrictEqual(got, want); } catch { _no(got, want); } };
-const expectError = async fn => { _ran++; let got; try { got = await fn(); } catch { return; } _no(got, 'an error'); };
-const load = async p => { const m = await import(p); return {...(m.default && typeof m.default === 'object' ? m.default : {}), ...m}; };
+globalThis.expect = (got, want) => { _ran++; try { _assert.deepStrictEqual(got, want); } catch { _no(got, want); } };
+globalThis.expectError = async fn => { _ran++; let got; try { got = await fn(); } catch { return; } _no(got, 'an error'); };
+const { spawnSync: _spawn } = await import('node:child_process');
+globalThis.sh = (...a) => {
+  const o = typeof a.at(-1) === 'object' ? a.pop() : {};
+  const r = _spawn(a[0], a.slice(1).map(String), {input: o.stdin ?? '', encoding: 'utf8', timeout: 25000, env: {...process.env, ...o.env}});
+  if (r.error) throw r.error;
+  return {code: r.status, out: r.stdout, err: r.stderr};
+};
+globalThis.load = async p => { const m = await import(p); return {...(m.default && typeof m.default === 'object' ? m.default : {}), ...m}; };
 """
-GO = """var zzRan int
+GO = """import (
+	"fmt"
+	"reflect"
+	"testing"
+)
 func expect(t *testing.T, got, want any) {
 	t.Helper()
-	zzRan++
 	g, w := reflect.ValueOf(got), reflect.ValueOf(want)
 	list := func(v reflect.Value) bool { return v.Kind() == reflect.Slice || v.Kind() == reflect.Map }
 	num := func(v reflect.Value) bool { return v.Kind() >= reflect.Int && v.Kind() <= reflect.Float64 }
@@ -141,22 +157,29 @@ def example(lang, code):
         write("_example.py", PY + code + end)
         out = run(sys.executable, "_example.py", ok=False)
     elif lang == "node":
-        write("_example.mjs", JS + ("_ran = 1;\n" if re.search(r"\bassert\b", code) else "") + code)
+        write("_helpers.mjs", JS)  # a module of its own, so that an example may use the same names
+        code = re.sub(r"(?m)^import \{[^}]*\b(?:expect|expectError|sh|load)\b[^}]*\} from .*$", "", code)
+        write("_example.mjs", "import './_helpers.mjs';\n" + ("_ran = 1;\n" if re.search(r"\bassert\b", code) else "") + code)
         out = run("node", "_example.mjs", ok=False)
     else:
         pkg = "main"
         for f in files():
             if "/" not in f and f.endswith(".go") and not f.endswith("_test.go"):
                 pkg = (re.findall(r"^package (\w+)", read(f), re.M) or [pkg])[0]
-        uses = {m for m in re.findall(r'^\s*(?:import\s+)?"([\w/.]+)"\s*;?\s*$', code, re.M)} | {"testing", "fmt", "reflect"}
-        body = re.sub(r'^\s*import\s*\([^)]*\)|^\s*import\s+"[^"]*"\s*;?\s*$|^package \w+\s*$', "", code, flags=re.M)
-        write("zz_example_test.go", "package %s\nimport (\n%s\n)\n%sfunc TestZZExample(t *testing.T) {\n%s\nif zzRan == 0 { t.Fatal(\"nothing was compared\") }\n}\n" % (pkg, "\n".join('"%s"' % u for u in sorted(uses)), GO, body))
+        body = re.sub(r"(?m)^package \w+\s*$", "", code)
+        write("zz_expect_test.go", "package " + pkg + "\n" + GO)
+        write("zz_example_test.go", "package " + pkg + "\n" + body)
         env = {"GOFLAGS": "-mod=mod", "GOTOOLCHAIN": "local", **_go()}
-        out = run("go", "test", "-count=1", "-run", "TestZZExample", ".", timeout=120, env=env, ok=False)
+        out = run("go", "test", "-count=1", "-v", "-run", "^(" + "|".join(re.findall(r"(?m)^func (Test\w+)", body) or ["TestExample"]) + ")$", ".", timeout=120, env=env, ok=False)
     said = [l.strip() for l in (out[1] + "\n" + out[2]).splitlines() if l.strip()]
     no = [l for l in said if re.search(r"(^|: )EXPECTED .* GOT ", l)]
     if out[0] != 0 and no:
         raise AssertionError("EXPECTED " + no[-1].split("EXPECTED ", 1)[1])
+    if lang == "go" and out[0] == 0 and "--- PASS" not in out[1]:
+        raise RuntimeError("nothing was compared")
+    if lang == "go" and "--- FAIL" in out[1] and "panic:" not in out[1] + out[2]:
+        why = [l for l in said if re.match(r"\w+_test\.go:\d+: ", l)][-1:] or ["the test to pass"]
+        raise AssertionError("EXPECTED " + why[0][:200] + " GOT a failed test")
     if out[0] != 0 and lang == "python" and said and said[-1].startswith("AssertionError"):
         line = [l for l in said if l.startswith("assert ")][-1:] or ["the assert to hold"]
         raise AssertionError("EXPECTED " + line[0][:200] + " GOT " + said[-1][:90])
@@ -176,6 +199,25 @@ def request_text(t):
     if t.seed:
         out += "\n\nThe files they sent with it, as they were before the work:\n" + "".join(f"\n--- {k}\n{v}" for k, v in sorted(t.seed.items()))
     return out
+
+
+def language(t):
+    """What the examples are written in: the language of a library, or python for a program that is run as a command. It goes
+    by what the person said and sent, as Outpost would have to."""
+    words = persons_words(t)
+    if re.search(r"\bgo run\b", words):
+        return "python"
+    if re.search(r"\bGo (?:package|module|library)\b|\bin Go\b|\bGo code\b", words) or any(f.endswith(".go") for f in t.seed):
+        return "go"
+    if re.search(r"\bNode\b|\bJavaScript\b|\w\.m?js\b", words) or any(f.endswith((".js", ".mjs")) for f in t.seed):
+        return "node"
+    return "python"
+
+
+def write_prompt(t):
+    lang = language(t)
+    more = " The work is a Go program: it cannot be imported. Run it with sh, with the command as the request writes it." if lang == "python" and "go run" in persons_words(t) else ""
+    return WRITE.replace("LANGUAGE", lang).replace("HELP", HELP[lang] + more)
 
 
 def persons_words(t):
@@ -200,7 +242,7 @@ def parse(answer, words):
         parts = [plain(p) for p in re.split(r"\.\.\.|…", m[1]) if plain(p)]
         ex = {"lang": lang, "says": " ".join(m[1].split())[:300], "so": " ".join(m[2].split())[:300], "code": code + "\n"}
         ex["quoted"] = bool(parts) and all(len(p) >= 8 and p in plain(words) for p in parts)
-        if lang in ("python", "node", "go") and re.search(r"expect|assert", code):
+        if lang in ("python", "node", "go") and re.search(r"expect|assert|\bt\.(?:Error|Fatal)", code):
             out.append(ex)
     return out
 
@@ -258,7 +300,7 @@ class Checker:
             rec["right"] = all(c[1] for c in cases)
             rec["grade"] = [sum(1 for c in cases if c[1]), len(cases)]
             t0, said = time.time(), request_text(t)
-            answer, rec["model"] = self.ask(WRITE, said)
+            answer, rec["model"] = self.ask(write_prompt(t), said)
             exs = parse(answer, persons_words(t))
             rec["minutes"], rec["examples"] = [round((time.time() - t0) / 60, 1), 0, 0], exs
             if not exs:
@@ -266,7 +308,7 @@ class Checker:
                 return rec
             t1 = time.time()
             shown = "\n\n".join(f"Example {i + 1} ({e['lang']}), from \"{e['says']}\": {e['so']}\n{e['code']}" for i, e in enumerate(exs))
-            verdicts = self.ask(AGREE, said + "\n\nThe examples. expect(got, want) compares; sh(...) runs a program and gives .code, .out and .err.\n\n" + shown)[0]
+            verdicts = self.ask(AGREE, said + "\n\nThe examples. Each runs in the folder of the finished project. Helpers that are there without an import: expect(got, want) compares; expect_error wants an error; sh(...) runs a program and gives .code, .out and .err; load(...) loads a JavaScript module.\n\n" + shown)[0]
             for n, yes, why in VERDICT.findall(verdicts):
                 if 1 <= int(n) <= len(exs):
                     exs[int(n) - 1].update(agreed=yes.lower() == "yes", why=why.strip()[:200])

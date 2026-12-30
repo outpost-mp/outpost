@@ -967,18 +967,32 @@ class RequestCheck(unittest.TestCase):
         c.model = "on-disk"
         self.assertRaises(RuntimeError, c.loaded)
 
+    def test_the_language_of_the_examples(self):
+        got = {t.id: request_check.language(t) for t in taskset.load()}
+        for tid, want in (("go-lru", "go"), ("feature-go-export", "python"), ("go-jsonl-filter", "python"), ("js-slugify", "node"), ("web-tip-calculator", "node"),
+                          ("sh-backup", "python"), ("fix-cart-bugs", "python"), ("fix-go-race", "go"), ("py-dice", "python")):
+            self.assertEqual(got[tid], want, tid)
+        prompts = {t.id: request_check.write_prompt(t) for t in taskset.load(["go-lru", "go-jsonl-filter"])}
+        self.assertIn("<<<EXAMPLE go>>>", prompts["go-lru"])
+        self.assertIn("Run it with sh", prompts["go-jsonl-filter"])
+        self.assertFalse([p for p in prompts.values() if "LANGUAGE" in p or "HELP" in p])
+
     def test_examples_in_go_and_node(self):
         have = [x for x in ("go", "node") if shutil.which(x)]
         files = {"go.mod": "module cache\n\ngo 1.21\n", "m.go": "package cache\n\nfunc Two() int { return 2 }\n", "m.mjs": "export const two = () => ({n: 2});\n"}
-        code = {"go": ("import \"time\"\nexpect(t, Two(), int(2*time.Nanosecond))", "expect(t, Two(), 3)", "expect(t, Three(), 3)"),
+        g = lambda body: f'package cache\n\nimport (\n\t"testing"\n\t"time"\n)\n\nfunc TestExample(t *testing.T) {{\n\t{body}\n\t_ = time.Now\n}}'
+        code = {"go": tuple(g(x) for x in ("expect(t, Two(), int(2*time.Nanosecond))", "expect(t, Two(), 3+int(0*time.Second))", "expect(t, Three(), 3)")),
                 "node": ("const { two } = await load('./m.mjs');\nexpect(two(), {n: 2});\nawait expectError(() => two().x.y);", "expect([1], [2])", "await load('./none.mjs')")}
         more = [("python", "expect({'a': [0.1 + 0.2]}, {'a': [0.3]})", "passed"), ("python", "assert 1 == 2, 'x'", "failed"), ("python", "assert 1 == 1", "passed"),
                 ("python", "def test_a():\n    expect(1, 2)", "error"), ("python", "try:\n    expect(1, 2)\nexcept BaseException:\n    pass", "failed"), ("python", "expect(", "error"),
                 ("python", "import sh\nfrom helpers import expect, sh\nexpect(sh('echo', 'hi').out, 'hi\\n')", "passed")]
         if "node" in have:
-            more += [("node", "import assert from 'node:assert';\nassert.equal(1, 2)", "failed"), ("node", "const f = () => expect(1, 2)", "error")]
+            more += [("node", "import assert from 'node:assert';\nassert.equal(1, 2)", "failed"), ("node", "const f = () => expect(1, 2)", "error"),
+                     ("node", "import { expect } from './helpers.js';\nconst { two } = await load('./m.mjs');\nconst sh = 1;\nexpect(two().n, sh)", "failed"),
+                     ("node", "expect(sh('cat', {stdin: 'hi'}), {code: 0, out: 'hi', err: ''})", "passed")]
         if "go" in have:
-            more += [("go", 'expect(t, []string{"a b"}, []string{"a", "b"})', "failed"), ("go", 'expect(t, 1, "1")', "failed"), ("go", "_ = Two()", "error")]
+            more += [("go", g('expect(t, []string{"a b"}, []string{"a", "b"})'), "failed"), ("go", g('expect(t, 1, "1")'), "failed"),
+                     ("go", g('if Two() != 3 {\n\t\tt.Fatalf("no: %d", Two())\n\t}'), "failed"), ("go", "func helper() {}", "error"), ("go", g("panic(1)"), "error")]
         exs = [{"lang": x, "code": c + "\n"} for x in have for c in code[x]] + [{"lang": x, "code": c + "\n"} for x, c, _ in more]
         got = [request_check.outcome(c)[0] for c in selftest.grade(files, request_check.check_text(exs))["cases"]]
         self.assertEqual(got, ["passed", "failed", "error"] * len(have) + [w for _, _, w in more])
