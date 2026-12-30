@@ -648,7 +648,7 @@ func resultText(t *Task) string {
 	case "failing":
 		s = fmt.Sprintf("Done, but the tests still fail after %s. The last test output is below.", countOf(t.FixRounds, "fix round"))
 	case "skipped":
-		if t.Plan != nil && t.Plan.TestCommand != "" {
+		if t.TestsNotRun || t.Plan != nil && t.Plan.TestCommand != "" {
 			s = "Done. The tests were not run because no node could run commands. Turn on Allow commands for a node on the Nodes page, then press Run the tests here."
 		} else if t.CompileOnly {
 			s = "Done. The code compiles, but there are no tests, so none were run."
