@@ -894,7 +894,9 @@ and to start one on a branch, with inputs. It works with GitHub Actions on the p
 Forgejo: an admin who owns the project picks a saved HTTP API and the repository there under **Project settings →
 Repository → Checks on another server**. What that server ran on a pull request's commit is shown beside the other checks. Outpost
 looks at the newest 50 runs there: when the server has more and does not pick out the commit's own (older Gitea and Forgejo
-versions only list the newest jobs), its result counts as unknown and the merge card always comes. Starting
+versions only list the newest jobs), its result counts as unknown and the merge card always comes. It comes too when that server normally tests each change by itself (its newest runs
+include one for a pull request or for a branch of this project) but has not started on this commit. Runs started by hand
+or by a schedule are not waited for. Starting
 shows a card with the workflow, branch and every input (or runs without it, see below), only for a message you typed;
 it is recorded in the audit log, and the token never reaches a model.
 

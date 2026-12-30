@@ -310,7 +310,8 @@ func (pp *projectPulls) startWorkflow(s workflowServer, a workflowArgs, branch s
 
 // otherChecks is what the project's other server ran on a commit, in one line ("" when there is none
 // or nothing ran there), and whether that is anything but all passed. A list that was cut off is never all passed:
-// what is missing from it may have failed.
+// what is missing from it may have failed. Neither is a server that tests each change by itself and has not started
+// on this one; where runs are only started by hand or by a schedule, nothing is waited for.
 func (pp *projectPulls) otherChecks(ctx context.Context, sha string) (string, bool) {
 	all := pp.c.workflowServers(pp.p, pp.uid)
 	if len(all) == 0 || all[0].name == "GitHub" {
@@ -348,10 +349,58 @@ func (pp *projectPulls) otherChecks(ctx context.Context, sha string) (string, bo
 		}
 		return fmt.Sprintf("On %s: %s (only the newest %d runs there were looked at, so some may be missing)", s.name, strings.Join(parts, ", "), cut), true
 	}
+	if !slices.ContainsFunc(runs, workflowRun.byItself) {
+		usual, err := pp.testsEachChange(ctx, s)
+		if err != nil {
+			return "On " + s.name + ": the runs could not be read", true
+		}
+		if usual {
+			parts, bad = append(parts, "it normally tests each change by itself, and has not started on this commit"), true
+		}
+	}
 	if len(parts) == 0 {
 		return "", false
 	}
 	return "On " + s.name + ": " + strings.Join(parts, ", "), bad
+}
+
+// byItself reports whether a new commit started the run, not a person or a schedule.
+func (r workflowRun) byItself() bool {
+	switch r.Event {
+	case "push", "pull_request", "pull_request_target", "pull_request_sync": // the last is Gitea's own name
+		return true
+	}
+	return false
+}
+
+// testsEachChange reports whether the server's newest runs show that it tests changes like this project's by itself:
+// a pull request started one, or a push to a branch of the project's own. A push to any other branch says nothing, as
+// a workflow may run for the base branch or releases only.
+func (pp *projectPulls) testsEachChange(ctx context.Context, s workflowServer) (bool, error) {
+	runs, _, err := s.Runs(ctx, "", "")
+	if err != nil {
+		return false, err
+	}
+	pp.p.mu.Lock()
+	base := pp.p.GitBase
+	pp.p.mu.Unlock()
+	looked := map[string]bool{}
+	for _, r := range runs {
+		if !r.byItself() {
+			continue
+		}
+		if r.Event != "push" {
+			return true, nil
+		}
+		if r.Branch == base || looked[r.Branch] {
+			continue
+		}
+		looked[r.Branch] = true
+		if pp.c.ownPull(pp.p, hostPull{SameRepo: true, Branch: r.Branch}) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // startKey names one start exactly: the file as it is, on this server and branch, with these inputs.
