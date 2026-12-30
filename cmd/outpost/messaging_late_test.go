@@ -19,7 +19,7 @@ func busyChat(c *Controller, id string) *Chat {
 	l.Chat, l.Wait = id, id
 	link := *l
 	c.msgr.mu.Unlock()
-	c.msgAwait(link)
+	c.msgAwait(link, true)
 	return ch
 }
 
@@ -46,6 +46,37 @@ func TestMessagingNewKeepsTheAnswerOnItsWay(t *testing.T) {
 	}
 	finishChat(old, "the answer to the earlier question")
 	s.wait(0, "the answer to the earlier question")
+}
+
+// A new connection that lists the open waits just before one of them ends does not send that answer again.
+func TestMessagingReconnectDoesNotRepeatAnAnswer(t *testing.T) {
+	c, s := msgRig(t)
+	ch := busyChat(c, "chat_x")
+	c.msgr.mu.Lock()
+	listed := *c.msgr.st.Links[0] // as msgResume copies it
+	c.msgr.mu.Unlock()
+	finishChat(ch, "the one answer")
+	s.wait(0, "the one answer")
+	k := "chat\n" + listed.key() + "\n" + listed.Wait
+	idle := func() bool {
+		c.msgr.mu.Lock()
+		defer c.msgr.mu.Unlock()
+		return c.msgr.st.Links[0].Wait == "" && c.msgr.busy[k] == 0
+	}
+	for end := time.Now().Add(5 * time.Second); !idle(); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("the wait did not end")
+		}
+	}
+	c.msgAwait(listed, false)
+	for end := time.Now().Add(5 * time.Second); !idle(); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("the second wait did not end")
+		}
+	}
+	if n := s.count(); n != 1 {
+		t.Fatalf("the answer was sent %d times", n)
+	}
 }
 
 // After /new, /stop still reaches the answer being written.

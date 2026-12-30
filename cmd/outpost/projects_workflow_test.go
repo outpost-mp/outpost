@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -190,5 +191,108 @@ func TestCIServerSetting(t *testing.T) {
 	rec := post(admin, `{"api":"","repo":""}`)
 	if _, ok := loadCIServer(p); rec.Code != 200 || ok || strings.Contains(rec.Body.String(), "gitea-secret") {
 		t.Fatalf("remove: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// otherRuns is a server's list: n runs of other commits, newest first, then what is given. total is left out when 0.
+func otherRuns(n, total int, more ...string) string {
+	var runs []string
+	for i := range n {
+		runs = append(runs, fmt.Sprintf(`{"workflow_id":"lab.yml","name":"j%d","head_branch":"x","head_sha":"ffff%d","status":"success"}`, i, i))
+	}
+	count := ""
+	if total > 0 {
+		count = fmt.Sprintf(`"total_count":%d,`, total)
+	}
+	return `{` + count + `"workflow_runs":[` + strings.Join(append(runs, more...), ",") + `]}`
+}
+
+// A list that was cut off proves nothing about a commit whose runs it does not show, or may show only in part.
+func TestOtherServersCutOffListIsNotGreen(t *testing.T) {
+	c, p, ch, s := workflowFixture(t)
+	const sha = "1111111122222222"
+	ok := `{"workflow_id":"lab.yml","name":"a","head_sha":"` + sha + `","status":"success"}`
+	pp := c.newProjectPulls(context.Background(), p, "u1", ch.ID)
+	for name, x := range map[string]struct {
+		list    string
+		bad     bool
+		has     string
+		nothing bool
+	}{
+		"full, no count":              {list: otherRuns(50, 0), bad: true, has: "newest 50"},
+		"full, the commit in part":    {list: otherRuns(49, 0, ok), bad: true, has: "success"},
+		"a smaller page, more behind": {list: otherRuns(30, 200), bad: true, has: "newest 30"},
+		"short, nothing for it":       {list: otherRuns(49, 49), nothing: true},
+		"short, all passed":           {list: otherRuns(10, 11, ok), has: "success"},
+		"exactly all of them":         {list: otherRuns(49, 50, ok), has: "success"},
+	} {
+		for _, old := range []bool{true, false} { // the older list of jobs, and a server that ignores head_sha
+			s.mu.Lock()
+			s.tasks, s.runs = "", x.list
+			if old {
+				s.tasks = x.list
+			}
+			s.mu.Unlock()
+			got, bad := pp.otherChecks(context.Background(), sha)
+			if bad != x.bad || !strings.Contains(got, x.has) || x.nothing != (got == "") {
+				t.Errorf("%s (jobs only: %v): %q %v", name, old, got, bad)
+			}
+		}
+	}
+	// With nothing on a branch among them, the list says what it looked at.
+	s.mu.Lock()
+	s.tasks, s.runs = "", otherRuns(3, 3)
+	s.mu.Unlock()
+	if out := workflowCall(pp, toolListWorkflows, `{"branch":"main"}`); !strings.Contains(out, "Latest runs:\nnone\n") {
+		t.Errorf("a whole list: %s", out)
+	}
+	s.mu.Lock()
+	s.runs = otherRuns(50, 0)
+	s.mu.Unlock()
+	if out := workflowCall(pp, toolListWorkflows, `{"branch":"main"}`); !strings.Contains(out, "none among the newest 50") {
+		t.Errorf("a cut-off list: %s", out)
+	}
+}
+
+// Always allow does not merge past another server whose result for the commit is unknown.
+func TestAlwaysMergeAsksWhenTheOtherServerIsUnknown(t *testing.T) {
+	c, p, ch, s := workflowFixture(t)
+	merge := func(answer string) (card, got string) {
+		t.Helper()
+		say(ch, "merge 1")
+		pp := c.newProjectPulls(context.Background(), p, "u1", ch.ID)
+		done := make(chan string, 1)
+		go func() { done <- pullCall(pp, toolMergePull, 1) }()
+		if answer == "" {
+			return "", <-done
+		}
+		seen := <-answerCardWith(t, c, ch, answer, nil)
+		return seen, <-done
+	}
+	s.mu.Lock()
+	s.tasks = otherRuns(3, 3)
+	s.mu.Unlock()
+	if _, got := merge("always"); !strings.Contains(got, "Merged pull request #1") || len(grants(p)) != 1 {
+		t.Fatalf("always: %s %v", got, grants(p))
+	}
+	s.mu.Lock()
+	s.tasks = otherRuns(50, 0)
+	s.mu.Unlock()
+	if card, got := merge("no"); !strings.Contains(card, "no-always") || !strings.Contains(card, "Not confirmed green") || !strings.Contains(card, "On lab-gitea: ") || got != actionDeclined {
+		t.Fatalf("unknown on the other server: %s / %s", card, got)
+	}
+}
+
+// A saved API named github does not stand in for the project's own repository on GitHub.
+func TestPickServerTellsTwoGitHubsApart(t *testing.T) {
+	two := []workflowServer{{name: "github", repo: "a/b"}, {name: "GitHub", repo: "c/d"}}
+	for name, want := range map[string]string{"": "a/b", "github": "a/b", "GitHub": "c/d", " GitHub ": "c/d", "GITHUB": ""} {
+		s, err := pickServer(two, name)
+		if s.repo != want || (err != nil) != (want == "") {
+			t.Errorf("%q: %q %v", name, s.repo, err)
+		}
+	}
+	if s, err := pickServer(two[1:], "github"); err != nil || s.repo != "c/d" {
+		t.Errorf("one server, other letter case: %q %v", s.repo, err)
 	}
 }

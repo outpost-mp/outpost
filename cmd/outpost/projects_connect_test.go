@@ -64,6 +64,32 @@ func TestConnectGitToExistingProject(t *testing.T) {
 	}
 }
 
+// A .git folder among a plain project's files does not replace the clone's own: git runs commands its settings name.
+func TestConnectGitKeepsTheClonesOwnSettings(t *testing.T) {
+	c := testController(t)
+	bare, _ := devRemote(t)
+	p := testProjectIn(t, c, "proj_c", "Shed")
+	for _, f := range []string{"mine.txt", ".git/config", ".git/info/attributes", "sub/keep.txt"} {
+		writeAt(t, filepath.Join(p.repoDir(), f), "planted")
+	}
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest("POST", "/api/projects/"+p.ID+"/git", strings.NewReader(jsonBody(t, map[string]any{"git_url": bare})))
+	r.SetPathValue("id", p.ID)
+	c.handleConnectGit(w, r)
+	if w.Code != 200 {
+		t.Fatalf("connect: %d %s", w.Code, w.Body)
+	}
+	if got := readAt(t, filepath.Join(p.repoDir(), ".git", "config")); !strings.Contains(got, "origin") || strings.Contains(got, "planted") {
+		t.Errorf("the clone's settings: %q", got)
+	}
+	if got := readAt(t, filepath.Join(p.repoDir(), ".git", "info", "attributes")); got != "missing" {
+		t.Errorf("attributes: %q", got)
+	}
+	if readAt(t, filepath.Join(p.repoDir(), "mine.txt")) != "planted" || readAt(t, filepath.Join(p.repoDir(), "sub", "keep.txt")) != "planted" {
+		t.Error("the project's own files did not come along")
+	}
+}
+
 // jsonBody encodes a request body; a Windows path holds backslashes, which a hand-built JSON string would break.
 func jsonBody(t *testing.T, v any) string {
 	t.Helper()
