@@ -38,6 +38,24 @@ def _wait_task(x, tid, minutes=30):
     raise AssertionError(f"the task did not finish within {minutes} minutes")
 
 
+def started_task(x, a, minutes=10):
+    """The task that an answer of the project chat started, and its thread: the project chat gives every task a thread of
+    its own, so the answer names the thread and the thread names the task. (None, None) when the answer started nothing."""
+    if a.get("tasks"):
+        return a["tasks"][0], None
+    for th in a.get("threads") or []:
+        end = time.time() + minutes * 60
+        while True:
+            c = x.ok("GET", f"/api/chats/{th}")
+            for m in c.get("messages") or []:
+                if m.get("tasks"):
+                    return m["tasks"][0], th
+            if time.time() > end or (not c.get("busy") and any(m.get("role") == "assistant" for m in c.get("messages") or [])):
+                break  # a thread that only answered
+            time.sleep(5)
+    return None, None
+
+
 @check("live.project-instructions", "live")
 def project_instructions(x):
     """The project's instructions reach the project chat's answers."""
@@ -51,8 +69,8 @@ def project_instructions(x):
 
 @check("live.project-chat-task", "live")
 def project_chat_task(x):
-    """The project chat starts a task when asked to change the project's files; the answer carries the task's card,
-    the task writes the file into the project, and the result can be read back."""
+    """The project chat starts a task when asked to change the project's files; the answer names the task's
+    thread, the task writes the file into the project, and the result can be read back."""
     need_live(x)
     need_exec(x)
     pid = _project(x, "chat task")
@@ -60,13 +78,13 @@ def project_chat_task(x):
     cid, ch, a = new_chat(x, "project chat task",
                           "Start a task: add a file greet.py with a function greet(name) that returns 'Hello, ' + name + '!', "
                           "and a test file test_greet.py using unittest that checks greet('Ada') == 'Hello, Ada!'.", project_id=pid)
-    tids = a.get("tasks") or []
-    if not tids:  # the model may answer with a plan first; ask once more, plainly
+    tid, th = started_task(x, a)
+    if not tid and not a.get("threads"):  # the model may answer with a plan first; ask once more, plainly
         _, a = send(x, cid, "Yes, start that task now.")
-        tids = a.get("tasks") or []
-    assert tids, f"the project chat started no task; it wrote: {text_of(a)[:200]!r} (model {a.get('model')})"
-    x.lab.say("info", f"  task {tids[0][-8:]} started from the project chat (model {a.get('model')})")
-    t = _wait_task(x, tids[0])
+        tid, th = started_task(x, a)
+    assert tid, f"the project chat started no task (threads: {len(a.get('threads') or [])}); it wrote: {text_of(a)[:200]!r} (model {a.get('model')})"
+    x.lab.say("info", f"  task {tid[-8:]} started from the project chat (model {a.get('model')})")
+    t = _wait_task(x, tid)
     assert t.get("status") == "done", f"the task {t.get('status')}: {str(t.get('error'))[:200]}"
     x.lab.say("info", f"  task done, tests {t.get('test_status') or 'none'}, {len(t.get('subtasks') or [])} subtask(s)")
     code, _, src = x.raw("GET", f"/api/projects/{pid}/file?path=greet.py")
@@ -74,11 +92,11 @@ def project_chat_task(x):
     assert b"Hello" in src, f"greet.py does not build the greeting: {src[:200]!r}"
     if t.get("test_status") == "failing":
         raise AssertionError(f"the task finished with failing tests (test command {t.get('test_command')!r}): {str(t.get('test_output'))[-400:]!r}")
-    # The task is listed with the project, and the project chat shows its card with the result.
-    tasks = [k for k in (x.ok("GET", "/api/tasks") or []) if k.get("id") == tids[0]]
+    # The task is listed with the project, and the project chat still leads to it.
+    tasks = [k for k in (x.ok("GET", "/api/tasks") or []) if k.get("id") == tid]
     assert tasks and tasks[0].get("project_id") == pid, f"the task is not filed under the project: {tasks[:1]}"
     msgs = x.ok("GET", f"/api/chats/{cid}").get("messages") or []
-    assert any(tids[0] in (m.get("tasks") or []) for m in msgs), "the project chat lost the task's card"
+    assert any(tid in (m.get("tasks") or []) or (th and th in (m.get("threads") or [])) for m in msgs), "the project chat lost the task's line"
 
 
 @check("live.project-lifecycle", "live")
