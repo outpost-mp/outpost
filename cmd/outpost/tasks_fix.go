@@ -39,10 +39,47 @@ var errFixUnfinished = errors.New("the fix round ended before changing a file")
 // maxFixSaid is how much of a round's closing words the next one and a follow-up are given.
 const maxFixSaid = 600
 
+// testAndFix runs the task's tests, lets the planner fix what fails, has a free task tried again another way when that
+// does not help (tasks_tries.go), and finishes the task.
 func (c *Controller) testAndFix(ctx context.Context, t *Task) {
+	if err := c.resumeBest(t); err != nil { // the run before was cut off in a further try
+		c.failTask(t, err)
+		return
+	}
 	t.mu.Lock()
 	plan := t.Plan
+	t.Tries, t.TryBest, t.TestsEdited = nil, 0, nil
 	t.mu.Unlock()
+	tests, unread := t.roundTests() // before a fix round changes them
+	end, err := c.testRounds(ctx, t, plan, nil)
+	if end == endFailing && unread != nil {
+		t.logf("warn", "Not trying another way: %s.", explainErr(unread))
+	} else if end == endFailing {
+		end, err = c.moreTries(ctx, t, plan, tests)
+	}
+	if ctx.Err() != nil {
+		return
+	}
+	switch end {
+	case endStopped:
+		return
+	case endBroken:
+		c.failTask(t, err)
+		return
+	case endNoTests:
+		c.finishWithoutTests(ctx, t)
+		return
+	case endPassed, endNoCommand:
+		if !c.runBuild(ctx, t) {
+			return
+		}
+	}
+	c.finishTask(t)
+}
+
+// testRounds runs the tests with fix rounds in between until they pass or the rounds are used up. It sets the task's
+// test status and leaves the ending to its caller. ref is set for a try after the first, which it must not cheat.
+func (c *Controller) testRounds(ctx context.Context, t *Task, plan *Plan, ref *referee) (testsEnd, error) {
 	// choose picks the command from the files as they are now. compileOnly: it is the stand-in that only builds the code.
 	choose := func() (testCmd, fmtCmd, cmd string, compileOnly bool) {
 		testCmd, fmtCmd = c.effectiveTestCommand(t, plan)
@@ -63,15 +100,10 @@ func (c *Controller) testAndFix(ctx context.Context, t *Task) {
 		t.TestStatus = "skipped"
 		t.mu.Unlock()
 		t.logf("info", "The plan has no automated tests.")
-		if !c.runBuild(ctx, t) {
-			return
-		}
-		c.finishTask(t)
-		return
+		return endNoCommand, nil
 	}
 	if noTestsToRun(listRepo(t.repoDir()), cmd) {
-		c.finishWithoutTests(ctx, t)
-		return
+		return endNoTests, nil
 	}
 	var history []string
 	nodeRetries, plannerRetries := 0, 0
@@ -88,7 +120,7 @@ func (c *Controller) testAndFix(ctx context.Context, t *Task) {
 	t.actClear()
 	for round := 0; ; round++ {
 		if ctx.Err() != nil || c.holdForProject(t) {
-			return
+			return endStopped, nil
 		}
 		if compileOnly {
 			testCmd, fmtCmd, cmd, compileOnly = choose() // a fix round may have added the first tests
@@ -97,23 +129,21 @@ func (c *Controller) testAndFix(ctx context.Context, t *Task) {
 		if len(execs) == 0 {
 			notRun()
 			t.logf("warn", "%s To have tests run, turn on Allow commands for a node on the Nodes page.", c.noExecNote(t, "the tests were not run"))
-			c.finishTask(t)
-			return
+			return endNotRun, nil
 		}
 		capable, missing := c.nodesForCommand(ctx, t, execs, cmd)
 		if ctx.Err() != nil {
-			return // stopped during the install: the task is cancelled, not done
+			return endStopped, nil // stopped during the install: the task is cancelled, not done
 		}
 		if len(capable) == 0 {
 			notRun()
 			t.logf("warn", "No node that runs commands has %s, so the tests were not run. Install it on a node (Go can be installed from the Nodes page: the node's All settings, Commands).", missing)
-			c.finishTask(t)
-			return
+			return endNotRun, nil
 		}
 		execs = capable
 		node := c.leastBusyFrom(execs, round)
 		if !t.statusUnlessStopped(ctx, "testing") {
-			return
+			return endStopped, nil
 		}
 		doing, what := "Running the tests", "Running tests"
 		if compileOnly {
@@ -131,7 +161,7 @@ func (c *Controller) testAndFix(ctx context.Context, t *Task) {
 			status = res.Status
 		}
 		if errors.Is(err, errCancelled) || ctx.Err() != nil {
-			return
+			return endStopped, nil
 		}
 		if err != nil && isNodeProblem(err) && nodeRetries < 2 {
 			// The node stopped (paused from its tray, went offline): run the same
@@ -143,7 +173,7 @@ func (c *Controller) testAndFix(ctx context.Context, t *Task) {
 			round--
 			select {
 			case <-ctx.Done():
-				return
+				return endStopped, nil
 			case <-time.After(3 * time.Second):
 			}
 			continue
@@ -163,8 +193,7 @@ func (c *Controller) testAndFix(ctx context.Context, t *Task) {
 			t.actEnd("bad", "Could not run the tests: "+firstLine(err.Error(), 120))
 			t.logf("warn", "Could not run the tests: %v", err)
 			notRun()
-			c.finishTask(t)
-			return
+			return endNotRun, nil
 		default:
 			output = strings.TrimSpace(out.StdoutTail + "\n" + out.StderrTail)
 			passed = out.ExitCode == 0
@@ -182,8 +211,7 @@ func (c *Controller) testAndFix(ctx context.Context, t *Task) {
 			output = "…" + strings.ToValidUTF8(output[len(output)-12000:], "")
 		}
 		if !passed && err == nil && noTestsOutput(output) && !hasTestFiles(t.repoDir()) {
-			c.finishWithoutTests(ctx, t)
-			return
+			return endNoTests, nil
 		}
 		if !passed {
 			output = withSandboxNote(output, out)
@@ -200,7 +228,26 @@ func (c *Controller) testAndFix(ctx context.Context, t *Task) {
 				t.mu.Unlock()
 			}
 			if ctx.Err() != nil {
-				return
+				return endStopped, nil
+			}
+		}
+		if passed && ref != nil && !compileOnly {
+			back, edited, err := t.putTestsBack(ref)
+			if err != nil {
+				return endBroken, err
+			}
+			if len(back) > 0 {
+				t.logf("warn", "The tests pass only after they were changed (%s). They are put back and run again.", someOf(back))
+				round-- // no fix round was used; it cannot go on for ever, as only a fix round changes them again
+				continue
+			}
+			t.mu.Lock()
+			t.TestsEdited = edited
+			t.mu.Unlock()
+			if n := countTests(output); ref.total > 0 && n.total < ref.total {
+				passed = false
+				output = fmt.Sprintf("The test command succeeded, but it ran %d tests, and there were %d before. All of them must run and pass.\n\n%s", n.total, ref.total, output)
+				t.logf("warn", "The test command succeeded, but it ran %d of the %d tests there were before, so that is no pass.", n.total, ref.total)
 			}
 		}
 		ran := fmt.Sprintf("`%s` on %s", clip(oneLine(strings.ReplaceAll(testCmd, "`", "'")), 200), c.nodeLabel(node))
@@ -219,11 +266,7 @@ func (c *Controller) testAndFix(ctx context.Context, t *Task) {
 			} else {
 				t.logf("info", "Tests passed.")
 			}
-			if !c.runBuild(ctx, t) {
-				return
-			}
-			c.finishTask(t)
-			return
+			return endPassed, nil
 		}
 		failed = true
 		if round >= t.fixLimit() {
@@ -235,19 +278,18 @@ func (c *Controller) testAndFix(ctx context.Context, t *Task) {
 				said = timedOut + " and still fail"
 			}
 			t.logf("warn", "%s after %d fix rounds. The result is available, with the last test output.", said, t.fixLimit())
-			c.finishTask(t)
-			return
+			return endFailing, nil
 		}
 		said := "Tests failed"
 		if timedOut != "" {
 			said = timedOut
 		}
 		if c.holdForProject(t) {
-			return
+			return endStopped, nil
 		}
 		t.logf("warn", "%s; fix round %d of %d.", said, round+1, t.fixLimit())
 		if !t.statusUnlessStopped(ctx, "fixing") {
-			return
+			return endStopped, nil
 		}
 		t.actBegin(fmt.Sprintf("Fix round %d of %d: the planner is reading the failures", round+1, t.fixLimit()), "")
 		if gone := agentSees(t.repoDir(), t.deletedFiles()); len(gone) > 0 {
@@ -260,12 +302,12 @@ func (c *Controller) testAndFix(ctx context.Context, t *Task) {
 		if err != nil {
 			switch {
 			case errors.Is(err, errCancelled) || ctx.Err() != nil:
-				return
+				return endStopped, nil
 			case isNodeProblem(err) && c.waitPlannerBack(ctx, t, err, &plannerRetries):
 				round--
 				continue
 			case ctx.Err() != nil: // stopped while it waited for the planner's node
-				return
+				return endStopped, nil
 			case errors.Is(err, errFixUnfinished) && round+1 < t.fixLimit():
 				t.mu.Lock()
 				t.FixRounds++
@@ -277,8 +319,7 @@ func (c *Controller) testAndFix(ctx context.Context, t *Task) {
 				continue
 			case errors.Is(err, errFixUnfinished): // the last round: nothing left to try
 			default:
-				c.failTask(t, err)
-				return
+				return endBroken, err
 			}
 		}
 		if len(changed) == 0 {
@@ -287,8 +328,7 @@ func (c *Controller) testAndFix(ctx context.Context, t *Task) {
 			t.mu.Unlock()
 			t.actEnd("bad", fmt.Sprintf("Fix round %d: no file was changed", round+1))
 			t.logf("warn", "Fix round %d changed no file. The result is available with the failing tests.", round+1)
-			c.finishTask(t)
-			return
+			return endFailing, nil
 		}
 		t.mu.Lock()
 		t.FixRounds++

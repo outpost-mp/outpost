@@ -488,6 +488,7 @@ func (c *Controller) startFollowUp(t *Task, text string, imgNames []string, mixe
 
 // startFollowUpMsg is startFollowUp for a message that is already made; note, when set, is a line under it.
 func (c *Controller) startFollowUpMsg(t *Task, m TaskMessage, note string) {
+	t.endTry()
 	next, local := c.localAfter(t) // stopped before its node took over: the follow-up is not paid for either
 	t.mu.Lock()
 	if local {
@@ -644,14 +645,14 @@ func resultText(t *Task) string {
 	}
 	switch t.TestStatus {
 	case "passed":
-		s = "Done, and the tests pass."
+		s = "Done, and the tests pass." + t.triesTextLocked()
 	case "failing":
-		s = fmt.Sprintf("Done, but the tests still fail after %s. The last test output is below.", countOf(t.FixRounds, "fix round"))
+		s = fmt.Sprintf("Done, but the tests still fail after %s. The last test output is below.", countOf(t.FixRounds, "fix round")) + t.triesTextLocked()
 	case "skipped":
 		if t.TestsNotRun || t.Plan != nil && t.Plan.TestCommand != "" {
 			s = "Done. The tests were not run because no node could run commands. Turn on Allow commands for a node on the Nodes page, then press Run the tests here."
 		} else if t.CompileOnly {
-			s = "Done. The code compiles, but there are no tests, so none were run."
+			s = "Done. The code compiles, but there are no tests, so none were run." + t.triesTextLocked()
 		} else if len(t.Touched) == 0 {
 			s = "Done." // an investigation: nothing was written, so there is nothing to test
 		} else {

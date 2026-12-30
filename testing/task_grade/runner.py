@@ -310,7 +310,7 @@ def facts(d, ns):
     subs = d.get("subtasks") or []
     planner = (d.get("planner") or "").removeprefix("node:")
     plan = next((m["time"] for m in d.get("messages") or [] if m.get("kind") == "plan"), "")
-    return {"status": "timed out" if d.get("timed_out") else d.get("status"), "tests": d.get("test_status") or "", "fix_rounds": d.get("fix_rounds") or 0,
+    return {"status": "timed out" if d.get("timed_out") else d.get("status"), "tests": d.get("test_status") or "", "fix_rounds": d.get("fix_rounds") or 0, "tries": d.get("tries") or [], "best_try": d.get("try_best") or 0,
             "planner": (ns.get(planner) or {}).get("model", planner), "models": sorted({s["model"] for s in subs if s.get("model")}),
             "nodes": sorted({f"{n['name']} {n['build']}".strip() for n in ns.values() if n["id"] == planner or any(s.get("node") == n["id"] for s in subs)}),
             "subtasks": len(subs), "attempts": sum(s.get("attempts") or 0 for s in subs), "by_planner": sum(1 for s in subs if s.get("by_planner")),
