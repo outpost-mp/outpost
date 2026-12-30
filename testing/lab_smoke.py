@@ -268,10 +268,12 @@ def run_uipass():
         return
     try:
         lines = open(os.path.join(out, "report.txt")).read().splitlines()
+        short = open(os.path.join(out, "short.txt")).read().splitlines()
     except OSError as e:
         fail(f"uipass: no report ({e})")
         return
-    print("\n".join(lines))
+    # the findings grouped, then the rest of the report; the whole list is report.txt, which lab.yml uploads
+    print("\n".join(short + [l for l in lines if not l.startswith(("LOAD ", "CLICK "))]), flush=True)
     probs = [l for l in lines if l.startswith(("LOAD ", "CLICK "))]
     say("warn" if probs else "ok", f"uipass: {lines[-1] if lines else ''}, {len(probs)} findings, {round((time.time() - t0) / 60)} min")
 
