@@ -72,7 +72,8 @@ type projectReads struct {
 	arts string
 	// artsHeld: a paid model answers, so the Artifacts tools refuse; held is the line for the person once it tried.
 	artsHeld bool
-	images   []llmImage // pictures attached to the conversation, for a paid model; they go with its first message
+	skills   []*repoSkill // the repository's own skills that the owner approved (repo_skills.go)
+	images   []llmImage   // pictures attached to the conversation, for a paid model; they go with its first message
 	held     string
 }
 
@@ -81,6 +82,9 @@ func (pr *projectReads) tools() []agentTool {
 	t := projectReadTools
 	if pr.thread != nil {
 		t = append(append([]agentTool(nil), t...), threadReadTool)
+	}
+	if len(pr.skills) > 0 {
+		t = append(append([]agentTool(nil), t...), repoSkillTool)
 	}
 	if pr.arts != "" {
 		t = append(append([]agentTool(nil), t...), toolListArtifacts, toolReadArtifact)
@@ -157,6 +161,8 @@ func (pr *projectReads) run(call toolCall, resCap int) string {
 		return out
 	}
 	switch call.Name {
+	case toolRepoSkill:
+		return pr.readSkill(s("name"), s("file"), n("start_line"), resCap)
 	case "read_thread":
 		if pr.thread == nil {
 			return "error: no such tool read_thread"

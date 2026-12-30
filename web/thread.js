@@ -1047,9 +1047,9 @@ function unified(a, b) {
   let out = '', gap = false;
   d.forEach((r, i) => {
     if (!keep[i]) { gap = true; return; }
-    if (gap && out) out += '<span class="d-gap">…</span>\n';
+    if (gap && out) out += '<span class="d-gap">…</span>';
     gap = false;
-    out += `<span class="d-${r[0] === '+' ? 'add' : r[0] === '-' ? 'del' : 'ctx'}">${r[0]} ${esc(r[1])}</span>\n`;
+    out += `<span class="d-${r[0] === '+' ? 'add' : r[0] === '-' ? 'del' : 'ctx'}">${r[0]} ${esc(r[1])}</span>`; // each is a line of its own (display: block)
   });
   return out || '<span class="d-ctx">(no differences)</span>';
 }

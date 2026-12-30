@@ -33,6 +33,7 @@ page (the github.com link fills the permissions in). Other git servers work too,
 
 - **Name**, and under *What do you want to work on?* a line or two that every task should know ("Python 3.9, keep the
   standard library only"). An `OUTPOST.md`, `AGENTS.md` or `CLAUDE.md` in the repository is read too.
+  Its Claude Code skills (`.claude/skills`) are used [after you approve them](using-tasks.md#repository-skills).
 - **Repository address**, such as `https://github.com/you/project.git`, and the **access token**.
 - **Base branch**: where work starts from and where pull requests go. Empty means the default branch. If your work
   goes to `dev` first, say `dev`.

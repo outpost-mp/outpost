@@ -632,7 +632,7 @@ resolved; what its Threads pane lists, so threads count like tasks) and when it 
 **Project menu.** Click the project's name at the top of its page, or right-click a project (its card, its pinned row in the
 sidebar or its name), press its **⋯** button, hold a finger on it for half a second on a phone, or press Shift+F10 / the menu key
 on a focused one. It has **Pin** / **Unpin**, **Rename…** (F2 on a focused project), **Instructions…** (the instructions box and
-any suggested rules), **Settings…** ([five sections](#project-settings)), **Share…**, **Duplicate** (a new project named "… (copy)"
+any suggested rules), **Settings…** ([its sections](#project-settings)), **Share…**, **Duplicate** (a new project named "… (copy)"
 with the same files, git history, settings and instructions; tasks, the conversation, suggested rules and the pin are not copied,
 pushing and pull requests start off, and it is refused while a task is working in the project; for a project with a git repository
 a dialog first warns that the copy would share the repository and its branch, and offers **Keep the repository attached** or
@@ -809,8 +809,8 @@ something in them is waiting on you; the pin is stored on the controller, so it 
 - The main view is always the **project chat**. Threads and tasks open in the pane on the right. **On a phone** there is one thing at a time: the project chat, the list (**Threads**), or a thread, which has **Threads ›** and its title on top and **Chat** to go to the project chat. A quiet line above the message box says which thread needs you or is working, and in a thread which step it is at ("4/8 done"). A thread opened in the main view shows its title in the header with its own **⋯** menu, which also holds **Instructions for this thread…** and **Export…**.
 - **Starters**: an empty project chat offers **Pick up recent work**, **Make a plan** and **Add context**; they go away with the first message. The first two fill the message box (they never send); Add context opens the pane's Context tab.
 
-<a id="project-settings"></a>**Project settings** (**Settings…** in the project's menu) has five sections and one **Save** for all of them. The window says which
-sections have unsaved changes. **Repository** is shown to the owner only.
+<a id="project-settings"></a>**Project settings** (**Settings…** in the project's menu) has six sections and one **Save** for all of them. The window says which
+sections have unsaved changes. **Repository** and **Skills** are shown to the owner only.
 
 | Section | What is in it |
 | --- | --- |
@@ -818,7 +818,34 @@ sections have unsaved changes. **Repository** is shown to the owner only.
 | **Repository** | The repository, its token or SSH key, the base branch, what happens when a task finishes (push, pull request, a branch for each task) and, for an admin who owns the project, checks on another server. Before a repository is connected: the form that connects one |
 | **Models & spending** | Planner, Claude model, monthly spending cap |
 | **Checks** | Setup command, format or lint check, test command, fix rounds, test time limit, peer review |
+| **Skills** | The skills in the project's own files, to read and approve ([below](#repository-skills)); its buttons work at once, without **Save** |
 | **Nodes & permissions** | Node label, the commands the agent runs, and what is always allowed in the project's chat |
+
+<a id="repository-skills"></a>**A repository's own skills.** A repository can bring skills for Claude Code: one folder each in `.claude/skills/`, with a
+`SKILL.md` that says how something is done in this project. Outpost can use them in the project's chat and its threads, after you
+approve them. Anyone who can change the repository can change such a text, and it steers the models that work for you, so:
+
+- **Nothing is used before you approve it.** While skills wait, a line over the project chat says so; **Read them** opens **Project
+  settings → Skills**. There **Read** shows every file of a skill, and characters that are normally invisible are written out.
+  **Not now** hides the line in this browser until the skills change again.
+- **One approval is for exactly that content.** When any file of the skill changes, also by a pull or a merged task, it is no longer used and
+  asks again, with what changed. **Stop using** takes an approval back.
+- **Only the project's owner can approve, signed in to the web UI.** An API token or another app can't, nor can people the
+  project is shared with; they do get the skills you approved.
+- **When a skill is used:** in the project chat the model sees the names and descriptions and reads a skill when the question
+  calls for it (a chip shows it); one you name is used by any model. A task's planner sees the list and the text of the skills your request names;
+  the writers, the reviewer and the fix rounds get the text of a skill that your request or the plan names. The task's log says which
+  skill was followed. A skill with `disable-model-invocation: true` is used only when you name it.
+- **A task goes by its own copy.** If the skill in the task's files differs from what you approved (another branch, or the task
+  itself changed it), the task does not use it, and says so in its log when your request named it.
+- **Limits.** At most 60 skills, each up to 100 files and 512 KB, `SKILL.md` up to 32 KB; larger ones, links and folder names other than
+  lower-case letters, digits and dashes are listed as **Cannot be used**. In a task the skills share the 8,000 characters of the instructions. The
+  programs in a skill are not run by Outpost itself, and `allowed-tools` and lines that run a command in Claude Code have no effect.
+  Skills that `.outpostignore` hides are left out, and a duplicate of a project starts with none approved.
+  In a project made from a repository, a chat answer that read a skill counts as one that read outside text: a task it starts waits for your click.
+- **Let chats use skills** in Settings → Chat turns them off in project chats too, but not in tasks.
+
+Tried with stand-in models only: how well a real model follows such a skill is untested.
 
 **Attachments:** **Attach** in the ＋ menu in Task mode takes up to 50 MB in total. Files you attached, dropped or
 pasted before switching from **Ask** to **Task** go along too; only a page added from a link stays with Ask, because it is
