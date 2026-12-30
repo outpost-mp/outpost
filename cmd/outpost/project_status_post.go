@@ -375,7 +375,7 @@ func taskStatusItem(t *Task) StatusItem {
 		switch {
 		case t.TestStatus == "failing":
 			si.Check = "The tests still fail."
-		case t.TestStatus == "skipped" && t.Plan != nil && t.Plan.TestCommand != "":
+		case t.TestStatus == "skipped" && (t.TestsNotRun || t.Plan != nil && t.Plan.TestCommand != ""):
 			si.Check = "The tests were not run."
 		}
 	}

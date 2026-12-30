@@ -1,15 +1,18 @@
 package main
 
-// A report that needs no second model call. When every thread on a report ran work that ended with its tests passed,
-// its answer leaves nothing open and the owner asked for no further step, the project chat shows the threads' answers
-// as they are: a second paid answer would say nearly the same, and its cost grows with the chat's length. In doubt the
+// A report that needs no second model call. When every thread on a report ran work that ended with its tests passed
+// (or with none to run), nothing is left open and the owner asked for no further step, the project chat shows the
+// threads' answers, or for a thread that only ran a task what Outpost knows of it, as they are: a second paid answer would say nearly the same, and its cost grows with the chat's length. In doubt the
 // project chat's model is asked, as before: it is also what starts a next step. The project chat keeps the answers in
 // its history, so later answers there know what was done.
 
 import (
+	"log"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // postedAnswerLen is how much of a lone thread's answer the post carries; the rest is in the thread.
@@ -25,6 +28,8 @@ var (
 	// promisedRe: the project chat said it would do something more itself. reportsRe: except telling the owner.
 	promisedRe = regexp.MustCompile(`(?i)\bI(?:'ll| will| can| am going to|'m going to)\b`)
 	reportsRe  = regexp.MustCompile(`(?i)[^.!?\n]*\bI(?:'ll| will) (?:report|tell you|let you know|summari[sz]e|post|share|update you)\b(?: (?:back|what|when|once|here|as soon as))?[^.!?,;\n]{0,40}[.!]?`)
+	// stagedRe: the project chat started only part of what was asked, so more may wait for this result.
+	stagedRe = regexp.MustCompile(`(?i)\b(?:start(?:ing)? with|later|separately|separate task|follows?|the rest|another|remaining)\b`)
 	// leftOpenRe: a thread's answer that leaves something to the owner, or to a next step.
 	leftOpenRe = regexp.MustCompile(`(?i)\b(?:let me know|tell me|if you(?:'d| would)? (?:like|want|prefer)|you (?:may|might|could|should|can decide|need to|will need)|your (?:call|choice|decision)|up to you|decide|next step|still (?:need|to do|missing|fail)|not (?:yet|done|run|tested|implemented|included)|remaining|left to|could not|couldn't|cannot|can't|unable|skipped|todo)\b`)
 	codeSpanRe = regexp.MustCompile("(?s)```.*?(?:```|$)|`[^`\n]*`")
@@ -35,20 +40,21 @@ func oneStep(s string) bool {
 	return strings.TrimSpace(s) == "" || englishRe.MatchString(s) && !laterStepRe.MatchString(s) && len(listItemRe.FindAllString(s, -1)) < 2
 }
 
-// nothingLeft reports whether a report can be posted as it is. The caller holds no lock.
-func (c *Controller) nothingLeft(parent string, items []threadReport, post *StatusPost) bool {
-	if post == nil || post.Needs+post.Failed+post.Working > 0 || post.More > 0 || len(post.Items) != len(items) {
-		return false
+// nothingLeft reports whether a report can be posted as it is: "" if so, and else why the project chat's model is
+// asked, for the log. The caller holds no lock.
+func (c *Controller) nothingLeft(parent string, items []threadReport, post *StatusPost) string {
+	if post == nil || post.Needs+post.Failed > 0 || post.More > 0 {
+		return "something waits or failed"
 	}
 	pc := c.getChat(parent)
 	if pc == nil {
-		return false
+		return "no chat"
 	}
 	since := time.Now() // when the oldest of these threads was briefed
 	for _, it := range items {
 		th := c.getChat(it.id)
 		if th == nil {
-			return false
+			return "not a thread"
 		}
 		th.mu.Lock()
 		if len(th.Messages) > 0 && th.Messages[0].At.Before(since) {
@@ -59,41 +65,73 @@ func (c *Controller) nothingLeft(parent string, items []threadReport, post *Stat
 	pc.mu.Lock()
 	pid, owner := pc.ProjectID, pc.Owner
 	// A chat already carrying on is in the middle of several steps.
-	ok := !pc.deleted && autoSteps(pc.Messages) == 0 && askedForNoMore(pc.Messages, since)
+	steps, asked := autoSteps(pc.Messages), askedForNoMore(pc.Messages, since)
+	deleted := pc.deleted
 	pc.mu.Unlock()
 	p := c.getProject(pid)
-	if !ok || p == nil || c.accountOff(owner) {
-		return false
+	switch {
+	case deleted || p == nil || c.accountOff(owner):
+		return "no chat"
+	case steps != 0:
+		return "the chat is in the middle of several steps"
+	case !asked:
+		return "the owner or the chat named a further step"
 	}
 	works := c.threadWorks(p, owner)
+	done := 0
 	for _, si := range post.Items {
-		if si.Kind != "thread" || si.State != "done" || si.Check != "" || works[si.ID].last == nil || works[si.ID].unclean {
-			return false
+		if si.State == "working" { // reported when it ends
+			continue
 		}
+		done++
+		if si.Kind != "thread" || si.State != "done" || si.Check != "" || works[si.ID].last == nil || works[si.ID].unclean {
+			return "the work needs a look"
+		}
+	}
+	if done != len(items) {
+		return "the list does not match the report"
 	}
 	for _, it := range items {
 		th, w := c.getChat(it.id), works[it.id]
 		if th == nil || it.task != nil || it.needs || it.errText != "" || strings.TrimSpace(it.text) == "" {
-			return false
-		}
-		if bare := codeSpanRe.ReplaceAllString(it.text, ""); strings.Contains(bare, "?") || leftOpenRe.MatchString(bare) {
-			return false
+			return "not a thread's result"
 		}
 		th.mu.Lock()
 		last := lastAnswerLocked(th)
-		// The thread's own words on how the work ended, not an older answer beside a later task.
-		ok := th.Busy == "" && last.Text == it.text && !last.At.Before(w.lastAt) // equal: a clock that ticks slowly, as on Windows
+		busy := th.Busy != ""
+		oneOnly := true
 		for _, m := range th.Messages {
 			for _, f := range m.Fwd {
-				ok = ok && oneStep(f.Text)
+				oneOnly = oneOnly && oneStep(f.Text)
 			}
 		}
 		th.mu.Unlock()
-		if !ok {
-			return false
+		said := it.text
+		switch {
+		case busy:
+			return "the thread is answering"
+		case !oneOnly:
+			return "the owner named a further step"
+		case taskOnly(it, last, w): // nothing was said of it: the post is written from the task
+			if said = w.found; said == "" && len(w.files) == 0 {
+				return "there is nothing to show"
+			}
+			if len(items) > 1 && utf8.RuneCountInString(said) > 2*statusLineLen {
+				return "several findings are too long for a line each"
+			}
+		case last.Text != it.text || last.At.Before(w.lastAt): // equal: a clock that ticks slowly, as on Windows
+			return "the thread has not said how the work ended"
+		}
+		if bare := codeSpanRe.ReplaceAllString(said, ""); strings.Contains(bare, "?") || leftOpenRe.MatchString(bare) {
+			return "the answer leaves something open"
 		}
 	}
-	return true
+	return ""
+}
+
+// taskOnly reports whether a thread's report is the record of the task it started, and no answer of its model.
+func taskOnly(it threadReport, last ChatMsg, w threadWork) bool {
+	return it.worked && w.last != nil && last.Text == startedWorkLine && last.Text != it.text && slices.Contains(last.Tasks, w.last.ID) && !last.At.After(w.lastAt)
 }
 
 // askedForNoMore reports whether nothing the owner or the project chat wrote, from the exchange that led to the work
@@ -110,7 +148,16 @@ func askedForNoMore(msgs []ChatMsg, since time.Time) bool {
 			}
 		case m.Role == "assistant" && m.Status == nil && m.Heard == nil:
 			said := reportsRe.ReplaceAllString(m.Text, "")
-			if promisedRe.MatchString(said) || laterStepRe.MatchString(said) {
+			// Where the answer started the work, "I'll add it" speaks of that work. A step after it still counts.
+			started := len(m.Threads)+len(m.Tasks) > 0
+			promises := len(promisedRe.FindAllString(said, -1))
+			if started {
+				promises-- // the one that speaks of what it started
+				if stagedRe.MatchString(said) {
+					return false
+				}
+			}
+			if promises > 0 || laterStepRe.MatchString(said) {
 				return false
 			}
 		}
@@ -137,6 +184,52 @@ func postedAnswer(text string) string {
 	return strings.TrimSpace(cut) + "\n\n(The full answer is in the thread.)"
 }
 
+// fillAnswers puts into the list what each thread answered, or what its task wrote and found.
+func (c *Controller) fillAnswers(post *StatusPost, items []threadReport) {
+	var works map[string]threadWork
+	if pc := c.getChat(items[0].id); pc != nil {
+		pc.mu.Lock()
+		pid, owner := pc.ProjectID, pc.Owner
+		pc.mu.Unlock()
+		if p := c.getProject(pid); p != nil {
+			works = c.threadWorks(p, owner)
+		}
+	}
+	for i := range post.Items {
+		for _, it := range items {
+			si := &post.Items[i]
+			th := c.getChat(it.id)
+			if si.ID != it.id || th == nil {
+				continue
+			}
+			th.mu.Lock()
+			last := lastAnswerLocked(th)
+			th.mu.Unlock()
+			text, record := it.text, taskOnly(it, last, works[it.id])
+			if record {
+				text, si.Line = works[it.id].found, works[it.id].result
+				if f := works[it.id].files; len(f) > 0 {
+					si.Line = strings.TrimSpace(si.Line + " Files written: " + fewOf(slices.Compact(sortedCopy(f))) + ".")
+				}
+			}
+			switch {
+			case strings.TrimSpace(text) == "":
+			case len(items) == 1:
+				post.Summary += "\n\n" + postedAnswer(text)
+				if !record {
+					si.Line = ""
+				}
+			default:
+				line := clip(oneLine(stripMarks(mdLinkRe.ReplaceAllString(text, "$1"))), 2*statusLineLen)
+				if record {
+					line = si.Line + " " + line // the result and the files stay
+				}
+				si.Line = line
+			}
+		}
+	}
+}
+
 // postAsItIs posts the list with the threads' own answers, without a model, if nothing is left (nothingLeft): a lone
 // answer under the list's summary, several each on its line. It waits until the project chat is free and looks again
 // then, as what was said there meanwhile may name a next step. false: the model is to be asked.
@@ -150,23 +243,14 @@ func (c *Controller) postAsItIs(parent string, items []threadReport) bool {
 		busy, n := ch.Busy != "", len(ch.Messages)
 		ch.mu.Unlock()
 		post := c.statusPostFor(parent, items)
-		if !c.nothingLeft(parent, items, post) {
+		if why := c.nothingLeft(parent, items, post); why != "" {
+			log.Printf("project chat %s: the report goes to the model: %s", parent, why)
 			return false
 		}
 		if busy {
 			continue
 		}
-		for i := range post.Items {
-			for _, it := range items {
-				switch si := &post.Items[i]; {
-				case si.ID != it.id:
-				case len(items) == 1:
-					post.Summary, si.Line = post.Summary+"\n\n"+postedAnswer(it.text), ""
-				default:
-					si.Line = clip(oneLine(stripMarks(mdLinkRe.ReplaceAllString(it.text, "$1"))), 2*statusLineLen)
-				}
-			}
-		}
+		c.fillAnswers(post, items)
 		ch.mu.Lock()
 		if ch.Busy != "" || len(ch.Messages) != n || ch.deleted {
 			ch.mu.Unlock()
