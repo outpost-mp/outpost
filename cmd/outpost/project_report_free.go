@@ -37,6 +37,9 @@ var (
 
 // oneStep reports whether what the owner asked can be read as one piece of work.
 func oneStep(s string) bool {
+	if parts, _ := numberedParts(s); len(parts) > 0 {
+		return false
+	}
 	return strings.TrimSpace(s) == "" || englishRe.MatchString(s) && !laterStepRe.MatchString(s) && len(listItemRe.FindAllString(s, -1)) < 2
 }
 
@@ -64,15 +67,16 @@ func (c *Controller) nothingLeft(parent string, items []threadReport, post *Stat
 	}
 	pc.mu.Lock()
 	pid, owner := pc.ProjectID, pc.Owner
+	whole := allStarted(pc.Messages)
 	// A chat already carrying on is in the middle of several steps.
-	steps, asked := autoSteps(pc.Messages), askedForNoMore(pc.Messages, since)
+	steps, asked, quiet := autoSteps(pc.Messages), askedForNoMore(pc.Messages, since), onlyReported(pc.Messages)
 	deleted := pc.deleted
 	pc.mu.Unlock()
 	p := c.getProject(pid)
 	switch {
 	case deleted || p == nil || c.accountOff(owner):
 		return "no chat"
-	case steps != 0:
+	case steps != 0 && !quiet:
 		return "the chat is in the middle of several steps"
 	case !asked:
 		return "the owner or the chat named a further step"
@@ -102,7 +106,7 @@ func (c *Controller) nothingLeft(parent string, items []threadReport, post *Stat
 		oneOnly := true
 		for _, m := range th.Messages {
 			for _, f := range m.Fwd {
-				oneOnly = oneOnly && oneStep(f.Text)
+				oneOnly = oneOnly && (oneStep(f.Text) || slices.Contains(whole, f.ID))
 			}
 		}
 		th.mu.Unlock()
@@ -137,10 +141,11 @@ func taskOnly(it threadReport, last ChatMsg, w threadWork) bool {
 // askedForNoMore reports whether nothing the owner or the project chat wrote, from the exchange that led to the work
 // (since) on, names a further step. The chat's lock is held.
 func askedForNoMore(msgs []ChatMsg, since time.Time) bool {
+	whole := allStarted(msgs)
 	for i := len(msgs) - 1; i >= 0; i-- {
 		switch m := msgs[i]; {
 		case m.Role == "user" && m.Auto == "" && m.From == "":
-			if !oneStep(m.Text) {
+			if !oneStep(m.Text) && !slices.Contains(whole, m.ID) {
 				return false
 			}
 			if !m.At.After(since) {
@@ -150,6 +155,10 @@ func askedForNoMore(msgs []ChatMsg, since time.Time) bool {
 			said := reportsRe.ReplaceAllString(m.Text, "")
 			// Where the answer started the work, "I'll add it" speaks of that work. A step after it still counts.
 			started := len(m.Threads)+len(m.Tasks) > 0
+			if slices.Contains(whole, newestOwn(msgs[:i])) {
+				// All that was asked is started: "after the first task the README is wrong" is no step, "after it I'll fix it" is.
+				said = strings.Join(slices.DeleteFunc(saidSentences(said), func(x string) bool { return !promisedRe.MatchString(x) }), "\n")
+			}
 			promises := len(promisedRe.FindAllString(said, -1))
 			if started {
 				promises-- // the one that speaks of what it started
@@ -163,6 +172,64 @@ func askedForNoMore(msgs []ChatMsg, since time.Time) bool {
 		}
 	}
 	return false
+}
+
+var (
+	// bareLeadRe: what stands before the points only counts them: "Two separate tasks please:". Anything else may be work.
+	bareLeadRe = regexp.MustCompile(`(?i)^\W*(?:(?:hi|hello|ok|okay|please|now|and|do|i have|here are|there are|for you|the|these|two|three|four|five|a|few|some|more|small|separate|different|things?|tasks?|changes?|points?)\b\W*)*$`)
+	pointRe    = regexp.MustCompile(`(?i)(?:^|[.;:!?\n]\s*|\band )(?:first|second|third|fourth)(?:ly)?\b(?:,? and separately)?[,:]`)
+)
+
+// allStarted are the ids of the owner's messages that ask for several numbered things ("1. … 2. …", "First, … Second,
+// …"), each a single step, whose answer started a thread for each of them: no later step waits for a result.
+func allStarted(msgs []ChatMsg) (ids []string) {
+	for i, m := range msgs {
+		if m.Role != "user" || m.Auto != "" || m.From != "" || m.ID == "" || i+1 >= len(msgs) {
+			continue
+		}
+		next := msgs[i+1]
+		started := len(next.Threads) - len(next.SentTo)
+		parts, lead := numberedParts(m.Text)
+		if len(parts) == 0 {
+			if at := pointRe.FindAllStringIndex(m.Text, -1); len(at) > 1 {
+				lead = m.Text[:at[0][0]]
+				for k, x := range at {
+					end := len(m.Text)
+					if k+1 < len(at) {
+						end = at[k+1][0]
+					}
+					parts = append(parts, m.Text[x[1]:end])
+				}
+			}
+		}
+		if next.Role == "assistant" && len(parts) > 1 && started >= len(parts) && bareLeadRe.MatchString(lead) && !slices.ContainsFunc(parts, func(s string) bool { return !oneStep(s) }) {
+			ids = append(ids, m.ID)
+		}
+	}
+	return ids
+}
+
+// newestOwn is the id of the newest message that the owner wrote.
+func newestOwn(msgs []ChatMsg) string {
+	for _, m := range slices.Backward(msgs) {
+		if m.Role == "user" && m.Auto == "" && m.From == "" {
+			return m.ID
+		}
+	}
+	return ""
+}
+
+// onlyReported: since the owner last wrote, the answers to reports started nothing and passed nothing on.
+func onlyReported(msgs []ChatMsg) bool {
+	for i, m := range slices.Backward(msgs) {
+		if m.Role == "user" && m.Auto == "" && m.From == "" {
+			return true
+		}
+		if m.Role == "assistant" && len(m.Threads)+len(m.Tasks)+len(m.Schedules) > 0 && i > 0 && msgs[i-1].Auto != "" {
+			return false
+		}
+	}
+	return true
 }
 
 // postedAnswer is a thread's answer as far as a post carries it: whole paragraphs, and no half of a code block.
