@@ -148,6 +148,19 @@ jobs:
           OUTPOST_LAB_BENCH_NODES: ${{ github.event.inputs.bench_nodes }}
           OUTPOST_LAB_BENCH_MODEL: ${{ github.event.inputs.bench_model }}
         run: python3 testing/lab_smoke.py
+      # v3: Gitea refuses the later versions. The report holds nothing of the cluster's (testing/lab_scrub.py).
+      - name: Keep the button check's findings
+        id: uipass_report
+        if: always() && contains(github.event.inputs.stages, 'uipass')
+        continue-on-error: true
+        uses: actions/upload-artifact@c6a366c94c3e0affe28c06c8df20a878f24da3cf # v3.2.2
+        with:
+          name: uipass-findings
+          path: uipass-out/report.txt
+          retention-days: 30
+      - name: Button check findings, since they could not be uploaded
+        if: always() && steps.uipass_report.outcome == 'failure'
+        run: cat uipass-out/report.txt 2>/dev/null || true
       - name: Feature report
         if: always()
         run: cat feature-report.md 2>/dev/null || true

@@ -109,6 +109,7 @@ func runFakeLlamaServer(args []string) {
 		}
 	})
 	var cardLost atomic.Bool
+	var broken atomic.Pointer[string]                                                     // what every question is answered with from now on
 	mux.HandleFunc("/v1/chat/completions", func(w http.ResponseWriter, r *http.Request) { // one short answer (node_timing_test.go)
 		if os.Getenv("OUTPOST_FAKE_CARD") != "" { // node_lostcard_test.go: as llama.cpp, whose card stays lost for as long as the program runs
 			body, _ := io.ReadAll(r.Body)
@@ -116,6 +117,20 @@ func runFakeLlamaServer(args []string) {
 			if strings.Contains(string(body), "lose the card") {
 				cardLost.Store(true)
 				fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"half an\"}}]}\n\ndata: {\"error\":{\"code\":500,\"message\":\"Compute error.\",\"type\":\"server_error\"}}\n\n")
+				return
+			}
+			if _, after, ok := strings.Cut(string(body), "break with "); ok { // "break with WORDS.": every question from now on
+				said, _, _ := strings.Cut(after, ".")
+				broken.Store(&said)
+			}
+			said := broken.Load()
+			if _, after, ok := strings.Cut(string(body), "refuse with "); ok && said == nil { // this question alone
+				one, _, _ := strings.Cut(after, ".")
+				said = &one
+			}
+			if said != nil {
+				w.WriteHeader(500)
+				fmt.Fprintf(w, `{"error":{"code":500,"message":%q,"type":"server_error"}}`, *said)
 				return
 			}
 			if once || cardLost.Load() {

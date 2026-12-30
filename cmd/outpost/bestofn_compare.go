@@ -257,6 +257,7 @@ func (c *Controller) handleBestOfPick(w http.ResponseWriter, r *http.Request) {
 		text += ", then running the tests again."
 		t.Ended, t.Error, t.PausedFrom = nil, "", ""
 		t.TestStatus, t.TestOutput, t.FixRounds = "", "", 0
+		t.Looked = false
 		t.BuildStatus, t.BuildOutput = "", ""
 		t.Status = "running"
 	} else {

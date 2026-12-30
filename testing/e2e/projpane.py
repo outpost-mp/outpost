@@ -39,8 +39,7 @@ async def main():
             tid = (await pg.evaluate(POST, ["/api/tasks", {"prompt": "Write a dice roller CLI in Python with a pytest test", "project": pid}]))["id"]
             await pg.goto(U + "/#/projects/" + pid)
             await pg.wait_for_selector("#pj-name")
-            if not await pg.locator("#pj-wrap.panel-open").count():
-                await pg.click("#pj-threads-btn")
+            await pg.wait_for_selector("#pj-wrap.panel-open")  # by itself, with the project's first thread
             if await pg.locator("#pj-tab-context.on").count():
                 await pg.click("#pj-tab-threads")
             await pg.wait_for_selector("#pj-threads .pj-row")

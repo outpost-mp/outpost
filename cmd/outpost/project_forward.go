@@ -16,6 +16,9 @@ type FwdMsg struct {
 	ID   string    `json:"id"`
 	Text string    `json:"text"`
 	At   time.Time `json:"at"`
+	// Own: a person wrote or clicked it at the web UI, so it answers a question (ownReplyAt). Typed: they wrote it.
+	Own   bool `json:"own,omitempty"`
+	Typed bool `json:"typed,omitempty"`
 }
 
 const (
@@ -65,7 +68,7 @@ func forwarded(msgs []ChatMsg) []FwdMsg {
 	var out []FwdMsg
 	for _, i := range ownExchange(msgs) {
 		if t := strings.TrimSpace(msgs[i].Text); t != "" {
-			out = append(out, FwdMsg{ID: msgs[i].ID, Text: t, At: msgs[i].At})
+			out = append(out, FwdMsg{ID: msgs[i].ID, Text: t, At: msgs[i].At, Own: msgs[i].byPerson(), Typed: msgs[i].byPerson() && !msgs[i].Picked})
 		}
 	}
 	return out

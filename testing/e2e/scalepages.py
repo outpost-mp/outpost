@@ -50,9 +50,19 @@ async def main():
             await pg.locator("#models-list details.holders summary").first.click(); await pg.wait_for_timeout(200)
             assert await pg.locator("#models-list .holders-list").first.is_visible()
             await pg.screenshot(path=S + f"models-{scheme}.png")
+            # a narrow desktop window keeps the library's last button on screen, and no rating's list leaves the window
+            for width in (1440, 1024, 861):
+                await pg.set_viewport_size({"width": width, "height": 800}); await pg.wait_for_timeout(300)
+                wide = await pg.evaluate("() => { const w = document.querySelector('#models-list .table-wrap'); return w.scrollWidth - w.clientWidth; }")
+                assert wide <= 0, f"the library is {wide} px too wide at {width}"
+                for sel in ("#models-list details.rate-pop > summary", ".cat-rate details.rate-pop > summary"):
+                    await pg.locator(sel).first.scroll_into_view_if_needed(); await pg.locator(sel).first.click(); await pg.wait_for_timeout(300)
+                    out = await pg.evaluate("() => { const r = document.querySelector('details.rate-pop[open] > .rate-list').getBoundingClientRect(); return Math.max(-r.left, r.right - document.documentElement.clientWidth); }")
+                    assert out <= 0, f"a rating's list is {out} px outside the window at {width}: {sel}"
+                    await pg.keyboard.press("Escape")
+            await pg.set_viewport_size({"width": 1440, "height": 900})
             await pg.mouse.click(5, 5); await pg.wait_for_timeout(200)
             assert not await pg.locator("#models-list details.holders[open]").count(), "clicking elsewhere closes the list"
-            assert await pg.locator("[data-page=models] > p.hint.clamp").count() >= 2
             await ctx.close()
         await b.close()
         assert not errs, errs

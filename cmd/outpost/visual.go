@@ -493,7 +493,9 @@ func (c *Controller) visualCheck(ctx context.Context, t *Task) {
 	if len(targets) == 0 {
 		return
 	}
-	t.setStatus("testing")
+	if !t.statusUnlessStopped(ctx, "testing") {
+		return
+	}
 	t.logf("info", "Taking screenshots of %d page(s) at %d px and %d px wide.", len(targets), shotDesktopW, shotPhoneW)
 	shots, err := c.renderShots(ctx, t, targets)
 	if ctx.Err() != nil {
@@ -513,8 +515,12 @@ func (c *Controller) visualCheck(ctx context.Context, t *Task) {
 	}
 	c.shotMessage(t, "shots", "What it looks like at desktop (1280 px) and phone (390 px) width.", shots)
 	t.mu.Lock()
-	planner, orModel := t.Planner, t.ORModel
+	planner, orModel, looked := t.Planner, t.ORModel, t.Looked
 	t.mu.Unlock()
+	if looked {
+		t.logf("info", "Visual review already done for these files.")
+		return // a run that goes on after a pause or a restart: the review of these files is done and paid for
+	}
 	if err := c.checkPlannerVision(planner, orModel); err != nil {
 		t.logf("info", "Visual review skipped: the planner cannot read images (%v)", err)
 		return
@@ -529,6 +535,7 @@ func (c *Controller) visualCheck(ctx context.Context, t *Task) {
 			return
 		}
 		if len(changed) == 0 {
+			t.setLooked()
 			t.logf("info", "Visual review: %s", note)
 			t.addMsg(TaskMessage{Role: "event", Kind: "event", Text: "Visual review: " + note})
 			return
@@ -541,11 +548,20 @@ func (c *Controller) visualCheck(ctx context.Context, t *Task) {
 			return
 		}
 		if err != nil {
+			t.setLooked() // the review itself is paid for
 			t.logf("warn", "Screenshots after the fix failed: %v", err)
 			return
 		}
 		c.shotMessage(t, "shots", fmt.Sprintf("After visual fix %d.", round), shots)
 	}
+	t.setLooked()
+}
+
+func (t *Task) setLooked() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.Looked = true
+	t.saveLocked()
 }
 
 const visualSystem = `You are the lead engineer checking how a web page that your team just built actually looks. You are given screenshots of each page, a desktop one (1280 px wide) then a phone one (390 px wide), in that order, plus the request and the page source.
@@ -586,7 +602,7 @@ func (c *Controller) reviewShots(ctx context.Context, t *Task, plan *Plan, shots
 	}
 	files := repoSnapshotFirst(t.repoDir(), budget/2, hint.String())
 	user := t.instructionsBlock() + fmt.Sprintf("Request:\n%s\n\nProject: %s\n%s\n\nScreenshots, in order:\n%s\nProject files:\n%s",
-		roundRequestText(t), plan.Title, plan.Summary, named.String(), files) + t.steeringText()
+		roundRequestText(t)+quotedBlock(t, 6000), plan.Title, plan.Summary, named.String(), files) + t.steeringText()
 	resp, err := c.plannerCall(ctx, t, llmRequest{System: visualSystem, User: user, MaxTokens: t.plannerOut(16000, cloudWriteOut), MinTokens: writeNeed, Temperature: 0.2, Label: fmt.Sprintf("Visual review %d", round), Images: imgs})
 	if err != nil {
 		return nil, "", err

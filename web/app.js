@@ -137,6 +137,7 @@ function sysName(os, arch, short) {
   if (os === 'darwin') return n + (arch === 'arm64' ? ' (Apple Silicon)' : ' (Intel)');
   return n + (arch === 'arm64' ? ' (ARM)' : '');
 }
+const countOf = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 function bytes(n) {
   if (!n) return '0 B';
@@ -348,17 +349,30 @@ document.addEventListener('dblclick', (e) => {
 // A menu in a table that scrolls sideways: placed with position: fixed under its button, so it is not clipped and
 // the table keeps its scroll. Scrolling anything else closes it, because a fixed menu would no longer sit under the button.
 function placeTableMenu(d) {
-  const wrap = d.closest('.table-wrap'), list = d.querySelector(':scope > .menu-list, :scope > .holders-list');
+  const wrap = d.closest('.table-wrap'), list = d.querySelector(':scope > .menu-list, :scope > .holders-list, :scope > .rate-list');
   if (!wrap || !list) return;
   wrap.classList.toggle('hscroll', wrap.scrollWidth > wrap.clientWidth + 1);
   if (!wrap.classList.contains('hscroll')) { list.style.top = list.style.left = list.style.right = ''; return; }
   const r = d.querySelector('summary').getBoundingClientRect();
   list.style.right = 'auto';
-  list.style.left = Math.max(8, Math.min(r.right - list.offsetWidth, innerWidth - list.offsetWidth - 8)) + 'px';
+  list.style.left = Math.max(8, Math.min(list.classList.contains('rate-list') ? r.left : r.right - list.offsetWidth, innerWidth - list.offsetWidth - 8)) + 'px';
   const below = r.bottom + 4, h = list.offsetHeight;
   list.style.top = (below + h > innerHeight - 8 && r.top - h - 4 > 8 ? r.top - h - 4 : below) + 'px';
 }
-document.addEventListener('toggle', (e) => { const d = e.target; if (d.open && d.closest && d.closest('.table-wrap')) placeTableMenu(d); }, true);
+// A rating's list is wide and opens under its mark: one that would pass the right edge of the window moves left.
+function keepInWindow(d) {
+  const list = d.querySelector(':scope > .rate-list');
+  if (!list || d.closest('.table-wrap.hscroll')) return;
+  list.style.left = '';
+  const r = list.getBoundingClientRect(), over = r.right - (document.documentElement.clientWidth - 8);
+  if (over > 0) list.style.left = `${list.offsetLeft - Math.min(over, Math.max(0, r.left - 8))}px`;
+}
+document.addEventListener('toggle', (e) => {
+  const d = e.target;
+  if (!d.open || !d.closest) return;
+  if (d.closest('.table-wrap')) placeTableMenu(d);
+  if (d.classList.contains('rate-pop')) keepInWindow(d);
+}, true);
 document.addEventListener('scroll', (e) => {
   document.querySelectorAll('.table-wrap.hscroll details[open]').forEach((d) => { if (!(e.target instanceof Node) || !d.contains(e.target)) d.open = false; });
 }, true);
@@ -745,11 +759,11 @@ window.addEventListener('keydown', (e) => {
 // Damaged state files found when the controller started (recovered.go).
 // ⋯ menus and "N nodes" lists (<details class="menu"> / <details class="holders">) close on a click anywhere else, on a menu item, or Esc.
 document.addEventListener('click', (e) => {
-  document.querySelectorAll('details.menu[open], details.holders[open]').forEach((d) => { if (!d.contains(e.target) || e.target.closest('.menu-list button, .menu-list a')) d.open = false; });
+  document.querySelectorAll('details.menu[open], details.holders[open], details.rate-pop[open]').forEach((d) => { if (!d.contains(e.target) || e.target.closest('.menu-list button, .menu-list a')) d.open = false; });
 });
 // Esc closes one layer: whoever closes something calls preventDefault, and the listeners that leave a pane, a drawer
 // or a thread frame sit on window, after all of them, and stand down when it was called.
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape') document.querySelectorAll('details.menu[open], details.holders[open]').forEach((d) => { d.open = false; e.preventDefault(); }); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') document.querySelectorAll('details.menu[open], details.holders[open], details.rate-pop[open]').forEach((d) => { d.open = false; e.preventDefault(); }); });
 // Long help text: .clamp shows two lines and a "More" link appears when the text is cut.
 function clampHints() {
   // Help text that holds a link stays whole: a link on a folded-away line cannot be clicked (seen in Firefox, whose wider text put one there).
@@ -981,9 +995,12 @@ const STATUS_WORDS = {
 const resuming = (t) => t.status === 'interrupted' && !!t.auto_resume;
 function statusWord(t) {
   if (resuming(t)) return 'Resuming';
+  if (t.status === 'interrupted' && t.project_paused) return 'Paused';
   if (t.status === 'done' && (t.held || t.needs_you)) return 'Look at the result';
   if (t.status === 'done' && t.test_status === 'failing') return 'Done, tests fail';
   if (t.file_wait) return 'Waiting for another task';
+  if (t.status === 'paused_cap' && t.cap_kind === 'credit') return 'Paused: no credit';
+  if (t.status === 'paused_cap' && t.cap_kind === 'down') return 'Paused: not answering';
   return STATUS_WORDS[t.status] || label(t.status);
 }
 function taskTone(t) {

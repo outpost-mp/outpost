@@ -42,7 +42,7 @@ var convCreateMu sync.Mutex // one conversation chat is made per project
 
 func chatFromProjectMsg(m ProjectChatMsg) ChatMsg {
 	return ChatMsg{ID: m.ID, Role: m.Role, Text: m.Text, At: m.Time, Tasks: m.Tasks, Node: m.Who, Error: m.Error, Cost: m.Cost,
-		Reads: m.Reads, Held: m.Held, Suggest: m.Suggest, Question: m.Question, Research: m.Research, Saved: m.Saved, Note: m.Note, Offer: m.Offer, Auto: m.Auto, OwnURLs: m.OwnURLs, NotOwnURLs: m.NotOwnURLs, Edited: m.Edited, Picked: m.Picked, Threads: m.Threads, SentTo: m.SentTo, research: m.research}
+		Reads: m.Reads, Held: m.Held, Suggest: m.Suggest, Question: m.Question, Research: m.Research, Saved: m.Saved, Note: m.Note, Offer: m.Offer, Auto: m.Auto, OwnURLs: m.OwnURLs, NotOwnURLs: m.NotOwnURLs, Edited: m.Edited, Picked: m.Picked, Threads: m.Threads, SentTo: m.SentTo, Schedules: m.Schedules, research: m.research}
 }
 
 func projectMsgFromChat(m ChatMsg) ProjectChatMsg {
@@ -51,7 +51,7 @@ func projectMsgFromChat(m ChatMsg) ProjectChatMsg {
 	}
 	edited := m.notWritten() && m.Auto == ""
 	return ProjectChatMsg{ID: m.ID, Role: m.Role, Text: m.Text, Time: m.At, Tasks: m.Tasks, Who: m.Node, Error: m.Error, Cost: m.Cost,
-		Reads: m.Reads, Held: m.Held, Suggest: m.Suggest, Question: m.Question, Research: m.Research, Saved: m.Saved, Note: m.Note, Offer: m.Offer, Auto: m.Auto, OwnURLs: m.OwnURLs, NotOwnURLs: m.NotOwnURLs, Edited: edited, Picked: m.Picked, Threads: m.Threads, SentTo: m.SentTo, research: m.research}
+		Reads: m.Reads, Held: m.Held, Suggest: m.Suggest, Question: m.Question, Research: m.Research, Saved: m.Saved, Note: m.Note, Offer: m.Offer, Auto: m.Auto, OwnURLs: m.OwnURLs, NotOwnURLs: m.NotOwnURLs, Edited: edited, Picked: m.Picked, Threads: m.Threads, SentTo: m.SentTo, Schedules: m.Schedules, research: m.research}
 }
 
 // convChatID is the id of the chat a project's old conversation is copied into. It is derived from
@@ -378,10 +378,11 @@ func (c *Controller) newProjectCtx(ch *Chat, p *Project) *projectCtx {
 	ch.mu.Unlock()
 	if ch.ParentID == "" && !again {
 		if ask, auto := c.ownerAsk(ch.ID); auto == "" {
-			pj.state += threadReminder(ask)
+			pj.state += threadReminder(ask) + scheduleReminder(ask)
 		}
 	}
 	pj.reads.fromGit = gitURL != ""
+	pj.reads.skills = c.repoSkillsForChat(p)
 	pj.reads.withArtifacts(p.artifactsDir())
 	pj.reads.thread = func(ref string) string { return c.threadTranscript(p, ch.Owner, ref) }
 	pj.help = projectToolsHelp + projectNoWebHelp
@@ -391,11 +392,12 @@ func (c *Controller) newProjectCtx(ch *Chat, p *Project) *projectCtx {
 	if pj.reads.thread != nil {
 		pj.help += projectThreadHelp
 	}
-	pj.help += pj.reads.artifactsHelp()
+	pj.help += pj.reads.artifactsHelp() + pj.reads.repoSkillsHelp()
 	ch.mu.Lock()
 	for i := len(ch.Messages) - 1; i >= 0; i-- {
 		if ch.Messages[i].Role == "user" && len(ch.Messages[i].Tasks) == 0 { // not one that only started a task
 			pj.last = ch.Messages[i].Text
+			pj.reads.asked = pj.last
 			break
 		}
 	}
@@ -465,7 +467,10 @@ func (c *Controller) answerWithProject(ctx context.Context, infer inferFn, model
 			pj.reads.outside = pj.reads.outside || strings.Contains(t, threadOutsideNote)
 		}
 	}
-	if files, names := namedFiles(pj.reads.repo, pj.last, ctxTok-maxOut); files != "" && h2[last].Role == "user" {
+	if t := pj.reads.askedSkills(pj.last, min(repoSkillRoom, ctxTok-maxOut)); t != "" && h2[last].Role == "user" {
+		h2[last].addOwn("\n" + t)
+	}
+	if files, names := namedFiles(pj.reads.repo, pj.last, ctxTok-maxOut, inRepoSkills); files != "" && h2[last].Role == "user" {
 		h2[last].addOwn("\n\nProject files the owner's last message names:\n" + files)
 		pj.reads.outside = pj.reads.outside || pj.reads.fromGit
 		pj.reads.carried = true
@@ -511,6 +516,7 @@ func (c *Controller) applyProjectBlocks(ch *Chat, p *Project, msg *ChatMsg, scop
 	scope.model = msg.Model // a small model gets no tools: no card for a tool feature
 	pm := c.projectBlocks(p, ch.ID, msg.Text, scope, tainted)
 	msg.Text, msg.Offer, msg.Tasks, msg.Threads, msg.SentTo, msg.research = pm.Text, pm.Offer, pm.Tasks, pm.Threads, pm.SentTo, pm.research
+	msg.Schedules = pm.Schedules
 	msg.Note = joinNotes(msg.Note, pm.Note)
 	if pm.Error != "" {
 		msg.Error = pm.Error
@@ -520,7 +526,7 @@ func (c *Controller) applyProjectBlocks(ch *Chat, p *Project, msg *ChatMsg, scop
 
 // guardEmptyChat is guardEmptyAnswer for a chat message (which may also carry code runs).
 func guardEmptyChat(msg *ChatMsg) {
-	pm := ProjectChatMsg{Text: msg.Text, Tasks: msg.Tasks, Threads: msg.Threads, Offer: msg.Offer, Error: msg.Error, research: msg.research}
+	pm := ProjectChatMsg{Text: msg.Text, Tasks: msg.Tasks, Threads: msg.Threads, Schedules: msg.Schedules, Offer: msg.Offer, Error: msg.Error, research: msg.research}
 	guardEmptyAnswer(&pm, len(msg.Runs))
 	msg.Error = pm.Error
 }

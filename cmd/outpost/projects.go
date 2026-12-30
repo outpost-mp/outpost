@@ -35,6 +35,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"outpost/internal/store"
@@ -49,6 +50,11 @@ type Project struct {
 	ID      string    `json:"id"`
 	Name    string    `json:"name"`
 	Created time.Time `json:"created"`
+
+	// A paused project starts nothing (project_pause.go). paused mirrors PausedAt, to be read under no lock.
+	PausedAt time.Time `json:"paused_at,omitzero"`
+	PausedBy string    `json:"paused_by,omitempty"`
+	paused   atomic.Bool
 
 	// Defaults for tasks started in the project (a request may still override them).
 	Planner     string `json:"planner,omitempty"`
@@ -153,6 +159,7 @@ func (c *Controller) loadProjects() {
 			}
 			c.noteLost("project "+e.Name(), file, err, "It is listed as \""+p.Name+"\" with its files, tasks and chats, and with default settings; only the admin sees it until it is shared again.")
 			p.dir = dir
+			os.Remove(filepath.Join(dir, "skills.json")) // approved by its owner, who may be somebody else than who has it now
 			if err := p.save(); err != nil {
 				log.Printf("project %s: %v", p.ID, explainErr(err))
 			}
@@ -160,6 +167,7 @@ func (c *Controller) loadProjects() {
 			continue
 		}
 		p.dir, p.slot = dir, make(chan struct{}, 1)
+		p.paused.Store(!p.PausedAt.IsZero())
 		store.FinishSwap(p.repoDir())
 		if n := dropGitLocks(p.repoDir()); n > 0 { // does nothing after an update in place, see there
 			log.Printf("project %s: removed %d lock file(s) that a git command left behind when it was cut off", p.ID, n)
@@ -295,7 +303,10 @@ func (c *Controller) execTask(ctx context.Context, t *Task) {
 			<-slot
 			return
 		}
-		t.setStatus("running")
+		if !t.statusUnlessStopped(ctx, "running") {
+			<-slot
+			return
+		}
 	}
 	t.setHoldsProject(true)
 	defer func() {
@@ -373,12 +384,17 @@ type projectView struct {
 	LastPush      string              `json:"last_push"`
 	LastPR        string              `json:"last_pr"`
 	Pinned        bool                `json:"pinned"`
+	PausedAt      time.Time           `json:"paused_at,omitzero"`
+	PausedBy      string              `json:"paused_by,omitempty"` // the name of who paused it, "" for yourself
 	Files         int                 `json:"files"`
 	Tasks         int                 `json:"tasks"`
 	Role          string              `json:"role,omitempty"`      // "owner", "edit" or "use"; the people it is shared with see their own role
 	SharedBy      string              `json:"shared_by,omitempty"` // the owner's name, for a project shared with you
 	SharedWith    int                 `json:"shared_with,omitempty"`
-	Virtual       bool                `json:"virtual,omitempty"` // the Inbox (projects_inbox.go)
+	Virtual       bool                `json:"virtual,omitempty"`        // the Inbox (projects_inbox.go)
+	SkillsWait    int                 `json:"skills_waiting,omitempty"` // skills in the files that wait for the owner's approval (repo_skills.go)
+	SkillsKey     string              `json:"skills_key,omitempty"`     // which ones, for "Not now"
+	Threads       *threadCounts       `json:"threads,omitempty"`        // projects_counts.go
 }
 
 // projectViews are the user's real projects; projectList (projects_inbox.go) puts the Inbox in front for the API.
@@ -420,7 +436,7 @@ func (c *Controller) projectViews(uid string) []projectView {
 		out = append(out, projectView{ID: p.ID, Name: p.Name, Created: p.Created, Planner: p.Planner, ClaudeModel: p.ClaudeModel, MonthlyCapUSD: p.MonthlyCapUSD, Review: p.Review,
 			SetupCommand: p.SetupCommand, TestCommand: p.TestCommand, FormatCommand: p.FormatCommand, AgentCommands: p.AgentCommands, FixRounds: p.FixRounds, TestMinutes: p.TestMinutes, NodeLabel: p.NodeLabel, Instr: p.Instructions, Suggest: append([]ProjectSuggestion(nil), p.Suggestions...), GitURL: p.GitURL, GitBranch: p.GitBranch, GitBase: p.GitBase, GitUser: p.GitUser,
 			GitToken: p.GitTokenEnc != "", GitKey: p.GitKeyEnc != "", GitPush: p.GitPush, GitPR: p.GitPR, GitTasks: p.GitTasks,
-			LastPush: p.LastPush, LastPR: p.LastPR, Pinned: p.Pinned, Tasks: counts[p.ID], Role: role, SharedWith: len(p.Members)})
+			LastPush: p.LastPush, LastPR: p.LastPR, Pinned: p.Pinned, PausedAt: p.PausedAt, PausedBy: p.PausedBy, Tasks: counts[p.ID], Role: role, SharedWith: len(p.Members)})
 		if role != "owner" { // the owner's git credentials and settings are not the member's to see
 			v := &out[len(out)-1]
 			v.GitToken, v.GitKey, v.GitUser, v.GitPush, v.GitPR, v.SharedWith = false, false, "", false, false, 0
@@ -428,11 +444,23 @@ func (c *Controller) projectViews(uid string) []projectView {
 			v.SharedBy = sharedBy
 		}
 		p.mu.Unlock()
+		if v := &out[len(out)-1]; v.PausedBy != "" {
+			switch u := c.currentUser(v.PausedBy); {
+			case ownerID(v.PausedBy) == ownerID(uid):
+				v.PausedBy = ""
+			case u != nil:
+				v.PausedBy = u.Name
+			default:
+				v.PausedBy = "someone else"
+			}
+		}
 		out[len(out)-1].Files = countRepoFiles(p.repoDir()) // repocount.go
 		if role == "owner" {
+			out[len(out)-1].SkillsWait, out[len(out)-1].SkillsKey = repoSkillsWaiting(p.dir, p.repoDir())
 			out[len(out)-1].MonthSpentUSD = c.spendLedger().projectTotal(p.ID, time.Now())
 		}
 	}
+	c.countThreads(uid, ps, out) // before the sort: out is still in the order of ps
 	// By ID where names are equal: an order that changes by chance would send the whole list to every open page each second.
 	slices.SortFunc(out, func(a, b projectView) int {
 		return cmp.Or(cmp.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)), cmp.Compare(a.ID, b.ID))
@@ -444,10 +472,14 @@ func (c *Controller) projectRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/projects", c.auth(func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, c.projectList(c.me(r).ID)) }))
 	mux.HandleFunc("POST /api/projects", c.auth(c.handleCreateProject))
 	mux.HandleFunc("POST /api/projects/{id}", c.auth(c.handleUpdateProject))
+	mux.HandleFunc("POST /api/projects/{id}/pause", c.auth(c.handlePauseProject))
+	mux.HandleFunc("POST /api/projects/{id}/resume", c.auth(c.handleResumeProject))
 	mux.HandleFunc("DELETE /api/projects/{id}", c.auth(c.handleDeleteProject))
 	mux.HandleFunc("POST /api/projects/{id}/git", c.auth(c.handleConnectGit))
 	mux.HandleFunc("POST /api/projects/{id}/stash", c.auth(c.handleProjectStash))
 	mux.HandleFunc("POST /api/projects/{id}/draft-instructions", c.auth(c.handleDraftInstructions))
+	mux.HandleFunc("GET /api/projects/{id}/repo-skills", c.auth(c.handleRepoSkills))
+	mux.HandleFunc("POST /api/projects/{id}/repo-skills", c.auth(c.handleApproveRepoSkills))
 	mux.HandleFunc("GET /api/projects/{id}/always", c.auth(c.handleAlways))
 	mux.HandleFunc("DELETE /api/projects/{id}/always/{grant}", c.auth(c.handleAlways))
 	mux.HandleFunc("GET /api/projects/{id}/ci-server", c.auth(c.handleCIServer))

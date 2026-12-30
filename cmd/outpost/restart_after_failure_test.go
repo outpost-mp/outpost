@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -156,6 +157,9 @@ func TestRefusedPasswordResetStopsNothing(t *testing.T) {
 // The same for a restore: a dropped connection after the controller was stopped must not end the command there.
 func TestRestoreOutlivesADroppedConnection(t *testing.T) {
 	if data := os.Getenv("OUTPOST_RESTORE_CHILD"); data != "" {
+		quiet := ignoreSignals
+		t.Cleanup(func() { ignoreSignals = quiet })
+		ignoreSignals = signal.Ignore // this process is its own, and the real one is what is tested
 		if err := runRestore(filepath.Join(data, "missing-key.opb"), data, true, true, false); err != nil {
 			t.Fatal(err)
 		}

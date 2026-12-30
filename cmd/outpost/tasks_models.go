@@ -599,6 +599,9 @@ func modelFromCatalog(ce *CatalogEntry, storage string) *ModelRec {
 // the task has ended (done, failed or cancelled): a task paused for an answer, or
 // stopped by a controller restart, keeps its models for when it goes on.
 func (c *Controller) runWithTaskModels(ctx context.Context, t *Task) {
+	if c.holdForProject(t) {
+		return
+	}
 	c.prepareTaskModels(ctx, t)
 	if c.handOver(ctx, t) {
 		c.executeTask(ctx, t)

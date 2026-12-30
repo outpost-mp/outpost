@@ -480,8 +480,13 @@ func (c *Controller) handleRollbackController(w http.ResponseWriter, r *http.Req
 		writeJSON(w, 507, map[string]string{"error": err.Error()})
 		return
 	}
+	if err := c.restoreAllTrees(r.Context()); err != nil { // projects_trees_tidy.go
+		writeJSON(w, 500, map[string]string{"error": "the controller was not rolled back: " + err.Error()})
+		return
+	}
 	target, err := prepareRollback(c.agentDir(), to)
 	if err != nil {
+		noTreeTidy.Store(false)
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
 		return
 	}
@@ -497,6 +502,7 @@ func (c *Controller) handleRollbackController(w http.ResponseWriter, r *http.Req
 		c.dropChatCopies(to)
 		restartInto(target.path, os.Args[1:])
 		noChatCopies.Store(false)
+		noTreeTidy.Store(false)
 		c.restartFailed()
 		log.Printf("controller rollback restart failed; still running %s", Version)
 	}()

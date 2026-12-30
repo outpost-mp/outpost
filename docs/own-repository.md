@@ -33,6 +33,7 @@ page (the github.com link fills the permissions in). Other git servers work too,
 
 - **Name**, and under *What do you want to work on?* a line or two that every task should know ("Python 3.9, keep the
   standard library only"). An `OUTPOST.md`, `AGENTS.md` or `CLAUDE.md` in the repository is read too.
+  Its Claude Code skills (`.claude/skills`) are used [after you approve them](using-tasks.md#repository-skills).
 - **Repository address**, such as `https://github.com/you/project.git`, and the **access token**.
 - **Base branch**: where work starts from and where pull requests go. Empty means the default branch. If your work
   goes to `dev` first, say `dev`.
@@ -77,7 +78,7 @@ of it.
 - A question, such as "where is the export button handled?", gets an answer. Paste a screenshot to show what you mean.
 - A request for a change, such as "fix the export button on Safari", becomes a task in a thread, and its plan **starts
   by itself**; **Stop** ends it. It waits for your **Approve and start** instead when the planner has a question, when
-  the plan deletes or renames files, or when the work read text from outside.
+  the plan deletes or renames files or changes one you said to leave alone, when you still owe an answer to a question about it, or when the work read text from outside.
   [More on when it waits](using-tasks.md#projects-attachments-and-git).
 - To read the plan before anything is built, ask for one ("plan the export page", "don't build it yet"), or send the
   request with **＋ → Start as a task**.

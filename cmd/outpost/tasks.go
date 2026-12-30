@@ -120,8 +120,16 @@ type Task struct {
 	KeepOpen   bool       `json:"keep_open,omitempty"`   // reopened by hand: the 24 h auto-resolve of successful tasks leaves it alone
 	Status     string     `json:"status"`
 	PausedFrom string     `json:"paused_from,omitempty"`
-	CapKind    string     `json:"cap_kind,omitempty"` // while paused_cap: "" = this task's cap, "monthly" = the monthly cap (spend.go), "project" = the project's (project_cap.go)
-	Planner    string     `json:"planner"`            // "claude", "openrouter" or "node:<id>"
+	ciPending  *ciPending // a CI fix that has changed nothing yet (projects_ci.go)
+	// ProjectPaused: while interrupted, because its project is paused (project_pause.go).
+	ProjectPaused bool             `json:"project_paused,omitempty"`
+	CapKind       string           `json:"cap_kind,omitempty"`   // while paused_cap: "" = this task's cap, "monthly" = the monthly cap (spend.go), "project" = the project's (project_cap.go); "credit" or "down" = no cap: the paid service cannot be used (llm.Away)
+	PausedWhy     string           `json:"paused_why,omitempty"` // then: why it waits and what to do, for the person
+	Looked        bool             `json:"looked,omitempty"`     // the screenshots of the files as they are have been reviewed (visual.go)
+	awaySaid      string           // the last such sentence notified, until a call works again
+	awayNotes     map[int]awayNote // why each call waiting for such a service does (by its number in capWaiting)
+	awayTries     int              // how often in a row the task has asked a service that was down
+	Planner       string           `json:"planner"` // "claude", "openrouter" or "node:<id>"
 	// AfterPlan: a paid planner makes only the plan; "auto" or "node:<id>" takes over once it is approved
 	// (planner_handover.go). PlannedBy is who made the plan, after that.
 	AfterPlan    string          `json:"after_plan,omitempty"`
@@ -141,9 +149,12 @@ type Task struct {
 	Subtasks     []*SubtaskState `json:"subtasks"`
 	Feedback     string          `json:"feedback,omitempty"`
 	Events       []TaskEvent     `json:"events"`
-	TestStatus   string          `json:"test_status"`            // "" | passed | failing | skipped
-	CompileOnly  bool            `json:"compile_only,omitempty"` // skipped: only compileCheck ran, and it succeeded
+	TestStatus   string          `json:"test_status"`             // "" | passed | failing | skipped
+	CompileOnly  bool            `json:"compile_only,omitempty"`  // skipped: only compileCheck ran, and it succeeded
+	TestsNotRun  bool            `json:"tests_not_run,omitempty"` // skipped: there was a command, and nothing could run it
 	TestOutput   string          `json:"test_output,omitempty"`
+	FixNote      string          `json:"fix_note,omitempty"` // what the last fix round said, while the tests still fail: a follow-up is told
+	roundSaid    string          // the same of the round that is running
 	TestRan      string          `json:"test_ran,omitempty"`     // the command of the last test run and the node it ran on
 	BuildStatus  string          `json:"build_status,omitempty"` // "" | passed | failed | skipped
 	BuildOutput  string          `json:"build_output,omitempty"`
@@ -230,6 +241,8 @@ type Task struct {
 	HoldReason string `json:"hold_reason,omitempty"`
 	// PlanOnly: the owner asked the project chat for a plan, so the first plan waits for them (project_plan_only.go).
 	PlanOnly bool `json:"plan_only,omitempty"`
+	// OpenAsk: why the first plan waits when it was started while the owner owed an answer (project_open_ask.go).
+	OpenAsk string `json:"open_ask,omitempty"`
 	// Per-node models (tasks_models.go): load a best-fit model on each opted-in
 	// node before work starts, and put the previous ones back afterwards unless
 	// KeepModels. ModelSwaps is what was done, saved so a resume does not redo it.
@@ -255,6 +268,11 @@ type Task struct {
 	GitBase   string `json:"git_base,omitempty"`
 	GitRound  int    `json:"git_round,omitempty"`
 	PR        string `json:"pr,omitempty"`
+	// Removing the copy after the merge (projects_trees_tidy.go). TreeMerged is the pull request that was seen merged,
+	// TreeSince when that was or when the files were last used since, TreeGone that they are removed.
+	TreeMerged string    `json:"tree_merged,omitempty"`
+	TreeSince  time.Time `json:"tree_since,omitzero"`
+	TreeGone   bool      `json:"tree_gone,omitempty"`
 
 	slot         chan struct{} // held while a run or a person changes the files of its own; made by taskSlot under mu
 	holdsProject bool          // its run has the project's slot (execTask); mu
@@ -262,7 +280,11 @@ type Task struct {
 	placeMu      sync.Mutex    // held while the attached files go into the project; taken with no other lock held
 
 	saveTimer *time.Timer // pending delayed save (saveSoonLocked)
-	zipMu     sync.Mutex  // one result.zip at a time (taskResultZip); taken before mu
+	treeMu    sync.Mutex  // the copy is being removed or made again; taken before gitMu and mu
+	// Why the copy was last kept and when, and why it last did not come back; mu, memory only.
+	treeKept, treeErr string
+	treeKeptAt        time.Time
+	zipMu             sync.Mutex // one result.zip at a time (taskResultZip); taken before mu
 	// shared is sharedNames of the plan sharedOf; under mu, never changed.
 	shared   map[string]bool
 	sharedOf *Plan
@@ -301,23 +323,26 @@ func (t *Task) repoDir() string {
 
 // saveLocked writes task.json now (safely, keeping the previous save as
 // task.json.bak); t.mu must be held.
-func (t *Task) saveLocked() {
+func (t *Task) saveLocked() { _ = t.saveErrLocked() }
+
+// saveErrLocked is saveLocked for a caller that must not go on unless the save is on disk.
+func (t *Task) saveErrLocked() error {
 	defer taskLive.changed(t.ID)
 	if t.saveTimer != nil {
 		t.saveTimer.Stop()
 		t.saveTimer = nil
 	}
 	if t.deleted {
-		return
+		return nil
 	}
 	b, err := json.MarshalIndent(t, "", "  ")
 	if err != nil {
 		log.Printf("task %s: save failed, keeping the last saved copy: %v", t.ID, explainErr(err))
-		return
+		return err
 	}
 	// Its own folder is made again when it is missing (a project task made before #665 never got one). A deleted task
 	// never gets here (t.deleted, under t.mu, which the delete takes before it removes the folder), so that is safe.
-	_ = keepFile("task "+t.ID, filepath.Join(t.dir, "task.json"), b, 0o600, keepInFolder)
+	return keepFile("task "+t.ID, filepath.Join(t.dir, "task.json"), b, 0o600, keepInFolder)
 }
 
 // retire marks the task deleted, stops it and waits a few seconds for its goroutine to end, so
@@ -421,6 +446,9 @@ func (t *Task) logf(level, format string, a ...any) {
 func (t *Task) setStatus(s string) {
 	t.mu.Lock()
 	t.Status = s
+	if s != "interrupted" {
+		t.ProjectPaused = false
+	}
 	if s == "done" || s == "failed" || s == "cancelled" {
 		now := time.Now()
 		t.Ended = &now
@@ -489,9 +517,24 @@ func (c *Controller) loadTasks() {
 			if t.AutoResume {
 				msg = "The controller restarted while this task was active. It resumes on its own once a node with a loaded model is back."
 			}
+			if t.PausedWhy != "" { // the card is gone with the run; the thread keeps why it waited
+				msg += " Before that it was paused: " + t.PausedWhy
+				t.PausedWhy = ""
+			}
+			// A task that waited at a cap keeps its own Resume.
+			if p := c.projects[t.ProjectID]; p != nil && p.paused.Load() && t.PausedFrom != "paused_cap" {
+				t.ProjectPaused, t.AutoResume = true, false
+				msg = "The controller restarted. The project is paused, so this task goes on when the project is resumed."
+			}
 			t.Events = append(t.Events, TaskEvent{Time: time.Now(), Level: "warn", Text: msg})
 			t.saveLocked()
 		case "interrupted":
+			// A restart between a Resume and the task's own start left it marked: it is an interrupted task.
+			if p := c.projects[t.ProjectID]; t.ProjectPaused && (p == nil || !p.paused.Load()) {
+				t.ProjectPaused = false
+				t.AutoResume = autoResumeEligible(t) && !c.settings.AutoResumeOff
+				t.saveLocked()
+			}
 			// Interrupted by an earlier restart and still waiting: keep waiting
 			// only if it may resume on its own.
 			if t.AutoResume && (!autoResumeEligible(t) || c.settings.AutoResumeOff) {

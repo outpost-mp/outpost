@@ -35,14 +35,15 @@ func (c *Controller) handleListModels(w http.ResponseWriter, r *http.Request) {
 	catFits := map[string][]NodeFit{}
 	for _, m := range models {
 		if m.Status == "ready" && m.Format == modelFormatHF {
-			fits[m.Name] = c.vllmFitsLocked(m.Files) // vLLM cannot spill into RAM, and runs only where it is installed
+			fits[m.Name] = c.rateFitsLocked(c.vllmFitsLocked(m.Files), m.Name, m.BytesTotal, m.Ctx, nil) // vLLM cannot spill into RAM, and runs only where it is installed
 		} else if m.Status == "ready" {
-			fits[m.Name] = c.nodeFitsLocked(needOf(m.Name, m.BytesTotal, m.Ctx, pickShape(m.Shape, c.catShapes[m.Name])))
+			sh := pickShape(m.Shape, c.catShapes[m.Name])
+			fits[m.Name] = c.rateFitsLocked(c.nodeFitsLocked(needOf(m.Name, m.BytesTotal, m.Ctx, sh)), m.Name, m.BytesTotal, m.Ctx, sh)
 		}
 	}
 	cat := catalogNow()
 	for _, e := range cat {
-		catFits[e.ID] = c.nodeFitsLocked(needOf(e.ID, e.Bytes, e.Ctx, c.catShapes[e.ID]))
+		catFits[e.ID] = c.rateFitsLocked(c.nodeFitsLocked(needOf(e.ID, e.Bytes, e.Ctx, c.catShapes[e.ID])), e.ID, e.Bytes, e.Ctx, c.catShapes[e.ID])
 	}
 	recommended := map[string]LoadOption{}
 	for id := range c.nodes {

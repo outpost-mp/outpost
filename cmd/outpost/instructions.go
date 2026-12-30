@@ -49,11 +49,13 @@ func (t *Task) instructionsText() string {
 }
 
 // instructionsBlock is the text put at the top of planner, worker, review
-// and fix prompts, or "" when there are none.
+// and fix prompts, or "" when there are none: the standing rules, then the
+// repository's skills that apply (repo_skills_task.go).
 func (t *Task) instructionsBlock() string {
+	skills := t.repoSkillsBlock()
 	s := t.instructionsText()
 	if s == "" {
-		return ""
+		return skills
 	}
-	return "Project instructions (standing rules; follow them):\n" + s + "\n\n"
+	return "Project instructions (standing rules; follow them):\n" + s + "\n\n" + skills
 }

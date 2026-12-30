@@ -164,8 +164,10 @@ func TestPlanAskedForBeforeAQuestion(t *testing.T) {
 		"passed on to a thread": {[]ChatMsg{{Role: "user", From: "project chat", Fwd: []FwdMsg{{Text: "Just plan the move"}}}, a("Which store?"), u("Postgres")}, true},
 		"new brief in a thread": {[]ChatMsg{u("Just plan the move"), a("Which?"), {Role: "user", From: "project chat", Fwd: []FwdMsg{{Text: "Add a footer"}}}}, false},
 	} {
-		if got := asksForPlanIn(x.msgs); got != x.want {
+		if got := asksForPlanIn(x.msgs, noneApproved); got != x.want {
 			t.Errorf("%s: %v", name, got)
 		}
 	}
 }
+
+func noneApproved([]string) bool { return false }

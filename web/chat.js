@@ -204,6 +204,11 @@ async function chatLoad(id) {
   try { c = await api('/api/chats/' + id); } catch (e) {
     if (e.message === SIGNED_OUT) return; // the sign-in page is up
     if (e.status === 404 && chatShows(id) && chatCur && chatCur.id === id) { chatGone(); return; }
+    if (e.status === 404 && chatShows(id) && chatProject && id !== pjMainChat()) { // a link to a thread that was deleted since
+      const say = 'That conversation was deleted.', go = '#/projects/' + chatProject;
+      if (EMBED) embedTell({ changed: true, go, say }); else { if (pjConvSel === id) pjConvSel = ''; chatWant = ''; toast(say); location.replace(go); }
+      return;
+    }
     if (e.message === NO_ANSWER && chatShows(id)) { clearTimeout(chatAgain); chatAgain = setTimeout(() => { if (chatShows(id)) chatLoad(id); }, 3000); } // the news that brought us here comes only once
     if (chatShows(id)) { if (chatCur && chatCur.id === id) { if (!chatLoadBad || e.message !== NO_ANSWER) toast(e.message); chatLoadBad = true; } else setHTML('chat-msgs', `<p class="error-msg">${esc(e.message)}</p>`); } // a conversation that is on screen stays there
     return;
@@ -383,7 +388,7 @@ $('chat-run').onclick = chatRunToggle;
 
 // Research mode (research.go): lanes while it works, and a record under the report.
 const RS_ICON = { waiting: '·', working: '…', done: '✓', failed: '✗', stopped: '–' };
-const RS_STAGE = { planning: 'Splitting the question…', lanes: 'Researching sub-questions…', writing: 'Writing the report…', done: 'Done', stopped: 'Stopped', failed: 'Failed' };
+const RS_STAGE = { paused: 'Waits for Resume', planning: 'Splitting the question…', lanes: 'Researching sub-questions…', writing: 'Writing the report…', done: 'Done', stopped: 'Stopped', failed: 'Failed' };
 function researchLanes(r, live) {
   return `<ol class="rs-lanes">${(r.lanes || []).map((l) => {
     const stats = [l.node && esc(l.node), l.searches && `${l.searches} search${l.searches === 1 ? '' : 'es'}`, l.pages && `${l.pages} page${l.pages === 1 ? '' : 's'} read`, l.status === 'waiting' && 'waiting for a free node', l.note && esc(l.note)].filter(Boolean).join(' · ');
@@ -400,7 +405,7 @@ const chatRsPane = () => !EMBED && (!chatProject || (page === 'project' && !(cha
 const chatRsHref = (mid) => (chatProject ? `#/projects/${chatProject}/research` : `#/chat/${chatCur.id}/research`) + (mid ? '/' + mid : '');
 function chatRsLine(stage, href, n, q, working) {
   // The same label as a started thread: a curve, the state, what it is, and one dot per sub-question still being worked on.
-  const live = ['planning', 'lanes', 'writing'].includes(stage), bad = stage === 'failed' || stage === 'stopped';
+  const live = ['paused', 'planning', 'lanes', 'writing'].includes(stage), bad = stage === 'failed' || stage === 'stopped';
   const what = q ? `${live ? 'Started research' : 'Research'} · ${esc(q)}` : `${live ? 'Started research' : 'Research'}${n ? ` · ${n} sub-question${n === 1 ? '' : 's'}` : ''}`;
   return `<div class="chat-answer"><div class="pj-lab dn"><span class="pj-curve" aria-hidden="true"></span>${statusIcon(live ? 'work' : bad ? 'failed' : 'done', RS_STAGE[stage] || stage)}<a class="rs-line" href="${href}" title="Open the research in the side pane">${what}</a>${live ? pjBar(working) : `<span class="muted">${bad ? esc(RS_STAGE[stage] || stage) : ''}</span>`}</div></div>`;
 }
@@ -501,7 +506,9 @@ function chatBubble(m, i, last) {
   if (m.cmd) return chatCmdCard(m);
   if (m.heard) return pjHeard(m);
   const meta = [m.model && `${esc(m.model)}`, m.node && `on ${esc(m.node)}`, m.tok_s && `${m.tok_s} tok/s`, chatCacheTag(m), m.note && esc(m.note), chatNeedTag(m)].filter(Boolean).join(' · ');
-  const again = i > 0 && chatCur.messages[i - 1].role === 'user'; // a research report follows the answer that started it: the controller cannot write it again on its own
+  // A research report follows the answer that started it: the controller cannot write it again on its own. In a project
+  // chat, writing an older answer that started work again would fold away what its threads have reported since.
+  const again = i > 0 && chatCur.messages[i - 1].role === 'user' && !(chatProject && (m.threads || m.tasks || []).length && i < chatCur.messages.length - 1);
   const acts = `<div class="chat-acts">${chatVer(m)}${again ? `<button data-regen="${esc(m.id)}" data-idle title="Answer again; this answer stays as an earlier version"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-redo"/></svg> Regenerate</button>${chatTryOn(m)}` : ''}${opinionBtn(m)}${m.cut && i === chatCur.messages.length - 1 ? `<button data-continue data-idle title="The answer stopped at the length limit: ask the model to carry on">▶ Continue</button>` : ''}${m.partial ? `<button data-copy-msg="${i}" title="Copy what was written"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-copy"/></svg> Copy</button>` : ''}${m.text ? `<button data-copy-msg="${i}" title="Copy the answer"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-copy"/></svg> Copy</button><button data-reply="${esc(m.id)}" title="Quote this answer in your next message"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-reply"/></svg> Reply</button>` : ''}${m.research && m.text ? `<button data-rs-open="${esc(m.id)}" title="Open the report in the side panel to download it or save it to a project">¶ Open report</button>` : ''}<button data-branch="${esc(m.id)}" title="Start a new chat with the conversation up to here"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-branch"/></svg> Branch</button>${m.text && typeof skillAnswerAct === 'function' ? skillAnswerAct(chatCur.messages, i) : ''}</div>${chatReactNoteBox(m)}`;
   if (m.research && chatRsPane()) return chatRsLine(m.research.stage, chatRsHref(m.id), (m.research.lanes || []).length, m.question || chatAskedBefore(i), rsWorking(m.research)) + (chatProject ? `<div class="chat-answer pj-answer">${pjResearchSaved(m)}</div>`.replace('<div class="chat-answer pj-answer"></div>', '') : '') + pjTaskCards(m.tasks);
   const pj = chatProject; // project conversations add what the planner read, the research question and where it was saved, and the tasks it started
@@ -512,7 +519,7 @@ function chatBubble(m, i, last) {
   const kept = chatCallsTag(m);
   const adv = m.advised ? `<span class="ans-adv">Answered with a second opinion from ${esc(m.advised)}</span>` : '';
   const foot = (det && meta) || m.react || kept || adv ? `<div class="sub ans-meta">${det ? meta : ''}${det && meta && adv ? ' · ' : ''}${adv}${kept}${m.react ? ` ${chatReactChip(m)}` : ''}</div>` : '';
-  return `<div class="chat-answer${pj ? ' pj-answer' : ''}${det ? ' det' : ''}" data-mid="${esc(m.id)}">${chatRuns(m, det)}${pj ? pjResearchHead(m) : ''}${(pj && pjRsLive(m)) || researchCard(m)}${top}${pj && m.status ? pjStatusAnswer(m) : `<div class="chat-text md pj-answer-text">${pj ? pjLinkRefs(md(m.ask ? m.ask.text || '' : m.text), pjKnownFiles()) : md(m.text)}</div>${pj ? (m.ask ? askCard(m.ask) : '') + pjAskUnder(i) : ''}`}${shSources(m)}${pvCards(pvCollect(m.text))}${pj ? pjResearchSaved(m) : ''}${m.held ? `<div class="sub ans-held">${esc(m.held)}</div>` : ''}${foot}${opinionCard(m)}${acts}${offerCard(m, pj ? { project: pj, chat: chatCur.id } : { chat: chatCur.id })}${memSuggestCard(m, pj ? { project: pj, chat: chatCur.id } : { chat: chatCur.id })}</div>${pjTaskCards(m.tasks)}${pj ? pjThreadCards(m.threads, m.sent_to) : ''}`;
+  return `<div class="chat-answer${pj ? ' pj-answer' : ''}${det ? ' det' : ''}" data-mid="${esc(m.id)}">${chatRuns(m, det)}${pj ? pjResearchHead(m) : ''}${(pj && pjRsLive(m)) || researchCard(m)}${top}${pj && m.status ? pjStatusAnswer(m) : `<div class="chat-text md pj-answer-text">${pj ? pjLinkRefs(md(m.ask ? m.ask.text || '' : m.text), pjKnownFiles()) : md(m.text)}</div>${pj ? (m.ask ? askCard(m.ask) : '') + pjAskUnder(i) : ''}`}${shSources(m)}${pvCards(pvCollect(m.text))}${pj ? pjResearchSaved(m) : ''}${m.held ? `<div class="sub ans-held">${esc(m.held)}</div>` : ''}${foot}${opinionCard(m)}${acts}${offerCard(m, pj ? { project: pj, chat: chatCur.id } : { chat: chatCur.id })}${scheduleCards(m, chatCur.id)}${memSuggestCard(m, pj ? { project: pj, chat: chatCur.id } : { chat: chatCur.id })}</div>${pjTaskCards(m.tasks)}${pj ? pjThreadCards(m.threads, m.sent_to) : ''}`;
 }
 // Second opinions (chat_opinion.go): the button shows when an advisor is chosen that did not write the answer itself.
 function opinionBtn(m) {
@@ -780,7 +787,7 @@ $('chat-msgs').addEventListener('scroll', chatJumpSync, { passive: true });
 let chatAtEnd = true;
 $('chat-msgs').addEventListener('scroll', (e) => { const b = e.currentTarget; if (b.clientWidth === chatWide) chatAtEnd = b.scrollHeight - b.scrollTop - b.clientHeight < 60; }, { passive: true });
 let chatWide = 0;
-if (typeof ResizeObserver === 'function') new ResizeObserver(() => { const b = $('chat-msgs'); if (b.clientWidth !== chatWide && chatAtEnd) b.scrollTop = b.scrollHeight; chatWide = b.clientWidth; }).observe($('chat-msgs'));
+if (typeof ResizeObserver === 'function') new ResizeObserver(() => requestAnimationFrame(() => { const b = $('chat-msgs'); if (b.clientWidth !== chatWide && chatAtEnd) b.scrollTop = b.scrollHeight; chatWide = b.clientWidth; })).observe($('chat-msgs')); // a frame later: scrolling inside the observer is what WebKit reports as a loop
 $('chat-jump').addEventListener('click', () => { const box = $('chat-msgs'); box.scrollTo({ top: box.scrollHeight, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); });
 $('chat-msgs').addEventListener('toggle', (e) => { const d = e.target; if (d.dataset && d.dataset.tk) { chatThinkOpen[d.dataset.tk] = d.open; if (d.open && d.dataset.tk === 'live') chatLiveFill(true); } }, true);
 // The toggle event comes a moment after the click. While an answer streams, the live block is redrawn many times a second,
@@ -1253,7 +1260,8 @@ function chatToTask() {
 
 function chatPlaceholder() {
   const what = !chatProject ? 'Ask anything…' : chatIsThread() ? 'Reply in this thread…' : 'Ask, or say what you want done…';
-  $('chat-text').placeholder = what; // the key badge by Send says which key sends
+  const paused = chatProject && typeof projectById === 'function' && (projectById(chatProject) || {}).paused_at;
+  $('chat-text').placeholder = paused ? 'Paused: work waits for Resume' : what; // the key badge by Send says which key sends
   $('chat-key').textContent = chatCtrlSend() ? 'Ctrl+Enter' : 'Enter';
   $('chat-key').title = chatCtrlSend() ? 'Ctrl+Enter sends, Enter adds a line. Click to make Enter send instead.' : 'Enter sends, Shift+Enter adds a line. Click to require Ctrl+Enter instead.';
 }

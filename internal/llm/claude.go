@@ -77,6 +77,8 @@ func EstimateCost(model string, inputChars, maxOut int) float64 {
 type claudeError struct {
 	Status  int
 	Message string
+	Type    string // error.type, such as "billing_error"
+	Code    string // error.details.error_code, such as "enforced_spend_limit_reached"
 }
 
 func (e *claudeError) Error() string { return fmt.Sprintf("Claude API %d: %s", e.Status, e.Message) }
@@ -85,13 +87,17 @@ func claudeErrorOf(status int, raw []byte) *claudeError {
 	var e struct {
 		Error struct {
 			Message string `json:"message"`
+			Type    string `json:"type"`
+			Details struct {
+				Code string `json:"error_code"`
+			} `json:"details"`
 		} `json:"error"`
 	}
 	_ = json.Unmarshal(raw, &e)
 	if e.Error.Message == "" {
 		e.Error.Message = strings.TrimSpace(string(raw))
 	}
-	return &claudeError{Status: status, Message: shortMsg(e.Error.Message)}
+	return &claudeError{Status: status, Message: shortMsg(e.Error.Message), Type: e.Error.Type, Code: e.Error.Details.Code}
 }
 
 func anthropicBaseURL() string {
@@ -174,7 +180,7 @@ func callClaude(ctx context.Context, key, model string, req Request) (*Response,
 			if time.Since(tried) >= client.Timeout {
 				return spent(errTooLong(client.Timeout))
 			}
-			lastErr = err
+			lastErr = &downError{err}
 		} else {
 			if resp.StatusCode == 200 && strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
 				r, serr := readClaudeStream(resp.Body, req.Live)
@@ -194,6 +200,10 @@ func callClaude(ctx context.Context, key, model string, req Request) (*Response,
 				}
 				if time.Since(tried) >= client.Timeout {
 					return spent(errTooLong(client.Timeout)) // it would take as long again, and be paid for again
+				}
+				var refused *streamError
+				if !errors.As(serr, &refused) || refused.passes() {
+					serr = &downError{serr}
 				}
 				lastErr = serr
 				// What a broken answer had thought is not reported, and may be billed: it is not asked for over and over.
@@ -260,8 +270,8 @@ func callClaude(ctx context.Context, key, model string, req Request) (*Response,
 					continue
 				}
 			}
-			if resp.StatusCode != 429 && resp.StatusCode != 529 && resp.StatusCode < 500 {
-				return spent(ce) // 400/401/403/404: retrying will not help
+			if Away(ce) == AwayCredit || resp.StatusCode != 429 && resp.StatusCode != 529 && resp.StatusCode < 500 {
+				return spent(ce) // 400/401/403/404 and a used-up account: retrying will not help
 			}
 			lastErr = ce
 		}
@@ -302,6 +312,9 @@ const maxTries = 6
 // maxBrokenTries is how often a Claude answer may break off part way before the call is given up.
 const maxBrokenTries = 3
 
+// RetryStep is the unit of the wait between tries. A variable, so that tests need not wait.
+var RetryStep = time.Second
+
 // waitRetry waits before the next try, longer each time, and not at all after the last one.
 func waitRetry(ctx context.Context, attempt int) error {
 	if attempt+1 >= maxTries {
@@ -310,7 +323,7 @@ func waitRetry(ctx context.Context, attempt int) error {
 	select {
 	case <-ctx.Done():
 		return ctx.Err()
-	case <-time.After(time.Duration(2<<attempt) * time.Second):
+	case <-time.After(time.Duration(2<<attempt) * RetryStep):
 		return nil
 	}
 }
@@ -537,6 +550,7 @@ func readClaudeStream(body io.Reader, live Sink) (*Response, error) {
 			} `json:"usage"`
 			Error struct {
 				Message string `json:"message"`
+				Type    string `json:"type"`
 			} `json:"error"`
 		}
 		if json.Unmarshal([]byte(data), &ev) != nil {
@@ -568,7 +582,7 @@ func readClaudeStream(body io.Reader, live Sink) (*Response, error) {
 			done = true
 			return false
 		case "error":
-			streamErr = fmt.Errorf("the Claude API stopped with an error: %s", ev.Error.Message)
+			streamErr = &streamError{kind: ev.Error.Type, message: ev.Error.Message}
 			return false
 		}
 		return true

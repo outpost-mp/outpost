@@ -519,6 +519,7 @@ type cliTaskView struct {
 	TestStatus string `json:"test_status"`
 	AutoResume bool   `json:"auto_resume"`
 	HoldReason string `json:"hold_reason"`
+	OpenAsk    string `json:"open_ask"`
 	CapKind    string `json:"cap_kind"`
 	Plan       *struct {
 		Summary string `json:"summary"`
@@ -598,8 +599,8 @@ func (t *cliTaskView) next(id string) string {
 	}
 	switch t.Status {
 	case "awaiting_approval":
-		if t.HoldReason != "" {
-			return "the plan is held for a click: " + t.HoldReason + "\n        read it and approve it in the web UI"
+		if firstNonEmpty(t.HoldReason, t.OpenAsk) != "" {
+			return "the plan is held for a click: " + firstNonEmpty(t.HoldReason, t.OpenAsk) + "\n        read it and approve it in the web UI"
 		}
 		return "read the plan, then: outpost task approve " + id
 	case "awaiting_answers":
@@ -974,8 +975,8 @@ func (c *cliClient) waitTask(id string, approve bool, timeout, poll time.Duratio
 		}
 		switch t.Status {
 		case "awaiting_approval":
-			if t.HoldReason != "" && !approve {
-				fmt.Fprintf(errOut, "the plan is held for a click: %s\napprove it in the web UI (task %s)\n", t.HoldReason, id)
+			if firstNonEmpty(t.HoldReason, t.OpenAsk) != "" && !approve {
+				fmt.Fprintf(errOut, "the plan is held for a click: %s\napprove it in the web UI (task %s)\n", firstNonEmpty(t.HoldReason, t.OpenAsk), id)
 				return cliNeedsYou
 			}
 			if approve && !approved {
@@ -983,9 +984,13 @@ func (c *cliClient) waitTask(id string, approve bool, timeout, poll time.Duratio
 				if b, code, err := c.do("POST", "/api/tasks/"+url.PathEscape(id)+"/approve", strings.NewReader("{}"), "application/json"); err != nil {
 					fmt.Fprintln(errOut, "error:", explainErr(err))
 					return cliConnError
-				} else if code == 403 && t.HoldReason != "" {
+				} else if code == 403 && firstNonEmpty(t.HoldReason, t.OpenAsk) != "" {
 					// The controller decides: only a token made with "May approve held plans" gets past a hold.
-					fmt.Fprintf(errOut, "the plan is held for a click: %s\n%v (task %s)\n", t.HoldReason, apiError(code, b), id)
+					if t.HoldReason == "" { // the refusal names the reason itself
+						fmt.Fprintf(errOut, "%v (task %s)\n", apiError(code, b), id)
+					} else {
+						fmt.Fprintf(errOut, "the plan is held for a click: %s\n%v (task %s)\n", t.HoldReason, apiError(code, b), id)
+					}
 					return cliNeedsYou
 				} else if code/100 != 2 {
 					fmt.Fprintln(errOut, "error:", apiError(code, b))
@@ -1039,6 +1044,12 @@ func (c *cliClient) waitTask(id string, approve bool, timeout, poll time.Duratio
 
 // capAdvice names the spending cap a task is paused at, and what lets it go on.
 func capAdvice(kind string) string {
+	if kind == "credit" {
+		return "an account without credit: add credit, then resume it in the web UI, or pick a planner on a node there"
+	}
+	if kind == "down" {
+		return "a cloud service that is not answering: resume it in the web UI, or pick a planner on a node there"
+	}
 	if kind == "monthly" {
 		return "the monthly spending cap: raise it in Settings, or pick a planner on a node for the task in the web UI"
 	}

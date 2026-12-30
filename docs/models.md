@@ -17,9 +17,10 @@ CPU node, unified memory on an Apple Silicon Mac):
 - **8 to 12 GB:** *Qwen3.5 9B* (the default small worker; it fits an 8 GB card), *Gemma 4 12B*, *Qwen2.5-Coder 7B* (no longer suggested).
 - **12 to 16 GB:** *gpt-oss 20B* (fast, a good local planner), *Qwen3.5 9B Q8_0*, *Devstral Small 2 24B*, *Qwen2.5-Coder 14B* (no longer suggested).
 - **16 GB GPU with RAM offload, or 24 to 32 GB:** *Qwen3-Coder 30B-A3B*, *Qwen3.6 35B-A3B*, *Gemma 4 26B-A4B*,
-  *Qwen3.6 27B* (no longer suggested), *Qwen3.8 27B*, *Gemma 4 31B*; from 32 GB also *Qwen4 35B-A3B* and *Nemotron Cascade-3 30B-A3B*.
+  *Qwen3.6 27B* (no longer suggested), *Qwen3.8 27B*, *Gemma 4 31B*, *Muse Glimmer 1.5 30B* (the 3-bit build fits a 16 GB card, Meta's 4-bit one wants 24 GB); from 32 GB also *Qwen4 35B-A3B*, *Nemotron Cascade-3 30B-A3B* and *Flint 1.1*.
 - **64 GB and more** (large-RAM CPU servers): *Qwen3-Coder-Next 80B-A3B*, *gpt-oss 120B* (80 GB),
   *Qwen3.5 122B-A10B* (96 GB).
+- **128 GB and more:** *Hy4.1 Flash* and *DeepSeek V4.1 Flash 1214* (the DeepSeek 1017 builds stay, but are no longer suggested); from 256 GB also *NemoChonk Flash 422B*.
 
 Mixture-of-experts models (names with A3B, A4B or A10B, and gpt-oss) read only a few billion weights per token,
 so they run much faster on a CPU than their size suggests. Models marked **Vision** read images: their vision
@@ -49,10 +50,10 @@ such model at once, after a confirm that shows the total size and the controller
 marked *Download here* they go into that folder instead. vLLM folder models and models from a web address or an upload
 are left as they are.
 
-The library table fits a desktop window: the row buttons stack, and a model held by more than one node shows a
-**N nodes** chip that opens the list. Drag the edge of a column heading to resize it; the widths are kept in this
-browser, and double-clicking an edge goes back to automatic widths. On a narrow window the table scrolls sideways and
-keeps its place when a download's progress updates or a **⋯** menu opens.
+Each library row shows the model, how well it **Runs**, its size and where it is stored, when it was last used and
+which nodes hold a copy. **Load…** is the one button; everything else is under **⋯**, including **Strength** (used to send
+hard subtasks to the strongest model) and the model's repository. Drag the edge of a column heading to resize it; the
+widths are kept in this browser, and double-clicking an edge goes back to automatic widths.
 
 **Download models from.** Settings → Models → Model copies on the controller → *Advanced: keep the controller's copy, download address* replaces `huggingface.co` for the controller and every node (a mirror, a caching proxy, a copy inside your company). Empty keeps Hugging Face. The address must serve the same API and file paths as Hugging Face. Your Hugging Face token is only sent to huggingface.co, never to the address you set, so a gated model cannot be fetched through a mirror that does not serve it openly. Downloads are still checked against the SHA-256 the server publishes. The address is yours to trust: whatever it serves ends up on your nodes. ModelScope has a different API and is not supported. Nodes on an older version refuse a mirror address until updated. The model catalog needs no mirror: the controller keeps the last good catalog it verified in its data folder.
 
@@ -60,7 +61,7 @@ keeps its place when a download's progress updates or a **⋯** menu opens.
 
 **Last used and Clean up.** The Models library has a **Last used** column: *now* while a node has the model loaded, otherwise when a node last had it loaded (*never* if none has since Outpost began keeping track, which starts when you update to this version). **Clean up…** above the library opens one list for the whole cluster: pick 7, 14, 30 or 90 days and it shows, per place (the controller, then each online node), the copies of models that place has not loaded for that long and the space each frees. Nothing is deleted until you press Delete. Pinned models, models loaded now or set to load after a restart, and any copy that may be the only one (uploads, web-address downloads, models found on a disk or in a network folder) are never listed. Embedding, speech, reranker and decision models are never listed either (they run only when needed, so *not loaded* does not mean unused; their Last used time is the last request they answered), and a node refuses to delete a model while one of these helper servers or the image server is running with it. A node's copy is not listed while the model's network folder is offline, or when it is another file that only has the same name (from a model that was removed from the library). In Local-only mode nothing can be downloaded again, so the controller's copies are not listed, and a node's copy only when the controller stores the model. A copy that was deleted from a node and copied back counts as new. On the controller it frees the copy of a Hugging Face model (like *Free controller space*): the model stays in the library and nodes download it when they need it. A node's own *Clean up…* on the Nodes page still deletes any of its models by hand. Right after an update every model counts as used on the day tracking began, so nothing shows as unused until the chosen number of days has passed.
 
-**File checks.** Once a model is ready (downloaded, uploaded, added from a disk or a network folder) the controller reads its files' headers in the background. The model can be used right away; the check never blocks or removes it. If something looks odd, a **File warning** badge appears next to the model's name on the Models page; open it to read what was found: a GGUF header llama.cpp cannot read, a file shorter than its header says (cut short while copying), or a chat template that contains a web address, reaches into Python internals, hides text with invisible characters, gives the model orders such as "ignore previous instructions", or is unusually long. For Hugging Face folder models (vLLM) the template in `tokenizer_config.json`, `chat_template.json` or `chat_template.jinja` is checked. Models already in the library are checked once after an update, and again whenever their files change. Hugging Face downloads are also compared with the SHA-256 Hugging Face publishes while they download; a file that does not match is removed and the download fails, as before. A model found on a node's disk is not checked (its files are not on the controller). A file that cannot be opened or read (a network folder that is not mounted yet, or has stopped answering for two minutes) gives no warning: the check is tried again when the folder is back (at most once an hour) and at the next start. These are warnings: a template with a link can be harmless, so read it and decide.
+**File checks.** Once a model is ready (downloaded, uploaded, added from a disk or a network folder) the controller reads its files' headers in the background. The model can be used right away; the check never blocks or removes it. If something looks odd, an amber **⚠** (file warning) appears next to the model's name on the Models page; open it to read what was found: a GGUF header llama.cpp cannot read, a file shorter than its header says (cut short while copying), or a chat template that contains a web address, reaches into Python internals, hides text with invisible characters, gives the model orders such as "ignore previous instructions", or is unusually long. For Hugging Face folder models (vLLM) the template in `tokenizer_config.json`, `chat_template.json` or `chat_template.jinja` is checked. Models already in the library are checked once after an update, and again whenever their files change. Hugging Face downloads are also compared with the SHA-256 Hugging Face publishes while they download; a file that does not match is removed and the download fails, as before. A model found on a node's disk is not checked (its files are not on the controller). A file that cannot be opened or read (a network folder that is not mounted yet, or has stopped answering for two minutes) gives no warning: the check is tried again when the folder is back (at most once an hour) and at the next start. These are warnings: a template with a link can be harmless, so read it and decide.
 
 **Add from a web address.** *Add a model → Web address* (Models page) takes a direct link to a `.gguf` file from any website. **Check** asks the server for the first bytes only and shows the file name, size and how it fits your nodes; for a split model give the link to part 1 and the other parts are found. An optional SHA-256 is checked after the download. Only `http://` and `https://` links without a password work. The controller refuses addresses on this machine or your local network (and redirects to them) unless you tick *Allow addresses on my local network*. The model is downloaded to the controller, and nodes copy it from there. It has no Hugging Face source, so *Free controller space* and *Release to a node* are not offered for it.
 
@@ -70,26 +71,34 @@ keeps its place when a download's progress updates or a **⋯** menu opens.
 
 **Sampler settings.** A library row's **Sampler settings…** sets temperature, top-p, top-k and min-p for that model. They apply to chat and `/v1` requests that send no value of their own; anything a request sends wins, and an empty box falls to what the model's own file says (many GGUF files carry the maker's recommended temperature, top-p and top-k), then to the model family's default. A call that asks a thinking model not to think skips the file's values and keeps the family's non-thinking ones. A row with settings shows *Custom sampling*. Nodes on an older version apply only temperature and top-p.
 
-Library rows and Hugging Face file lists show a badge per node: **fits in VRAM**,
-**split VRAM + RAM (slower)**, **runs on CPU** (node without a GPU) or **does not fit**. It is an
+**The rating.** Library rows, the catalog and Hugging Face file lists show five bars for how well a model runs
+on your best online node:
+
+| Bars | Word | Meaning |
+| --- | --- | --- |
+| 5 | **Fast** | fits in graphics memory, or about 20 tokens/s or more |
+| 4 | **Good** | about 8 tokens/s or more |
+| 3 | **Usable** | about 4 to 8 tokens/s |
+| 2 | **Slow** | about 2 to 4 tokens/s |
+| 1 | **Very slow** | under 2 tokens/s |
+| 0 | **Too big** | does not fit |
+
+Press the bars to see every node, best first, with the expected speed and a **Load** button; nodes that cannot hold
+the model share one line. A speed measured on a node with that very model is used where there is one; the rest is
+estimated. It is an
 estimate: the weights plus the context cache at the suggested context size, worked out from the model file's own header
 (a rough figure until the header has been read). Parts of a model that never go to a graphics card (the word table, and the big lookup tables of
 Qwen4, DeepSeek V4.1 and the small Gemma 4 models) are counted as system RAM, or not at all when llama.cpp reads them from disk.
-With more than 6 nodes the badges become one per kind ("fits in VRAM on 5"; hover for the names), a model
-held by more than 3 nodes shows "N nodes ▾" with the list, and a library row keeps **Load on…** and folds
-the other buttons into **⋯**. Long help paragraphs show two lines with a **More** link.
+Long help paragraphs show two lines with a **More** link.
 
-**What would unlock more** (a closed card above Add a model) lists the next few built-in models that are bigger than anything your nodes already run well, and says what is missing: about N GB more RAM in a named node would let a model run (slowly, from memory), or about N GB of GPU memory would run it fully on a GPU. It is advice only, worked out from model sizes and node memory with the same estimates as the fit badges; it does not measure or promise speed. Apple Silicon nodes get no GPU hint because their memory is shared. It is hidden when there is nothing bigger to suggest.
+**What would unlock more** (a closed card above Add a model) lists the next few built-in models that are bigger than anything your nodes already run well, and says what is missing: about N GB more RAM in a named node would let a model run (slowly, from memory), or about N GB of GPU memory would run it fully on a GPU. It is advice only, worked out from model sizes and node memory with the same estimates as the rating; it does not measure or promise speed. Apple Silicon nodes get no GPU hint because their memory is shared. It is hidden when there is nothing bigger to suggest.
 
 **Add a model** is one section with four tabs, **Suggested**, **Hugging Face**, **Web address** and **Upload**; only the chosen one is drawn, and **＋ Add model** in the page heading jumps to it. **Suggested** lists the built-in models as compact rows, the ones suggested for your nodes first (the list opens on **Fits my nodes**: only models that fit at least one online node, and with no node online it shows everything; **All** shows the whole catalog, of which the best ten show until **Show all N models**; a search or a filter always shows every match),
-with a search box and filters (**All**, **Fits my nodes**, **Fits in VRAM**, **Vision**). Each row says how many
-online nodes it fits (hover for each node); the per-node detail is in the **Add and load on…** picker,
-and the **▾** next to it has **Add · nodes download** and **Store on controller**. **Store on controller** is also a
-button of its own beside it, and beside **Load on…** for a model in the library that nodes download. On a ready model,
-**Load on N nodes it fits** loads it on every online node where it fits fully in VRAM (this replaces
-whatever those nodes had loaded, and asks first when it would). **Load on…** opens a node picker (fit per node, and which model it
-would replace). A built-in model that is not in the library yet has **Add and load on…**, which adds it
-(nodes download it) and loads it in one step. A **Recommended** tag shows which node a model is the pick for.
+with a search box and filters (**All**, **Fits my nodes**, **Fits in VRAM**, **Vision**). Each row shows the rating;
+**Add and load…** adds the model (nodes download it) and loads it on the node you pick, and the **▾** next to it has
+**Add · nodes download** and **Store on controller**. On a ready library model, **⋯ → Load on N nodes it fits** loads it
+on every online node where it fits fully in VRAM (this replaces whatever those nodes had loaded, and asks first when it
+would). **Load…** opens a node picker (rating per node, and which model it would replace).
 
 ## Loading a model on a node
 

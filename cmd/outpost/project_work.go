@@ -40,6 +40,33 @@ func taskThreadTitle(prompt, owner string, only bool) (title, body string) {
 	return threadAskTitle(prompt), prompt
 }
 
+// startedWorkLine is what a thread says that a task was started in, without its model having been asked anything.
+const startedWorkLine = "I started the work:"
+
+// onlyStarted reports whether a thread's model has never answered: the project chat started the thread with its task.
+func (c *Controller) onlyStarted(chatID string) bool {
+	th := c.getChat(chatID)
+	if th == nil {
+		return false
+	}
+	th.mu.Lock()
+	defer th.mu.Unlock()
+	// "waiting": the task ended before the thread said that it started.
+	if th.ParentID == "" || th.Busy != "" && th.Busy != "waiting" {
+		return false
+	}
+	found := th.Busy == "waiting"
+	for _, m := range th.Messages {
+		if m.Role == "assistant" {
+			if m.Text != startedWorkLine {
+				return false
+			}
+			found = true
+		}
+	}
+	return found
+}
+
 // startTaskThread starts a task in a thread of its own under the project chat parentID. A task that is refused leaves
 // no thread behind.
 func (c *Controller) startTaskThread(p *Project, parentID string, b threadBlock, node string, outside bool, req createReq, files []attachedFile, opt createOpts) (*Chat, *Task, int, error) {
@@ -58,7 +85,7 @@ func (c *Controller) startTaskThread(p *Project, parentID string, b threadBlock,
 		return nil, nil, code, err
 	}
 	th.mu.Lock()
-	th.Messages = append(th.Messages, ChatMsg{ID: newID("m"), Role: "assistant", Text: "I started the work:", Tasks: []string{t.ID}, At: time.Now()})
+	th.Messages = append(th.Messages, ChatMsg{ID: newID("m"), Role: "assistant", Text: startedWorkLine, Tasks: []string{t.ID}, At: time.Now()})
 	th.Busy, th.Updated = "", time.Now()
 	th.saveLocked()
 	th.mu.Unlock()
@@ -135,13 +162,17 @@ type threadWork struct {
 	needs   bool // one waits for the owner
 	ask     *AskCard
 	working bool // one is working
+	paused  bool // one waits for the project to be resumed
 	line    string
 	last    *StatusItem // how the newest one ended, when none is open
 	lastAt  time.Time
-	unclean bool // one of those that ended is not done with its tests passed
+	unclean bool   // one of those that ended leaves something to look at (cleanLocked)
+	found   string // what the newest one that ended found, for an investigation
+	result  string // how the newest one ended, in full (resultText)
 	prs     []string
 	outside bool // what line, ask or last say may come from outside text
 	built   []builtPlan
+	files   []string // what the tasks that ended wrote
 }
 
 // threadWorks maps a chat's id to the state of the tasks it started, for one person's tasks in the project. It takes
@@ -170,6 +201,11 @@ func (c *Controller) threadWorks(p *Project, uid string) map[string]threadWork {
 			if !w.needs {
 				w.needs, w.line, w.ask = true, si.Line, si.Ask
 			}
+		case si.State == "paused":
+			w.paused = true
+			if !w.needs && !w.working {
+				w.line = si.Line
+			}
 		case si.State == "working" || resuming:
 			if !w.needs {
 				w.line = si.Line
@@ -177,7 +213,9 @@ func (c *Controller) threadWorks(p *Project, uid string) map[string]threadWork {
 			w.working = true
 		default:
 			t.mu.Lock()
-			w.unclean = w.unclean || t.Status != "done" || t.TestStatus != "passed" || t.Held
+			w.files = append(w.files, t.Touched...)
+			w.unclean = w.unclean || !cleanLocked(t)
+			w.found, w.result = findingsLocked(t), resultText(t)
 			t.mu.Unlock()
 			w.last, w.lastAt = &si, time.Time{}
 			if ended != nil {
@@ -189,6 +227,31 @@ func (c *Controller) threadWorks(p *Project, uid string) map[string]threadWork {
 	return out
 }
 
+// cleanLocked reports whether a task ended with nothing for anybody to look into: done, its tests passed or there are
+// none, nothing failed to build, no command was refused and no investigation stopped at a limit. t.mu is held.
+func cleanLocked(t *Task) bool {
+	switch {
+	case t.Status != "done" || t.Held || t.Declined || len(t.Losses) > 0 || t.Mockup && t.Plan != nil && t.Plan.Mockup:
+		return false
+	case t.BuildStatus == "failed" || t.BuildStatus == "skipped" || strings.Contains(findingsLocked(t), "(Stopped because"):
+		return false
+	case t.TestStatus == "skipped":
+		return !t.TestsNotRun && (t.Plan == nil || t.Plan.TestCommand == "")
+	}
+	return t.TestStatus == "passed"
+}
+
+// findingsLocked is what a task's investigating subtasks reported. t.mu is held.
+func findingsLocked(t *Task) string {
+	var found []string
+	for _, st := range t.Subtasks {
+		if r := strings.TrimSpace(st.Report); r != "" {
+			found = append(found, r)
+		}
+	}
+	return strings.Join(found, "\n\n")
+}
+
 // threadLineLocked is one line on a thread as it is now, for its card and its row in the list: the state (needs,
 // working, failed or done) and what to say about it. th.mu is held.
 func threadLineLocked(th *Chat, w threadWork, now time.Time) (state, line string) {
@@ -198,6 +261,8 @@ func threadLineLocked(th *Chat, w threadWork, now time.Time) (state, line string
 		state = "answered" // the question it goes by is older than the answer that failed
 	}
 	switch state {
+	case "paused":
+		return "paused", w.line
 	case "working":
 		if th.Busy == "" {
 			return "working", w.line

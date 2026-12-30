@@ -155,15 +155,15 @@ var modelCatalog = []CatalogEntry{
 	// build with DeepSeek V4.1 support: Unsloth's guide uses pull request #30817 and extra load arguments (see Notes).
 	// Not coding-flagged, so it is never suggested or placed on its own. File names and sizes are from the Hugging Face
 	// listing and the guide of that date, not checked against a stock llama.cpp build or on real hardware.
-	{ID: "deepseek-v4.1-flash-1017-ud-iq1s", Label: "DeepSeek V4.1 Flash 1017 (UD-IQ1_S, 1-bit)", Repo: "unsloth/DeepSeek-V4.1-Flash-1017-GGUF",
+	{ID: "deepseek-v4.1-flash-1017-ud-iq1s", Hidden: true, Label: "DeepSeek V4.1 Flash 1017 (UD-IQ1_S, 1-bit)", Repo: "unsloth/DeepSeek-V4.1-Flash-1017-GGUF",
 		Files: []string{"UD-IQ1_S/DeepSeek-V4.1-Flash-1017-UD-IQ1_S-00001-of-00005.gguf", "UD-IQ1_S/DeepSeek-V4.1-Flash-1017-UD-IQ1_S-00002-of-00005.gguf", "UD-IQ1_S/DeepSeek-V4.1-Flash-1017-UD-IQ1_S-00003-of-00005.gguf", "UD-IQ1_S/DeepSeek-V4.1-Flash-1017-UD-IQ1_S-00004-of-00005.gguf", "UD-IQ1_S/DeepSeek-V4.1-Flash-1017-UD-IQ1_S-00005-of-00005.gguf"},
 		Bytes: 233000000000, ResidentBytes: 122400000000, NeedsBuild: "llama.cpp PR #30817 (DeepSeek V4.1)", For: "a machine with 128 GB+ RAM and a fast SSD",
 		Notes: "552B mixture of experts, MIT, 1M context. 233 GB download; about 122 GB stays in memory, the rest (a lookup table) is read from disk. Needs a llama.cpp build with DeepSeek V4.1 support (Unsloth's guide uses PR #30817) and, in Load, the extra arguments --load-mode mmap --lazy-mode on. Smallest quality (about 83% agreement with the original).", Ctx: 16384, MinRAMGB: 128},
-	{ID: "deepseek-v4.1-flash-1017-ud-q2kxl", Label: "DeepSeek V4.1 Flash 1017 (UD-Q2_K_XL, 2-bit)", Repo: "unsloth/DeepSeek-V4.1-Flash-1017-GGUF",
+	{ID: "deepseek-v4.1-flash-1017-ud-q2kxl", Hidden: true, Label: "DeepSeek V4.1 Flash 1017 (UD-Q2_K_XL, 2-bit)", Repo: "unsloth/DeepSeek-V4.1-Flash-1017-GGUF",
 		Files: []string{"UD-Q2_K_XL/DeepSeek-V4.1-Flash-1017-UD-Q2_K_XL-00001-of-00007.gguf", "UD-Q2_K_XL/DeepSeek-V4.1-Flash-1017-UD-Q2_K_XL-00002-of-00007.gguf", "UD-Q2_K_XL/DeepSeek-V4.1-Flash-1017-UD-Q2_K_XL-00003-of-00007.gguf", "UD-Q2_K_XL/DeepSeek-V4.1-Flash-1017-UD-Q2_K_XL-00004-of-00007.gguf", "UD-Q2_K_XL/DeepSeek-V4.1-Flash-1017-UD-Q2_K_XL-00005-of-00007.gguf", "UD-Q2_K_XL/DeepSeek-V4.1-Flash-1017-UD-Q2_K_XL-00006-of-00007.gguf", "UD-Q2_K_XL/DeepSeek-V4.1-Flash-1017-UD-Q2_K_XL-00007-of-00007.gguf"},
 		Bytes: 334800000000, ResidentBytes: 199600000000, NeedsBuild: "llama.cpp PR #30817 (DeepSeek V4.1)", For: "a machine with 256 GB RAM (or RAM plus VRAM) and a fast SSD",
 		Notes: "552B mixture of experts, MIT, 1M context. The balanced pick: about 91% agreement with the original. 335 GB download; about 200 GB stays in memory, the rest is read from disk. Needs a llama.cpp build with DeepSeek V4.1 support (Unsloth's guide uses PR #30817) and, in Load, the extra arguments --load-mode mmap --lazy-mode on.", Ctx: 16384, MinRAMGB: 208},
-	{ID: "deepseek-v4.1-flash-1017-ud-iq3xxs", Label: "DeepSeek V4.1 Flash 1017 (UD-IQ3_XXS, 3-bit)", Repo: "unsloth/DeepSeek-V4.1-Flash-1017-GGUF",
+	{ID: "deepseek-v4.1-flash-1017-ud-iq3xxs", Hidden: true, Label: "DeepSeek V4.1 Flash 1017 (UD-IQ3_XXS, 3-bit)", Repo: "unsloth/DeepSeek-V4.1-Flash-1017-GGUF",
 		Files: []string{"UD-IQ3_XXS/DeepSeek-V4.1-Flash-1017-UD-IQ3_XXS-00001-of-00007.gguf", "UD-IQ3_XXS/DeepSeek-V4.1-Flash-1017-UD-IQ3_XXS-00002-of-00007.gguf", "UD-IQ3_XXS/DeepSeek-V4.1-Flash-1017-UD-IQ3_XXS-00003-of-00007.gguf", "UD-IQ3_XXS/DeepSeek-V4.1-Flash-1017-UD-IQ3_XXS-00004-of-00007.gguf", "UD-IQ3_XXS/DeepSeek-V4.1-Flash-1017-UD-IQ3_XXS-00005-of-00007.gguf", "UD-IQ3_XXS/DeepSeek-V4.1-Flash-1017-UD-IQ3_XXS-00006-of-00007.gguf", "UD-IQ3_XXS/DeepSeek-V4.1-Flash-1017-UD-IQ3_XXS-00007-of-00007.gguf"},
 		Bytes: 394700000000, ResidentBytes: 233500000000, NeedsBuild: "llama.cpp PR #30817 (DeepSeek V4.1)", For: "a machine with 256 GB+ RAM (a 256 GB Mac Studio, for example) and a fast SSD",
 		Notes: "552B mixture of experts, MIT, 1M context. Better quality (about 95% agreement with the original). 395 GB download; about 234 GB stays in memory, the rest is read from disk. Needs a llama.cpp build with DeepSeek V4.1 support (Unsloth's guide uses PR #30817) and, in Load, the extra arguments --load-mode mmap --lazy-mode on.", Ctx: 16384, MinRAMGB: 244},
@@ -198,6 +198,40 @@ var modelCatalog = []CatalogEntry{
 	{ID: "glm-5.3-iq1s", Coding: true, Label: "GLM 5.3 (UD-IQ1_S, 1-bit)", Repo: "unsloth/GLM-5.3-GGUF",
 		Files: []string{"UD-IQ1_S/GLM-5.3-UD-IQ1_S-00001-of-00006.gguf", "UD-IQ1_S/GLM-5.3-UD-IQ1_S-00002-of-00006.gguf", "UD-IQ1_S/GLM-5.3-UD-IQ1_S-00003-of-00006.gguf", "UD-IQ1_S/GLM-5.3-UD-IQ1_S-00004-of-00006.gguf", "UD-IQ1_S/GLM-5.3-UD-IQ1_S-00005-of-00006.gguf", "UD-IQ1_S/GLM-5.3-UD-IQ1_S-00006-of-00006.gguf"}, Bytes: 216715365893, For: "a machine with 256 GB RAM",
 		Notes: "Z.ai's flagship GLM 5.3 under the GLM-5.3 license (read it before commercial use). The smallest build: quality is reduced. Six files, downloaded together. Text only. New architecture: needs a current llama.cpp build.", Ctx: 16384, MinRAMGB: 216},
+	// Muse Glimmer 1.5 and other December 2026 releases. Repositories, file names and sizes read from the Hugging Face API on 2026-12-30.
+	{ID: "muse-glimmer-1.5-30b-ud-iq3xxs", Coding: true, Label: "Muse Glimmer 1.5 30B (UD-IQ3_XXS, 3-bit)", Repo: "unsloth/Muse-Glimmer-1.5-30B-GGUF",
+		Files: []string{"Muse-Glimmer-1.5-30B-UD-IQ3_XXS.gguf"}, MMProj: "mmproj-Muse-Glimmer-1.5-30B-Q8_0.gguf", Bytes: 15179717952, For: "a 16 GB GPU, or a 24 GB machine",
+		Notes: "Meta's Muse Glimmer 1.5 (30B, December 2026), Apache 2.0, 1M context. Reads images (Vision). Needs a current llama.cpp build. The small build, for a 16 GB card: some quality loss.", Ctx: 16384, MinRAMGB: 20},
+	{ID: "muse-glimmer-1.5-30b-q4km", Coding: true, Label: "Muse Glimmer 1.5 30B (INT4, Q4_K)", Repo: "meta-models/Muse-Glimmer-1.5-30B-GGUF",
+		Files: []string{"Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf"}, MMProj: "mmproj-Muse-Glimmer-1.5-30B-INT4.gguf", Bytes: 17350567200, For: "a 24 GB GPU, a 32 GB Mac, or 16 GB GPUs with RAM offload",
+		Notes: "Meta's Muse Glimmer 1.5 (30B, December 2026), Apache 2.0, 1M context. Reads images (Vision). Needs a current llama.cpp build. Meta's own 4-bit build and the one to start with. Dense, so slower per token than the A3B models.", Ctx: 16384, MinRAMGB: 24},
+	{ID: "muse-glimmer-1.5-30b-q8", Label: "Muse Glimmer 1.5 30B (Q8_0)", Repo: "unsloth/Muse-Glimmer-1.5-30B-GGUF",
+		Files: []string{"Muse-Glimmer-1.5-30B-Q8_0.gguf"}, MMProj: "mmproj-Muse-Glimmer-1.5-30B-Q8_0.gguf", Bytes: 31668280416, For: "a 48 GB machine or GPU",
+		Notes: "Meta's Muse Glimmer 1.5 (30B, December 2026), Apache 2.0, 1M context. Reads images (Vision). Needs a current llama.cpp build. Near full quality.", Ctx: 32768, MinRAMGB: 40},
+	{ID: "flint-1.1-q4km", Coding: true, Label: "Flint 1.1 40B-A2.5B (Q4_K_M)", Repo: "ggml-org/Flint-v1.1-GGUF",
+		Files: []string{"Flint-v1.1-Q4_K_M.gguf"}, Bytes: 23387911136, For: "a 32 GB machine, or a 24 GB GPU",
+		Notes: "Recursive's mixture of experts for coding agents (40B total, ~2.5B active per token), Apache 2.0. Text only. New architecture: needs a current llama.cpp build.", Ctx: 32768, MinRAMGB: 32},
+	{ID: "flint-1.1-q8", Label: "Flint 1.1 40B-A2.5B (Q8_0)", Repo: "ggml-org/Flint-v1.1-GGUF",
+		Files: []string{"Flint-v1.1-Q8_0.gguf"}, Bytes: 42350359520, For: "a 64 GB machine",
+		Notes: "Flint 1.1 near full quality, Apache 2.0. Text only. New architecture: needs a current llama.cpp build.", Ctx: 32768, MinRAMGB: 56},
+	{ID: "hy4.1-flash-iq2m", Label: "Hy4.1 Flash (IQ2_M, 2-bit)", Repo: "bartowski/Hy4.1-flash-GGUF",
+		Files: []string{"Hy4.1-flash-IQ2_M/Hy4.1-flash-IQ2_M-00001-of-00003.gguf", "Hy4.1-flash-IQ2_M/Hy4.1-flash-IQ2_M-00002-of-00003.gguf", "Hy4.1-flash-IQ2_M/Hy4.1-flash-IQ2_M-00003-of-00003.gguf"}, Bytes: 92132435104, For: "a machine with 128 GB RAM",
+		Notes: "Tencent's Hy4.1 Flash mixture of experts under the Tencent Hy license (read it before use). The 2-bit build: quality is reduced. Three files, downloaded together. Text only. New architecture: needs a current llama.cpp build.", Ctx: 16384, MinRAMGB: 112},
+	{ID: "hy4.1-flash-iq4nl", Label: "Hy4.1 Flash (IQ4_NL, 4-bit)", Repo: "bartowski/Hy4.1-flash-GGUF",
+		Files: []string{"Hy4.1-flash-IQ4_NL/Hy4.1-flash-IQ4_NL-00001-of-00004.gguf", "Hy4.1-flash-IQ4_NL/Hy4.1-flash-IQ4_NL-00002-of-00004.gguf", "Hy4.1-flash-IQ4_NL/Hy4.1-flash-IQ4_NL-00003-of-00004.gguf", "Hy4.1-flash-IQ4_NL/Hy4.1-flash-IQ4_NL-00004-of-00004.gguf"}, Bytes: 133868356896, For: "a machine with 192 GB RAM",
+		Notes: "Tencent's Hy4.1 Flash mixture of experts under the Tencent Hy license (read it before use). A 4-bit build in four files, downloaded together. Text only. New architecture: needs a current llama.cpp build.", Ctx: 16384, MinRAMGB: 160},
+	{ID: "nemochonk-flash-422b-a24b-q2k", Label: "NemoChonk Flash 422B-A24B Preview (Q2_K)", Repo: "ggml-org/NemoChonk-Flash-422B-A24B-Preview-GGUF",
+		Files: []string{"NemoChonk-Flash-422B-A24B-Preview-Q2_K-00001-of-00003.gguf", "NemoChonk-Flash-422B-A24B-Preview-Q2_K-00002-of-00003.gguf", "NemoChonk-Flash-422B-A24B-Preview-Q2_K-00003-of-00003.gguf"}, MMProj: "mmproj-NemoChonk-Flash-422B-A24B-Preview-Q8_0.gguf", Bytes: 193979513920, For: "a machine with 256 GB RAM",
+		Notes: "Mistral's NemoChonk Flash preview (422B total, ~24B active per token) under the Mistral 5 ecosystem open-weight license (read it before commercial use). The 2-bit build; three files, downloaded together. Reads images (Vision). Needs a current llama.cpp build.", Ctx: 16384, MinRAMGB: 216},
+	{ID: "deepseek-v4.1-flash-1214-ud-iq1s", Label: "DeepSeek V4.1 Flash 1214 (UD-IQ1_S, 1-bit)", Repo: "unsloth/DeepSeek-V4.1-Flash-1214-GGUF",
+		Files: []string{"UD-IQ1_S/DeepSeek-V4.1-Flash-1214-UD-IQ1_S-00001-of-00005.gguf", "UD-IQ1_S/DeepSeek-V4.1-Flash-1214-UD-IQ1_S-00002-of-00005.gguf", "UD-IQ1_S/DeepSeek-V4.1-Flash-1214-UD-IQ1_S-00003-of-00005.gguf", "UD-IQ1_S/DeepSeek-V4.1-Flash-1214-UD-IQ1_S-00004-of-00005.gguf", "UD-IQ1_S/DeepSeek-V4.1-Flash-1214-UD-IQ1_S-00005-of-00005.gguf"}, Bytes: 232979612925, ResidentBytes: 122400000000, For: "a machine with 128 GB+ RAM and a fast SSD",
+		Notes: "552B mixture of experts, MIT, 1M context. The December 14 weights, newer than 1017. 233 GB download; about 122 GB stays in memory, the rest (a lookup table) is read from disk. Smallest quality. In Load, add the extra arguments --load-mode mmap --lazy-mode on.", Ctx: 16384, MinRAMGB: 128},
+	{ID: "deepseek-v4.1-flash-1214-ud-q2kxl", Label: "DeepSeek V4.1 Flash 1214 (UD-Q2_K_XL, 2-bit)", Repo: "unsloth/DeepSeek-V4.1-Flash-1214-GGUF",
+		Files: []string{"UD-Q2_K_XL/DeepSeek-V4.1-Flash-1214-UD-Q2_K_XL-00001-of-00007.gguf", "UD-Q2_K_XL/DeepSeek-V4.1-Flash-1214-UD-Q2_K_XL-00002-of-00007.gguf", "UD-Q2_K_XL/DeepSeek-V4.1-Flash-1214-UD-Q2_K_XL-00003-of-00007.gguf", "UD-Q2_K_XL/DeepSeek-V4.1-Flash-1214-UD-Q2_K_XL-00004-of-00007.gguf", "UD-Q2_K_XL/DeepSeek-V4.1-Flash-1214-UD-Q2_K_XL-00005-of-00007.gguf", "UD-Q2_K_XL/DeepSeek-V4.1-Flash-1214-UD-Q2_K_XL-00006-of-00007.gguf", "UD-Q2_K_XL/DeepSeek-V4.1-Flash-1214-UD-Q2_K_XL-00007-of-00007.gguf"}, Bytes: 334793555357, ResidentBytes: 199600000000, For: "a machine with 256 GB RAM (or RAM plus VRAM) and a fast SSD",
+		Notes: "552B mixture of experts, MIT, 1M context. The December 14 weights, newer than 1017. The balanced pick. 335 GB download; about 200 GB stays in memory, the rest is read from disk. In Load, add the extra arguments --load-mode mmap --lazy-mode on.", Ctx: 16384, MinRAMGB: 208},
+	{ID: "deepseek-v4.1-flash-1214-ud-iq3xxs", Label: "DeepSeek V4.1 Flash 1214 (UD-IQ3_XXS, 3-bit)", Repo: "unsloth/DeepSeek-V4.1-Flash-1214-GGUF",
+		Files: []string{"UD-IQ3_XXS/DeepSeek-V4.1-Flash-1214-UD-IQ3_XXS-00001-of-00007.gguf", "UD-IQ3_XXS/DeepSeek-V4.1-Flash-1214-UD-IQ3_XXS-00002-of-00007.gguf", "UD-IQ3_XXS/DeepSeek-V4.1-Flash-1214-UD-IQ3_XXS-00003-of-00007.gguf", "UD-IQ3_XXS/DeepSeek-V4.1-Flash-1214-UD-IQ3_XXS-00004-of-00007.gguf", "UD-IQ3_XXS/DeepSeek-V4.1-Flash-1214-UD-IQ3_XXS-00005-of-00007.gguf", "UD-IQ3_XXS/DeepSeek-V4.1-Flash-1214-UD-IQ3_XXS-00006-of-00007.gguf", "UD-IQ3_XXS/DeepSeek-V4.1-Flash-1214-UD-IQ3_XXS-00007-of-00007.gguf"}, Bytes: 394736610849, ResidentBytes: 233500000000, For: "a machine with 256 GB+ RAM (a 256 GB Mac Studio, for example) and a fast SSD",
+		Notes: "552B mixture of experts, MIT, 1M context. The December 14 weights, newer than 1017. Better quality. 395 GB download; about 234 GB stays in memory, the rest is read from disk. In Load, add the extra arguments --load-mode mmap --lazy-mode on.", Ctx: 16384, MinRAMGB: 244},
 	// Speech to text (dictation and audio files, speech.go): a small model with an audio projector, run on a node's CPU
 	// beside the chat model. File names are from the Hugging Face listing (ggml-org/Qwen3-ASR-0.6B-GGUF); sizes are the two files added up.
 	{ID: "qwen3-asr-0.6b-q8", Speech: true, Label: "Qwen3-ASR 0.6B (Q8_0)", Repo: "ggml-org/Qwen3-ASR-0.6B-GGUF",
@@ -1364,7 +1398,7 @@ func (c *Controller) handleHFFiles(w http.ResponseWriter, r *http.Request) {
 	for _, g := range groups {
 		sort.Strings(g.Files)
 		c.mu.Lock()
-		g.Fits = c.nodeFitsLocked(needOf("", g.Bytes, ctx, nil)) // the headers of a listing are not read
+		g.Fits = c.rateFitsLocked(c.nodeFitsLocked(needOf("", g.Bytes, ctx, nil)), "", g.Bytes, ctx, nil) // the headers of a listing are not read
 		c.mu.Unlock()
 		out = append(out, g)
 	}
@@ -1388,7 +1422,7 @@ func (c *Controller) handleHFFiles(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			c.mu.Lock()
-			res["folder"] = map[string]any{"files": len(files), "bytes": size, "fits": c.vllmFitsLocked([]ModelFile{{Path: "model.safetensors", Bytes: size}})}
+			res["folder"] = map[string]any{"files": len(files), "bytes": size, "fits": c.rateFitsLocked(c.vllmFitsLocked([]ModelFile{{Path: "model.safetensors", Bytes: size}}), "", size, 0, nil)}
 			c.mu.Unlock()
 		}
 	}

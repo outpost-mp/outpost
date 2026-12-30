@@ -116,7 +116,7 @@ func waitingQuestionsLocked(t *Task) ([]Question, string) {
 // waiting for that action (or the plan is held for a click); t.mu must be held.
 func actBindLocked(t *Task, kind string) string {
 	switch {
-	case kind == "approve" && t.Status == "awaiting_approval" && t.HoldReason == "":
+	case kind == "approve" && t.Status == "awaiting_approval" && t.clickHoldLocked() == "":
 		return planFingerprintLocked(t)
 	case kind == "answer" && t.Status == "awaiting_answers":
 		if qs, fp := waitingQuestionsLocked(t); len(qs) > 0 {

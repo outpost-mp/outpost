@@ -79,6 +79,7 @@ account                  GET /api/chats
 own:chat,lost            GET /api/chats/{id}
 own:chat                 GET /api/chats/{id}/doc
 own:chat/session         GET /api/chats/{id}/events
+own:chat/session         POST /api/chats/{id}/schedule
 own:chat                 GET /api/chats/{id}/image
 own:chat                 GET /api/chats/{id}/run-file
 account                  GET /api/cluster/check
@@ -131,6 +132,7 @@ project:use              GET /api/projects/{id}/file
 project:use              GET /api/projects/{id}/overview
 project:use              GET /api/projects/{id}/suggested-commands
 project:owner            GET /api/projects/{id}/always
+project:owner            GET /api/projects/{id}/repo-skills
 project:owner            GET /api/projects/{id}/share
 account                  GET /api/scorecard
 account                  GET /api/search
@@ -155,6 +157,7 @@ own:task,lost            GET /api/tasks/{id}
 own:task                 GET /api/tasks/{id}/artifact
 own:task                 GET /api/tasks/{id}/artifacts.zip
 own:task                 GET /api/tasks/{id}/changes
+own:task                 GET /api/tasks/{id}/comments  # read with the project owner's git token: empty for anyone else
 own:task                 GET /api/tasks/{id}/download
 own:task                 GET /api/tasks/{id}/events
 own:task                 GET /api/tasks/{id}/file
@@ -341,6 +344,9 @@ project:use              POST /api/projects/{id}/chat/stop
 project:edit             POST /api/projects/{id}/draft-instructions
 project:owner            POST /api/projects/{id}/duplicate
 project:edit             POST /api/projects/{id}/file
+project:edit             POST /api/projects/{id}/pause
+project:owner            POST /api/projects/{id}/repo-skills # refuses every API token itself: only a click in the web UI approves
+project:edit             POST /api/projects/{id}/resume
 project:owner            POST /api/projects/{id}/git
 admin                    GET /api/projects/{id}/ci-server
 admin                    POST /api/projects/{id}/ci-server
@@ -384,6 +390,7 @@ own:task                 POST /api/tasks/{id}/agent-answer
 own:task                 POST /api/tasks/{id}/answers
 own:task                 POST /api/tasks/{id}/approve  # a plan held for a click: a browser, or a token made with "May approve held plans"
 own:task,lost            POST /api/tasks/{id}/cancel
+own:task,owner/session   POST /api/tasks/{id}/comments/fix  # the owner's own click: no token
 own:task                 POST /api/tasks/{id}/commit  # a result held because most of a file is gone: a browser, or a token made with "May approve held plans"
 own:task                 POST /api/tasks/{id}/difficulty
 own:task,edit/session    POST /api/tasks/{id}/file

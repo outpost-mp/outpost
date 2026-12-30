@@ -66,10 +66,14 @@ var projectRouteNeeds = map[string]string{
 	"DELETE /api/projects/{id}/chat":                  shareUse,
 	"POST /api/projects/{id}":                         shareEdit, // the handler keeps the name, git and pin to the owner
 	"POST /api/projects/{id}/file":                    shareEdit,
+	"POST /api/projects/{id}/pause":                   shareEdit,
+	"POST /api/projects/{id}/resume":                  shareEdit,
 	"POST /api/projects/{id}/artifacts":               shareEdit,
 	"DELETE /api/projects/{id}/artifacts":             shareEdit,
 	"POST /api/projects/{id}/stash":                   "owner", // it makes the folder, which only the owner can read and fill
 	"POST /api/projects/{id}/draft-instructions":      shareEdit,
+	"GET /api/projects/{id}/repo-skills":              "owner",
+	"POST /api/projects/{id}/repo-skills":             "owner",
 	"GET /api/projects/{id}/always":                   "owner",
 	"DELETE /api/projects/{id}/always/{grant}":        "owner",
 	"GET /api/projects/{id}/ci-server":                "owner",

@@ -76,6 +76,9 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 	if ctx.Err() != nil {
 		return // stopped or deleted while it waited for the run before it: none of the plan's renames or deletes any more
 	}
+	if c.holdForProject(t) {
+		return
+	}
 	t.mu.Lock()
 	plan := t.Plan
 	t.mu.Unlock()
@@ -94,6 +97,9 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 	t.mu.Lock()
 	t.settleSubtasksLocked() // rows an earlier run left as being written would be passed over below
 	for _, st := range t.Subtasks {
+		if st.Status == "pending" {
+			t.Looked = false // files are about to be written: the screenshots get a new review
+		}
 		if sp, ok := specs[st.ID]; ok && st.RedoNote != "" && st.Status == "pending" {
 			sp.Instructions += "\n\nNote from the user for this redo: " + st.RedoNote
 			specs[st.ID] = sp
@@ -154,7 +160,16 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 				ready = append(ready, s.ID)
 			}
 		}
+		pid := t.ProjectID
 		t.mu.Unlock()
+		// A paused project: what is under way ends, and nothing new is placed.
+		paused := c.projectPaused(pid)
+		if paused {
+			ready = nil
+			if running == 0 && c.holdForProject(t) {
+				return
+			}
+		}
 		if pending == 0 && running == 0 {
 			if failed > 0 {
 				if c.failDiskFull(t) {
@@ -165,7 +180,7 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 			}
 			break
 		}
-		if len(ready) == 0 && running == 0 {
+		if len(ready) == 0 && running == 0 && !paused {
 			if c.failDiskFull(t) {
 				return
 			}
@@ -477,6 +492,14 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 				t.mu.Unlock()
 				continue
 			}
+			if m.err != nil && c.projectPaused(pid) {
+				t.mu.Lock()
+				st := state[m.id]
+				st.Status, st.Node, st.NodeName, st.Started = "pending", "", "", nil // tried again after Resume
+				t.saveLocked()
+				t.mu.Unlock()
+				continue
+			}
 			if m.err != nil {
 				// Last resort: the planner writes the subtask itself, unless its files could not be saved either.
 				err := c.canSave("the task's files")
@@ -507,6 +530,9 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 		}
 	}
 	c.leaveLine(spot) // what follows makes calls of its own
+	if c.holdForProject(t) {
+		return
+	}
 	c.visualCheck(ctx, t)
 	if ctx.Err() != nil {
 		return
@@ -765,7 +791,7 @@ func (c *Controller) subtaskPrompt(t *Task, spec PlanSubtask, budget, answer int
 	plan := t.Plan
 	t.mu.Unlock()
 	var b strings.Builder
-	b.WriteString(t.instructionsBlock())
+	b.WriteString(t.instructionsBlock() + c.limitsBlock(t))
 	fmt.Fprintf(&b, "Project: %s\n%s\nLanguage: %s\n", plan.Title, plan.Summary, plan.Language)
 	if plan.TestCommand != "" {
 		fmt.Fprintf(&b, "Tests run with: %s\n", plan.TestCommand)
@@ -774,6 +800,7 @@ func (c *Controller) subtaskPrompt(t *Task, spec PlanSubtask, budget, answer int
 	if req := roundRequestText(t); req != "" {
 		fmt.Fprintf(&b, "\nWhat the user asked for, in their own words. Do only your own subtask, but where this is more exact than your instructions (names, formats, examples), follow this:\n%s\n", clipText(req, min(6000, max(1000, budget/6))))
 	}
+	b.WriteString(quotedBlock(t, min(6000, max(1000, budget/6))))
 	b.WriteString("\nAll subtasks (other workers write the files not assigned to you):\n")
 	for _, s := range plan.Subtasks {
 		fmt.Fprintf(&b, "- %s %s: %s\n", s.ID, s.Title, strings.Join(s.Files, ", "))

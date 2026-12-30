@@ -395,6 +395,11 @@ While a node times such settings on the first load of a model, the model shows a
   that it could load on a Manual node, the chat asks once (**Allow on X**, **Allow on every node** or **Not now**),
   and allowing lets chats switch models there from then on; tasks still leave the node's model alone.
 
+**Memory other programs hold on Windows.** On Windows with an NVIDIA card, llama.cpp counts graphics memory that other programs
+hold as free, and a model placed by that figure can run many times slower. At each load the node compares it with `nvidia-smi` and goes by the lower
+figure; the node's log says so when it matters. With two or more NVIDIA cards this covers only the placing of experts
+(mixture-of-experts models), and a number of GPU layers you set yourself is left as it is.
+
 **Yield GPU to other programs** (per node, on by default; in the node's **All settings…** window). On a desktop that is also used
 for games, the model makes room for them, and the controller sends the node no work meanwhile. Two things start it, both only while the node is not answering anything:
 

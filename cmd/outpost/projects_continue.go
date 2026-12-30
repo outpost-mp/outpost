@@ -70,6 +70,9 @@ func (c *Controller) continueProjectStatus(chatID, label, text string, outside b
 		if pid == "" || c.getProject(pid) == nil {
 			return true
 		}
+		if c.projectPaused(pid) {
+			return false // no model answers on its own in a paused project: the caller says it without one
+		}
 		ch.mu.Lock()
 		if ch.deleted || c.accountOff(ch.Owner) { // removed while this waited, or nothing answers in its name
 			ch.mu.Unlock()
@@ -114,7 +117,9 @@ func (c *Controller) taskFinishedToChat(t *Task) {
 	// The thread's model carries on only from the first round of a task it started, and only when nothing else of the
 	// project chat is at work: it has one part of the request, and would start the other parts a second time. How any
 	// other task in a thread ended goes straight to the project chat, which sees all of them.
-	carryOn := from && round <= 1 && !c.othersAtWork(t)
+	// A thread whose model was never asked has nothing to carry on with: the project chat started its task, knows the
+	// whole request and is told how it ended. Asking that model too is a second paid answer that says the same.
+	carryOn := from && round <= 1 && !c.onlyStarted(chat) && !c.othersAtWork(t)
 	if ch := c.getChat(chat); !carryOn && (ch == nil || ch.parentID() == "") {
 		return // outside a thread the task's card shows how it ended
 	}
@@ -123,6 +128,9 @@ func (c *Controller) taskFinishedToChat(t *Task) {
 		label = "Task " + status + ": " + title
 	}
 	digest, outside := taskDigest(t, id, title, status), c.taskOutside(t)
+	if s := c.changedAgainst(t); s != "" {
+		digest = strings.TrimSpace(strings.TrimSuffix(digest, continueAsk)) + "\n\nSay this to the owner first: " + s + "\n\n" + continueAsk
+	}
 	if ch := c.getChat(chat); ch != nil {
 		ch.mu.Lock()
 		project, parent, thTitle := ch.ParentID == "", ch.ParentID, ch.Title
@@ -190,6 +198,9 @@ func (c *Controller) othersAtWork(t *Task) bool {
 	return false
 }
 
+// approvedPlanNote tells a model that the person approved the plan of what was built.
+const approvedPlanNote = "The owner saw this task's plan and approved it, and only then was it built. If they asked to see a plan first, that was done: do not say it was built without their leave, and do not ask whether to keep or undo it for that reason."
+
 // taskDigest is what the lead is told about a finished task: how it ended, what an investigation
 // found, and the files written.
 func taskDigest(t *Task, id, title, status string) string {
@@ -215,7 +226,7 @@ func taskDigest(t *Task, id, title, status string) string {
 	if slices.ContainsFunc(t.Messages, func(m TaskMessage) bool {
 		return m.Round == t.Round && m.Kind == "event" && approvedPlanEvent(m.Text)
 	}) {
-		b.WriteString("The owner saw this task's plan and approved it, and only then was it built. If they asked to see a plan first, that was done: do not say it was built without their leave, and do not ask whether to keep or undo it for that reason.\n")
+		b.WriteString(approvedPlanNote + "\n")
 	}
 	var found []string
 	for _, st := range t.Subtasks {

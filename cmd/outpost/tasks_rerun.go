@@ -73,6 +73,7 @@ func (c *Controller) handleRerunPlan(w http.ResponseWriter, r *http.Request) {
 		t.applyRerunCap(req.CapUSD)
 		t.Ended, t.Error, t.PausedFrom = nil, "", ""
 		t.TestStatus, t.TestOutput, t.FixRounds = "", "", 0
+		t.Looked = false
 		t.BuildStatus, t.BuildOutput = "", ""
 		t.Status = "running"
 		note := "Retrying the plan: " + countOf(reset, "failed subtask") + " run again; finished ones are kept."
@@ -133,6 +134,7 @@ func (c *Controller) rerunWhole(t *Task, capUSD float64, edited bool) (restored,
 		t.Subtasks[i] = &SubtaskState{ID: s.ID, Status: "pending"}
 	}
 	t.TestStatus, t.TestOutput, t.FixRounds, t.Error, t.PausedFrom = "", "", 0, "", ""
+	t.Looked = false
 	t.BuildStatus, t.BuildOutput = "", ""
 	t.Artifacts, t.Declined = nil, false
 	t.applyRerunCap(capUSD)
@@ -321,11 +323,12 @@ func (c *Controller) handleEditPlan(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 409, map[string]string{"error": "the task changed; try again"})
 		return
 	}
-	if pending && req.Run && t.HoldReason != "" && heldBlocked {
+	if pending && req.Run && t.clickHoldLocked() != "" && heldBlocked {
 		// "Edit plan and run" approves the plan, so the hold counts here as it does in approvePlan.
 		// Refused before anything changes.
+		why := t.heldRefusalLocked()
 		t.mu.Unlock()
-		writeJSON(w, 403, map[string]string{"error": heldPlanRefusal})
+		writeJSON(w, 403, map[string]string{"error": why})
 		return
 	}
 	// The plan being replaced: the latest live plan message of this round.

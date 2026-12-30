@@ -87,7 +87,14 @@ func toolCallParseError(err error) bool {
 		return false
 	}
 	s := strings.ToLower(err.Error())
-	return strings.Contains(s, "failed to parse tool call") || (strings.Contains(s, "parse_error") && strings.Contains(s, "tool"))
+	return strings.Contains(s, "failed to parse tool call") || (strings.Contains(s, "parse_error") && strings.Contains(s, "tool")) || droppedToolCall(err)
+}
+
+// droppedToolCall recognises llama-server's "Invalid diff: now finding less tool calls!": it saw a call begin, and could not
+// read the finished one. No tool of that answer has run, because calls run only once the whole answer is there. Unlike other
+// calls that cannot be read, a first one says that the model does call tools, so it is asked again.
+func droppedToolCall(err error) bool {
+	return err != nil && strings.Contains(err.Error(), invalidDiff) && strings.Contains(err.Error(), "tool call")
 }
 
 const toolParseNote = "Your last tool call could not be read: its JSON was cut off or badly escaped, so nothing was done. Keep each tool call short. To change part of a file, use edit_file with just the lines you change. For a new long file, call write_file with only the first part (about 60 lines), then add the rest with append_file in several calls. Avoid long single-line strings. Try again now."
@@ -585,7 +592,7 @@ func (a *agentRun) run(ctx context.Context, command string) string {
 	command = dropJobFolderCd(command, func(jobID string) bool { return c.jobOf(jobID, t.ID) })
 	if w := outsideWorkspace(command); w != "" {
 		t.logf("info", "%s: skipped a command outside the project (%s): %s", a.label, w, commandLine(command, 120))
-		return scopeRefusal(w)
+		return scopeRefusal(command, w)
 	}
 	if w := showsHidden(t.repoDir(), command); w != "" {
 		return hiddenFile(t.repoDir(), w)
@@ -833,6 +840,65 @@ const stepCutNote = "Your answer reached the length limit and was cut off, so wh
 
 const maxStepCutRetries = 2
 
+// halfWayNote is told once to a fixer that has used half its calls or most of its time without writing anything.
+// Local models ran a small test after another until the round's limit, the cause long found.
+const halfWayNote = "\n(Much of this round is used up and you have changed no file. Write your best fix now with edit_file or write_file, then run the tests once to check it.)"
+
+// lastTryNote opens the last turn of a fixer that was stopped before it wrote anything.
+const lastTryNote = "You are being stopped because %s, and you have changed no file, so the tests still fail. This is your last chance: write your best fix now with edit_file or write_file (read_file first if you need the exact text). Commands are not run any more. If nothing in the project can be changed to fix this, say what you found in two or three sentences."
+
+// maxLastSteps is how many answers that last turn may take: a read, an edit and a second try at it.
+const maxLastSteps = 3
+
+// lastTry gives a stopped fixer that wrote nothing a short turn to write its fix. done is true when the model answered
+// without a tool call: that answer is the round's summary.
+func (a *agentRun) lastTry(ctx context.Context) (done bool, err error) {
+	a.t.logf("info", "%s: %s and no file was changed; asking the model to write its best fix now.", a.label, a.Stopped)
+	a.msgs = append(a.msgs, agentMsg{Role: "user", Text: fmt.Sprintf(lastTryNote, a.Stopped)})
+	for i := 0; i < maxLastSteps && len(a.Written) == 0; i++ {
+		compactMsgs(a.msgs, a.budget)
+		var capped time.Duration
+		start := time.Now()
+		resp, err := a.step(context.WithValue(ctx, capWaitKey{}, &capped), llmRequest{System: a.system, Msgs: a.msgs, Tools: a.tools, MaxTokens: a.maxOut, Temperature: 0.2, Label: a.label + " (last try)"})
+		a.active += time.Since(start) - capped
+		if ctx.Err() != nil || errors.Is(err, errCancelled) {
+			return false, errCancelled
+		}
+		if err != nil {
+			a.t.logf("warn", "%s: the last try failed: %v", a.label, err)
+			return false, nil
+		}
+		a.unfinished = a.unfinished || resp.Cut
+		if len(resp.Calls) == 0 {
+			a.Summary = strings.TrimSpace(resp.Text)
+			return true, nil
+		}
+		a.msgs = append(a.msgs, agentMsg{Role: "assistant", Text: resp.Text, Calls: resp.Calls})
+		for _, call := range resp.Calls {
+			var out string
+			switch call.Name {
+			case "list_files", "read_file", "search", "edit_file", "write_file", "append_file":
+				a.Calls++
+				a.t.logf("info", "%s: %s %s", a.label, call.Name, firstLine(call.Args, 140))
+				a.noteCall(call, "")
+				if resp.Cut && !json.Valid([]byte(call.Args)) {
+					out = "error: " + stepCutNote
+				} else {
+					out = a.execute(ctx, call)
+				}
+				a.noteCall(call, out)
+				if call.Name != "read_file" { // it cuts its own text
+					out = clipText(out, a.resCap)
+				}
+			default:
+				out = "error: not run. Only reading and writing files is possible now."
+			}
+			a.msgs = append(a.msgs, agentMsg{Role: "tool", CallID: call.ID, Text: firstNonEmpty(strings.TrimSpace(out), "(empty)")})
+		}
+	}
+	return false, nil
+}
+
 // capWaitKey marks a call's context with where to add up the time it stood paused at a spending cap.
 type capWaitKey struct{}
 
@@ -848,7 +914,7 @@ func countCapWait(ctx context.Context, since time.Time) {
 func (a *agentRun) loop(ctx context.Context) error {
 	a.msgs = []agentMsg{{Role: "user", Text: a.user}}
 	same, repeated := map[string]int{}, false // calls made since a file last changed
-	nudged, cuts := false, 0
+	nudged, warned, cuts := false, false, 0
 	for {
 		if a.Calls >= a.calls {
 			a.Stopped = fmt.Sprintf("it used all %d tool calls", a.calls)
@@ -951,7 +1017,11 @@ func (a *agentRun) loop(ctx context.Context) error {
 				if same[k]++; same[k] > 1 {
 					note = "\n(You already made exactly this call and no file has changed since. Do not repeat it: take the next step, or give your final answer.)"
 				}
-				repeated = repeated || same[k] >= maxSameCalls
+				// A command that was refused as outside the project did nothing: trying it again is not being stuck in a loop,
+				// and the round's calls still bound it.
+				// A paid model is still stopped: each of its turns costs money.
+				refusedRun := call.Name == "run" && strings.HasPrefix(out, "skipped") && !strings.HasPrefix(out, commandDeclined) && !a.t.cloudPlanner()
+				repeated = repeated || same[k] >= maxSameCalls && !refusedRun
 			}
 			if call.Name != "read_file" && call.Name != "run" {
 				// Those two cut their own text and say how to get the rest. A second cut took that line away, and the
@@ -964,6 +1034,15 @@ func (a *agentRun) loop(ctx context.Context) error {
 				st.AgentCalls = a.Calls
 			}
 			a.t.mu.Unlock()
+		}
+		if a.mustWrite && !warned && len(a.Written) == 0 && (a.Calls >= a.calls/2 || a.active >= a.limit*3/5) && len(a.msgs) > 0 {
+			warned = true
+			a.msgs[len(a.msgs)-1].Text += halfWayNote
+		}
+	}
+	if a.mustWrite && len(a.Written) == 0 {
+		if done, err := a.lastTry(ctx); done || err != nil {
+			return err
 		}
 	}
 	// Out of budget: ask for a wrap-up. The tools are sent all the same: they are the start of the prompt, and without
@@ -1043,7 +1122,7 @@ When you are done, answer in two or three sentences saying what was wrong and wh
 // agentFix runs one fix round as an agent. It returns the files changed, with an error the ones changed before it.
 func (c *Controller) agentFix(ctx context.Context, t *Task, plan *Plan, cmd, output string, history []string, round int) ([]string, error) {
 	var b strings.Builder
-	b.WriteString(t.instructionsBlock())
+	b.WriteString(t.instructionsBlock() + c.limitsBlock(t))
 	fmt.Fprintf(&b, "Project: %s\n%s\n%s\nTest command: %s\n", plan.Title, plan.Summary, fixRequest(t, c.plannerBudget(t)), cmd)
 	shown := output
 	if len(shown) > 8000 {
@@ -1087,12 +1166,19 @@ func (c *Controller) agentFix(ctx context.Context, t *Task, plan *Plan, cmd, out
 		t.touch(p)
 		changed = append(changed, p)
 	}
+	if said := strings.TrimSpace(a.Summary); said != "" && !strings.HasPrefix(said, "Stopped: ") && len(parseFileBlocks(said)) == 0 {
+		t.mu.Lock()
+		t.roundSaid, t.FixNote = said, said
+		t.mu.Unlock()
+	}
 	note := firstLine(a.Summary, 300)
 	if a.Stopped != "" {
 		note = "stopped because " + a.Stopped + ". " + note
 	}
 	t.logf("info", "Fix round %d agent: %d tool call(s). %s", round+1, a.Calls, note)
-	if len(changed) == 0 && a.unfinished && !t.cloudPlanner() {
+	// A node's round that was stopped (the same call over again, out of calls or time) says nothing about whether there
+	// is a fix, so the rounds that are left still run.
+	if len(changed) == 0 && (a.unfinished || a.Stopped != "") && !t.cloudPlanner() {
 		return nil, errFixUnfinished
 	}
 	return changed, nil
@@ -1121,7 +1207,7 @@ When you are done, answer in a few sentences saying what you built or changed an
 // subtasks that depend on it.
 func (c *Controller) investigate(ctx context.Context, t *Task, spec PlanSubtask, node string) error {
 	var b strings.Builder
-	b.WriteString(t.instructionsBlock())
+	b.WriteString(t.instructionsBlock() + c.limitsBlock(t))
 	t.mu.Lock()
 	plan := t.Plan
 	t.mu.Unlock()

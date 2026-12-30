@@ -15,6 +15,7 @@ package main
 //   - shareMu is never held while taking c.mu or a task's lock.
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -260,6 +261,9 @@ func (c *Controller) shareLookup(token string, countView bool) *Task {
 	}
 	// A task in a project shows the project's files, so its link works only while the task's owner owns the project.
 	if p := c.getProject(pid); p != nil && c.projectAccess(owner, p) != "owner" {
+		return nil
+	}
+	if c.restoreTree(context.Background(), t) != nil {
 		return nil
 	}
 	if countView {

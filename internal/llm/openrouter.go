@@ -323,7 +323,7 @@ func callOpenRouter(ctx context.Context, key, model string, req Request) (*Respo
 			if time.Since(tried) >= client.Timeout {
 				return spent(errTooLong(client.Timeout))
 			}
-			lastErr = err
+			lastErr = &downError{err}
 		} else {
 			var raw []byte
 			var got orStream
@@ -430,14 +430,17 @@ func callOpenRouter(ctx context.Context, key, model string, req Request) (*Respo
 				}
 			}
 			ce.Message = shortMsg(ce.Message)
-			// 400 bad request, 401 bad key, 402 out of credits, 403 moderation, 404 no such model.
+			// 400 bad request, 401 bad key, 402 out of credits, 403 moderation or a key's limit, 404 no such model.
 			if ce.Status != 429 && ce.Status < 500 && ce.Status != 200 {
 				return spent(ce)
 			}
 			lastErr = ce
+			if got.broke && ce.Status == 200 { // the connection was lost, or the answer ended early: it may work later
+				lastErr = &downError{ce}
+			}
 			// A broken answer that is billed is not asked for over and over (as with Claude).
 			if broke >= maxBrokenTries {
-				return spent(ce)
+				return spent(lastErr)
 			}
 		}
 		if err := waitRetry(ctx, attempt); err != nil {

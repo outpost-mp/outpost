@@ -247,6 +247,14 @@ func (c *Controller) sendToThreads(p *Project, parentID, uid string, sends []toT
 				}
 			}
 		}
+		if len(msg.Fwd) == 0 {
+			th.mu.Lock()
+			open := openQuestion(nil, convo{msgs: th.Messages}, threadWork{}) != ""
+			th.mu.Unlock()
+			if open {
+				msg.addNote(notAnsweredNote)
+			}
+		}
 		c.queueToThread(th, msg)
 		ids = append(ids, th.ID)
 	}
@@ -442,6 +450,7 @@ type threadReport struct {
 	task                     *Task // set for a task the project chat started; text is its digest
 	needs                    bool  // a task of the thread waits for the owner: told without a model (threadTaskNeeds)
 	worked                   bool  // the thread started a task: file work, whose next step the project chat may start
+	approved                 bool  // the answer is about a task whose plan the owner approved (approvedPlanNote)
 }
 
 // threadAnswered notes that a thread answered something the project chat sent it. The project chat
@@ -452,6 +461,12 @@ func (c *Controller) threadAnswered(th *Chat, msg ChatMsg) {
 	}
 	th.mu.Lock()
 	r := threadReport{id: th.ID, title: th.Title, text: msg.Text, errText: msg.Error, outside: msg.Outside || recentOutsideLocked(th)}
+	for i := len(th.Messages) - 1; i >= 0; i-- {
+		if m := th.Messages[i]; m.Role == "user" { // what this answer replies to
+			r.approved = m.Auto != "" && strings.Contains(m.Text, approvedPlanNote)
+			break
+		}
+	}
 	parent, pid, uid, researching := th.ParentID, th.ProjectID, th.Owner, th.projRes
 	th.mu.Unlock()
 	if msg.Error != "" && !researching && c.retryThread(th, msg) {
@@ -709,6 +724,12 @@ func threadReportText(items []threadReport) (label, text string) {
 			fmt.Fprintf(&sb, "\nThread %q (%s) could not answer: %s\n", it.title, it.id, clip(it.errText, 400))
 		default:
 			fmt.Fprintf(&sb, "\nThread %q (%s) answered:\n%s\n", it.title, it.id, clip(strings.TrimSpace(it.text), per))
+			if it.approved {
+				sb.WriteString("About that thread's task: " + approvedPlanNote + "\n")
+			}
+			if asksBack(it.text) {
+				sb.WriteString(reportOpenNote + "\n")
+			}
 		}
 	}
 	if tasks > 0 || worked {
@@ -821,6 +842,8 @@ func threadStateLocked(th *Chat, w threadWork) string {
 		return "waiting on the owner"
 	case w.working:
 		return "working"
+	case w.paused:
+		return "paused"
 	}
 	for i := len(th.Messages) - 1; i >= 0; i-- {
 		m := th.Messages[i]

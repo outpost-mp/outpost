@@ -32,7 +32,7 @@ func (t *Task) editTargetLocked(id string) (idx, from int, errMsg string) {
 		return -1, 0, "no such message"
 	}
 	m := t.Messages[idx]
-	if m.Role != "user" || (m.Kind != "text" && m.Kind != "answers") || m.Superseded {
+	if m.Role != "user" || (m.Kind != "text" && m.Kind != "answers") || m.Superseded || len(m.Quotes) > 0 { // quoted words are not the editor's to make their own
 		return -1, 0, "this message cannot be edited"
 	}
 	switch t.Status {
@@ -103,6 +103,7 @@ func (c *Controller) handleEditMessage(w http.ResponseWriter, r *http.Request) {
 		t.Plan, t.Approved, t.Ended = nil, nil, nil
 		t.Subtasks = []*SubtaskState{}
 		t.TestStatus, t.TestOutput, t.FixRounds, t.Error, t.PausedFrom = "", "", 0, "", ""
+		t.Looked, t.FixNote = false, ""
 		t.BuildStatus, t.BuildOutput = "", ""
 		t.Declined = false
 		t.Asked = false
