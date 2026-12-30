@@ -86,11 +86,12 @@ func (c *Controller) handleTryModel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c.mu.Lock()
-	m, n, lv := c.models[r.PathValue("name")], c.nodes[req.Node], c.peekLiveLocked(req.Node)
+	m, n := c.models[r.PathValue("name")], c.nodes[req.Node]
 	ready := m != nil && m.Status == "ready"
-	online := n != nil && lv.conn != nil && n.Hello != nil
+	online := n != nil && c.peekLiveLocked(req.Node).conn != nil && n.Hello != nil
 	busy := c.setupHoldsLocked(req.Node)
-	paused := lv.hb != nil && lv.hb.Paused
+	hb := c.peekLiveLocked(req.Node).hb
+	paused := hb != nil && hb.Paused
 	var hello Hello
 	if online {
 		hello = *n.Hello
