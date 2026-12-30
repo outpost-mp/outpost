@@ -13,14 +13,16 @@ func TestReportPostedWithoutModel(t *testing.T) {
 		ask, answer, tests string
 		outside, asIs      bool
 	}{
-		"passed":         {"Add a --json flag to the parser.", "Added the --json flag. The tests pass.", "passed", false, true},
-		"outside text":   {"Add a --json flag to the parser.", "Added the flag as the page described.", "passed", true, true},
-		"tests failing":  {"Add a --json flag to the parser.", "Added the --json flag.", "failing", false, false},
-		"no tests":       {"Add a --json flag to the parser.", "Added the --json flag.", "", false, false},
-		"a question":     {"Add a --json flag to the parser.", "Added it. Should the docs change too?", "passed", false, false},
-		"left open":      {"Add a --json flag to the parser.", "Added it. Let me know if the name should differ.", "passed", false, false},
-		"a later step":   {"Add a --json flag to the parser, then write the docs.", "Added the flag.", "passed", false, false},
-		"other language": {"Ajoute une option JSON.", "Added the flag.", "passed", false, false},
+		"passed":          {"Add a --json flag to the parser.", "Added the --json flag. The tests pass.", "passed", false, true},
+		"outside text":    {"Add a --json flag to the parser.", "Added the flag as the page described.", "passed", true, true},
+		"tests failing":   {"Add a --json flag to the parser.", "Added the --json flag.", "failing", false, false},
+		"no tests":        {"Add a --json flag to the parser.", "Added the --json flag.", "", false, false},
+		"a question":      {"Add a --json flag to the parser.", "Added it. Should the docs change too?", "passed", false, false},
+		"left open":       {"Add a --json flag to the parser.", "Added it. Let me know if the name should differ.", "passed", false, false},
+		"a promised step": {"Add a --json flag to the parser and write docs.", "Added the flag.", "passed", false, false},
+		"a list":          {"1. Add a --json flag\n2. Write the docs", "Added the flag.", "passed", false, false},
+		"a later step":    {"Add a --json flag to the parser, then write the docs.", "Added the flag.", "passed", false, false},
+		"other language":  {"Ajoute une option JSON.", "Added the flag.", "passed", false, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			setThreadReportTimes(t, 50*time.Millisecond, 0)
@@ -28,7 +30,10 @@ func TestReportPostedWithoutModel(t *testing.T) {
 			waitChatIdle(t, main, 4) // the report of the thread's first answer
 			th := ths[0]
 			main.mu.Lock()
-			main.Messages = []ChatMsg{{ID: "u", Role: "user", Text: tc.ask}, {ID: "a", Role: "assistant", Text: "I started a thread."}}
+			main.Messages = []ChatMsg{{ID: "u", Role: "user", Text: tc.ask}, {ID: "a", Role: "assistant", Text: "I started a thread. I'll report back when it is done."}}
+			if name == "a promised step" {
+				main.Messages[1].Text = "I started a thread for the flag. Once it is done I'll start the docs."
+			}
 			main.mu.Unlock()
 			ended := time.Now()
 			tk := &Task{ID: "t_1", Title: "JSON flag", Status: "done", TestStatus: tc.tests, ProjectID: p.ID, ChatID: th.ID, Owner: p.Owner, Ended: &ended}

@@ -47,6 +47,7 @@ var (
 	askRecommendRe = regexp.MustCompile(`(?i)\s*[*_]*\((?:my )?recommended\)[*_]*`)
 	closingNotRe   = regexp.MustCompile("^\\s*(?:[-*•+]\\s|\\d+[.)]\\s|#|```|\\||>)") // a list, heading, code, table or quote
 	closingWaitsRe = regexp.MustCompile(`(?i)\b(?:(?:once|when|until|after|as soon as) you|let me know|tell me|your (?:call|choice|answer|pick)|(?:pick|choose) (?:one|either)|waiting (?:for|on) you)\b`)
+	closingChoseRe = regexp.MustCompile(`(?i)\binstead\b|\bI(?:'ve| have)? (?:took|taken|went|gone|chose|chosen|picked|used|did|done|built|finished|kept)\b`) // it went on already
 	askEmphRe      = regexp.MustCompile("\\*\\*|__|`")
 )
 
@@ -61,10 +62,11 @@ func splitAsk(text string) (rest string, q Question, ok bool) {
 		end--
 	}
 	if end > 0 && !askOptionRe.MatchString(lines[end-1]) {
-		if at, p := closingParagraph(lines[:end]); at > 0 {
-			end, closing = at, p // "Which one? A. .. B. .. I'll wait."
-		} else if tail = strings.TrimSpace(lines[end-1]); strings.HasSuffix(strings.Trim(tail, "*_ "), "?") {
-			end-- // "A. .. B. .. Which one?"
+		if last := strings.TrimSpace(lines[end-1]); strings.HasSuffix(strings.Trim(last, "*_ "), "?") {
+			tail = last // "A. .. B. .. Which one?"
+			end--
+		} else if at, p := closingParagraph(lines[:end]); at > 0 {
+			end, closing = at, p // "Which one? A. .. B. .. I'll start once you pick."
 		} else {
 			return text, q, false
 		}
@@ -131,7 +133,7 @@ func closingParagraph(lines []string) (at int, text string) {
 		i--
 	}
 	text = strings.TrimSpace(strings.Join(lines[i:], "\n"))
-	if len(lines)-i > askClosingLines || utf8.RuneCountInString(text) > askClosingLen || !closingWaitsRe.MatchString(text) {
+	if len(lines)-i > askClosingLines || utf8.RuneCountInString(text) > askClosingLen || !closingWaitsRe.MatchString(text) || closingChoseRe.MatchString(text) {
 		return 0, ""
 	}
 	for at = i; at > 0 && strings.TrimSpace(lines[at-1]) == ""; at-- {
