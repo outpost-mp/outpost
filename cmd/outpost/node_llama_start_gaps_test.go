@@ -27,6 +27,9 @@ import (
 // A load that is refused still counts as this request's own result: called "replaced", the controller would keep quiet
 // about it and the person would never hear the reason.
 func TestRefusedLoadIsNotCalledReplaced(t *testing.T) {
+	wasPatience := answerPatience
+	t.Cleanup(func() { answerPatience = wasPatience })
+	answerPatience = 0 // the model stays busy here, so waiting for it to finish only takes time
 	s := newStartNode(t)
 	s.model("m", "m.gguf")
 	s.model("empty", "only-mmproj.gguf")

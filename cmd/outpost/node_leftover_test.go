@@ -116,6 +116,9 @@ func TestLoadDoesNotSayReadyAfterFailed(t *testing.T) {
 // A load of the running model with other settings is refused because a request is being answered. The settings that
 // run stay the ones that are loaded at the next start.
 func TestRefusedLoadIsNotSavedForTheNextStart(t *testing.T) {
+	wasPatience := answerPatience
+	t.Cleanup(func() { answerPatience = wasPatience })
+	answerPatience = 0 // the model stays busy here, so waiting for it to finish only takes time
 	s, _, _ := loadedStartNode(t)
 	load := func(ctx int) {
 		s.loadAsked(ModelLoad{Name: "m", GPULayers: "0", Ctx: ctx}, s.llama.beginLoad("m"))
