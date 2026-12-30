@@ -1043,6 +1043,35 @@ class ModelLibrary(unittest.TestCase):
             self.assertIsNone(got, say)
             self.assertIn(say, why)
 
+    def run_with(self, builds, env=None):
+        """Runs one chat model that fails on every node; returns what was recorded, and the nodes it was tried on."""
+        nodes = [self.node(n, hello={"models": [], "runtime": {"build": b}}) for n, b in builds.items()]
+        fits = [{"node_id": n, "fit": "vram", "rating": 3, "online": True} for n in builds]
+
+        def call(method, path, body=None, timeout=30):
+            if path == "/api/models":
+                return 200, {"models": [{"name": "m", "status": "ready", "bytes_total": 1e9}], "fits": {"m": fits}}
+            return 200, {"nodes": nodes}
+        lab, tried = types.SimpleNamespace(call=call, failures=[], say=lambda *a: None), []
+        clock = iter(range(0, 10**7, 20))
+
+        def check(m, rec, node):
+            tried.append(node["name"])
+            raise model_library.Failed("no")
+        with unittest.mock.patch.dict(os.environ, {"OUTPOST_LIBRARY_PATIENCE": "5", **(env or {})}), unittest.mock.patch.object(time, "sleep"), \
+                unittest.mock.patch.object(time, "time", lambda: next(clock)), unittest.mock.patch.object(model_library.Library, "feeder", lambda self: None):
+            lib = model_library.Library(lab, [{"name": "m", "type": "Chat", "gb": 1}], os.path.join(tempfile.mkdtemp(), "r.json"))
+            lib.check = check
+            lib.run()
+        return (lib.done.get("m") or {}).get("result"), tried
+
+    def test_when_a_model_fails(self):
+        self.assertEqual(self.run_with({"a": "b200", "b": "b200", "c": "b200"}), ("fails", ["a", "b"]))
+        # An old llama.cpp does not count: the model is tried on both newer nodes before it is said to fail.
+        self.assertEqual(self.run_with({"a": "v1.2.0", "b": "b100", "c": "b200", "d": "b200"}), ("fails", ["a", "b", "c", "d"]))
+        # Nodes that may not be used now can still show that it works: no result yet, and the run ends by itself.
+        self.assertEqual(self.run_with({"a": "v1.2.0", "b": "b200"}, {"OUTPOST_LIBRARY_NODES": "a"}), (None, ["a"]))
+
     def test_picture_nodes(self):
         def view(*nodes):
             return {"nodes": [{"id": i, "fit": fit, "can_run": run, "online": True, "why": why} for i, fit, run, why in nodes]}

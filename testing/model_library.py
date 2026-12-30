@@ -20,6 +20,7 @@ Variables (the first three as in lab_smoke.py):
   OUTPOST_LIBRARY_STATE      results file, default model-library-results.json beside the list; a .md table is written next to it
   OUTPOST_LIBRARY_ONLY       names to do, comma separated (default all); a name given here is checked again
   OUTPOST_LIBRARY_NODES      node names to use (default all); OUTPOST_LIBRARY_SKIP_NODES names to leave alone
+  OUTPOST_LIBRARY_PATIENCE   minutes without a download or a check after which it ends, default 0: it waits for ever
   OUTPOST_LIBRARY_DOWNLOADS  downloads at once, default 2
   OUTPOST_LIBRARY_BIG_GB     models of this size or more download only in OUTPOST_LIBRARY_HOURS, default 60
   OUTPOST_LIBRARY_HOURS      local hours for those, default 23-7
@@ -212,6 +213,12 @@ def picture_fits(view):
              "build_note": n.get("why") or "another node is much faster", "rating": speed.get(n.get("fit"), 0), "tps": n.get("vram") or 0} for n in nodes]
 
 
+def build_number(node):
+    """The llama.cpp build of a node as a number; 0 for a version name or none, as on machines that need an older build."""
+    m = re.match(r"b(\d+)", str((((node.get("hello") or {}).get("runtime")) or {}).get("build") or ""))
+    return int(m[1]) if m else 0
+
+
 def in_hours(span, hour):
     a, b = (int(x) for x in span.split("-"))
     return a <= hour < b if a < b else hour >= a or hour < b
@@ -284,7 +291,8 @@ class Library:
                 self.done = json.load(f)
         only = names("OUTPOST_LIBRARY_ONLY")
         self.queue = [m for m in todo if (m["name"].lower() in only if only else m["name"] not in self.done)]
-        self.held, self.said = {}, {}
+        self.held, self.said, self.newest, self.counted = {}, {}, 0, {}
+        self.patience = float(os.environ.get("OUTPOST_LIBRARY_PATIENCE") or 0) * 60
         # Copies a node could not delete yet, "node id/model" -> when they were used last. A file, so that a new start knows them.
         self.left_path, self.left = path + ".left", {}
         if os.path.exists(self.left_path):
@@ -444,8 +452,8 @@ class Library:
         lib, st = self.library(), self.ok("GET", "/api/state")
         if st.get("restart_hold"):
             return self.once("next", "the controller is about to restart: no new checks until it has")
-        use, skip = names("OUTPOST_LIBRARY_NODES"), names("OUTPOST_LIBRARY_SKIP_NODES")
-        nodes = [n for n in st.get("nodes") or [] if (not use or n["name"].lower() in use) and n["name"].lower() not in skip]
+        nodes = [n for n in st.get("nodes") or [] if may_use(n)]
+        self.newest = max([build_number(n) for n in st.get("nodes") or []] or [0])
         views = {}
         for m in list(self.queue):
             r = lib.get(key(m))
@@ -535,10 +543,10 @@ class Library:
     def run_code(self, code):
         """Runs the model's function with its tests as a command on a node that allows commands, inside that node's
         sandbox: never on this machine, which holds the token and maybe other secrets."""
-        n = next((n for n in self.ok("GET", "/api/state").get("nodes") or [] if n.get("online") and n.get("exec_enabled")
+        n = next((n for n in self.ok("GET", "/api/state").get("nodes") or [] if may_use(n) and n.get("online") and n.get("exec_enabled")
                   and (n.get("hello") or {}).get("os") == "linux" and not (n.get("heartbeat") or {}).get("paused")), None)
         if n is None:
-            return "function not run (no Linux node allows commands)"
+            return "function not run (no Linux node to use allows commands)"
         jid = self.ok("POST", f"/api/nodes/{n['id']}/jobs", {"command": "python3 -I check.py", "input_name": "check.py", "input_text": code, "timeout_s": 60})["job_id"]
         end = time.time() + 180
         while time.time() < end:
@@ -724,12 +732,18 @@ class Library:
 
     def run(self):
         threading.Thread(target=self.feeder, daemon=True).start()
+        since = time.time()
         try:
             while self.queue:
                 try:
                     self.tidy()
                     got = self.next_model()
                     if not got:
+                        if self.now:  # something is downloading
+                            since = time.time()
+                        if self.patience and time.time() - since > self.patience:
+                            self.lab.say("info", f"{len(self.queue)} models are left: nothing could be done for {self.patience / 60:.0f} minutes")
+                            return
                         time.sleep(max(POLL, 1) * 2)
                         continue
                     m, rec, node = got
@@ -740,10 +754,13 @@ class Library:
                         # One bad node must not condemn a model: a second node is asked before it counts as failing.
                         held = self.held.setdefault(m["name"], {})
                         held[node["id"]] = f"{node['name']}: {e}"
-                        if len(held) < 2 and any(f.get("online") and f.get("fit") != "no" and f["node_id"] not in held for f in rec["fits"]):
-                            self.lab.say("warn", f"{m['name']} failed on {node['name']} ({e}); one more try on another node")
+                        # Nor must an old llama.cpp: only failures on the newest build in the cluster count towards the two.
+                        self.counted[m["name"]] = self.counted.get(m["name"], 0) + (build_number(node) >= self.newest)
+                        if self.counted[m["name"]] < 2 and any(f.get("online") and f.get("fit") != "no" and f["node_id"] not in held for f in rec["fits"]):
+                            self.lab.say("warn", f"{m['name']} failed on {node['name']} ({e}); it is tried on another node too")
                         else:
                             self.record(m, "fails", node=node["name"], detail=" / ".join(held.values()))
+                    since = time.time()
                     if len(self.lab.failures) > before:
                         self.lab.say("FAIL", "stopping: a node was not put back as it was")
                         return
@@ -758,6 +775,11 @@ class Library:
             except (Failed, NotNow):
                 pass  # the page keeps what was known last
             self.publish()
+
+
+def may_use(node):
+    use, name = names("OUTPOST_LIBRARY_NODES"), (node.get("name") or "").lower()
+    return (not use or name in use) and name not in names("OUTPOST_LIBRARY_SKIP_NODES")
 
 
 def names(var):
