@@ -3,8 +3,10 @@
 
 A task is sent the way a person would: the request (and the starting files as an attached .zip), the plan approved as it is,
 the planner's questions answered with its own recommendation, follow-ups sent when a round is done. Then the result is
-downloaded and its hidden checks run on a node that allows commands; the models never see them. Every task is deleted.
+downloaded and its hidden checks run on a node that allows commands; the models never see them. A graded task is deleted;
+one that could not be graded is kept, because it may have cost money. A controller that stops answering is waited for.
 """
+import http.client
 import io
 import json
 import os
@@ -16,7 +18,10 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import tasks as taskset  # noqa: E402
 
 ENDED = ("done", "failed", "cancelled", "interrupted")
-MARK = "task-grade: "  # starts every task's title, so a killed run's tasks can be found and deleted; the models never see it
+MARK = "task-grade: "  # starts every task's title, so that it can be found; the models never see it
+GRADED = "task-grade, graded: "  # the title once the task is graded: only such a task is ever deleted
+AWAY = (0, 429, 502, 503, 504)  # no answer, or "not now"
+LOST_WAIT = 6 * 3600  # seconds: how long to wait for a controller that does not answer (a network drop, a restart)
 
 
 class Lost(Exception):
@@ -56,23 +61,47 @@ class Runner:
         self.user, self.admin, self.say, self.planner, self.minutes, self.keep, self.review, self.label = user, admin, say, planner, minutes, keep, review, label
         self.every = 5
 
-    def ok(self, who, method, path, body=None, timeout=60):
-        """One call; a controller that is away for a moment (a restart) gets two minutes."""
-        for i in range(9):
-            code, res = who.call(method, path, body, timeout)
-            if code not in (0, 429, 502, 503, 504):
-                break
+    def through(self, send, what, failed):
+        """send() until the controller answers, for LOST_WAIT at most. Returns (what send returned, seconds waited); failed(error)
+        stands in for what send returns when it raises instead."""
+        start, said = time.time(), False
+        while True:
+            try:
+                res = send()
+            except (OSError, http.client.HTTPException) as e:
+                res = failed(e)
+            waited = time.time() - start
+            if res[0] not in AWAY or waited >= LOST_WAIT:
+                return res, waited
+            if waited >= 60 and not said:
+                said = True
+                self.say("warn", f"the controller does not answer ({what}); waiting up to {LOST_WAIT / 3600:.0f} h")
             time.sleep(15)
+
+    def call(self, who, method, path, body=None, timeout=60):
+        return self.through(lambda: who.call(method, path, body, timeout), f"{method} {path}", lambda e: (0, str(e)))[0]
+
+    def raw(self, method, path, **kw):
+        return self.through(lambda: self.user.raw(method, path, **kw), f"{method} {path}", lambda e: (0, "", str(e).encode()))[0]
+
+    def ok(self, who, method, path, body=None, timeout=60):
+        """A call that must work."""
+        code, res = self.call(who, method, path, body, timeout)
         if code != 200:
             raise Lost(f"{method} {path} returned {code}: {str(res)[:200]}")
         return res
 
     def sweep(self):
+        """Deletes the graded tasks that are still there. Others, such as those of a killed run, are only named."""
         for t in self.ok(self.user, "GET", "/api/tasks") or []:
-            if (t.get("title") or "").startswith(MARK):
+            title = t.get("title") or ""
+            if title.startswith(GRADED):
                 self.drop(t["id"])
+            elif title.startswith(MARK):
+                self.say("warn", f"task {t['id']} ({title[len(MARK):]}) was never graded: kept, delete it by hand when it is not needed")
 
     def drop(self, tid):
+        """Deletes a graded task."""
         self.user.call("POST", f"/api/tasks/{tid}/cancel", {})
         for _ in range(10):
             code, _ = self.user.call("DELETE", f"/api/tasks/{tid}")
@@ -95,14 +124,18 @@ class Runner:
             code, res = self.user.call("POST", "/api/tasks", req)
         if code != 200:
             raise Lost(f"the task was refused ({code}): {str(res)[:200]}")
-        self.user.call("POST", f"/api/tasks/{res['id']}/meta", {"title": MARK + t.id})
+        self.call(self.user, "POST", f"/api/tasks/{res['id']}/meta", {"title": MARK + t.id})
         return res["id"]
 
     def follow(self, tid, t, rec):
         """Answers what the task asks until it ends; sends the follow-ups. Returns the task as it ended."""
         end, left, answered = time.time() + self.minutes * 60 * (1 + len(t.followups)), list(t.followups), set()
         while time.time() < end:
-            d = self.ok(self.user, "GET", f"/api/tasks/{tid}")
+            (code, d), waited = self.through(lambda: self.user.call("GET", f"/api/tasks/{tid}"), f"GET /api/tasks/{tid}", lambda e: (0, str(e)))
+            if code != 200:
+                raise Lost(f"GET /api/tasks/{tid} returned {code}: {str(d)[:200]}")
+            if waited >= 15:
+                end += waited  # the time without the controller does not count against the task
             st = d.get("status")
             if st == "awaiting_approval":
                 rec["fallback_plan"] = bool((d.get("plan") or {}).get("fallback")) or rec["fallback_plan"]
@@ -122,9 +155,10 @@ class Runner:
                 return d
             for m in d.get("messages") or []:
                 if m.get("pending") and m["id"] not in answered:
-                    answered.add(m["id"])
-                    rec["questions"] += 1
-                    self.user.call("POST", f"/api/tasks/{tid}/agent-answer", {"id": m["id"], "answer": "Use your best judgement and go on."})
+                    code, _ = self.call(self.user, "POST", f"/api/tasks/{tid}/agent-answer", {"id": m["id"], "answer": "Use your best judgement and go on."})
+                    if code not in AWAY:
+                        answered.add(m["id"])
+                        rec["questions"] += 1
             time.sleep(self.every)
         self.user.call("POST", f"/api/tasks/{tid}/cancel", {})
         time.sleep(3)
@@ -135,8 +169,8 @@ class Runner:
         if not nid:
             raise Lost("no node that allows commands has " + ", ".join(["python", *t.needs]))
         for _ in range(20):  # the node may be at its job limit for a moment
-            code, res = self.admin.call("POST", f"/api/nodes/{nid}/jobs", {"command": "python3 grade.py", "input_name": "grade.py",
-                                        "input_text": taskset.grade_script(project_zip, t.check), "timeout_s": 900}, 60)
+            code, res = self.call(self.admin, "POST", f"/api/nodes/{nid}/jobs", {"command": "python3 grade.py", "input_name": "grade.py",
+                                  "input_text": taskset.grade_script(project_zip, t.check), "timeout_s": 900})
             if code != 409:
                 break
             time.sleep(15)
@@ -159,19 +193,24 @@ class Runner:
 
     def run(self, t):
         """Runs and grades one task. Returns its record."""
-        state = self.ok(self.user, "GET", "/api/state")
+        try:
+            state = self.ok(self.user, "GET", "/api/state")
+        except Lost as e:
+            return {"task": t.id, "kind": t.kind, "lang": t.lang, "level": t.level, "class": "not scored", "why": str(e)[:300]}
         ns = nodes(state)
         rec = {"task": t.id, "kind": t.kind, "lang": t.lang, "level": t.level, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "controller": state.get("version"),
                "questions": 0, "fallback_plan": False}
         if not grading_node(ns, t.needs):
             return {**rec, "class": "not scored", "no_tool": True, "why": "no node that allows commands has " + ", ".join(["python", *t.needs])}
-        t0, tid = time.time(), ""
+        t0, tid, graded = time.time(), "", False
         try:
             tid = self.create(t)
             d = self.follow(tid, t, rec)
             rec["minutes"] = round((time.time() - t0) / 60, 1)
             rec.update(facts(d, ns))
-            code, _, z = self.user.raw("GET", f"/api/tasks/{tid}/download")
+            code, _, z = self.raw("GET", f"/api/tasks/{tid}/download")
+            if code in AWAY:
+                raise Lost(f"the result could not be downloaded ({code})")
             if code != 200:
                 z = self.files(tid, d)
             if self.keep:
@@ -184,13 +223,18 @@ class Runner:
             rec["passed"], rec["cases"] = sum(1 for c in cases if c[1]), len(cases)
             rec["failed"] = [[c[0], c[2]] for c in cases if not c[1]]
             rec["class"] = verdict(rec)
+            graded = True
             if rec["class"] != "right":
                 rec["left"] = leftovers(d, z, t.seed)
         except Lost as e:
             rec.update({"class": "not scored", "why": str(e)[:300]})
         finally:
-            if tid:
+            if graded:
+                self.call(self.user, "POST", f"/api/tasks/{tid}/meta", {"title": GRADED + t.id})
                 self.drop(tid)
+            elif tid:
+                rec["kept"] = tid
+                self.say("warn", f"{t.id} was not graded: its task {tid} is kept")
         return rec
 
     def files(self, tid, d):
@@ -198,7 +242,9 @@ class Runner:
         from urllib.parse import quote
         out = {}
         for f in d.get("files") or []:
-            code, _, b = self.user.raw("GET", f"/api/tasks/{tid}/file?path={quote(f['path'])}")
+            code, _, b = self.raw("GET", f"/api/tasks/{tid}/file?path={quote(f['path'])}")
+            if code in AWAY:
+                raise Lost(f"{f['path']} could not be downloaded ({code})")
             if code == 200:
                 out[f["path"]] = b
         b = io.BytesIO()

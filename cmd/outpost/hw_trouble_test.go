@@ -4,7 +4,9 @@ package main
 
 import (
 	"encoding/json"
+	"runtime"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -155,4 +157,24 @@ func TestOneLostCardLeavesTheOthers(t *testing.T) {
 	if len(usable) != 1 || len(broken) != 1 || why != troubleLost || devSlot(broken[0]) != "0000:02:00.0" {
 		t.Fatalf("usable %v, broken %v, %q", usable, broken, why)
 	}
+}
+
+// A hello that goes out before the first look books one. A second look beside it went unseen: the one that ended first
+// said that the node had stopped looking, and the other still wrote into the data folder.
+func TestOneLookForTheCardAtATime(t *testing.T) {
+	fix := brokenDriver(t)
+	looks := func() int {
+		b := make([]byte, 1<<20)
+		return strings.Count(string(b[:runtime.Stack(b, true)]), "created by outpost/cmd/outpost.(*gpuMemory).")
+	}
+	before := looks()
+	n := testNode(t)
+	n.rpc, n.ext, n.vllm = newRPCMgr(n), newExtEngine(n), newVLLMMgr(n)
+	n.hello()
+	n.gpus.start(n)
+	if got := looks() - before; got > 1 {
+		t.Errorf("%d looks run at once", got)
+	}
+	fix()
+	waitUntil(t, "the look to end", n.gpus.idle)
 }

@@ -18,6 +18,10 @@ or macOS node with Python; a task whose tools are on no such node is "not scored
 **Without a cluster:** `rig.sh up MODEL.gguf LLAMA.tar.gz` starts a controller and a node with a real model on this machine
 (a 30B mixture-of-experts model writes about 12 tokens a second on 4 server cores, 5 to 20 minutes a task).
 
+Only a graded task is deleted. One that could not be graded (no result, no node for the checks, a stopped run) is kept in
+Outpost, because it may have cost money: the output names it, and you delete it by hand. A controller that stops answering is
+waited for, up to 6 hours.
+
 ## What a result means
 
 | Class | Meaning |

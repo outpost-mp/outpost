@@ -54,7 +54,8 @@ func (g *gpuMemory) lost() bool {
 
 func gpuMemoryPath(dataDir string) string { return filepath.Join(dataDir, "graphics-cards.json") }
 
-// start reads what is remembered and takes the first look. runNode calls it before anything loads a model.
+// start reads what is remembered and takes the first look. runNode calls it before anything loads a model. One look runs
+// at a time: where a hello has already booked one (said), that one does.
 func (g *gpuMemory) start(n *Node) {
 	if b, err := os.ReadFile(gpuMemoryPath(n.dataDir)); err == nil {
 		var known []GPUInfo
@@ -65,9 +66,11 @@ func (g *gpuMemory) start(n *Node) {
 		}
 	}
 	g.mu.Lock()
-	g.looking = true
-	g.mu.Unlock()
-	go g.look(n)
+	defer g.mu.Unlock()
+	if !g.looking {
+		g.looking = true
+		go g.look(n)
+	}
 }
 
 // have says whether the last look found a card.

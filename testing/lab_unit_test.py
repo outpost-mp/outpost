@@ -823,6 +823,64 @@ class TaskGrades(unittest.TestCase):
         z = zipfile.ZipFile(io.BytesIO(sent[0][sent[0].index(b"PK\x03\x04"):]))
         self.assertEqual({n.split("/", 1)[1] for n in z.namelist()}, set(t.seed))
 
+    def graded_run(self, away_for, cases=(("a", True, ""),)):
+        """A run of one task against a controller that stops answering for away_for seconds once the task exists. Returns the
+        record and the calls it got."""
+        now, calls, away = [1000.0], [], [0.0]
+        t = next(t for t in taskset.load() if not t.seed and not t.followups)
+
+        def call(method, path, body=None, timeout=60):
+            if now[0] < away[0]:
+                return 0, {"error": "no route to host"}
+            calls.append((method, path, body))
+            if (method, path) == ("POST", "/api/tasks"):
+                away[0] = now[0] + away_for
+                return 200, {"id": "t1"}
+            if path == "/api/state":
+                return 200, {"nodes": [{"id": "n", "online": True, "exec_enabled": True,
+                                        "hello": {"os": "linux", "tools": [{"name": x} for x in ["python", *t.needs]]}}]}
+            return 200, {"status": "done"}
+
+        def raw(method, path, **kw):
+            if now[0] < away[0]:
+                raise ConnectionResetError("gone")  # as lab_checks.Ctx.raw, which does not catch it
+            return 200, "", b"zip"
+        clock = types.SimpleNamespace(time=lambda: now[0], sleep=lambda s: now.__setitem__(0, now[0] + s),
+                                      strftime=time.strftime, gmtime=time.gmtime)
+        api = types.SimpleNamespace(call=call, raw=raw)
+        r = runner.Runner(api, api, lambda *a: None, minutes=1)
+
+        def grade(*a):
+            if cases is None:
+                raise runner.Lost("the checks could not start")
+            return list(cases)
+        with unittest.mock.patch.object(runner, "time", clock), unittest.mock.patch.object(r, "grade", grade):
+            return r.run(t), calls
+
+    def test_a_controller_away_for_hours_is_waited_for(self):
+        rec, calls = self.graded_run(3 * 3600)
+        self.assertEqual(rec["class"], "right", rec)
+        self.assertIn(("DELETE", "/api/tasks/t1", None), calls)
+        self.assertEqual(rec["status"], "done")
+
+    def test_a_task_that_was_not_graded_is_never_deleted(self):
+        for away_for, cases in ((runner.LOST_WAIT * 3, ()), (0, None)):
+            rec, calls = self.graded_run(away_for, cases)
+            self.assertEqual((rec["class"], rec["kept"]), ("not scored", "t1"), rec)
+            self.assertFalse([c for c in calls if c[0] == "DELETE"])
+
+    def test_a_sweep_deletes_only_graded_tasks(self):
+        deleted, said = [], []
+        tasks = [{"id": "a", "title": runner.MARK + "x"}, {"id": "b", "title": runner.GRADED + "y"}, {"id": "c", "title": "mine"}]
+
+        def call(method, path, body=None, timeout=60):
+            if method == "DELETE":
+                deleted.append(path)
+            return 200, tasks
+        runner.Runner(types.SimpleNamespace(call=call), None, lambda level, s: said.append(s)).sweep()
+        self.assertEqual(deleted, ["/api/tasks/b"])
+        self.assertIn("a", said[0])
+
     def test_starting_files_are_sent_as_one_zip(self):
         body, ctype = runner.multipart({"prompt": "x"}, taskset.zip_files({"a/b.txt": "hi"}))
         self.assertIn(b'name="payload"\r\n\r\n{"prompt": "x"}', body)
