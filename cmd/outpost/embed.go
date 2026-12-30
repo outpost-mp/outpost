@@ -58,7 +58,7 @@ func (c *Controller) embedModel(want string) (*ModelRec, error) {
 	defer c.mu.Unlock()
 	if want != "" && want != "auto" {
 		m := c.models[want]
-		if m == nil || !isEmbeddingName(m.Name) {
+		if m == nil || m.kind() != kindEmbedding {
 			return nil, fmt.Errorf("%q is not an embedding model in the library: add one on the Models page", want)
 		}
 		if m.Status != "ready" {
@@ -73,7 +73,7 @@ func (c *Controller) embedModel(want string) (*ModelRec, error) {
 	}
 	var names []string
 	for _, m := range c.models {
-		if m.Status == "ready" && isEmbeddingName(m.Name) {
+		if m.Status == "ready" && m.kind() == kindEmbedding {
 			names = append(names, m.Name)
 		}
 	}

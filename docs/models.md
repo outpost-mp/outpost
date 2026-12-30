@@ -70,8 +70,12 @@ are left as they are.
 
 Each library row shows the model, how well it **Runs**, its size and where it is stored, when it was last used and
 which nodes hold a copy. **Load…** is the one button; everything else is under **⋯**, including **Strength** (used to send
-hard subtasks to the strongest model) and the model's repository. Drag the edge of a column heading to resize it; the
+hard subtasks to the strongest model) and the model's repository (and, for a model from the catalog, its license). Drag the edge of a column heading to resize it; the
 widths are kept in this browser, and double-clicking an edge goes back to automatic widths.
+
+**Model type.** A model is a chat model or one of four helpers: **Embedding**, **Reranker**, **Speech to text** or **Routing** (a decision model). For a model from **Suggested** the catalog knows. For any other, Outpost goes by words in the name, and you can say otherwise: **Type** next to the buttons under **Hugging Face**, **Web address** and **Upload**, or later under **⋯ → Type** on the library row (also for models found on a disk). Leave it on **Auto** unless the guess is wrong. Only chat models can be picked for chats and tasks; a helper is used by itself for its own job.
+
+**Licenses.** Each row under **Suggested** names the model's license after what it is for. Read it before you rely on a model: some limit commercial use.
 
 **Download models from.** Settings → Models → Model copies on the controller → *Advanced: keep the controller's copy, download address* replaces `huggingface.co` for the controller and every node (a mirror, a caching proxy, a copy inside your company). Empty keeps Hugging Face. The address must serve the same API and file paths as Hugging Face. Your Hugging Face token is only sent to huggingface.co, never to the address you set, so a gated model cannot be fetched through a mirror that does not serve it openly. Downloads are still checked against the SHA-256 the server publishes. The address is yours to trust: whatever it serves ends up on your nodes. ModelScope has a different API and is not supported. Nodes on an older version refuse a mirror address until updated. The model catalog needs no mirror: the controller keeps the last good catalog it verified in its data folder.
 

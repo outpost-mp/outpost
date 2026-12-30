@@ -21,16 +21,16 @@ func tryModel(c *Controller, name, body string) *httptest.ResponseRecorder {
 func TestTryModelAsksTheNamedModel(t *testing.T) {
 	c, specs, mu := speechController(t, []string{"job.transcribe"})
 	c.mu.Lock()
-	c.models["new-asr"] = &ModelRec{Name: "new-asr", Status: "ready", Speech: true}
-	c.nodes["n"].Hello.Models = append(c.nodes["n"].Hello.Models, ModelInfo{Name: "new-asr", Bytes: 1})
+	c.models["new-listener"] = &ModelRec{Name: "new-listener", Status: "ready", Kind: kindSpeech}
+	c.nodes["n"].Hello.Models = append(c.nodes["n"].Hello.Models, ModelInfo{Name: "new-listener", Bytes: 1})
 	c.mu.Unlock()
 	wav := base64.StdEncoding.EncodeToString(testWAV(1, 1, 16000, 16, 1))
-	if rec := tryModel(c, "new-asr", `{"node":"n","audio":"`+wav+`"}`); rec.Code != 200 || !strings.Contains(rec.Body.String(), "heard it") {
+	if rec := tryModel(c, "new-listener", `{"node":"n","audio":"`+wav+`"}`); rec.Code != 200 || !strings.Contains(rec.Body.String(), "heard it") {
 		t.Fatalf("%d %s", rec.Code, rec.Body)
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if len(*specs) != 1 || (*specs)[0].Model != "new-asr" {
+	if len(*specs) != 1 || (*specs)[0].Model != "new-listener" {
 		t.Fatalf("the node was asked %+v", *specs)
 	}
 }

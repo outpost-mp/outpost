@@ -11,10 +11,8 @@ node back first) and start it again: models with a result are skipped.
 LIST.json is a list of models, checked in this order:
   {"name": "qwen3.5-0.8b-q8_0", "type": "Chat", "gb": 0.9, "repo": "owner/name", "files": ["x.gguf"], "mmproj": "mmproj.gguf"}
 "catalog_id" may stand in place of repo, files and mmproj. "check": false downloads a model without loading it. Types:
-Chat, Code, Vision, Translation, Embedding, Reranker, "Speech to text", Decision, Picture, Video. Outpost knows speech,
-reranker, decision and embedding models that are not in its catalog by words in the name: "-asr" or "whisper", "rerank",
-"decision", "embed". Put the word in "name".
-Picture and Video models are not downloaded here: "name" is the id of one that Outpost offers and a node already has.
+Chat, Code, Vision, Translation, Embedding, Reranker, "Speech to text", Decision, Picture, Video. A model that is not in the catalog is added to Outpost with the type given here. Picture and Video
+models are not downloaded here: "name" is the id of one that Outpost offers and a node already has.
 
 Variables (the first three as in lab_smoke.py):
   OUTPOST_LIBRARY_STATE      results file, default model-library-results.json beside the list; a .md table is written next to it
@@ -49,6 +47,7 @@ import zlib
 FAKE = os.environ.get("OUTPOST_LAB_FAKE_MODEL") == "1"
 POLL = float(os.environ.get("OUTPOST_LAB_POLL", "5"))
 AUX = ("Embedding", "Reranker", "Speech to text", "Decision")
+KINDS = {"Embedding": "embedding", "Reranker": "rerank", "Speech to text": "speech", "Decision": "decision"}  # as POST /api/models takes them
 PICTURES = ("Picture", "Picture edit", "Video")
 HELPER_IDLE = 360  # seconds after its last question when a helper model's server has stopped for certain (embedIdle in node_embed.go)
 ROOM = 10e9  # bytes left free on a node's disk after a copy
@@ -388,7 +387,8 @@ class Library:
                 sh = self.folder()
                 if (sh.get("free") or 0) - coming - (m.get("gb") or 0) * 1e9 < self.keep_free:
                     raise NotNow(f"folder {sh['name']} would have less than {self.keep_free / 1e9:.0f} GB free")
-                body = {"catalog_id": m["catalog_id"]} if m.get("catalog_id") else {"repo": m["repo"], "files": m["files"], "mmproj": m.get("mmproj") or "", "name": m["name"]}
+                body = {"catalog_id": m["catalog_id"]} if m.get("catalog_id") else {"repo": m["repo"], "files": m["files"], "mmproj": m.get("mmproj") or "",
+                                                                                                    "name": m["name"], "kind": KINDS.get(m["type"], "chat")}
                 try:
                     res = self.ok("POST", "/api/models", {**body, "storage": "controller"})
                 except Failed as e:

@@ -32,11 +32,11 @@ type modelTryReq struct {
 }
 
 // tryJob turns the request into the job for this kind of model, and names the node feature the job needs.
-func tryJob(m *ModelRec, req *modelTryReq) (job *JobDispatch, feature string, err error) {
+func tryJob(m *ModelRec, kind string, req *modelTryReq) (job *JobDispatch, feature string, err error) {
 	var spec any
 	job = &JobDispatch{}
-	switch {
-	case isSpeechName(m.Name):
+	switch kind {
+	case kindSpeech:
 		wav, err := base64.StdEncoding.DecodeString(req.Audio)
 		if err != nil || len(wav) == 0 {
 			return nil, "", errors.New("give audio: a 16 kHz mono WAV clip in base64")
@@ -45,7 +45,7 @@ func tryJob(m *ModelRec, req *modelTryReq) (job *JobDispatch, feature string, er
 			return nil, "", err
 		}
 		job.Kind, job.TimeoutS, spec = "transcribe", int(speechJobTimeout.Seconds()), TranscribeSpec{Model: m.Name, Audio: req.Audio}
-	case isRerankName(m.Name), isEmbeddingName(m.Name):
+	case kindRerank, kindEmbedding:
 		if req.Query == "" || len(req.Docs) == 0 || len(req.Docs) > rerankMaxDocs {
 			return nil, "", fmt.Errorf("give a query and 1 to %d docs", rerankMaxDocs)
 		}
@@ -53,7 +53,7 @@ func tryJob(m *ModelRec, req *modelTryReq) (job *JobDispatch, feature string, er
 		for i, d := range req.Docs {
 			docs[i] = clipRunes(d, rerankDocChars)
 		}
-		if isRerankName(m.Name) {
+		if kind == kindRerank {
 			job.Kind, job.TimeoutS, spec = "rerank", int(rerankJobTimeout.Seconds()), RerankSpec{Model: m.Name, Query: query, Docs: docs}
 			break
 		}
@@ -62,7 +62,7 @@ func tryJob(m *ModelRec, req *modelTryReq) (job *JobDispatch, feature string, er
 			texts = append(texts, embedPrefix(m.Name, "document")+d)
 		}
 		job.Kind, job.TimeoutS, spec = "embed", int(embedJobTimeout.Seconds()), EmbedSpec{Model: m.Name, Texts: texts}
-	case isDecisionName(m.Name):
+	case kindDecision:
 		s := DecideSpec{Model: m.Name, State: req.State, Instructions: req.Instructions, Options: req.Options}
 		if bad := checkDecideSpec(s); bad != "" {
 			return nil, "", errors.New(bad)
@@ -87,7 +87,10 @@ func (c *Controller) handleTryModel(w http.ResponseWriter, r *http.Request) {
 	}
 	c.mu.Lock()
 	m, n := c.models[r.PathValue("name")], c.nodes[req.Node]
-	ready := m != nil && m.Status == "ready"
+	ready, kind := m != nil && m.Status == "ready", ""
+	if m != nil {
+		kind = m.kind()
+	}
 	online := n != nil && c.peekLiveLocked(req.Node).conn != nil && n.Hello != nil
 	busy := c.setupHoldsLocked(req.Node)
 	hb := c.peekLiveLocked(req.Node).hb
@@ -114,7 +117,7 @@ func (c *Controller) handleTryModel(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 409, map[string]string{"error": "this node is already setting up a model: wait until it has finished, then try again"})
 		return
 	}
-	job, feature, err := tryJob(m, &req)
+	job, feature, err := tryJob(m, kind, &req)
 	if err != nil {
 		writeJSON(w, 400, map[string]string{"error": err.Error()})
 		return

@@ -297,6 +297,10 @@ that command, whatever the planner had in mind, also when the plan has no tests.
 else once, edit the plan and change its test command. Mockups, and tasks that only look at the project and change nothing,
 do not run it. The plan's setup command still runs first, and when it fails the tests count as failed.
 
+**The test command of a follow-up.** When the plan of a follow-up names no test command, the one of the request before is
+used, with its setup command if the new plan has none either. The plan card shows it. If you took the test command out of the
+earlier plan yourself, it stays out.
+
 **Format or lint check.** A project can have one optional **Format or lint check** (project settings, next to the
 test command), for example `ruff check .` or `test -z "$(gofmt -l .)"`. It runs on the test node before the tests, in the same
 job: when it exits non-zero, the tests do not run, the run counts as failing, and the fix rounds get its output (and a note that

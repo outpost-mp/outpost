@@ -125,10 +125,15 @@ func (c *Controller) servesNeedLocked(cfg RoleCfg, need, loaded string) bool {
 // modelKindLocked is a model's type: vision, coding, general, or "" when the
 // controller cannot tell. c.mu must be held.
 func (c *Controller) modelKindLocked(name string) string {
-	if isSpeechName(name) || isRerankName(name) || isDecisionName(name) {
+	kind := nameKind(name)
+	m := c.models[name]
+	if m != nil {
+		kind = m.kind()
+	}
+	if kind == kindSpeech || kind == kindRerank || kind == kindDecision {
 		return ""
 	}
-	if m := c.models[name]; m != nil && m.hasVision() {
+	if m != nil && m.hasVision() {
 		return needVision
 	}
 	if ce := catalogEntry(name); ce != nil {
