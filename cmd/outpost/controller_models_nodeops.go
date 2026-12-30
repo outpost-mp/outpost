@@ -280,7 +280,7 @@ func (c *Controller) handleLoadModel(w http.ResponseWriter, r *http.Request) {
 	m := c.models[req.Name]
 	n := c.nodes[id]
 	online := c.peekLiveLocked(id).conn != nil
-	loadable := c.canLoadOnLocked(m, id)
+	loadable, picture := c.canLoadOnLocked(m, id), m != nil && m.kind() == kindPicture
 	busy := c.setupHoldsLocked(id)
 	gpuN := 0
 	if n != nil && n.Hello != nil {
@@ -288,6 +288,9 @@ func (c *Controller) handleLoadModel(w http.ResponseWriter, r *http.Request) {
 	}
 	c.mu.Unlock()
 	switch {
+	case picture:
+		writeJSON(w, 409, map[string]string{"error": "that model makes pictures or video: use it under New image"})
+		return
 	case !loadable:
 		writeJSON(w, 409, map[string]string{"error": "that model is not ready in the library yet: check its download on the Models page"})
 		return

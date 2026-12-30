@@ -22,6 +22,7 @@ func (c *Controller) imageRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/images/settings", c.auth(c.handleImageSettings))
 	mux.HandleFunc("POST /api/images/settings", c.auth(c.handleImageSettings))
 	mux.HandleFunc("GET /api/images", c.auth(c.handleListGens))
+	mux.HandleFunc("POST /api/images/models/{id}/store", c.auth(c.handleImageStore))
 	mux.HandleFunc("POST /api/images", c.auth(c.handleCreateGen))
 	mux.HandleFunc("GET /api/images/{id}", c.auth(c.handleGetGen))
 	mux.HandleFunc("GET /api/images/{id}/files/{index}", c.auth(c.handleGenFile))
@@ -48,10 +49,11 @@ func (c *Controller) writeGenJSON(w http.ResponseWriter, code int, v func() any)
 
 type imageModelView struct {
 	ImageModelDef
-	Bytes    int64     `json:"bytes"`
-	AuxBytes int64     `json:"aux_bytes"`
-	Accepted bool      `json:"accepted"`
-	Nodes    []GenNode `json:"nodes"`
+	Bytes    int64        `json:"bytes"`
+	AuxBytes int64        `json:"aux_bytes"`
+	Accepted bool         `json:"accepted"`
+	Nodes    []GenNode    `json:"nodes"`
+	Stored   *imageStored `json:"stored,omitempty"` // the library's copy, which nodes get it from
 }
 
 func (c *Controller) handleImageModels(w http.ResponseWriter, r *http.Request) {
@@ -62,12 +64,16 @@ func (c *Controller) handleImageModels(w http.ResponseWriter, r *http.Request) {
 		d := &imageCatalog[i]
 		total, aux := d.Bytes()
 		views = append(views, imageModelView{ImageModelDef: *d, Bytes: total, AuxBytes: aux,
-			Accepted: !d.Restricted || !c.gens.settings.Accepted[d.ID].IsZero(), Nodes: c.genNodesFramesLocked(d, d.Size, d.DefaultHeight(), d.Frames)})
+			Accepted: !d.Restricted || !c.gens.settings.Accepted[d.ID].IsZero(), Nodes: c.genNodesFramesLocked(d, d.Size, d.DefaultHeight(), d.Frames), Stored: c.imageStoredLocked(d)})
 	}
 	set := c.gens.settings
 	c.gens.mu.Unlock()
+	storeIn := "" // the network folder that a stored model goes to, else the controller's own disk
+	if sh := c.downloadShareLocked(); sh != nil {
+		storeIn = sh.Name
+	}
 	c.mu.Unlock()
-	writeJSON(w, 200, map[string]any{"models": views, "settings": map[string]int{"retention_days": set.RetentionDays, "max_gb": set.MaxGB}})
+	writeJSON(w, 200, map[string]any{"models": views, "store_in": storeIn, "settings": map[string]int{"retention_days": set.RetentionDays, "max_gb": set.MaxGB}})
 }
 
 func (c *Controller) handleImageAccept(w http.ResponseWriter, r *http.Request) {

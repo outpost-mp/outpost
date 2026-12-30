@@ -69,7 +69,7 @@ function renderPlacement() {
   const wasOpen = !!document.querySelector('.place-set[open]');
   const p = placement; p.events = p.events || []; p.manual_nodes = p.manual_nodes || [];
   const ready = ((models && models.models) || []).filter((m) => m.status === 'ready');
-  const chatLibs = ready.filter((m) => !(m.embedding || m.rerank || m.speech || m.decision)); // chat models only: a role never loads another kind
+  const chatLibs = ready.filter((m) => !(m.embedding || m.rerank || m.speech || m.decision || m.picture)); // chat models only: a role never loads another kind
   const modeText = { auto: 'Automatic', ask: 'Ask first', loaded: 'Loaded only' }[p.mode];
   const rows = p.roles.map((r) => {
     const where = r.nodes.map((n) => esc(n.name || n.model) + (n.fallback ? ` <span class="muted">(fallback ${esc(n.model)})</span>` : '')).join(', ') || '<span class="muted">nowhere yet</span>';

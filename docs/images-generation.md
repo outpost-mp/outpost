@@ -7,7 +7,7 @@ minutes. The node keeps the runtime and the model files and deletes every pictur
 has it; results live on the controller under `generations/` and are removed after **30 days** or when they
 pass **5 GB** (oldest first; both limits can be changed, 0 means no limit; a result marked *keep* stays).
 
-The built-in models are [listed below](#the-models). Model files download straight from Hugging Face to the node. The memory estimate
+The built-in models are [listed below](#the-models). A node gets the model files from the [library's copy](#where-the-model-files-are-kept) if there is one, else from Hugging Face. The memory estimate
 knows that a picture model is several files and that its text encoders can wait in system RAM
 (`--offload-to-cpu`) while the picture is drawn; the real compute buffer a node reports after a run replaces
 the guess for that node and size. Asking for a picture unloads that node's chat model (it loads again on the
@@ -16,7 +16,8 @@ next request). Several pictures in one request are spread over every fit node.
 API (same sign-in or API token as the rest): `GET /api/images/models`, `POST /api/images`
 (`{"model","prompt","count","width","height","steps","cfg","seed"}`), `GET /api/images`,
 `GET /api/images/{id}`, `GET /api/images/{id}/files/{n}`, `POST /api/images/{id}/cancel|retry|keep`,
-`DELETE /api/images/{id}`, `GET|POST /api/images/settings`. Nodes need this version (`node.gen`).
+`DELETE /api/images/{id}`, `GET|POST /api/images/settings`. For an admin: `POST /api/images/models/{id}/install`
+(`{"node"}`), `POST /api/images/models/{id}/store` and `POST /api/images/models/{id}/accept`. Nodes need this version (`node.gen`).
 **Untested on real hardware:** Vulkan on AMD cards, memory numbers, speeds, Windows and macOS. Everything was
 tested against a stand-in `sd-server`.
 
@@ -62,6 +63,23 @@ pictures.
 run it. When the copy on the controller is older, the controller fetches the newest build before the first picture and sends
 it to the node. These models also need this version of Outpost, or a newer one, on the node: an older node is left out,
 with "update this node's Outpost to use this model".
+
+## Where the model files are kept
+
+Picture and video models are large, and every node that makes pictures needs its own copy. Outpost can keep one in the model
+library, so that it crosses the internet once:
+
+- **With a network folder marked *Download here*** (Settings → Models → *Model folders on the network*), this happens by
+  itself. The first node that needs a picture model has it downloaded to `<folder>/img-<model id>/`. That node and every
+  later one copy it over your network, from the controller or from another node.
+- **Without one**, nodes download from Hugging Face themselves. **Keep a copy on the controller**, on the model's card on the
+  New image page, stores it on the controller's own disk instead.
+
+The card shows the copy and its progress, and the model is listed on the Models page with the tag **Pictures**, where you can
+pause, resume or remove it. If the network folder is away, the download to it is paused or has failed, or the copy cannot be read, a node fetches the
+model from Hugging Face itself, so a picture still gets made. A model that a node already has is not copied into the folder by
+itself: press the button for that. Models that share a text encoder each keep their own copy of it. A node that runs out of disk space may remove a picture model that the library
+holds, as it does with chat models, and copy it again later.
 
 ## Using the New image page
 

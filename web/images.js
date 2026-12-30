@@ -21,13 +21,14 @@ async function imgPoll() {
   try {
     const [m, g] = await Promise.all([api('/api/images/models'), api('/api/images?limit=60' + (imgQuery ? '&q=' + encodeURIComponent(imgQuery) : ''))]);
     if (seq !== imgSeq) return; // asked again meanwhile, perhaps for another search
-    imgModels = m.models; imgGens = g.generations || [];
+    imgModels = m.models; imgStoreIn = m.store_in || ''; imgGens = g.generations || [];
     imgRender();
   } catch (e) { if (seq !== imgSeq) return; /* the login screen or a hiccup: try again below */ }
-  const live = imgGens.some((x) => x.status === 'queued' || x.status === 'running') || (state && Object.values(state.ops || {}).some((o) => o.target && String(o.target).startsWith('img-') && !['done', 'ready', 'failed'].includes(o.state)));
+  const live = (imgModels || []).some((x) => x.stored && x.stored.status === 'downloading') || imgGens.some((x) => x.status === 'queued' || x.status === 'running') || (state && Object.values(state.ops || {}).some((o) => o.target && String(o.target).startsWith('img-') && !['done', 'ready', 'failed'].includes(o.state)));
   imgTimer = pollLater(imgPoll, live ? 1500 : 6000);
 }
 
+let imgStoreIn = ''; // the network folder that kept models go to; empty: the controller's own disk
 let imgFor = ''; // the model the size and length lists were last set for
 const imgSizeList = (k) => imgSizes[k].map(([v, l]) => `<option value="${v}">${l}</option>`).join('');
 const imgPickOr = (id, v, text) => { const l = $(id); if (![...l.options].some((o) => o.value === v)) l.add(new Option(text, v)); l.value = v; };
@@ -135,6 +136,15 @@ function imgCard(g) {
     </div></div>`;
 }
 
+// The library's copy of a model, which nodes get it from instead of Hugging Face (picture_models.go).
+function imgStoredHTML(m) {
+  const s = m.stored, admin = me.role === 'admin', where = s && s.folder ? 'network folder ' + esc(s.folder) : 'the controller';
+  const btn = (text, title) => (admin ? `<button type="button" class="small" data-act="store" data-id="${esc(m.id)}" title="${title}">${text}</button>` : '');
+  if (!s) return { line: '', btn: btn(imgStoreIn ? 'Keep a copy in ' + esc(imgStoreIn) : 'Keep a copy on the controller', 'Download it once there, so that nodes copy it over your network') };
+  if (s.status === 'downloading') return { line: `<div class="prog"><span>To ${where}: ${bytes(s.bytes_done)} of ${bytes(s.bytes_total)}</span>${bar(s.bytes_total ? 100 * s.bytes_done / s.bytes_total : 0, 'good')}</div>`, btn: '' };
+  if (s.status === 'ready') return { line: `<div class="sub">Kept in ${where}${s.offline ? ', which is not responding: nodes download it themselves' : ''}</div>`, btn: '' };
+  return { line: `<div class="note ${s.status === 'failed' ? 'bad' : ''}">The copy in ${where} is ${s.status === 'paused' ? 'paused' : 'not complete'}${s.error ? ': ' + esc(s.error) : ''}. Nodes download it themselves.</div>`, btn: btn(s.status === 'paused' ? 'Resume the copy' : 'Retry the copy', 'Goes on from what has arrived') };
+}
 const imgPick = {}; // model -> node picked to download to: the list is drawn again as a download moves on
 document.addEventListener('change', (e) => { const s = e.target.closest && e.target.closest('[data-nodesel]'); if (s) imgPick[s.dataset.nodesel] = s.value; });
 function imgModelsCard() {
@@ -152,12 +162,13 @@ function imgModelsCard() {
       const pct = o.bytes_total ? 100 * o.bytes_done / o.bytes_total : 0;
       return `<div class="prog"><span>${esc(n.name)}: ${esc(o.state)}${o.bytes_total ? ` ${bytes(o.bytes_done)} of ${bytes(o.bytes_total)}` : '…'}</span>${bar(pct, 'good')}</div>`;
     }).join('');
+    const kept = imgStoredHTML(m), toNode = targets.length && me.role === 'admin';
     return `<div class="card gen-model"><div class="rowline"><b>${esc(m.label)}</b> <span class="pill ${m.restricted ? 'st-warn' : 'st-pending'}" title="${m.restricted ? 'Limits how you may use the pictures' : 'Open license'}">${esc(m.license)}</span>${m.untried ? '<span class="pill st-warn" title="Outpost has the files and settings for it, but nobody has made anything with it yet">Not tried yet</span>' : ''}
         <span class="spacer"></span><span class="sub">${bytes(m.bytes)}</span></div>
       <div class="sub">${esc(m.about)}</div>
-      <div class="sub">${fitTxt}${have.length ? ' · downloaded on ' + have.map((n) => esc(n.name)).join(', ') : ''}</div>${progress}
-      ${targets.length && me.role === 'admin' ? `<div class="card-actions"><select class="small" data-nodesel="${esc(m.id)}" aria-label="Node to download to">${targets.map((n) => `<option value="${esc(n.id)}"${imgPick[m.id] === n.id ? ' selected' : ''}>${esc(n.name)}${n.fit === 'no' ? ' (too small)' : ''}</option>`).join('')}</select>
-        <button type="button" class="small" data-act="install" data-id="${esc(m.id)}">Download to node</button></div>` : ''}</div>`;
+      <div class="sub">${fitTxt}${have.length ? ' · downloaded on ' + have.map((n) => esc(n.name)).join(', ') : ''}</div>${kept.line}${progress}
+      ${toNode || kept.btn ? `<div class="card-actions">${toNode ? `<select class="small" data-nodesel="${esc(m.id)}" aria-label="Node to download to">${targets.map((n) => `<option value="${esc(n.id)}"${imgPick[m.id] === n.id ? ' selected' : ''}>${esc(n.name)}${n.fit === 'no' ? ' (too small)' : ''}</option>`).join('')}</select>
+        <button type="button" class="small" data-act="install" data-id="${esc(m.id)}">Download to node</button>` : ''}${kept.btn}</div>` : ''}</div>`;
   }).join(''));
 }
 
@@ -187,6 +198,7 @@ document.addEventListener('click', async (e) => {
         if ([...$('img-count').options].some((o) => +o.value === g.count)) $('img-count').value = String(g.count);
         $('img-prompt').focus();
       } break;
+      case 'store': await post(`/api/images/models/${id}/store`); toast('Download started. It is on the Models page too.'); break;
       case 'install': {
         const node = document.querySelector(`[data-nodesel="${id}"]`).value;
         await post(`/api/images/models/${id}/install`, { node }); toast('Download started');

@@ -360,7 +360,7 @@ func (c *Controller) resolveImageFiles(ctx context.Context, d *ImageModelDef) ([
 		if e.LFS != nil && e.LFS.Size > 0 {
 			size = e.LFS.Size
 		}
-		out = append(out, ModelFetchFile{ModelFile: ModelFile{Path: name, SHA256: sum, Bytes: size}, URL: hfURLAt(base, f.Repo, p)})
+		out = append(out, ModelFetchFile{ModelFile: ModelFile{Path: name, SHA256: sum, Bytes: size}, URL: hfURLAt(base, f.Repo, p), repoPath: p})
 	}
 	return out, nil
 }
@@ -395,7 +395,7 @@ func (c *Controller) ensureSDOnNode(ctx context.Context, id string, d *ImageMode
 		}
 		c.mu.Lock()
 		st := c.peekLiveLocked(id).op
-		stuck := st != nil && (st.Op == "runtime.sd" || st.Op == "model.fetch") && st.State != "failed" && st.State != "done" && st.State != "ready"
+		stuck := st != nil && (st.Op == "runtime.sd" || st.Op == "model.fetch" || st.Op == "model.push") && st.State != "failed" && st.State != "done" && st.State != "ready"
 		if stuck {
 			op := st.OpStatus
 			op.State, op.Error = "failed", explainErr(err)
@@ -453,6 +453,17 @@ func (c *Controller) ensureSDOnNode(ctx context.Context, id string, d *ImageMode
 		}
 	}
 	if !c.nodeHasModel(id, d.Dir()) {
+		m, err := c.pictureFromLibrary(ctx, id, d)
+		if err != nil {
+			return err
+		}
+		if m != nil {
+			if err = c.ensureModelOnNode(ctx, id, m); err == nil || ctx.Err() != nil {
+				return err
+			}
+			// Its files are damaged, or the network folder went away just now: a picture does not depend on it.
+			log.Printf("%s downloads %s itself: %v", c.nodeLabel(id), d.Label, explainErr(err))
+		}
 		fetch, err := c.resolveImageFiles(ctx, d)
 		if err != nil {
 			return fmt.Errorf("looking up %s: %w", d.Label, err)

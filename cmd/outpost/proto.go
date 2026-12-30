@@ -601,7 +601,8 @@ type ModelFetchStop struct {
 
 type ModelFetchFile struct {
 	ModelFile
-	URL string `json:"url"`
+	URL      string `json:"url"`
+	repoPath string // where it is in its repository (controller only, never sent)
 }
 
 type ModelLoad struct {

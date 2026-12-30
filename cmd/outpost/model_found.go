@@ -52,7 +52,7 @@ func (c *Controller) controllerStrays() []foundModel {
 	for _, e := range entries {
 		name := e.Name()
 		if e.IsDir() {
-			if !validName(name) || known[name] {
+			if !validName(name) || known[name] || isPictureName(name) {
 				continue
 			}
 			if _, err := os.Stat(filepath.Join(root, name, "model.json")); err == nil {
@@ -94,7 +94,7 @@ func (c *Controller) foundModels() []foundModel {
 			continue
 		}
 		for _, s := range n.Hello.StrayModels {
-			if c.models[s.Name] != nil {
+			if c.models[s.Name] != nil || isPictureName(s.Name) {
 				continue // a library model of that name: adopting would mix two different things
 			}
 			if s.Loose && len(looseModels(s.Files)) == 0 {

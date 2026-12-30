@@ -337,14 +337,17 @@ func scanShareTree(root string) (finds []shareFind, sizes map[string]int64, unre
 			if strings.HasSuffix(name, ".part") {
 				partial = true
 			}
-			if !e.Type().IsRegular() || !strings.HasSuffix(strings.ToLower(name), ".gguf") || !validName(name) {
+			picture := isPictureName(path.Base(rel)) // never a model to add; files of any kind count, also of a model that is no longer listed
+			if !e.Type().IsRegular() || !strings.HasPrefix(path.Base(rel), "img-") && !strings.HasSuffix(strings.ToLower(name), ".gguf") || !validName(name) {
 				continue
 			}
 			if info, err := e.Info(); err != nil { // not known to be gone: a server that goes away gives this too
 				partial = true
 				unread = append(unread, rel)
 			} else if info.Size() > 0 {
-				files = append(files, ModelFile{Path: name, Bytes: info.Size()})
+				if !picture && strings.HasSuffix(strings.ToLower(name), ".gguf") {
+					files = append(files, ModelFile{Path: name, Bytes: info.Size()})
+				}
 				sizes[path.Join(rel, name)] = info.Size()
 				dates[path.Join(rel, name)] = info.ModTime().UnixNano()
 			}

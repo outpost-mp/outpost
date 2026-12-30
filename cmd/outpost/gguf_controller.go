@@ -89,7 +89,7 @@ func (c *Controller) fillModelShape(m *ModelRec) {
 		defer c.checkModelFiles(m)
 	}
 	c.mu.Lock()
-	skip := (m.Shape != nil && !m.Shape.NeedsHeaderRefresh()) || m.Status != "ready" || !strings.HasSuffix(strings.ToLower(mainModelFile(m.HFFiles)), ".gguf")
+	skip := (m.Shape != nil && !m.Shape.NeedsHeaderRefresh()) || m.Status != "ready" || m.Source == sourcePicture || !strings.HasSuffix(strings.ToLower(mainModelFile(m.HFFiles)), ".gguf")
 	c.mu.Unlock()
 	if skip {
 		return

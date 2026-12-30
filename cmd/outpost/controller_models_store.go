@@ -38,7 +38,7 @@ func (c *Controller) handleListModels(w http.ResponseWriter, r *http.Request) {
 	for _, m := range models {
 		if m.Status == "ready" && m.Format == modelFormatHF {
 			fits[m.Name] = c.rateFitsLocked(c.vllmFitsLocked(m.Files), m.Name, m.BytesTotal, m.Ctx, nil) // vLLM cannot spill into RAM, and runs only where it is installed
-		} else if m.Status == "ready" {
+		} else if m.Status == "ready" && m.kind() != kindPicture { // the New image page says where those fit
 			sh := pickShape(m.Shape, c.catShapes[m.Name])
 			fits[m.Name] = c.rateFitsLocked(c.nodeFitsLocked(needOf(m.Name, m.BytesTotal, m.Ctx, sh)), m.Name, m.BytesTotal, m.Ctx, sh)
 		}
@@ -332,7 +332,7 @@ func (c *Controller) storeFailedLocked(m *ModelRec) {
 // canLoadOnLocked says whether a model can be loaded on a node: it is ready, or the node has its files and the
 // controller is only fetching a copy of its own (Store on controller, or a retry of that). c.mu must be held.
 func (c *Controller) canLoadOnLocked(m *ModelRec, id string) bool {
-	if m == nil {
+	if m == nil || m.kind() == kindPicture { // llama.cpp does not run it
 		return false
 	}
 	return m.Status == "ready" || m.filesKnown() && c.nodeHoldsLocked(id, m)
