@@ -1034,7 +1034,20 @@ func (c *Controller) beginAnswerLocked(ch *Chat, alts []ChatAlt, ver int) {
 				if pj != nil {
 					sc.known = pj.ws.knownURL
 				}
+				asked := false
+				if c.mayAskAgain(ch.ID, msg.Text) {
+					if again := c.askNodeAgain(capCtx, ch.ID, pref, hist, msg.Text); again != "" {
+						msg.Text, asked, msg.Calls = again, true, kept.list()
+					}
+				}
+				if errors.Is(ctx.Err(), context.Canceled) {
+					msg.Error = "stopped" // stopped while asked again: nothing is started
+					break
+				}
 				c.applyProjectBlocks(ch, proj, &msg, sc, outFlag.get() || pj.tainted() || chatOutside(ch))
+				if asked {
+					msg.Note = joinNotes(msg.Note, askedAgainNote)
+				}
 			default:
 				sc := scope
 				sc.model = msg.Model // a small model gets no tools: no card for a tool feature

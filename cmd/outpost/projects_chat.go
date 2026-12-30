@@ -718,6 +718,23 @@ func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *proj
 	case err != nil:
 		return ProjectChatMsg{Who: who, Error: explainErr(err), Cost: cost, Reads: pr.Notes, Held: joinNotes(files.note(), pr.held)}
 	}
+	askedAgain := false
+	if c.mayAskAgain(pc.chatID, text) { // step holds a paid model to the spending caps
+		sys := system
+		if webOn {
+			sys += projectResearchHelp
+		}
+		again := user + "\n\n---\nYour answer was:\n" + clip(text, sayStartClip) + "\n\n" + sayStartAgain
+		r, aerr := step(ctx, llmRequest{System: sys, User: again, Images: files.images, MaxTokens: maxOut, Label: "Project chat"})
+		switch {
+		case errors.Is(ctx.Err(), context.Canceled):
+			return ProjectChatMsg{Who: who, Error: "stopped", Cost: cost, Reads: pr.Notes, Held: joinNotes(files.note(), pr.held)}
+		case aerr != nil:
+			log.Printf("project chat: the model was not asked again: %v", explainErr(aerr))
+		case startingAnswer(r.Text) != "":
+			resp, text, askedAgain = r, startingAnswer(r.Text), true
+		}
+	}
 	if ws.problem != "" {
 		pr.note(clip(ws.problemNote(), 120))
 	}
@@ -727,6 +744,9 @@ func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *proj
 	scope.known = ws.knownURL
 	msg := c.projectBlocks(p, pc.chatID, text, scope, ws.tainted() || pr.outside || chatOutside(pc.conv))
 	guardEmptyAnswer(&msg, 0)
+	if askedAgain {
+		msg.Note = joinNotes(msg.Note, askedAgainNote)
+	}
 	if isCloudPlanner(planner) {
 		if msg.Error != "" || strings.TrimSpace(msg.Text) == "" {
 			log.Printf("project chat: nothing to show from %s: stop reason %q, %d tokens written", who, resp.StopReason, resp.OutTokens)

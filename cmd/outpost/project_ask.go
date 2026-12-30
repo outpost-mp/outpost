@@ -35,7 +35,7 @@ type AskCard struct {
 }
 
 const (
-	askMinOptions = 2
+	askMinOptions = 1
 	askMaxOptions = 6
 	askMaxSteps   = 12
 	// of a paragraph after the choices
