@@ -234,7 +234,7 @@ func answeredIn(all []convo, v convo, q ChatMsg, known bool) bool {
 		return true
 	}
 	_, ask, ok := splitAsk(q.Text)
-	if !ok {
+	if !ok || len(ask.Options) < 2 { // one choice: any message that names a word of it would count
 		return false
 	}
 	choices := optionWords(ask)

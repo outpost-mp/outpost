@@ -290,7 +290,8 @@ func knownCandidates(q Question, said []saidLine) (lines []saidLine, option int)
 // knownAskable reports whether the project chat may answer a question at all.
 func knownAskable(q Question, context string) bool {
 	all := q.Question + "\n" + strings.Join(q.Options, "\n")
-	return !q.Multi && knownEnglishRe.MatchString(q.Question) && !knownRiskRe.MatchString(all+"\n"+context) && !strings.Contains(all, "://")
+	// one choice is left to the owner: any sentence that names a word of it would pick it
+	return !q.Multi && len(q.Options) != 1 && knownEnglishRe.MatchString(q.Question) && !knownRiskRe.MatchString(all+"\n"+context) && !strings.Contains(all, "://")
 }
 
 // knownAnswer finds the answer to one question in what the owner said, or nil.

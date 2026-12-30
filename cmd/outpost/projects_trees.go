@@ -108,12 +108,16 @@ func (c *Controller) prepareTree(ctx context.Context, t *Task) bool {
 		return false
 	}
 	defer func() { <-slot }()
-	t.mu.Lock()
-	round, ready := t.Round, t.GitRound
-	t.mu.Unlock()
 	if ctx.Err() != nil {
 		return false
 	}
+	if err := c.restoreTree(ctx, t); err != nil {
+		c.failTask(t, err)
+		return false
+	}
+	t.mu.Lock()
+	round, ready := t.Round, t.GitRound
+	t.mu.Unlock()
 	if ready >= round {
 		return true
 	}
