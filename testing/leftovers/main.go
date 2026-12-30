@@ -137,6 +137,9 @@ func stateOf(v reflect.Value) string {
 
 // ignoredSignals is what the system says: signal.Ignored is false for some that are still ignored.
 func ignoredSignals() string {
+	if os.Getenv("OUTPOST_RESET_CHILD")+os.Getenv("OUTPOST_RESTORE_CHILD") != "" {
+		return "" // a process of its own, which ignores them for real
+	}
 	b, _ := os.ReadFile("/proc/self/status")
 	_, rest, _ := strings.Cut(string(b), "SigIgn:")
 	line, _, _ := strings.Cut(rest, "\n")
