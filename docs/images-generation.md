@@ -34,7 +34,7 @@ the model's own page and stable-diffusion.cpp's, and the page marks the model **
 | FLUX.1 schnell (Q8) | `flux1-schnell-q8` | Picture | 22.5 GB | 1024 × 1024 | Apache-2.0 | not noted |
 | SDXL-Turbo | `sdxl-turbo` | Picture | 6.7 GB | 512 × 512 | Stability AI non-commercial research license (**accept**) | not noted |
 | Z-Image Turbo (Q4) | `z-image-turbo-q4` | Picture | 6.6 GB | 1024 × 1024 | Apache-2.0 | not noted |
-| Wan 2.1 text-to-video 1.3B | `wan21-t2v-1.3b` | Video | 9.1 GB | 832 × 480 | Apache-2.0 | no |
+| Wan 2.1 text-to-video 1.3B | `wan21-t2v-1.3b` | Video | 9.1 GB | 832 × 480 | Apache-2.0 | real program |
 | Stable Diffusion 1.5 (Q8) | `sd15-q8` | Picture | 1.8 GB | 512 × 512 | CreativeML OpenRAIL-M | real program |
 | Stable Diffusion XL base (Q8) | `sdxl-base-q8` | Picture | 4.7 GB | 1024 × 1024 | CreativeML OpenRAIL++-M | real program |
 | Stable Diffusion 3.5 Medium (Q8) | `sd35-medium-q8` | Picture | 9.3 GB | 1024 × 1024 | Stability AI Community license (**accept**) | no |
@@ -48,7 +48,7 @@ the model's own page and stable-diffusion.cpp's, and the page marks the model **
 | Ideogram 4.6 dev (Q4) | `ideogram-46-dev-q4` | Picture | 10.4 GB | 1024 × 1024 | Ideogram 4.6 non-commercial license (**accept**) | real program |
 | ERNIE Image Turbo (Q4) | `ernie-image-turbo-q4` | Picture | 7.0 GB | 1024 × 1024 | Apache-2.0 | real program |
 | MOSS Image SFT (Q4) | `moss-image-sft-q4` | Picture | 8.7 GB | 1024 × 1024 | Apache-2.0 | real program |
-| Ovis Image 7B (Q4) | `ovis-image-7b-q4` | Picture | 9.0 GB | 1024 × 1024 | Apache-2.0 | no |
+| Ovis Image 7B (Q4) | `ovis-image-7b-q4` | Picture | 9.0 GB | 1024 × 1024 | Apache-2.0 | real program |
 | FLUX.1 Kontext dev (Q4) | `flux1-kontext-q4` | Picture | 11.6 GB | 1024 × 1024 | FLUX non-commercial license (**accept**) | no |
 | Qwen Image Edit 2509 (Q4) | `qwen-image-edit-2509-q4` | Picture | 17.6 GB | 1024 × 1024 | Apache-2.0 | no |
 | MiniMax H3 Image (Q4) | `minimax-h3-image-q4` | Picture | 29.9 GB | 2048 × 2048 | MiniMax H3 Image community license (**accept**) | no |
