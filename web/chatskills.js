@@ -156,7 +156,7 @@ function skillRender() {
   if (c.done) { setHTML('chat-skill', `<div class="skill-card"><div class="rowline"><b>${k.icon} ${c.done}</b><span class="spacer"></span><button type="button" class="link-btn" data-sk="cancel" aria-label="Close">✕</button></div><div class="sub">${c.doneNote}</div></div>`); return; }
   let opts = '', note = '', can = true, top = '', foot = '';
   if (c.kind === 'image') {
-    const ms = (imgModels || []).filter((m) => m.kind === 'image');
+    const ms = (imgModels || []).filter((m) => m.kind === 'image' && m.input !== 'required');
     const ready = (m) => m.accepted && m.nodes.some((n) => n.online && n.can_run);
     if (!c.model) { const m = ms.find(ready); c.model = m ? m.id : ''; }
     can = !!c.model;

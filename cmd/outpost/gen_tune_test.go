@@ -123,7 +123,7 @@ func TestNewModelsWaitForANodeUpdate(t *testing.T) {
 	if n := look(); n.CanRun || !strings.Contains(n.Why, "update this node's Outpost") {
 		t.Errorf("an old node: %+v", n)
 	}
-	c.nodes["n"].Hello.Features = append(c.nodes["n"].Hello.Features, featGenTune)
+	c.nodes["n"].Hello.Features = append(c.nodes["n"].Hello.Features, featGenTune, featGenInput)
 	c.nodes["n"].Hello.Models = append(c.nodes["n"].Hello.Models, ModelInfo{Name: d.Dir()})
 	if n := look(); !n.CanRun || !n.Ready {
 		t.Errorf("an updated node: %+v", n)
@@ -141,7 +141,7 @@ func TestOldPictureProgramIsReplacedForANewModel(t *testing.T) {
 	d := *imageModel("flux2-klein-4b-q8")
 	v := "linux-x64-vulkan"
 	h := c.nodes["n"].Hello
-	h.Features = append(h.Features, featGenTune)
+	h.Features = append(h.Features, featGenTune, featGenInput)
 	h.SDRuntime = &RuntimeInfo{Build: "master-12-old", Variant: v}
 	h.Models = []ModelInfo{{Name: d.Dir()}}
 	dir := c.runtimeDir() + "/sd-" + v

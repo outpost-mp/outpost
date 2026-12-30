@@ -89,7 +89,7 @@ func pictureStore(t *testing.T, share bool) (*Controller, *pictureHub, string, *
 	}
 	d := imageModel("flux2-klein-4b-q8")
 	hl := c.nodes["n"].Hello
-	hl.Features = append(hl.Features, featGenTune)
+	hl.Features = append(hl.Features, featGenTune, featGenInput)
 	hl.SDRuntime = &RuntimeInfo{Build: "master-1352-a", Variant: "linux-x64-vulkan"}
 	return c, h, root, d, sdNode(t, c, "n", func(string) string { return "" })
 }

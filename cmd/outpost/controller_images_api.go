@@ -25,6 +25,7 @@ func (c *Controller) imageRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/images/models/{id}/store", c.auth(c.handleImageStore))
 	mux.HandleFunc("POST /api/images", c.auth(c.handleCreateGen))
 	mux.HandleFunc("GET /api/images/{id}", c.auth(c.handleGetGen))
+	mux.HandleFunc("GET /api/images/{id}/input", c.auth(c.handleGenInput))
 	mux.HandleFunc("GET /api/images/{id}/files/{index}", c.auth(c.handleGenFile))
 	mux.HandleFunc("POST /api/images/{id}/cancel", c.auth(c.handleCancelGen))
 	mux.HandleFunc("POST /api/images/{id}/retry", c.auth(c.handleRetryGen))
@@ -204,7 +205,7 @@ func (c *Controller) handleListGens(w http.ResponseWriter, r *http.Request) {
 
 func (c *Controller) handleCreateGen(w http.ResponseWriter, r *http.Request) {
 	var req GenRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20+maxGenInput*4/3)).Decode(&req); err != nil {
 		writeJSON(w, 400, map[string]string{"error": msgBadRequest})
 		return
 	}

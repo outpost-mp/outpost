@@ -57,6 +57,7 @@ type ImageModelDef struct {
 	// its release name (master-1218-...). A model with a MinBuild also needs a node that knows GenTune (featGenTune).
 	Tune     GenTune `json:"-"`
 	MinBuild int     `json:"min_build,omitempty"`
+	Input    string  `json:"input,omitempty"`   // the model can (optional) or has to (required) start from a picture: gen_input.go
 	Untried  bool    `json:"untried,omitempty"` // nobody has run it with stable-diffusion.cpp for Outpost yet; the page says so
 }
 
@@ -200,7 +201,7 @@ var imageCatalog = []ImageModelDef{
 		Size:  1024, Steps: 4, CFG: 1, Sampler: "euler", ComputeMB: 1500,
 	},
 	{
-		ID: "flux2-klein-4b-q8", Label: "FLUX.2 klein 4B (Q8)", Kind: genImage, MinBuild: 563,
+		ID: "flux2-klein-4b-q8", Label: "FLUX.2 klein 4B (Q8)", Kind: genImage, Input: inputOptional, MinBuild: 563,
 		About:   "Fast and good: 4 steps, open license. Fits an 8 GB card with the text encoder in system RAM.",
 		License: "Apache-2.0", LicenseURL: "https://huggingface.co/black-forest-labs/FLUX.2-klein-4B",
 		Files: []ImageFileDef{
@@ -211,7 +212,7 @@ var imageCatalog = []ImageModelDef{
 		Size: 1024, Steps: 4, CFG: 1, Sampler: "euler", ComputeMB: 1300,
 	},
 	{
-		ID: "flux2-klein-9b-q4", Label: "FLUX.2 klein 9B (Q4)", Kind: genImage, Untried: true, MinBuild: 563,
+		ID: "flux2-klein-9b-q4", Label: "FLUX.2 klein 9B (Q4)", Kind: genImage, Input: inputOptional, Untried: true, MinBuild: 563,
 		About:   "The bigger klein: more detail, still 4 steps. Fits an 8 to 12 GB card.",
 		License: "FLUX non-commercial license", LicenseURL: "https://huggingface.co/black-forest-labs/FLUX.2-klein-9B", Restricted: true,
 		Files: []ImageFileDef{
@@ -222,7 +223,7 @@ var imageCatalog = []ImageModelDef{
 		Size: 1024, Steps: 4, CFG: 1, Sampler: "euler", ComputeMB: 1300,
 	},
 	{
-		ID: "flux2-dev-q4", Label: "FLUX.2 dev (Q4)", Kind: genImage, Untried: true, MinBuild: 563,
+		ID: "flux2-dev-q4", Label: "FLUX.2 dev (Q4)", Kind: genImage, Input: inputOptional, Untried: true, MinBuild: 563,
 		About:   "The large FLUX.2: top quality, slow. Needs a 24 GB card and about 16 GB of system RAM for the text encoder.",
 		License: "FLUX non-commercial license", LicenseURL: "https://huggingface.co/black-forest-labs/FLUX.2-dev", Restricted: true,
 		Files: []ImageFileDef{
@@ -233,7 +234,7 @@ var imageCatalog = []ImageModelDef{
 		Size: 1024, Steps: 20, CFG: 1, Sampler: "euler", ComputeMB: 1500, Tune: GenTune{Guidance: 4},
 	},
 	{
-		ID: "flux3-klein-q8", Label: "FLUX.3 Image klein (Q8)", Kind: genImage, Untried: true, MinBuild: 968,
+		ID: "flux3-klein-q8", Label: "FLUX.3 Image klein (Q8)", Kind: genImage, Input: inputOptional, MinBuild: 968,
 		About:   "The newest small FLUX, 16 steps. Fits an 8 to 12 GB card.",
 		License: "FLUX Kommunity License", LicenseURL: "https://huggingface.co/black-forest-labs/flux-3-image-klein/blob/main/LICENSE.md", Restricted: true,
 		Files: []ImageFileDef{
@@ -244,7 +245,7 @@ var imageCatalog = []ImageModelDef{
 		Size: 1024, Steps: 16, CFG: 1, Sampler: "euler", ComputeMB: 1300,
 	},
 	{
-		ID: "qwen-image-21-turbo-q4", Label: "Qwen Image 2.1 Turbo (Q4)", Kind: genImage, Untried: true, MinBuild: 959,
+		ID: "qwen-image-21-turbo-q4", Label: "Qwen Image 2.1 Turbo (Q4)", Kind: genImage, Input: inputOptional, MinBuild: 959,
 		About:   "8 steps, strong at text in pictures. Can draw on a transparent background when the prompt asks for it. Fits an 8 GB card.",
 		License: "Qwen Research license", LicenseURL: "https://huggingface.co/Qwen/Qwen-Image-2.1-Turbo/blob/main/LICENSE", Restricted: true,
 		Files: []ImageFileDef{
@@ -255,7 +256,7 @@ var imageCatalog = []ImageModelDef{
 		Tune: GenTune{Sigmas: []float64{1, 0.978453, 0.95418, 0.926626, 0.89508, 0.845148, 0.704534, 0.414568, 0}},
 	},
 	{
-		ID: "qwen-image-21-q4", Label: "Qwen Image 2.1 (Q4)", Kind: genImage, Untried: true, MinBuild: 883,
+		ID: "qwen-image-21-q4", Label: "Qwen Image 2.1 (Q4)", Kind: genImage, Input: inputOptional, MinBuild: 883,
 		About:   "The full Qwen Image 2.1: 20 steps, follows long prompts, strong at text in pictures. Fits an 8 GB card.",
 		License: "Qwen Research license", LicenseURL: "https://huggingface.co/Qwen/Qwen-Image-2.1/blob/main/LICENSE", Restricted: true,
 		Files: []ImageFileDef{
@@ -265,7 +266,7 @@ var imageCatalog = []ImageModelDef{
 		Size: 1024, Steps: 20, CFG: 6, Sampler: "euler", Negative: true, ComputeMB: 1300,
 	},
 	{
-		ID: "ideogram-46-dev-q4", Label: "Ideogram 4.6 dev (Q4)", Kind: genImage, Untried: true, MinBuild: 1218,
+		ID: "ideogram-46-dev-q4", Label: "Ideogram 4.6 dev (Q4)", Kind: genImage, MinBuild: 1218,
 		About:   "Posters, logos and lettering in 12 steps. Fits an 8 to 12 GB card.",
 		License: "Ideogram 4.6 non-commercial license", LicenseURL: "https://huggingface.co/ideogram-ai/Ideogram-4.6-dev/blob/main/model_licenses/LICENSE-IDEOGRAM-4-6-NON-COMMERCIAL", Restricted: true,
 		Files: []ImageFileDef{
@@ -309,6 +310,30 @@ var imageCatalog = []ImageModelDef{
 		Size: 1024, Steps: 20, CFG: 5, Sampler: "euler", Negative: true, ComputeMB: 1300,
 	},
 	{
+		ID: "flux1-kontext-q4", Label: "FLUX.1 Kontext dev (Q4)", Kind: genImage, Input: inputRequired, Untried: true, MinBuild: 563,
+		About:   "Changes a picture you add: say what should be different, and the rest stays as it is. 20 steps. Fits a 12 GB card.",
+		License: "FLUX non-commercial license", LicenseURL: "https://huggingface.co/black-forest-labs/FLUX.1-Kontext-dev/blob/main/LICENSE.md", Restricted: true,
+		Files: []ImageFileDef{
+			{Flag: "--diffusion-model", Repo: "QuantStack/FLUX.1-Kontext-dev-GGUF", Match: "flux1-kontext-dev-Q4_K_M.gguf", Bytes: 6_610 << 20},
+			{Flag: "--vae", Repo: "Comfy-Org/z_image_turbo", Match: "ae.safetensors", Bytes: 319 << 20, Aux: true},
+			{Flag: "--clip_l", Repo: "comfyanonymous/flux_text_encoders", Match: "clip_l.safetensors", Bytes: 234 << 20, Aux: true},
+			{Flag: "--t5xxl", Repo: "comfyanonymous/flux_text_encoders", Match: "t5xxl_fp8_e4m3fn.safetensors", Bytes: 4_667 << 20, Aux: true},
+		},
+		Size: 1024, Steps: 20, CFG: 1, Sampler: "euler", ComputeMB: 1500, Tune: GenTune{Guidance: 2.5},
+	},
+	{
+		ID: "qwen-image-edit-2509-q4", Label: "Qwen Image Edit 2509 (Q4)", Kind: genImage, Input: inputRequired, Untried: true, MinBuild: 563,
+		About:   "Changes a picture you add, text in it included. Open license. Needs a 16 GB card and about 8 GB of system RAM.",
+		License: "Apache-2.0", LicenseURL: "https://huggingface.co/Qwen/Qwen-Image-Edit-2509",
+		Files: []ImageFileDef{
+			{Flag: "--diffusion-model", Repo: "QuantStack/Qwen-Image-Edit-2509-GGUF", Match: "Qwen-Image-Edit-2509-Q4_K_M.gguf", Bytes: 12_460 << 20},
+			{Flag: "--vae", Repo: "Comfy-Org/Qwen-Image", Match: "qwen_image_vae.safetensors", Bytes: 242 << 20, Aux: true},
+			{Flag: "--llm", Repo: "mradermacher/Qwen2.5-VL-7B-Instruct-GGUF", Match: "Qwen2.5-VL-7B-Instruct.Q4_K_M.gguf", Bytes: 4_466 << 20, Aux: true},
+			{Flag: "--llm_vision", Repo: "mradermacher/Qwen2.5-VL-7B-Instruct-GGUF", Match: "Qwen2.5-VL-7B-Instruct.mmproj-Q8_0.gguf", Bytes: 814 << 20, Aux: true},
+		},
+		Size: 1024, Steps: 20, CFG: 4, Sampler: "euler", Negative: true, ComputeMB: 1500, Tune: GenTune{FlowShift: 3},
+	},
+	{
 		ID: "minimax-h3-image-q4", Label: "MiniMax H3 Image (Q4)", Kind: genImage, Untried: true, MinBuild: 1088,
 		About:   "Large pictures, 2048 by 2048, in 6 steps; smaller ones come out grainy. Needs a 24 GB card and about 20 GB of system RAM for the text encoder.",
 		License: "MiniMax H3 Image community license", LicenseURL: "https://huggingface.co/MiniMaxAI/MiniMax-H3-Image/blob/main/LICENSE", Restricted: true,
@@ -321,7 +346,7 @@ var imageCatalog = []ImageModelDef{
 		Tune: GenTune{VAETiling: true, Sigmas: []float64{1, 0.9675236940383911, 0.8875485062599182, 0.75, 0.5327739119529724, 0.23200887441635132, 0}},
 	},
 	{
-		ID: "wan22-ti2v-5b-q8", Label: "Wan 2.2 5B (Q8)", Kind: genVideo, Untried: true, MinBuild: 578,
+		ID: "wan22-ti2v-5b-q8", Label: "Wan 2.2 5B (Q8)", Kind: genVideo, Input: inputOptional, Untried: true, MinBuild: 578,
 		About:   "Clips at 24 frames a second from a prompt. Better than Wan 2.1 1.3B and fits a 12 GB card. Expect many minutes per clip.",
 		License: "Apache-2.0", LicenseURL: "https://huggingface.co/Wan-AI/Wan2.2-TI2V-5B",
 		Files: []ImageFileDef{
@@ -342,6 +367,18 @@ var imageCatalog = []ImageModelDef{
 			umt5XXL,
 		},
 		Size: 832, Height: 480, Frames: 33, FPS: 16, Steps: 20, CFG: 3, Sampler: "euler", Negative: true, ComputeMB: 200, Tune: GenTune{FlowShift: 12},
+	},
+	{
+		ID: "wan22-i2v-a14b-q4", Label: "Wan 2.2 image-to-video A14B (Q4)", Kind: genVideo, Input: inputRequired, Untried: true, MinBuild: 578,
+		About:   "Brings a picture to life: add it as the first frame and describe what happens. Two 14B models that take turns. Needs a 16 GB card and about 24 GB of system RAM.",
+		License: "Apache-2.0", LicenseURL: "https://huggingface.co/Wan-AI/Wan2.2-I2V-A14B",
+		Files: []ImageFileDef{
+			{Flag: "--diffusion-model", Repo: "QuantStack/Wan2.2-I2V-A14B-GGUF", Match: "Wan2.2-I2V-A14B-LowNoise-Q4_K_M.gguf", Bytes: 9_204 << 20},
+			{Flag: highNoiseFlag, Repo: "QuantStack/Wan2.2-I2V-A14B-GGUF", Match: "Wan2.2-I2V-A14B-HighNoise-Q4_K_M.gguf", Bytes: 9_204 << 20, Aux: true},
+			{Flag: "--vae", Repo: "Comfy-Org/Wan_2.1_ComfyUI_repackaged", Match: "wan_2.1_vae.safetensors", Bytes: 242 << 20, Aux: true},
+			umt5XXL,
+		},
+		Size: 832, Height: 480, Frames: 33, FPS: 16, Steps: 20, CFG: 3.5, Sampler: "euler", Negative: true, ComputeMB: 200, Tune: GenTune{FlowShift: 5},
 	},
 	{
 		ID: "hunyuan-video-15-q4", Label: "HunyuanVideo 1.5 (Q4)", Kind: genVideo, Untried: true, MinBuild: 788,
@@ -554,6 +591,7 @@ type GenSpec struct {
 	Frames   int      `json:"frames,omitempty"` // video only
 	FPS      int      `json:"fps,omitempty"`    // video only
 	Tune     GenTune  `json:"tune"`
+	Input    string   `json:"input,omitempty"` // base64 of the picture it starts from (gen_input.go)
 }
 
 // GenOutput is the result of a generate job.
@@ -579,6 +617,9 @@ func genExt(kind, format string) string {
 }
 
 func (s *GenSpec) validate() error {
+	if err := validInput(s.Input); err != nil {
+		return err
+	}
 	if strings.TrimSpace(s.Prompt) == "" {
 		return fmt.Errorf("the prompt is empty")
 	}

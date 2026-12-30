@@ -31,30 +31,33 @@ the model's own page and stable-diffusion.cpp's, and the page marks the model **
 
 | Model | Id | Makes | Download | Size | License | Tried |
 |---|---|---|---|---|---|---|
-| FLUX.1 schnell (Q8) | `flux1-schnell-q8` | Picture | 24.2 GB | 1024 × 1024 | Apache-2.0 | not noted |
-| SDXL-Turbo | `sdxl-turbo` | Picture | 7.2 GB | 512 × 512 | Stability AI non-commercial research license (**accept**) | not noted |
-| Z-Image Turbo (Q4) | `z-image-turbo-q4` | Picture | 7.1 GB | 1024 × 1024 | Apache-2.0 | not noted |
-| Wan 2.1 text-to-video 1.3B | `wan21-t2v-1.3b` | Video | 9.8 GB | 832 × 480 | Apache-2.0 | no |
-| Stable Diffusion 1.5 (Q8) | `sd15-q8` | Picture | 1.9 GB | 512 × 512 | CreativeML OpenRAIL-M | real program |
-| Stable Diffusion XL base (Q8) | `sdxl-base-q8` | Picture | 5.0 GB | 1024 × 1024 | CreativeML OpenRAIL++-M | real program |
-| Stable Diffusion 3.5 Medium (Q8) | `sd35-medium-q8` | Picture | 10.0 GB | 1024 × 1024 | Stability AI Community license (**accept**) | no |
-| Stable Diffusion 3.5 Large Turbo (Q4) | `sd35-large-turbo-q4` | Picture | 11.9 GB | 1024 × 1024 | Stability AI Community license (**accept**) | no |
-| FLUX.2 klein 4B (Q8) | `flux2-klein-4b-q8` | Picture | 7.1 GB | 1024 × 1024 | Apache-2.0 | real program |
-| FLUX.2 klein 9B (Q4) | `flux2-klein-9b-q4` | Picture | 11.0 GB | 1024 × 1024 | FLUX non-commercial license (**accept**) | no |
-| FLUX.2 dev (Q4) | `flux2-dev-q4` | Picture | 34.8 GB | 1024 × 1024 | FLUX non-commercial license (**accept**) | no |
-| FLUX.3 Image klein (Q8) | `flux3-klein-q8` | Picture | 9.0 GB | 1024 × 1024 | FLUX Kommunity License (**accept**) | no |
-| Qwen Image 2.1 Turbo (Q4) | `qwen-image-21-turbo-q4` | Picture | 9.9 GB | 1024 × 1024 | Qwen Research license (**accept**) | no |
-| Qwen Image 2.1 (Q4) | `qwen-image-21-q4` | Picture | 9.9 GB | 1024 × 1024 | Qwen Research license (**accept**) | no |
-| Ideogram 4.6 dev (Q4) | `ideogram-46-dev-q4` | Picture | 11.2 GB | 1024 × 1024 | Ideogram 4.6 non-commercial license (**accept**) | no |
-| ERNIE Image Turbo (Q4) | `ernie-image-turbo-q4` | Picture | 7.5 GB | 1024 × 1024 | Apache-2.0 | no |
-| MOSS Image SFT (Q4) | `moss-image-sft-q4` | Picture | 9.4 GB | 1024 × 1024 | Apache-2.0 | no |
-| Ovis Image 7B (Q4) | `ovis-image-7b-q4` | Picture | 9.7 GB | 1024 × 1024 | Apache-2.0 | no |
-| MiniMax H3 Image (Q4) | `minimax-h3-image-q4` | Picture | 32.1 GB | 2048 × 2048 | MiniMax H3 Image community license (**accept**) | no |
-| Wan 2.2 5B (Q8) | `wan22-ti2v-5b-q8` | Video | 12.9 GB | 832 × 480 | Apache-2.0 | no |
-| Wan 2.2 text-to-video A14B (Q4) | `wan22-t2v-a14b-q4` | Video | 25.6 GB | 832 × 480 | Apache-2.0 | no |
-| HunyuanVideo 1.5 (Q4) | `hunyuan-video-15-q4` | Video | 12.7 GB | 832 × 480 | Tencent Hunyuan Community license (**accept**) | no |
-| MiniMax H3 (Q4) | `minimax-h3-q4` | Video | 35.5 GB | 864 × 480 | MiniMax H3 community license (**accept**) | no |
-| LTX 2.5 distilled (Q4) | `ltx-25-distilled-q4` | Video | 41.7 GB | 768 × 512 | LTX 2.x community license (**accept**) | no |
+| FLUX.1 schnell (Q8) | `flux1-schnell-q8` | Picture | 22.5 GB | 1024 × 1024 | Apache-2.0 | not noted |
+| SDXL-Turbo | `sdxl-turbo` | Picture | 6.7 GB | 512 × 512 | Stability AI non-commercial research license (**accept**) | not noted |
+| Z-Image Turbo (Q4) | `z-image-turbo-q4` | Picture | 6.6 GB | 1024 × 1024 | Apache-2.0 | not noted |
+| Wan 2.1 text-to-video 1.3B | `wan21-t2v-1.3b` | Video | 9.1 GB | 832 × 480 | Apache-2.0 | no |
+| Stable Diffusion 1.5 (Q8) | `sd15-q8` | Picture | 1.8 GB | 512 × 512 | CreativeML OpenRAIL-M | real program |
+| Stable Diffusion XL base (Q8) | `sdxl-base-q8` | Picture | 4.7 GB | 1024 × 1024 | CreativeML OpenRAIL++-M | real program |
+| Stable Diffusion 3.5 Medium (Q8) | `sd35-medium-q8` | Picture | 9.3 GB | 1024 × 1024 | Stability AI Community license (**accept**) | no |
+| Stable Diffusion 3.5 Large Turbo (Q4) | `sd35-large-turbo-q4` | Picture | 11.1 GB | 1024 × 1024 | Stability AI Community license (**accept**) | no |
+| FLUX.2 klein 4B (Q8) | `flux2-klein-4b-q8` | Picture | 6.6 GB | 1024 × 1024 | Apache-2.0 | real program |
+| FLUX.2 klein 9B (Q4) | `flux2-klein-9b-q4` | Picture | 10.2 GB | 1024 × 1024 | FLUX non-commercial license (**accept**) | no |
+| FLUX.2 dev (Q4) | `flux2-dev-q4` | Picture | 32.4 GB | 1024 × 1024 | FLUX non-commercial license (**accept**) | no |
+| FLUX.3 Image klein (Q8) | `flux3-klein-q8` | Picture | 8.4 GB | 1024 × 1024 | FLUX Kommunity License (**accept**) | real program |
+| Qwen Image 2.1 Turbo (Q4) | `qwen-image-21-turbo-q4` | Picture | 9.2 GB | 1024 × 1024 | Qwen Research license (**accept**) | real program |
+| Qwen Image 2.1 (Q4) | `qwen-image-21-q4` | Picture | 9.2 GB | 1024 × 1024 | Qwen Research license (**accept**) | real program |
+| Ideogram 4.6 dev (Q4) | `ideogram-46-dev-q4` | Picture | 10.4 GB | 1024 × 1024 | Ideogram 4.6 non-commercial license (**accept**) | real program |
+| ERNIE Image Turbo (Q4) | `ernie-image-turbo-q4` | Picture | 7.0 GB | 1024 × 1024 | Apache-2.0 | no |
+| MOSS Image SFT (Q4) | `moss-image-sft-q4` | Picture | 8.7 GB | 1024 × 1024 | Apache-2.0 | no |
+| Ovis Image 7B (Q4) | `ovis-image-7b-q4` | Picture | 9.0 GB | 1024 × 1024 | Apache-2.0 | no |
+| FLUX.1 Kontext dev (Q4) | `flux1-kontext-q4` | Picture | 11.6 GB | 1024 × 1024 | FLUX non-commercial license (**accept**) | no |
+| Qwen Image Edit 2509 (Q4) | `qwen-image-edit-2509-q4` | Picture | 17.6 GB | 1024 × 1024 | Apache-2.0 | no |
+| MiniMax H3 Image (Q4) | `minimax-h3-image-q4` | Picture | 29.9 GB | 2048 × 2048 | MiniMax H3 Image community license (**accept**) | no |
+| Wan 2.2 5B (Q8) | `wan22-ti2v-5b-q8` | Video | 12.0 GB | 832 × 480 | Apache-2.0 | no |
+| Wan 2.2 text-to-video A14B (Q4) | `wan22-t2v-a14b-q4` | Video | 23.8 GB | 832 × 480 | Apache-2.0 | no |
+| Wan 2.2 image-to-video A14B (Q4) | `wan22-i2v-a14b-q4` | Video | 23.8 GB | 832 × 480 | Apache-2.0 | no |
+| HunyuanVideo 1.5 (Q4) | `hunyuan-video-15-q4` | Video | 11.9 GB | 832 × 480 | Tencent Hunyuan Community license (**accept**) | no |
+| MiniMax H3 (Q4) | `minimax-h3-q4` | Video | 33.0 GB | 864 × 480 | MiniMax H3 community license (**accept**) | no |
+| LTX 2.5 distilled (Q4) | `ltx-25-distilled-q4` | Video | 38.8 GB | 768 × 512 | LTX 2.x community license (**accept**) | no |
 
 Each starts from its own size, steps and other settings. A size far from the one a model was made for gives poor
 pictures.
@@ -63,6 +66,22 @@ pictures.
 run it. When the copy on the controller is older, the controller fetches the newest build before the first picture and sends
 it to the node. These models also need this version of Outpost, or a newer one, on the node: an older node is left out,
 with "update this node's Outpost to use this model".
+
+## Starting from a picture
+
+Some models work from a picture of yours. Their card says **Needs a picture** or **Can use a picture**, and with one of them
+chosen the New image page shows **Add a picture** (you can also paste one into the prompt).
+
+- **Change a picture:** FLUX.1 Kontext dev and Qwen Image Edit 2509 need one. Say what should be different: "make it night",
+  "remove the car". The FLUX.2, FLUX.3 and Qwen Image 2.1 models can take one as an example to draw after.
+- **Bring a picture to life:** Wan 2.2 image-to-video needs one as the first frame of the clip; Wan 2.2 5B can use one.
+
+The size follows the shape of your picture; you can choose another. The picture may be PNG, JPEG, WebP, BMP or TIFF, up to
+5 MB (the page makes larger photos smaller). It is stored on the controller beside the results, only its owner sees it, and it is
+deleted with them. A node gets it with the job and never writes it to its disk. **Variations** and **Use prompt** bring it along.
+
+In the API it is `image` in `POST /api/images` (base64 or a `data:` address); without `width` and `height` the size follows it.
+`GET /api/images/{id}/input` gives it back. Nodes need this version (`node.gen.input`) for every model that takes a picture.
 
 ## Where the model files are kept
 
