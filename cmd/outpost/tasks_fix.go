@@ -489,6 +489,35 @@ func (c *Controller) useOwnTestCommand(t *Task, plan *Plan) {
 	plan.TestCommand = own
 }
 
+// keepTestCommand gives a follow-up's plan the test command of the plan before it when its planner left that out, with its
+// setup if the new plan has none: a local planner often forgets both, and the work was then handed over untested though
+// the task has tests. Not when a person took the command out of the earlier plan.
+func (t *Task) keepTestCommand(plan *Plan) {
+	if strings.TrimSpace(plan.TestCommand) != "" || plan.Mockup || plan.onlyReads() {
+		return
+	}
+	t.mu.Lock()
+	var was *Plan
+	for _, m := range slices.Backward(t.Messages) {
+		if m.Kind != "plan" || m.Plan == nil || m.Superseded || m.Round >= t.Round || m.Plan.Mockup || m.Plan.onlyReads() {
+			continue
+		}
+		if strings.TrimSpace(m.Plan.TestCommand) != "" || m.Plan.TestEdited {
+			was = m.Plan
+			break
+		}
+	}
+	t.mu.Unlock()
+	if was == nil || strings.TrimSpace(was.TestCommand) == "" {
+		return
+	}
+	plan.TestCommand = was.TestCommand
+	if strings.TrimSpace(plan.SetupCommand) == "" {
+		plan.SetupCommand = was.SetupCommand
+	}
+	t.logf("info", "The planner named no test command, so the tests run as in the request before: %s", firstLine(was.TestCommand, 200))
+}
+
 // effectiveTestCommand is the command a test run executes: the project's own test command, else the plan's, with the
 // project's format or lint check in front when the project has one (a non-zero exit from the check
 // stops the chain, so its output is what the fix round sees). A project with no tests still gets
