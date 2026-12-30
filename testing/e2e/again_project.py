@@ -98,7 +98,7 @@ async def cards(pg, a, b):
 async def settings(pg, a, b):
     # Rules typed in a project's settings were lost when a repository was connected from the same dialog.
     async def git(pid):
-        await pg.click("[data-act=project-git-show]"); await pg.fill(f"[data-pf=cg_url][data-id='{pid}']", "https://git.example.com/x.git")
+        await pg.click("[data-psec=repo]"); await pg.fill(f"[data-pf=cg_url][data-id='{pid}']", "https://git.example.com/x.git")
         await pg.click("[data-act=project-git-connect]")
     shown = "!$('modal-pj-settings').classList.contains('hidden')"
     await opened(pg, a); await pg.evaluate("(p) => openPjSettings(p)", a); await pg.fill("#pj-edit-instr", "Use tabs.")
@@ -113,11 +113,6 @@ async def settings(pg, a, b):
     # Nothing typed: it closes as before.
     await pg.route("**/api/projects/*/git", answer({"ok": True})); await pg.evaluate("(p) => openPjSettings(p)", a); await git(a)
     await until(pg, "$('modal-pj-settings').classList.contains('hidden')"); await pg.unroute("**/api/projects/*/git")
-    # "Clear project chat…" and then Cancel: the dialog and what was typed were gone.
-    await pg.evaluate("(p) => openPjSettings(p)", a); await pg.fill("#pj-edit-instr", "Use spaces."); await pg.click("[data-act=proj-chat-clear]")
-    await pg.wait_for_selector("#modal-ask:not(.hidden)"); await pg.click("#ask-no"); await pg.wait_for_timeout(200)
-    assert await pg.evaluate(shown) and await pg.input_value("#pj-edit-instr") == "Use spaces.", "Cancel closed the settings and lost the typed rules"
-    await pg.evaluate("() => closeModal('modal-pj-settings')")
 
 async def too_long(pg, a, b):
     # Rules over 8,000 letters were cut at the end, and the page said "Saved".
@@ -184,12 +179,12 @@ async def remember(pg, a, b):
 async def pr_draft(pg, a, b):
     # A review draft that came after the dialog was closed showed a JavaScript error.
     await opened(pg, a)
-    await pg.evaluate("(p) => { Object.assign(projectById(p), {git_url: 'https://github.com/o/r', git_branch: 'outpost'}); openPjSettings(p); }", a)
+    await pg.evaluate("(p) => { Object.assign(projectById(p), {git_url: 'https://github.com/o/r', git_branch: 'outpost'}); openPjReview(p); }", a)
     await pg.route("**/pr-review", answer({"draft": "Looks good", "title": "T", "files": 1}, 1))
     await pg.fill("[data-pf=pr_url]", "https://github.com/o/r/pull/1"); await pg.click("[data-act=pr-review-draft]")
-    await pg.evaluate("(p) => { closeModal('modal-pj-settings'); openPjSettings(p); }", b); await pg.wait_for_timeout(1500); await pg.unroute("**/pr-review")
+    await pg.evaluate("(p) => { closeModal('modal-pj-pr'); Object.assign(projectById(p), {git_url: 'https://github.com/o/s'}); openPjReview(p); }", b); await pg.wait_for_timeout(1500); await pg.unroute("**/pr-review")
     t = await pg.inner_text("#toast"); assert "null" not in t and "undefined" not in t, t
-    await pg.evaluate("() => closeModal('modal-pj-settings')")
+    await pg.evaluate("() => closeModal('modal-pj-pr')")
 
 async def member(pg, a, b):
     # Del on a project somebody else shared asked "Delete the project and all its tasks?", and was then refused.

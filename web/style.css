@@ -2368,7 +2368,40 @@ table.mini tr.good td { font-weight: 600; }
 .advisor-list li:first-child { border-top: 0; }
 .pr-row { display: flex; gap: 8px; align-items: center; }
 .pr-row input { flex: 1; min-width: 0; }
-#modal-pj-settings textarea[data-pf="pr_text"] { width: 100%; font-family: var(--mono, monospace); font-size: 12px; }
+#modal-pj-pr textarea[data-pf="pr_text"] { width: 100%; font-family: var(--mono, monospace); font-size: 12px; }
+/* Project settings: sections on the left, one at a time, with Save always in view. */
+.modal.pset { width: min(900px, 100%); height: min(680px, 88vh); padding: 0; display: flex; flex-direction: column; overflow: hidden; }
+.modal.pset > h3 { padding: 14px 20px 12px; margin: 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+#pj-set-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.pset-main { flex: 1; min-height: 0; display: grid; grid-template-columns: 190px minmax(0, 1fr); }
+.pset-nav { display: flex; flex-direction: column; gap: 2px; padding: 10px; border-right: 1px solid var(--line); overflow: auto; }
+.pset-nav button { display: flex; align-items: center; justify-content: space-between; gap: 6px; text-align: left; border: 0; background: none; padding: 6px 10px; border-radius: 7px; }
+.pset-nav button:hover { background: var(--tint); }
+.pset-nav button[aria-current] { background: var(--tint); color: var(--accent); font-weight: 600; }
+.pset-nav button.chg::after { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); flex: none; }
+.pset-body { overflow-y: auto; padding: 2px 24px 20px; overscroll-behavior: contain; }
+.pset-body h4 { margin: 22px 0 2px; font-size: 13px; }
+.pset-top { margin-top: 14px; }
+.pset-tick { margin: 9px 0 0; align-items: flex-start; }
+.pset-tick input { margin-top: 2px; }
+.pset-tick b { display: block; color: var(--ink); font-weight: 500; font-size: 13px; }
+.pset-repo { border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 12px; margin-top: 14px; overflow-wrap: anywhere; }
+.pset-repo .hint { margin: 2px 0 0; }
+.pset-saved { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.pset-said { flex: 1 1 220px; border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; font-size: 13px; background: var(--bg); }
+.pset-saved + [data-secret-box] { margin-top: 8px; }
+.pset-danger { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-top: 28px; border-top: 1px solid var(--line); padding-top: 14px; }
+.pset-danger .hint { flex: 1 1 220px; margin: 0; }
+.pset-foot { margin: 0; padding: 11px 20px; border-top: 1px solid var(--line); align-items: center; }
+.pset-foot .hint { margin: 0; }
+@media (max-width: 640px) {
+  #modal-pj-settings { padding: 0; }
+  .modal.pset { height: 100%; border: 0; border-radius: 0; }
+  .pset-main { display: flex; flex-direction: column; }
+  .pset-nav { flex: none; flex-direction: row; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--line); gap: 6px; }
+  .pset-nav button { white-space: nowrap; flex: none; border: 1px solid var(--line); border-radius: 999px; padding: 3px 10px; font-size: 12.5px; }
+  .pset-body { flex: 1; padding: 2px 16px 18px; }
+}
 .try-item { border-top: 1px solid var(--line); padding: 8px 0; }
 .try-item summary { cursor: pointer; display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
 .try-st { margin-left: auto; }
