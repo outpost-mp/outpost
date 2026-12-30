@@ -36,6 +36,7 @@ type ownerLine struct {
 type ownerSays struct {
 	asked []ownerLine // what the task was started for
 	all   []ownerLine // that and the messages before it, oldest first, also those written since
+	part  bool        // this task's thread was given only a part of what they asked (fwdPartNote)
 }
 
 func newOwnerLine(id, text string, typed bool, at time.Time) ownerLine {
@@ -80,7 +81,7 @@ func (c *Controller) ownerSaysIn(id string, created, until time.Time) (told owne
 			if m.From == "" || m.At.After(created) || len(m.Fwd) == 0 {
 				continue
 			}
-			asked = asked[:0]
+			asked, told.part = asked[:0], strings.HasPrefix(m.Coord, fwdPartNote)
 			for _, f := range m.Fwd {
 				asked = append(asked, f.ID)
 			}
@@ -200,8 +201,12 @@ func (told ownerSays) plannerText(repo string, request string, budget int) strin
 	}
 	out := ""
 	if b.Len() > 0 {
-		out = "\n\n---\nThe request above was written by the project chat's model from the owner's own words. These are the owner's words:\n" + b.String() +
-			"\nPlan only what the request above asks: the owner's words may cover more, which other tasks do. Take from them what the request leaves out, such as exact names and what must not change.\n"
+		lead, rule := " These are the owner's words:\n", "\nPlan only what the request above asks: the owner's words may cover more, which other tasks do. Take from them what the request leaves out, such as exact names and what must not change.\n"
+		if told.part { // a small model plans all it reads unless it is told that the rest is taken
+			lead = " The owner asked for more than this in one go. " + fwdPartNote + " The owner's words below are there for limits and exact names only, not as extra work:\n"
+			rule = "\nPlan only what the request above asks. Add no step for anything else in these words, not even a check or a review of it: another thread has it. What they say must not change still holds.\n"
+		}
+		out = "\n\n---\nThe request above was written by the project chat's model from the owner's own words." + lead + b.String() + rule
 	}
 	return out + limitsText(limits)
 }
@@ -311,6 +316,18 @@ func (told ownerSays) unaskedDeletes(repo string, p *Plan) (files []string, any 
 	return files, any
 }
 
+// namedToDelete reports whether a message names the file in a sentence about deleting: one typed in the web UI, or
+// one a program sent. It only chooses the words of a hold, as every plan that deletes waits: so "delete old_notes.txt,
+// we don't need it" counts, though it is no plain order (asksToDelete).
+func (told ownerSays) namedToDelete(file string, typed bool) bool {
+	return slices.ContainsFunc(told.all, func(l ownerLine) bool {
+		return l.typed == typed && slices.ContainsFunc(saidSentences(clip(l.text, limitTextMax)), func(s string) bool {
+			return liftDeleteRe.MatchString(s) && !limitNotRe.MatchString(s) && mentions(s, file) &&
+				(!strings.HasSuffix(strings.TrimSpace(s), "?") || liftAskRe.MatchString(s))
+		})
+	})
+}
+
 // planAgain is what the planner is told, once, about a plan that goes against the owner's words. "" when it does not.
 func (told ownerSays) planAgain(repo string, p *Plan) string {
 	var parts []string
@@ -331,8 +348,21 @@ func (told ownerSays) holdText(repo string, p *Plan) string {
 	list := told.against(planOps(repo, p))
 	files, _ := told.unaskedDeletes(repo, p)
 	files = slices.DeleteFunc(files, func(f string) bool { return told.limitOn(fileOp{f, limitDelete}) != nil }) // said already
-	if len(files) > 0 {
-		list = append(list, "deletes "+fewOf(files)+", which you did not ask for by name")
+	var unnamed, sent []string                                                                                   // nobody named it; a program's message did, not one typed in the web UI
+	for _, f := range files {
+		switch {
+		case told.namedToDelete(f, true):
+		case told.namedToDelete(f, false):
+			sent = append(sent, f)
+		default:
+			unnamed = append(unnamed, f)
+		}
+	}
+	if len(unnamed) > 0 {
+		list = append(list, "deletes "+fewOf(unnamed)+", which you did not ask for by name")
+	}
+	if len(sent) > 0 {
+		list = append(list, "deletes "+fewOf(sent)+", which a program with your access asked for, not a message typed in the web UI")
 	}
 	if len(list) == 0 {
 		return ""

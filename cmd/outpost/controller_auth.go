@@ -86,8 +86,20 @@ func (c *Controller) viaTokenOnly(r *http.Request) bool {
 	return c.bearerAPIToken(r) >= 0
 }
 
-// heldPlanRefusal is what a token without the right is told.
-const heldPlanRefusal = "this plan is held for a click because text from outside was involved; approve it in the web UI, or use a full-access token created with \"May approve held plans\""
+// heldPlanRefusal is what a token without the right is told about a plan held because of outside text, and
+// openAskRefusal about one that waits for the owner's answer (Task.OpenAsk).
+const (
+	heldPlanRefusal = "this plan is held for a click because text from outside was involved; " + heldPlanHow
+	heldPlanHow     = "approve it in the web UI, or use a full-access token created with \"May approve held plans\""
+)
+
+// heldRefusalLocked names the reason the plan is held for a click (clickHoldLocked). t.mu is held.
+func (t *Task) heldRefusalLocked() string {
+	if t.HoldReason == "" {
+		return "this plan is held for a click: " + t.OpenAsk + "; " + heldPlanHow
+	}
+	return heldPlanRefusal
+}
 
 func clientIP(r *http.Request) string {
 	h, _, err := net.SplitHostPort(r.RemoteAddr)

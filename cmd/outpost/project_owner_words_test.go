@@ -207,6 +207,8 @@ func TestPlanAgainstTheOwnersWordsWaits(t *testing.T) {
 		"unasked delete":    {[]ChatMsg{typedMsg("Fix mean")}, del, "deletes old_notes.txt, which you did not ask for by name", 2},
 		"delete, not named": {[]ChatMsg{typedMsg("Fix mean and clean up what is not needed")}, del, "deletes old_notes.txt, which you did not ask for by name", 1},
 		"asked delete":      {[]ChatMsg{typedMsg("Fix mean and delete the old notes")}, del, "it deletes old_notes.txt", 1},
+		"program names it":  {[]ChatMsg{{Role: "user", Text: "Fix mean and delete old_notes.txt"}}, del, "deletes old_notes.txt, which a program with your access asked for, not a message typed in the web UI", 1},
+		"named with a not":  {[]ChatMsg{typedMsg("Fix mean. Delete old_notes.txt, we don't need it.")}, del, "it deletes old_notes.txt", 1},
 		"not yet":           {[]ChatMsg{typedMsg("Fix mean. Don't delete old_notes.txt yet.")}, del, `deletes or moves old_notes.txt, but you wrote`, 2},
 	} {
 		_, tk, prompts := wordsRig(t, x.msgs, x.plan)
@@ -217,6 +219,23 @@ func TestPlanAgainstTheOwnersWordsWaits(t *testing.T) {
 			t.Errorf("%s: %d planner calls", name, len(*prompts))
 		}
 		stopTaskAndWait(tk)
+	}
+}
+
+// A thread that got only a part of the message is told so beside the owner's words, or a small model plans the rest too.
+func TestPlannerIsToldItHasOnlyAPart(t *testing.T) {
+	const words = "Two tasks: fix mean() in stats.py, and add mode(). Don't change the README."
+	for _, part := range []bool{true, false} {
+		now := time.Now()
+		first := ChatMsg{ID: "f", Role: "user", From: threadFrom, At: now}
+		first.handOver([]FwdMsg{{ID: "u", Text: words, At: now, Own: true, Typed: true}}, "Fix mean() in stats.py.", part)
+		main := &Chat{ID: "chat_main", Messages: []ChatMsg{{ID: "u", Role: "user", Text: words, ByHand: true, At: now}}}
+		th := &Chat{ID: "chat_th", ParentID: main.ID, Messages: []ChatMsg{first}}
+		c := &Controller{chats: map[string]*Chat{main.ID: main, th.ID: th}}
+		got := c.ownerSaysIn(th.ID, now.Add(time.Second), now.Add(time.Second)).plannerText(t.TempDir(), "Fix mean() in stats.py.", 30000)
+		if strings.Contains(got, fwdPartNote) != part || !strings.Contains(got, words) || !strings.Contains(got, "Limits the owner set") {
+			t.Errorf("part %v:\n%s", part, got)
+		}
 	}
 }
 
