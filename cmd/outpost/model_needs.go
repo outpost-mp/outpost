@@ -244,7 +244,9 @@ func (c *Controller) buildRefusal(ctx context.Context, id, model string, helpers
 }
 
 // poolBuildFor is build, the one a pool would load on, or a newer one when the model needs it: the settled build of a
-// pool is usually a week old. Every member installs the answer before the model loads.
+// pool is usually a week old. Every member installs the answer before the model loads. members[0] is the main node.
+// A build that is new enough and already in use (the one the pool passed on, or all its nodes run) comes before the
+// newest release, so that a pool does not move to every new release until the settled build has caught up.
 func (c *Controller) poolBuildFor(ctx context.Context, members []string, model, build string, need llamaNeed) (string, error) {
 	have, known := llamaNumber(build)
 	if !known || have >= need.top() {
@@ -256,6 +258,10 @@ func (c *Controller) poolBuildFor(ctx context.Context, members []string, model, 
 		noCUDA[m] = c.cudaBlocked(m)
 	}
 	c.mu.Lock()
+	shared, own := c.sharedBuildLocked(members), ""
+	if n := c.nodes[members[0]]; n != nil {
+		own = n.PoolBuild
+	}
 	for _, m := range members {
 		if n := c.nodes[m]; n != nil && n.Hello != nil {
 			h := *n.Hello
@@ -276,24 +282,49 @@ func (c *Controller) poolBuildFor(ctx context.Context, members []string, model, 
 	if c.llamaPin() == build {
 		return refuse("Settings → Updates holds this pool's machines to " + build + ": clear that, or choose another model")
 	}
-	rels, err := c.latestReleases(ctx, false)
-	if err != nil {
-		return refuse(fmt.Sprintf("the llama.cpp releases could not be looked up for this pool (%v): check the controller's internet connection, then try again", err))
+	rels, relErr := c.latestReleases(ctx, false)
+	failedTrial := func(tag string) bool {
+		return slices.ContainsFunc(variants, func(v string) bool { return c.settledFailed(v, tag) })
 	}
-	var usable []ghRelease // without the builds that already failed a trial on one of these variants
-	for _, r := range rels {
-		if !slices.ContainsFunc(variants, func(v string) bool { return c.settledFailed(v, r.TagName) }) {
-			usable = append(usable, r)
+	// inUse is a build the pool has already, when it is newer than build and at least want; else "".
+	inUse := func(want int) string {
+		for _, b := range []string{own, shared} {
+			n, ok := llamaNumber(b)
+			if !ok || n <= have || n < want || failedTrial(b) || b != own && c.poolFailed(b) != "" {
+				continue
+			}
+			if b == shared || c.releaseHasAll(ctx, rels, variants, b, false) {
+				return b
+			}
 		}
+		return ""
 	}
-	b := commonBuild(usable, variants)
-	n, ok := llamaNumber(b)
-	switch {
-	case b == "":
-	case !ok || n >= need.top():
+	// newest is the newest release for all members that is at least want, else "". One that failed in a pool is taken
+	// only with again.
+	newest := func(want int, again bool) string {
+		var usable []ghRelease
+		for _, r := range rels {
+			if !failedTrial(r.TagName) && (again || c.poolFailed(r.TagName) == "") {
+				usable = append(usable, r)
+			}
+		}
+		b := commonBuild(usable, variants)
+		if n, ok := llamaNumber(b); b == "" || ok && n < want {
+			return ""
+		}
+		return b
+	}
+	if b := firstNonEmpty(inUse(need.top()), newest(need.top(), false), inUse(need.load)); b != "" {
 		return b, nil
-	case have < need.load && n >= need.load:
+	}
+	if have >= need.load {
+		return build, nil // only its pictures need more: it loads without them
+	}
+	if b := firstNonEmpty(newest(need.load, false), newest(need.load, true)); b != "" {
 		return b, nil
+	}
+	if relErr != nil {
+		return refuse(fmt.Sprintf("the llama.cpp releases could not be looked up for this pool (%v): check the controller's internet connection, then try again", relErr))
 	}
 	return refuse("no build that new, and not known to fail, is there for all the machines of this pool: load it on one node, or choose another model")
 }

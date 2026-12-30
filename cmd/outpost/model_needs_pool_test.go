@@ -96,3 +96,37 @@ func TestPooledLoadAndTheBuildItNeeds(t *testing.T) {
 	wantTold(t, "main", a, "runtime.install b300", "model.load m")
 	wantTold(t, "helper", b, "runtime.install b300", "rpc.start")
 }
+
+// A pool that has a new enough build stays on it, although newer releases are out.
+func TestPoolStaysOnABuildThatIsNewEnough(t *testing.T) {
+	compatGitHub(t, []string{"b700", "b650"}, nil, nil)
+	ctx := context.Background()
+	for name, tc := range map[string]struct {
+		run, passed, want string
+		need              llamaNeed
+	}{
+		"its nodes run one":       {"b650", "", "b650", llamaNeed{load: 640}},
+		"the pool passed on one":  {"b600", "b650", "b650", llamaNeed{load: 640}},
+		"only pictures need more": {"b650", "b650", "b650", llamaNeed{load: 100, pictures: 640}},
+		"what it has is too old":  {"b600", "b600", "b700", llamaNeed{load: 640}},
+	} {
+		c := compatCluster(t, map[string]string{"pc": tc.run})
+		c.nodes["pc"].PoolBuild = tc.passed
+		if got, err := c.poolBuildFor(ctx, []string{"pc"}, "m", "b600", tc.need); got != tc.want || err != nil {
+			t.Errorf("%s: %q %v, want %q", name, got, err, tc.want)
+		}
+	}
+}
+
+// A release that failed in a pool is passed over for an older one that is new enough, and taken only when there is none.
+func TestPoolPassesOverAReleaseThatFailedInAPool(t *testing.T) {
+	compatGitHub(t, []string{"b700", "b650"}, nil, nil)
+	ctx := context.Background()
+	c := compatCluster(t, map[string]string{"pc": "b600"})
+	c.setPoolFailed("b700", "it hung")
+	for need, want := range map[int]string{640: "b650", 690: "b700"} {
+		if got, err := c.poolBuildFor(ctx, []string{"pc"}, "m", "b600", llamaNeed{load: need}); got != want || err != nil {
+			t.Errorf("a model that needs b%d: %q %v, want %q", need, got, err, want)
+		}
+	}
+}
