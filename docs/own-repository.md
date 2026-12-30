@@ -77,7 +77,7 @@ of it.
 - A question, such as "where is the export button handled?", gets an answer. Paste a screenshot to show what you mean.
 - A request for a change, such as "fix the export button on Safari", becomes a task in a thread, and its plan **starts
   by itself**; **Stop** ends it. It waits for your **Approve and start** instead when the planner has a question, when
-  the plan deletes or renames files, or when the work read text from outside.
+  the plan deletes or renames files or changes one you said to leave alone, or when the work read text from outside.
   [More on when it waits](using-tasks.md#projects-attachments-and-git).
 - To read the plan before anything is built, ask for one ("plan the export page", "don't build it yet"), or send the
   request with **＋ → Start as a task**.

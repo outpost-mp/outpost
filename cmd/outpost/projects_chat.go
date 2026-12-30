@@ -768,6 +768,7 @@ const taintedHold = "this answer read web pages or a document from a link, so th
 // answer is saved.
 func (c *Controller) projectBlocks(p *Project, chatID, text string, scope offerScope, tainted bool) ProjectChatMsg {
 	text, restore := maskQuoted(text) // a block inside a code fence or a quoted line is a quotation, not a request (AT-8)
+	text = plainBlockTags(text)
 	reply, asks := splitTaskBlocks(text)
 	reply, rq := splitResearchBlocks(reply)
 	reply, threads := splitThreadBlocks(reply)
@@ -785,6 +786,7 @@ func (c *Controller) projectBlocks(p *Project, chatID, text string, scope offerS
 		sends[i].message = restore(sends[i].message)
 	}
 	owner, _ := c.ownerAsk(chatID)
+	asks, saidStart := dropSaidStarts(asks)
 	asks, threads, sends, rq, copied := dropTemplates(owner, asks, threads, sends, rq)
 	asks, threads, routed := c.routeBlocks(chatID, asks, threads)
 	var pick *routePick
@@ -800,7 +802,7 @@ func (c *Controller) projectBlocks(p *Project, chatID, text string, scope offerS
 		}
 	}
 	reply, offer := c.takeOffer(reply, scope)
-	msg := ProjectChatMsg{Text: reply, Offer: offer, Note: routed}
+	msg := ProjectChatMsg{Text: reply, Offer: offer, Note: joinNotes(routed, saidStart)}
 	if rq != "" {
 		if c.projectWebOn() {
 			msg.research = rq

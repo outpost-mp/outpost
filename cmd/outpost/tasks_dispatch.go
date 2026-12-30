@@ -765,7 +765,7 @@ func (c *Controller) subtaskPrompt(t *Task, spec PlanSubtask, budget, answer int
 	plan := t.Plan
 	t.mu.Unlock()
 	var b strings.Builder
-	b.WriteString(t.instructionsBlock())
+	b.WriteString(t.instructionsBlock() + c.limitsBlock(t))
 	fmt.Fprintf(&b, "Project: %s\n%s\nLanguage: %s\n", plan.Title, plan.Summary, plan.Language)
 	if plan.TestCommand != "" {
 		fmt.Fprintf(&b, "Tests run with: %s\n", plan.TestCommand)
