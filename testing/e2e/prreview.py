@@ -1,4 +1,4 @@
-# Review a pull request, in a GitHub project's settings: draft, edit, confirm, post. The project's git address and the two API calls
+# Review a pull request, from a GitHub project's menu: draft, edit, confirm, post. The project's git address and the two API calls
 # are patched in the browser (a real GitHub clone is not possible on the rig); the controller's own handlers are covered by pr_review_test.go.
 import asyncio, json, os
 E = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
@@ -38,19 +38,19 @@ async def main():
             await pg.locator(f".pj-card-wrap[data-proj='{pid}']").click(button="right")
             # The state stream also sends the project list (without the faked git_url) and can land between the
             # list fetch and the click, which left the dialog without its pull request box on some nightly runs.
-            # So the fields are set and the menu item clicked in one step in the page.
+            # So the fields are set, the menu opened and its item clicked in one step in the page.
             await pg.locator("[data-pctx=settings]").wait_for()
             await pg.evaluate("""(pid) => { const p = projectById(pid); p.git_url = 'https://github.com/example/demo.git'; p.git_branch = 'outpost';
-              document.querySelector('[data-pctx=settings]').click(); }""", pid)
-            await pg.wait_for_selector("#modal-pj-settings:not(.hidden)")
-            box = pg.locator("#modal-pj-settings [data-pf=pr_url]")
+              closeProjMenu(false); openProjMenu(pid, 100, 100); document.querySelector('[data-pctx=review]').click(); }""", pid)
+            await pg.wait_for_selector("#modal-pj-pr:not(.hidden)")
+            box = pg.locator("#modal-pj-pr [data-pf=pr_url]")
             await box.scroll_into_view_if_needed()
-            assert await pg.locator("#modal-pj-settings [data-prbox]").is_hidden(), "no draft yet"
+            assert await pg.locator("#modal-pj-pr [data-prbox]").is_hidden(), "no draft yet"
             await box.fill("https://github.com/example/demo/pull/5")
             await pg.click("[data-act=pr-review-draft]")
-            await pg.wait_for_selector("#modal-pj-settings [data-prbox]:not(.hidden)")
-            assert "ignored" in await pg.input_value("#modal-pj-settings [data-pf=pr_text]")
-            await pg.fill("#modal-pj-settings [data-pf=pr_text]", "Edited draft. LGTM with one note.")
+            await pg.wait_for_selector("#modal-pj-pr [data-prbox]:not(.hidden)")
+            assert "ignored" in await pg.input_value("#modal-pj-pr [data-pf=pr_text]")
+            await pg.fill("#modal-pj-pr [data-pf=pr_text]", "Edited draft. LGTM with one note.")
             await pg.locator("[data-act=pr-review-post]").scroll_into_view_if_needed()
             await pg.screenshot(path=S + f"draft-{scheme}-{vp[0]}.png")
             n = len(posted)

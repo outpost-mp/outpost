@@ -409,7 +409,10 @@ async function wizLive() {
   if (wiz && (wiz.step === 3 || wiz.step === 4)) wizLiveRender();
 }
 const wizCmd = () => (addToken && (wiz.os === 'win' ? addToken.curl_win : addToken.curl_unix)) || '';
-async function wizToken() {
+// One at a time: two ticks of a slow controller would both see the old code used and make two new ones.
+let wizTokenRun = null;
+const wizToken = () => wizTokenRun || (wizTokenRun = wizTokenNow().finally(() => { wizTokenRun = null; }));
+async function wizTokenNow() {
   try {
     await freshAddToken();
     if (!wiz || !addToken) return;

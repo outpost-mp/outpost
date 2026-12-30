@@ -197,8 +197,12 @@ func (rt *recallTools) projectOK(project string) bool {
 	return project == "" || rt.c.projectAccess(rt.uid, rt.c.getProject(project)) != ""
 }
 
-// chatOutsideLocked: some message of the chat (its mu held) holds or read outside text.
+// chatOutsideLocked: some message of the chat (its mu held) holds or read outside text. In a chat that an agent
+// started over MCP, a program wrote the "person's" messages, from whatever it had read.
 func chatOutsideLocked(ch *Chat) bool {
+	if ch.Agent {
+		return true
+	}
 	for _, m := range ch.Messages {
 		if m.Outside {
 			return true

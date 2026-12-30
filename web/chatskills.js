@@ -125,7 +125,7 @@ $('chat-plus-menu').addEventListener('click', (e) => {
   skillMenuClose(); $('chat-plus').focus({ preventScroll: true });
   const k = b.dataset.skMenu;
   if (k === 'attach') { if (typeof pjMode !== 'undefined' && pjMode === 'task') $('nt-files').click(); else $('chat-attach').click(); } // Task mode attaches files to the task
-  else if (k.startsWith('mode-')) pjModeSet(k.slice(5));
+  else if (k.startsWith('mode-')) { pjModeSet(k.slice(5)); chatButtons(); }
   else if (k === 'link') chatAddLink();
   else if (k === 'run') $('chat-run').click();
   else if (k === 'net') $('chat-net').click();
@@ -268,7 +268,7 @@ $('chat-text').addEventListener('input', skillRender);
 $('chat-text').addEventListener('input', () => { if (userSkills === null && $('chat-text').value.startsWith('/')) userSkillsLoad().then(() => { if (typeof cmdMenuRender === 'function') cmdMenuRender(); }); });
 $('chat-text').closest('.chat-compose').addEventListener('click', (e) => {
   const chip = e.target.closest('[data-sk-chip]');
-  if (chip) { if (chip.dataset.skChip === 'mode') pjModeSet('ask'); else if (chip.dataset.skChip === 'run') $('chat-run').click(); else if (chip.dataset.skChip === 'net') $('chat-net').click(); else if (chip.dataset.skChip === 'stash') shChatSet(shChatIds().filter((x) => x !== chip.dataset.id)); else if (chip.dataset.skChip === 'connector') cnSet(cnChatIds().filter((x) => x !== chip.dataset.id)); else if (chip.dataset.skChip === 'uskill') chatUserSkillSet(null); else skillSet(null); return; }
+  if (chip) { if (chip.dataset.skChip === 'mode') { pjModeSet('ask'); chatButtons(); } else if (chip.dataset.skChip === 'run') $('chat-run').click(); else if (chip.dataset.skChip === 'net') $('chat-net').click(); else if (chip.dataset.skChip === 'stash') shChatSet(shChatIds().filter((x) => x !== chip.dataset.id)); else if (chip.dataset.skChip === 'connector') cnSet(cnChatIds().filter((x) => x !== chip.dataset.id)); else if (chip.dataset.skChip === 'uskill') chatUserSkillSet(null); else skillSet(null); return; }
   const sug = e.target.closest('[data-sk-sug]');
   if (sug) {
     if (sug.dataset.skSug === 'no') { skillDismissed = $('chat-text').value; skillRender(); return; }

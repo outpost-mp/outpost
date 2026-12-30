@@ -13,6 +13,7 @@ func awayRig(t *testing.T, titles ...string) (*Controller, *Project, *Chat, []*C
 	setThreadReportTimes(t, time.Hour, 0)
 	c, p, main, ths, _ := projectWithThreads(t, titles...)
 	since := time.Now().Add(-time.Hour)
+	eventually(t, "the threads' first answers are reported", func() bool { return reported(main) == len(ths) }) // one that came later would count as on its way
 	threadReports.Lock()
 	delete(threadReports.m, main.ID) // of the threads' first answers
 	threadReports.Unlock()

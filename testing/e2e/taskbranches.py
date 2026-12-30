@@ -175,7 +175,7 @@ async def main():
         await pg.evaluate("(p) => { Object.assign(projectById(p), {git_url: 'https://github.com/me/repo.git'}); openPjSettings(p); }", pid)
         s = lambda k: pg.is_checked(f"#pj-set-body [data-pf={k}]")
         assert await s("git_tasks") and await s("git_push") and not await s("git_pr")
-        await pg.locator("#pj-set-base").scroll_into_view_if_needed()
+        await pg.click("#pj-set-body [data-psec=repo]")
         await shot("2-settings", "#modal-pj-settings .modal")
         await pg.evaluate("() => closeModal('modal-pj-settings')")
         await call("DELETE", "/api/projects/" + pid)

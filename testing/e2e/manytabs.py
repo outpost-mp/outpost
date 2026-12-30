@@ -351,7 +351,7 @@ async def shared_project_two_people(a, b, ph):
         await go(p, "#/projects/" + pid); await shows(p, "the project", "(id) => page === 'project' && !!projectById(id)", arg=pid)
         await p.evaluate("(id) => openPjSettings(id)", pid); await p.wait_for_selector("#pj-edit-instr")
     await a.fill("#pj-edit-instr", "Always write tests."); await a.click("[data-act=project-save]"); await asyncio.sleep(1)
-    await sam.select_option("[data-pf=fix_rounds]", "5"); await sam.click("[data-act=project-save]"); await asyncio.sleep(1)
+    await sam.click("#pj-set-body [data-psec=checks]"); await sam.select_option("[data-pf=fix_rounds]", "5"); await sam.click("[data-act=project-save]"); await asyncio.sleep(1)
     p = next(x for x in await call(a, "GET", "/api/projects") if x["id"] == pid)
     need(p["instructions"] == "Always write tests.", f"another setting put the old instructions back: {p['instructions']!r}")
     need(p["fix_rounds"] == 5, "the second person's change is not saved")

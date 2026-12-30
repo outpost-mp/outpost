@@ -1309,7 +1309,7 @@ func (s *msgSess) chat(text string) {
 		return
 	}
 	s.setChat(id, id)
-	s.c.msgAwait(s.link)
+	s.c.msgAwait(s.link, true)
 }
 
 // msgResume waits again for the answers that were still to be sent when the controller ended.
@@ -1331,12 +1331,13 @@ func (c *Controller) msgResume(app string) {
 	}
 	m.mu.Unlock()
 	for _, l := range list {
-		c.msgAwait(l)
+		c.msgAwait(l, false)
 	}
 }
 
-// msgAwait sends the answer of the link's chat once it is written.
-func (c *Controller) msgAwait(l msgLink) {
+// msgAwait sends the answer of the link's chat once it is written. posted says that the person has just written there,
+// so an answer is on its way even if the link no longer waits for one; msgResume only takes up waits that are still open.
+func (c *Controller) msgAwait(l msgLink, posted bool) {
 	k := "chat\n" + l.key() + "\n" + l.Wait
 	m := &c.msgr
 	m.mu.Lock()
@@ -1349,7 +1350,7 @@ func (c *Controller) msgAwait(l msgLink) {
 		m.mu.Unlock()
 		return
 	}
-	if x := m.linkOfLocked(l.App, l.Ext); x != nil && x.User == l.User && x.Wait == "" && !msgAwaits(*x, l.Wait) { // cleared by the wait that just ended
+	if x := m.linkOfLocked(l.App, l.Ext); posted && x != nil && x.User == l.User && x.Wait == "" && !msgAwaits(*x, l.Wait) { // cleared by the wait that just ended
 		x.Wait = l.Wait
 		_ = m.saveLocked()
 	}
@@ -1416,7 +1417,7 @@ func (c *Controller) msgAwait(l msgLink) {
 // one step, so a message that comes now either sees the wait running or starts its own.
 func (m *messenger) awaited(k string, l msgLink) bool {
 	var save *saveResult
-	defer func() { _ = save.wait() }() // once m.mu is free, and before the answer is sent: it would go twice after a crash
+	defer func() { _ = save.wait() }() // once m.mu is free. The answer was sent first: a crash in between sends it once more, but never loses it
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.again[k] {
