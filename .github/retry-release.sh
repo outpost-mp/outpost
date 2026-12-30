@@ -3,7 +3,7 @@
 # Usage: retry-release.sh <run id of build.yml> <its commit>
 # Needs GH_TOKEN, gh and GITHUB_REPOSITORY. RETRY_WAIT is the seconds between two looks (60).
 # A re-run asked for with the workflow's own token may start no workflow_run event, so this also does what would
-# have followed a passed build: it starts "Release check" and closes the failure issue of "Notify on failure".
+# have followed a passed build: it starts "Release check" and "Container image" and closes the failure issue of "Notify on failure".
 set -eu
 RUN=$1; SHA=$2
 WAIT=${RETRY_WAIT:-60}
@@ -37,7 +37,9 @@ done
 [ "$result" = success ] || { say "The second attempt of run $RUN ended '${result:-unfinished}'."; exit 1; }
 say "The second attempt passed."
 
-gh workflow run release-check.yml --repo "$GITHUB_REPOSITORY" --ref main || say "Could not start Release check; run it by hand."
+for w in release-check.yml container.yml; do
+  gh workflow run "$w" --repo "$GITHUB_REPOSITORY" --ref main || say "Could not start $w; run it by hand."
+done
 NUM=$(gh api "$api/issues?state=open&per_page=100" --paginate \
   --jq '.[]|select((.pull_request|not) and .title=="Nightly failure: Build binaries")|.number' | head -n1)
 if [ -n "$NUM" ]; then

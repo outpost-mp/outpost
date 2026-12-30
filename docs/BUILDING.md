@@ -65,7 +65,7 @@ makes the package private: make it public once in the package's settings on GitH
 `CGO_ENABLED=0 go build -o image/outpost-linux-amd64 ./cmd/outpost && docker build -t outpost -f container/Dockerfile image`.
 
 **A failed release build** is run again once by the workflow **Retry failed release build** (`.github/retry-release.sh`),
-while `main` is still at that commit; it runs the tests again, so only a build that passes is published. A second failure
+while `main` is still at that commit; a failed build runs again with its tests, so only one that passes them is published. A second failure
 stays red. To try later, run **Build binaries** on `main` by hand.
 
 **Promotion and the lab.** `promote.yml` does not require the lab unless the repository variable

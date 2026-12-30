@@ -34,7 +34,7 @@ esac
 		calls                      []string
 	}{
 		{name: "passes the second time", main: "abc", attempt: "1", after: "2 completed success",
-			calls: []string{"rerun-failed-jobs", "release-check.yml", "issues/7/comments", "state=closed"}},
+			calls: []string{"rerun-failed-jobs", "release-check.yml", "container.yml", "issues/7/comments", "state=closed"}},
 		{name: "fails again", main: "abc", attempt: "1", after: "2 completed failure", fails: true, calls: []string{"rerun-failed-jobs"}},
 		{name: "never ends", main: "abc", attempt: "1", after: "2 in_progress null", fails: true, calls: []string{"rerun-failed-jobs"}},
 		{name: "main moved", main: "def", attempt: "1"},

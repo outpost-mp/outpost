@@ -2,8 +2,8 @@ name: Retry failed release build
 
 # A release build (build.yml) that fails would otherwise wait for the next night. This runs its failed jobs once more:
 # only after the first attempt, so a real fault still ends as a red run, and only while main is still at the commit that
-# failed, so an older commit never gets a newer version number. The second attempt is the whole job again, tests
-# included, so nothing is published that did not pass them. .github/retry-release.sh does the work and waits for it.
+# failed, so an older commit never gets a newer version number. A failed build job runs again from the start,
+# tests included; a failed sign job runs alone, after a build that passed them. .github/retry-release.sh does the work and waits for it.
 on:
   workflow_run:
     workflows: [Build binaries]
