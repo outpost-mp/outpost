@@ -192,7 +192,8 @@ jobs:
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
 
   gosec:
-    # Informational: only findings the change adds, compared with the commit before it (.github/gosec-new.sh). The whole
+    # Informational: findings on lines the change adds are shown as warnings on a green job (.github/gosec-new.sh); it is
+    # red only when gosec did not run. The promotion does not look at it. The whole
     # tree has hundreds of findings read as harmless in earlier security scans, so a full list would say nothing.
     if: github.event_name != 'schedule'
     runs-on: ubuntu-24.04
