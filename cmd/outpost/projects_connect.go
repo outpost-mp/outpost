@@ -80,7 +80,7 @@ func (c *Controller) handleConnectGit(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]string{"error": err.Error()})
 		return
 	}
-	if err := copyProjectFiles(p.repoDir(), tmp.repoDir()); err != nil {
+	if err := copyFilesBeside(p.repoDir(), tmp.repoDir()); err != nil {
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
 		return
 	}
@@ -109,10 +109,23 @@ func (c *Controller) handleConnectGit(w http.ResponseWriter, r *http.Request) {
 // copyProjectFiles copies every regular file of a project's folder from src to dst with its permission bits
 // (symlinks are left out, as everywhere in projects). Any file or folder it cannot copy is an error: the
 // caller may remove src afterwards.
-func copyProjectFiles(src, dst string) error {
+func copyProjectFiles(src, dst string) error { return copyFilesIn(src, dst, false) }
+
+// copyFilesBeside is copyProjectFiles into a fresh clone: whatever git would take for a .git folder stays behind, at any
+// depth, because the clone's own must not be replaced (its settings name commands and the address the token goes to).
+func copyFilesBeside(src, clone string) error { return copyFilesIn(src, clone, true) }
+
+func copyFilesIn(src, dst string, noGit bool) error {
 	return filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
+		}
+		if noGit && p != src && inGitDir(d.Name()) {
+			log.Printf("connecting to git: %s is git's own and was left out", p)
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
 		}
 		if !d.Type().IsRegular() {
 			return nil

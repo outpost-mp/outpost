@@ -109,11 +109,18 @@ func pickServer(all []workflowServer, name string) (workflowServer, error) {
 		return all[0], nil
 	}
 	var names []string
+	var like []workflowServer
 	for _, s := range all {
-		if strings.EqualFold(s.name, name) {
+		if s.name == name {
 			return s, nil
 		}
+		if strings.EqualFold(s.name, name) {
+			like = append(like, s)
+		}
 		names = append(names, s.name)
+	}
+	if len(like) == 1 { // a saved API may be named github, beside the project's own GitHub
+		return like[0], nil
 	}
 	return workflowServer{}, fmt.Errorf("there is no server %q here; the servers are: %s", clip(name, 60), strings.Join(names, ", "))
 }
@@ -178,7 +185,7 @@ func (pp *projectPulls) runWorkflowTool(call toolCall, resCap int, note func(str
 		sort.Strings(names)
 		fmt.Fprintf(&b, "Workflow files: %s\n", firstNonEmpty(clip(strings.Join(names, ", "), 2000), "none found"))
 	}
-	runs, err := s.Runs(ctx, branch, "")
+	runs, cut, err := s.Runs(ctx, branch, "")
 	if err != nil {
 		fmt.Fprintf(&b, "The runs could not be read: %v\n", err)
 	} else {
@@ -193,7 +200,9 @@ func (pp *projectPulls) runWorkflowTool(call toolCall, resCap int, note func(str
 				break
 			}
 		}
-		if shown == 0 {
+		if shown == 0 && cut > 0 {
+			fmt.Fprintf(&b, "none among the newest %d runs of the repository; older ones were not looked at\n", cut)
+		} else if shown == 0 {
 			b.WriteString("none\n")
 		}
 	}
@@ -300,14 +309,15 @@ func (pp *projectPulls) startWorkflow(s workflowServer, a workflowArgs, branch s
 }
 
 // otherChecks is what the project's other server ran on a commit, in one line ("" when there is none
-// or nothing ran there), and whether that is anything but all passed.
+// or nothing ran there), and whether that is anything but all passed. A list that was cut off is never all passed:
+// what is missing from it may have failed.
 func (pp *projectPulls) otherChecks(ctx context.Context, sha string) (string, bool) {
 	all := pp.c.workflowServers(pp.p, pp.uid)
 	if len(all) == 0 || all[0].name == "GitHub" {
 		return "", false
 	}
 	s := all[0]
-	runs, err := s.Runs(ctx, "", sha)
+	runs, cut, err := s.Runs(ctx, "", sha)
 	if err != nil {
 		return "On " + s.name + ": the runs could not be read", true
 	}
@@ -331,6 +341,12 @@ func (pp *projectPulls) otherChecks(ctx context.Context, sha string) (string, bo
 	}
 	if len(parts) > 6 {
 		parts = append(parts[:6], fmt.Sprintf("%d more", len(parts)-6))
+	}
+	if cut > 0 {
+		if len(parts) == 0 {
+			return fmt.Sprintf("On %s: unknown, no run of this commit is among the newest %d there", s.name, cut), true
+		}
+		return fmt.Sprintf("On %s: %s (only the newest %d runs there were looked at, so some may be missing)", s.name, strings.Join(parts, ", "), cut), true
 	}
 	if len(parts) == 0 {
 		return "", false

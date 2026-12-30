@@ -86,7 +86,7 @@ document.querySelectorAll('.mg-card').forEach((card) => {
     const b = e.target.closest('[data-mg]'); if (!b || b.disabled) return;
     const name = (mgApps.find((a) => a.id === app) || {}).name || app;
     const act = b.dataset.mg;
-    if (act === 'copy') { copyText(b.dataset.text); return; }
+    if (act === 'copy') { try { await copyText(b.dataset.text); toast('Copied'); } catch (e) { toast('Select the code and copy it'); } return; }
     if (act === 'disconnect' && !await askConfirm(`Disconnect the ${name} bot? Everyone's link ends and nothing more is sent. To use it again, connect a bot and link each account again.`, { ok: 'Disconnect', danger: true })) return;
     if (act === 'unlink' && !await askConfirm(b.dataset.user ? `Unlink ${b.dataset.name}'s ${name} account? It gets nothing more from Outpost.` : `Unlink your ${name} account? It gets nothing more from Outpost.`, { ok: 'Unlink', danger: true })) return;
     b.disabled = true;

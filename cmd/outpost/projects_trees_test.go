@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -259,6 +260,34 @@ func TestSwitchToTaskBranchesKeepsOldWork(t *testing.T) {
 	prepare(t, c, e)
 	if p.GitParked != "" {
 		t.Fatal("the files moved under a task at work")
+	}
+}
+
+// A CI fix of a task that works in the project's own files finds them again after they were parked on the base branch.
+func TestCIFixAfterTheFilesWereParked(t *testing.T) {
+	c, _ := headlessMux(t)
+	allowLocalGit = true
+	t.Cleanup(func() { allowLocalGit = false })
+	p, bare, _ := treeProject(t, c)
+	c.settings.AgentOff = true
+	c.inferStub = func(_ context.Context, _ string, spec InferenceSpec) (*InferenceOutput, error) {
+		if strings.Contains(spec.Messages[0].Content, "<<<FILE") && strings.Contains(spec.Messages[len(spec.Messages)-1].Content, "failing checks") {
+			return &InferenceOutput{Text: "<<<FILE old.txt>>>\nfixed\n<<<END>>>\n"}, nil
+		}
+		return nil, errors.New("stub")
+	}
+	old := gapTask(t, c, p, "task_old", "", "done")
+	old.repo, old.Planner, old.Plan = p.repoDir(), "node:n", &Plan{Title: "x"}
+	writeAt(t, filepath.Join(p.repoDir(), "old.txt"), "old\n")
+	c.exportRound(old, p)
+	sha := gitT(t, p.repoDir(), "rev-parse", "HEAD")
+	prepare(t, c, treeTask(t, c, p, "task_aaaaaa", "x"))
+	if p.GitParked == "" || readAt(t, filepath.Join(p.repoDir(), "old.txt")) != "missing" {
+		t.Fatal("the files were not parked")
+	}
+	c.ciFixRun(context.Background(), old, p, sha, old.Round, "build", "log", 0)
+	if hasEvent(old, "CI fix skipped") || p.GitParked != "" || gitT(t, bare, "show", defaultGitBranch+":old.txt") != "fixed" {
+		t.Fatalf("no fix: status %s, events %+v, parked %q, file %q", old.Status, old.Messages, p.GitParked, readAt(t, filepath.Join(p.repoDir(), "old.txt")))
 	}
 }
 
