@@ -270,6 +270,7 @@ func (t *Task) firstRequestLocked() bool {
 func (c *Controller) plannerPrompt(t *Task, budget int, want []string) string {
 	t.mu.Lock()
 	round, seeded, first := t.Round, t.Seeded, t.firstRequestLocked()
+	fixNote := t.FixNote
 	msgs := append([]TaskMessage(nil), t.Messages...)
 	t.mu.Unlock()
 	var b strings.Builder
@@ -309,6 +310,9 @@ func (c *Controller) plannerPrompt(t *Task, budget int, want []string) string {
 				fmt.Fprintf(&b, "- %s\n", strings.ReplaceAll(firstLine(e, 600), "\n", " "))
 			}
 			b.WriteString("\n")
+		}
+		if fixNote != "" {
+			fmt.Fprintf(&b, "The tests still failed when the last fix round ended. It reported (check it against the files, it may be wrong):\n%s\n\n", clip(oneLine(fixNote), maxFixSaid))
 		}
 		b.WriteString(plannerFiles(t.repoDir(), budget, want, roundRequestText(t)) + "\n")
 	}
