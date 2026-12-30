@@ -310,7 +310,7 @@ func smallRefusal(who, what string, status int, raw []byte) *ErrInfo {
 	}
 	_ = json.Unmarshal(raw, &er)
 	msg := firstNonEmpty(er.Error.Message, strings.TrimSpace(string(raw)))
-	if status == http.StatusServiceUnavailable || strings.HasSuffix(msg, "Compute error.") {
+	if status == http.StatusServiceUnavailable || cardFailed(msg) {
 		return errf("internal", true, "the %s server failed: %s", who, clip(msg, 300))
 	}
 	return errf("bad_request", false, "the %s model refused the %s: %s", who, what, clip(msg, 300))

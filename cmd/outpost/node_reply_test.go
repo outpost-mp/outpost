@@ -78,12 +78,16 @@ func TestUnreadableRepliesAreErrors(t *testing.T) {
 		"a web page":     {"<!DOCTYPE html>\n<html><body>It works!</body></html>\n", "not an answer", true},
 		"only torn ones": {"data: {\"choi\n\ndata: {\"cho\n\ndata: [DONE]\n\n", "not an answer", true},
 		"a bare error":   {piece("Half. ") + `data: {"error":"CUDA out of memory"}` + "\n\n", "CUDA out of memory", false},
+		"a dropped call": {`data: {"error":{"code":500,"message":"Invalid diff: now finding less tool calls!\n  Previous (1):\n    - name: 'save', args: '{\"secret\": 1}'\n"}}` + "\n\n", "Invalid diff: now finding less tool calls!", false},
 		"error, whole":   {`{"error":{"message":"no such model"}}`, "no such model", false},
 		"nothing at all": {"", errModelStopped, true},
 	} {
 		out, e, _, _ := readReply(chatStreamOpts{}, strings.NewReader(tc.body))
 		if out != nil || e == nil || !strings.Contains(e.Message, tc.want) || e.Retryable != tc.retry || isNodeProblem(e) != tc.retry {
 			t.Errorf("%s: %+v, %+v", name, out, e)
+		}
+		if e != nil && strings.Contains(e.Message, "secret") {
+			t.Errorf("%s: the error repeats what the model wrote: %s", name, e.Message)
 		}
 	}
 }

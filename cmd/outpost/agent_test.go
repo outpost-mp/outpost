@@ -595,6 +595,24 @@ func TestLlamaChatStreamsReasoning(t *testing.T) {
 
 const parseErrText = `llama-server 500 Internal Server Error: Failed to parse tool call arguments as JSON: [json.exception.parse_error.101] parse error at line 1, column 6307: syntax error while parsing value - invalid string: missing closing quote`
 
+func TestAgentAsksAgainForADroppedToolCall(t *testing.T) {
+	tk := agentTask(t, nil)
+	a := (&Controller{}).newAgent(tk, "", "Fix", "sys", "go", "", []agentTool{toolWriteFile})
+	n := 0
+	a.step = func(ctx context.Context, req llmRequest) (*llmResponse, error) {
+		switch n++; n {
+		case 1: // as it reached the controller from a node before this was cut short
+			return nil, errf("inference_failed", false, "model server: Invalid diff: now finding less tool calls!\n  Previous (1):\n    - name: 'write_file', args: '{'")
+		case 2:
+			return &llmResponse{Calls: []toolCall{call("a", "write_file", `{"path":"x.py","content":"a = 1"}`)}}, nil
+		}
+		return &llmResponse{Text: "done"}, nil
+	}
+	if err := a.loop(context.Background()); err != nil || n != 3 || len(a.Written) != 1 {
+		t.Fatalf("%v after %d steps, wrote %v", err, n, a.Written)
+	}
+}
+
 func TestAgentRetriesCutOffToolCall(t *testing.T) {
 	tk := agentTask(t, nil)
 	c := &Controller{}

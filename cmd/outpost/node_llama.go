@@ -321,6 +321,8 @@ type llamaMgr struct {
 	portTries int   // times that happened since the load began
 	telling   int   // epoch of the load that still has to report how it ended: a start that fails meanwhile is its to report (notStarted)
 
+	failed string // the last request's 500, "" once one was answered (failsAgain)
+
 	collapses  int       // answers of a pooled model in a row that ended in endless repeats (node_poolcollapse.go)
 	collapsing int       // what is known of that: collapseLooking, collapseModel, or 0
 	reloadedAt time.Time // when it was last started again for that
@@ -730,6 +732,7 @@ func (l *llamaMgr) loadWith(ml ModelLoad, want int, waiting bool) bool {
 		}
 	}
 	l.n.applyKeepFreeTo(&ml, rt)
+	l.n.leaveOthersMemory(&ml, rt)
 	// Settings chosen here, not by the user (the draft model, an 8-bit cache), are tried first;
 	// if llama-server will not start with them, the load is repeated without them.
 	plain := ml
@@ -1588,7 +1591,7 @@ func (l *llamaMgr) chatT(ctx context.Context, spec InferenceSpec, emit func(reas
 	st, slot := l.kvAcquire(ctx, spec.KV)
 	if st == nil {
 		out, e := l.chatSlot(ctx, spec, emit, prog, tool, nil, -1)
-		return out, l.afterComputeError(e, nil, -1)
+		return out, l.afterServerError(out, e, nil, -1)
 	}
 	var last promptProgress
 	out, e := l.chatSlot(ctx, spec, emit, func(p promptProgress) {
@@ -1597,7 +1600,7 @@ func (l *llamaMgr) chatT(ctx context.Context, spec InferenceSpec, emit func(reas
 			prog(p)
 		}
 	}, tool, st, slot)
-	e = l.afterComputeError(e, st, slot) // while the slot is still this request's
+	e = l.afterServerError(out, e, st, slot) // while the slot is still this request's
 	l.kvRelease(st, slot, out, last)
 	return out, e
 }
@@ -1936,7 +1939,9 @@ func readChatStream(outer, ctx context.Context, cancelReq context.CancelFunc, bo
 			}
 			// The model's own refusal (context full, bad request): not a node
 			// problem, so it is not retried elsewhere; the error carries its words.
-			return nil, errf("inference_failed", false, "model server: %s", firstNonEmpty(said, "error in the answer stream"))
+			e := errf("inference_failed", false, "model server: %s", firstNonEmpty(said, "error in the answer stream"))
+			e.fault = streamFault(chunk.Error)
+			return nil, e
 		}
 		if chunk.Progress != nil {
 			if chunk.Progress.Total > 0 {
