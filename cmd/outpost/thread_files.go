@@ -45,15 +45,23 @@ func filesForThread(msgs []ChatMsg, brief string) threadFiles {
 		return f
 	}
 	seen := map[string]bool{}
-	for _, i := range ownExchange(msgs) { // none when it is a report Outpost wrote
-		for _, d := range msgs[i].Docs {
-			if name := strings.ToLower(d.Name); !seen[name] || i == last {
-				f.docs = append(f.docs, d)
+	own := ownExchange(msgs)             // none when it is a report Outpost wrote
+	for j := len(own) - 1; j >= 0; j-- { // newest first: it wins a name, and a place within the limits of one message
+		m := msgs[own[j]]
+		for k := len(m.Docs) - 1; k >= 0; k-- {
+			if name := strings.ToLower(m.Docs[k].Name); !seen[name] && len(f.docs) < maxChatDocs {
+				f.docs = append(f.docs, m.Docs[k])
 				seen[name] = true
 			}
 		}
-		f.images = append(f.images, msgs[i].Images...)
+		for k := len(m.Images) - 1; k >= 0; k-- {
+			if len(f.images) < maxTaskImages {
+				f.images = append(f.images, m.Images[k])
+			}
+		}
 	}
+	slices.Reverse(f.docs) // back to the order they were attached in
+	slices.Reverse(f.images)
 	lower := strings.ToLower(brief)
 	wantPictures := len(f.images) == 0 && pictureWordRe.MatchString(brief)
 	for i, back := last, 0; i >= 0; i-- {
@@ -140,6 +148,9 @@ func (c *Controller) paidProvider(p *Project, node, uid string) string {
 		return ""
 	}
 	planner, _, _, _, _ := c.projectPlanner(p, uid)
+	if strings.HasPrefix(planner, "node:") {
+		return "" // the planner's node cannot be used now, which is no reason to call it paid
+	}
 	return firstNonEmpty(planner, "paid")
 }
 

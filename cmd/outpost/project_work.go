@@ -246,10 +246,10 @@ func (c *Controller) postStatus(chatID string, items []threadReport) {
 	})
 }
 
-// postWhenFree puts a message from Outpost in a chat once nothing is being answered there. make is asked for it each
+// postWhenFree puts a message from Outpost in a chat once nothing is being answered there, however long that takes. make is asked for it each
 // time, without a lock held; nil means there is nothing to say any more.
 func (c *Controller) postWhenFree(chatID string, make func() *ChatMsg) {
-	for start := time.Now(); time.Since(start) < continueWait; time.Sleep(continuePoll) {
+	for ; ; time.Sleep(continuePoll) {
 		ch, m := c.getChat(chatID), make()
 		if ch == nil || m == nil {
 			return

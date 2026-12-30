@@ -16,7 +16,8 @@ import (
 // maxAutoSteps is how many Outpost-written continuations may follow one message of the owner's.
 const maxAutoSteps = 5
 
-// How often and how long an Outpost message tries to reach a conversation that is busy. One research run alone may take 45 minutes.
+// How often an Outpost message tries to reach a conversation that is busy, and how long one for a thread does before
+// the project chat is told instead. One for the project chat itself waits until it is free. One research run alone may take 45 minutes.
 var continuePoll, continueWait = 3 * time.Second, 2 * time.Hour
 
 const continueAsk = "Carry on with the owner's original request using this. If the next step is clear, start it (a task or research); ask the owner only if a real decision is left, and if everything is done, say so briefly."
@@ -56,16 +57,20 @@ func (c *Controller) continueProject(chatID, label, text string, outside bool) {
 }
 
 // continueProjectStatus is continueProject with a status list shown on the message (project_status_post.go). It is false
-// when the model has answered maxAutoSteps such messages in a row, so this one was not posted.
+// when this one was not posted and somebody has still to be told: the model has answered maxAutoSteps such messages in
+// a row, or a thread stayed busy for continueWait.
 func (c *Controller) continueProjectStatus(chatID, label, text string, outside bool, status *StatusPost) bool {
 	ch := c.getChat(chatID)
-	if ch == nil || ch.ProjectID == "" || c.getProject(ch.ProjectID) == nil {
+	if ch == nil {
 		return true
 	}
-	for start := time.Now(); time.Since(start) < continueWait; time.Sleep(continuePoll) {
-		gone := c.getProject(ch.ProjectID) == nil
+	for start := time.Now(); ; time.Sleep(continuePoll) {
+		pid := ch.projectID() // read again: the chat may have been moved
+		if pid == "" || c.getProject(pid) == nil {
+			return true
+		}
 		ch.mu.Lock()
-		if gone || ch.deleted { // removed while this waited
+		if ch.deleted || c.accountOff(ch.Owner) { // removed while this waited, or nothing answers in its name
 			ch.mu.Unlock()
 			return true
 		}
@@ -79,10 +84,13 @@ func (c *Controller) continueProjectStatus(chatID, label, text string, outside b
 			c.beginAnswerLocked(ch, nil, 0)
 			return true
 		}
+		thread := ch.ParentID != ""
 		ch.mu.Unlock()
+		if thread && time.Since(start) >= continueWait {
+			log.Printf("project chat %s: %q not posted: the thread stayed busy", chatID, label)
+			return false
+		}
 	}
-	log.Printf("project chat %s: %q not posted: the chat stayed busy", chatID, label)
-	return true
 }
 
 // tellNotSent says in the project chat that a message to a thread was never delivered. The owner believes it was sent, so
@@ -99,11 +107,14 @@ func (c *Controller) taskFinishedToChat(t *Task) {
 	t.mu.Lock()
 	chat, from, round, status, title, id := t.ChatID, t.FromChat, t.Round, t.Status, t.Title, t.ID
 	t.mu.Unlock()
-	if chat == "" || round != 1 {
+	if chat == "" {
 		return
 	}
-	if ch := c.getChat(chat); !from && (ch == nil || ch.parentID() == "") {
-		return // started with the Task choice outside a thread: its card shows how it ended
+	// The thread's model carries on only from the first round of a task it started; how any other round in a thread
+	// ended goes straight to the project chat.
+	carryOn := from && round <= 1
+	if ch := c.getChat(chat); !carryOn && (ch == nil || ch.parentID() == "") {
+		return // outside a thread the task's card shows how it ended
 	}
 	label := "Task finished: " + title
 	if status != "done" {
@@ -114,7 +125,7 @@ func (c *Controller) taskFinishedToChat(t *Task) {
 		ch.mu.Lock()
 		project, parent, thTitle := ch.ParentID == "", ch.ParentID, ch.Title
 		ch.mu.Unlock()
-		if !project && !from { // the owner chose Task: the project chat says how it ended, the thread's model is not asked too
+		if !project && !carryOn { // the owner chose Task or asked for more: the project chat says how it ended, the thread's model is not asked too
 			body := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(strings.TrimPrefix(digest, "[From Outpost, not the owner] ")), continueAsk))
 			c.addReport(parent, threadReport{id: chat, title: thTitle, text: body, outside: outside, worked: true})
 			return

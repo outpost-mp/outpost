@@ -292,6 +292,9 @@ func (c *Controller) projectThreadsState(p *Project, uid string) string {
 			r.doing = threadDoingLocked(ch, time.Now())
 		} else if w := works[ch.ID]; w.needs || w.working {
 			r.doing = w.line
+			if w.outside {
+				r.doing = threadLastOutside
+			}
 		}
 		for i := len(ch.Messages) - 1; i >= 0; i-- {
 			if m := ch.Messages[i]; m.Role == "assistant" && m.Error == "" && m.Text != "" {

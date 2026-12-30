@@ -386,6 +386,7 @@ func (c *Controller) handleChatMeta(w http.ResponseWriter, r *http.Request) {
 	if req.Project != nil && ch.ProjectID != *req.Project {
 		movedFrom = ch.ProjectID
 		ch.ProjectID = *req.Project
+		ch.ParentID, ch.Resolved, ch.Pinned = "", false, false // only a thread whose project chat is gone gets here with any
 		if ch.ProjectID != "" {
 			ch.Archived = false // a project conversation is never archived
 		}

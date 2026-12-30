@@ -157,10 +157,14 @@ func (c *Controller) catchUp(ch *Chat, since, now time.Time) bool {
 		}
 	}
 	at, below := "", false
+	var old CatchUp // one that already stands where this one goes, and whose lines must not go with it
 	if len(fold) > 0 {
 		at = fold[0]
 	} else if n := len(ch.Messages); n > 0 {
 		at, below = ch.Messages[n-1].ID, true
+		if cu := ch.Messages[n-1].Catch; cu != nil {
+			old = *cu
+		}
 	}
 	ch.mu.Unlock()
 	p := c.getProject(pid)
@@ -186,6 +190,18 @@ func (c *Controller) catchUp(ch *Chat, since, now time.Time) bool {
 		}
 		th.mu.Unlock()
 	}
+	if posts < 2 && untold == 0 {
+		return false
+	}
+	if old.Post != nil {
+		fold, since, below = old.Fold, old.Since, old.Below
+		for _, si := range old.Post.Items {
+			note(si)
+			if lines[si.ID] == "" && si.State == "done" {
+				lines[si.ID] = si.Line
+			}
+		}
+	}
 	var items []threadReport
 	for _, x := range ids {
 		if tasks[x] {
@@ -204,9 +220,6 @@ func (c *Controller) catchUp(ch *Chat, since, now time.Time) bool {
 			th.mu.Unlock()
 			items = append(items, r)
 		}
-	}
-	if posts < 2 && untold == 0 {
-		return false
 	}
 	post := c.statusPostFor(id, items)
 	if post == nil {
@@ -241,6 +254,7 @@ func (c *Controller) noticeLater(mainID string) {
 
 // noticeAtStart does it for every project chat after a start: the timers did not survive it.
 func (c *Controller) noticeAtStart() {
+	c.resumeWaiting() // here because this is what a start runs for project chats
 	_, wait := awayTimes()
 	time.Sleep(wait)
 	for _, ch := range c.allChats() {

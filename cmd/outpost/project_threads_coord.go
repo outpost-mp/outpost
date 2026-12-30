@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"log"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -252,6 +253,13 @@ func (c *Controller) sendToThreads(p *Project, parentID, uid string, sends []toT
 	return ids, strings.Join(notes, "; ")
 }
 
+// queuedMsg is a message that waits for a thread, as it is saved: with the paid service its files came from, which a
+// message itself does not keep.
+type queuedMsg struct {
+	ChatMsg
+	FilesFrom string `json:"files_from,omitempty"`
+}
+
 // queueToThread adds a user message to a thread and answers it. A thread that is busy answering
 // something else gets it when that is done, in the background (waiting as long as continueProject does).
 // Several waiting messages arrive in the order they were sent, each after the answer to the one before.
@@ -263,18 +271,45 @@ func (c *Controller) queueToThread(th *Chat, msg ChatMsg) {
 		c.dropChatFiles(th.ID) // files copied for this message may have made the folders again
 		return
 	}
-	th.queued = append(th.queued, msg)
-	if len(th.queued) > 1 { // the one before it is still waiting, and brings this one along
-		th.mu.Unlock()
-		return
-	}
+	th.Queued = append(th.Queued, queuedMsg{msg, msg.filesFrom})
+	th.saveLocked()
+	first := len(th.Queued) == 1 // otherwise the one before it is still waiting, and brings this one along
 	th.mu.Unlock()
-	if !c.deliverQueued(th) {
-		go func() {
-			for !c.deliverQueued(th) {
-				time.Sleep(continuePoll)
+	if first && !c.deliverQueued(th) {
+		go c.keepDelivering(th)
+	}
+}
+
+func (c *Controller) keepDelivering(th *Chat) {
+	for !c.deliverQueued(th) {
+		time.Sleep(continuePoll)
+	}
+}
+
+// resumeWaiting takes up after a start what waited when the controller stopped: messages for busy threads, and reports
+// that had not reached their project chat.
+func (c *Controller) resumeWaiting() {
+	for _, ch := range c.allChats() {
+		ch.mu.Lock()
+		id, queued, kept := ch.ID, len(ch.Queued), slices.Clone(ch.Unreported)
+		ch.mu.Unlock()
+		if queued > 0 {
+			go c.keepDelivering(ch)
+		}
+		for _, k := range kept {
+			r := threadReport{id: k.ID, title: k.Title, text: k.Text, errText: k.ErrText, outside: k.Outside, needs: k.Needs, worked: k.Worked}
+			if k.Task != "" {
+				if r.task = c.getTask(k.Task); r.task == nil {
+					continue // deleted means gone
+				}
+			} else if c.getChat(k.ID) == nil {
+				continue
 			}
-		}()
+			c.addReport(id, r)
+		}
+		if len(kept) > 0 {
+			c.keepReports(id) // without what was deleted
+		}
 	}
 }
 
@@ -291,19 +326,20 @@ func (c *Controller) deliverQueued(th *Chat) (done bool) {
 		return false
 	}
 	if th.deleted {
-		if len(th.queued) > 0 {
+		if len(th.Queued) > 0 {
 			defer c.dropChatFiles(th.ID)
 		}
-		th.queued = nil
+		th.Queued = nil
 	}
-	if len(th.queued) == 0 {
+	if len(th.Queued) == 0 {
 		th.mu.Unlock()
 		return true
 	}
-	msg := th.queued[0]
+	msg := th.Queued[0].ChatMsg
+	msg.filesFrom = th.Queued[0].FilesFrom
 	if th.Busy == "" {
-		th.queued = th.queued[1:]
-		done = len(th.queued) == 0
+		th.Queued = th.Queued[1:]
+		done = len(th.Queued) == 0
 		msg.At = time.Now()
 		if (len(msg.Docs) > 0 || len(msg.Images) > 0) && !filesAllowed(msg.filesFrom, to) {
 			th.dropMsgFiles(msg)
@@ -318,13 +354,14 @@ func (c *Controller) deliverQueued(th *Chat) (done bool) {
 		th.mu.Unlock()
 		return false
 	}
-	th.queued = th.queued[1:]
-	done = len(th.queued) == 0
+	th.Queued = th.Queued[1:]
+	done = len(th.Queued) == 0
 	parent, title := th.ParentID, th.Title
 	th.dropMsgFiles(msg)
 	if len(msg.Docs) > 0 || len(msg.Images) > 0 {
 		msg.Text += "\n\n(Its attached files were not delivered either.)"
 	}
+	th.saveLocked()
 	th.mu.Unlock()
 	// The answer already said it was sent, so say in the project chat that it was not.
 	log.Printf("project chat %s: a message to thread %s was not delivered: the thread stayed busy", parent, th.ID)
@@ -452,6 +489,61 @@ func (c *Controller) retryThread(th *Chat, msg ChatMsg) bool {
 	return true
 }
 
+// keptReport is a threadReport as the project chat's file keeps it until the chat has been told.
+type keptReport struct {
+	ID      string `json:"id"`
+	Title   string `json:"title,omitempty"`
+	Text    string `json:"text,omitempty"`
+	ErrText string `json:"error,omitempty"`
+	Outside bool   `json:"outside,omitempty"`
+	Needs   bool   `json:"needs,omitempty"`
+	Worked  bool   `json:"worked,omitempty"`
+	Task    string `json:"task,omitempty"`
+}
+
+// keepReports saves with the project chat what it has still to be told: the batch being collected and those on their
+// way. The chat's lock is taken first, then the batches', so that the last save has the newest list. No lock is held by
+// the caller.
+func (c *Controller) keepReports(parent string) {
+	ch := c.getChat(parent)
+	if ch == nil {
+		return
+	}
+	ch.mu.Lock()
+	defer ch.mu.Unlock()
+	var kept []keptReport
+	at := map[string]int{}
+	add := func(b *threadBatch) {
+		for _, it := range b.items {
+			k := keptReport{ID: it.id, Title: it.title, Text: it.text, ErrText: it.errText, Outside: it.outside, Needs: it.needs, Worked: it.worked}
+			if it.task != nil {
+				k.Task = it.id // a task's report goes by the task's id
+			}
+			if i, ok := at[it.id]; ok {
+				kept[i] = k
+				continue
+			}
+			at[it.id] = len(kept)
+			kept = append(kept, k)
+		}
+	}
+	threadReports.Lock()
+	for b, to := range threadReports.way {
+		if to == parent {
+			add(b)
+		}
+	}
+	if b := threadReports.m[parent]; b != nil {
+		add(b)
+	}
+	threadReports.Unlock()
+	if len(kept) == 0 && len(ch.Unreported) == 0 {
+		return
+	}
+	ch.Unreported = kept
+	ch.saveLocked()
+}
+
 // addReport puts one finished thread or task into its project chat's batch, starting the batch's timer.
 func (c *Controller) addReport(parent string, r threadReport) {
 	threadReports.Lock()
@@ -477,6 +569,7 @@ func (c *Controller) addReport(parent string, r threadReport) {
 		time.AfterFunc(min(threadNeedsWindow, threadReportWindow), func() { c.flushThreadReports(parent) })
 	}
 	threadReports.Unlock()
+	c.keepReports(parent)
 }
 
 // flushThreadReports posts the batch, or holds it for another window while other threads or tasks of
@@ -517,9 +610,13 @@ func (c *Controller) flushThreadReports(parent string) {
 	threadReports.way[b] = parent
 	threadReports.Unlock()
 	defer func() {
+		if p := recover(); p != nil { // running after a fault (crash.go)
+			defer crashAfterCleanup("flushThreadReports", p)()
+		}
 		threadReports.Lock()
 		delete(threadReports.way, b)
 		threadReports.Unlock()
+		c.keepReports(parent) // only now: a stop before this tells it a second time, not never
 	}()
 	post = c.statusPostFor(parent, items)
 	if post != nil && post.Needs+post.Failed > 0 {
@@ -644,7 +741,7 @@ func (c *Controller) threadTranscript(p *Project, uid, ref string) string {
 		marked = marked || m.Outside
 	}
 	th.mu.Unlock()
-	if marked {
+	if marked || works[id].outside {
 		b.WriteString("\n" + threadOutsideNote + "\n")
 	}
 	b.WriteString(c.threadTasksText(p, uid, id))
