@@ -34,13 +34,14 @@ type poolTry struct{ main, build string }
 
 // poolRun is what one pooled load tells its caller about the build (loadPipeline).
 type poolRun struct {
-	force string // load on this build, whatever is out
-	build string // what it loaded on; "" when it did not get that far
-	good  string // the build to try when that one fails; "" when there is none
-	once  bool   // with force: for this load only, the pool goes on knowing the other build
-	kept  bool   // it stayed on the build it knew, and good is the newer one that failed in a pool before
-	done  func() // ends the note that this pool tries a build first; nil when there is none
-	stage string // how far it got: "" (nothing sent yet), "install", "helpers", "files", "load"
+	force string    // load on this build, whatever is out
+	need  llamaNeed // what the model asks of the build (model_needs.go)
+	build string    // what it loaded on; "" when it did not get that far
+	good  string    // the build to try when that one fails; "" when there is none
+	once  bool      // with force: for this load only, the pool goes on knowing the other build
+	kept  bool      // it stayed on the build it knew, and good is the newer one that failed in a pool before
+	done  func()    // ends the note that this pool tries a build first; nil when there is none
+	stage string    // how far it got: "" (nothing sent yet), "install", "helpers", "files", "load"
 }
 
 func (c *Controller) poolFailed(build string) string {
@@ -112,6 +113,17 @@ func (c *Controller) poolBuildNow(ctx context.Context, main string, members []st
 		rels, _ := c.latestReleases(ctx, false)
 		if len(variants) == 0 || !c.releaseHasAll(ctx, rels, variants, good, false) {
 			return build
+		}
+	}
+	if have, ok := llamaNumber(good); ok && have < pr.need.top() {
+		switch {
+		case have < pr.need.load:
+			return build // the model cannot load on the older one: there is nothing to go back to
+		case failed == "":
+			if n, known := llamaNumber(build); !known || n >= pr.need.pictures {
+				pr.good = good // pictures need build; when it fails here, the model loads without them
+				return build
+			}
 		}
 	}
 	if own == "" && good == shared {

@@ -519,12 +519,15 @@ func (c *Controller) loadPipelineOn(ctx context.Context, id string, ml ModelLoad
 	if m.Format == modelFormatHF { // a Hugging Face folder model: vLLM, not llama.cpp (controller_vllm.go)
 		return c.loadVLLMPipeline(ctx, id, m, ml)
 	}
-	if err := c.buildRefusal(ctx, id, ml.Name); err != nil {
+	c.mu.Lock()
+	pool := append([]string(nil), n.Pool...)
+	c.mu.Unlock()
+	if err := c.buildRefusal(ctx, id, ml.Name, pool...); err != nil {
 		return err // before anything is downloaded
 	}
 	// 1. llama.cpp (one build across a pool, so the RPC protocol matches)
 	c.mu.Lock()
-	pool := append([]string(nil), n.Pool...)
+	pool = append([]string(nil), n.Pool...) // read again: the look at the releases takes a while, and an unload ends a pool
 	if len(pool) > 0 && !n.PoolDue {
 		n.PoolDue = true
 		c.saveNodesSoonLocked()
@@ -551,7 +554,16 @@ func (c *Controller) loadPipelineOn(ctx context.Context, id string, ml ModelLoad
 		if build, err = c.poolBuild(ctx, members); err != nil {
 			return err
 		}
-		build = c.poolBuildHere(ctx, members, build)
+		pr.need = c.poolNeed(ml.Name)
+		if build, err = c.poolBuildFor(ctx, members, ml.Name, build, pr.need); err != nil {
+			return err
+		}
+		if here := c.poolBuildHere(ctx, members, build); here != build {
+			// Offline: what all members run, unless the model cannot load on it.
+			if n, ok := llamaNumber(here); !ok || n >= pr.need.load {
+				build = here
+			}
+		}
 		build = c.poolBuildNow(ctx, id, members, build, pr)
 	}
 	pr.build, pr.stage = build, "install"
