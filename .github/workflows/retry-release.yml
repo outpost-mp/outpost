@@ -1,0 +1,38 @@
+name: Retry failed release build
+
+# A release build (build.yml) that fails would otherwise wait for the next night. This runs its failed jobs once more:
+# only after the first attempt, so a real fault still ends as a red run, and only while main is still at the commit that
+# failed, so an older commit never gets a newer version number. The second attempt is the whole job again, tests
+# included, so nothing is published that did not pass them. .github/retry-release.sh does the work and waits for it.
+on:
+  workflow_run:
+    workflows: [Build binaries]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  actions: write
+  contents: read
+  issues: write
+
+jobs:
+  retry:
+    if: >-
+      (github.event.workflow_run.conclusion == 'failure' || github.event.workflow_run.conclusion == 'timed_out') &&
+      github.event.workflow_run.run_attempt == 1 &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.event != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github/retry-release.sh
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Run the failed jobs once more
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ github.event.workflow_run.id }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        run: sh .github/retry-release.sh "$RUN" "$SHA"

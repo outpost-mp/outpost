@@ -64,6 +64,10 @@ release, checks them against `SHA256SUMS.sig` (`.github/release-programs.sh`), b
 makes the package private: make it public once in the package's settings on GitHub. To build an image yourself:
 `CGO_ENABLED=0 go build -o image/outpost-linux-amd64 ./cmd/outpost && docker build -t outpost -f container/Dockerfile image`.
 
+**A failed release build** is run again once by the workflow **Retry failed release build** (`.github/retry-release.sh`),
+while `main` is still at that commit; it runs the tests again, so only a build that passes is published. A second failure
+stays red. To try later, run **Build binaries** on `main` by hand.
+
 **Promotion and the lab.** `promote.yml` does not require the lab unless the repository variable
 `OUTPOST_REQUIRE_LAB` is `true`. To use it, put the secret `OUTPOST_GITHUB_STATUS_TOKEN` (a fine-grained GitHub token for this
 repository only, "Commit statuses: Read and write") on the lab's Gitea. The lab then marks a dev build's commit `lab/features`
