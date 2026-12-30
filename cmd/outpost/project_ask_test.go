@@ -18,6 +18,7 @@ func TestSplitAsk(t *testing.T) {
 		{"list marks", "Which one?\n- A: Blue\n- B: Green\n- C: Something else", "", "Which one?", []string{"Blue", "Green", "Something else"}, ""},
 		{"question last", "Two ways:\nA. Fast\nB. Safe (recommended)\n\nWhich do you want?", "Two ways:", "Which do you want?", []string{"Fast", "Safe"}, "Safe"},
 		{"closing question", "Two ways:\nA. Fast\nB. Safe\n\nWhat's your call?", "Two ways:", "What's your call?", []string{"Fast", "Safe"}, ""},
+		{"one choice", "The file is old.\n\nShall I delete it?\nA. Delete it", "The file is old.", "Shall I delete it?", []string{"Delete it"}, ""},
 		{"a closing paragraph", "Two formats work.\n\nWhich one?\nA. JSON\nB. CSV\n\nI read \"the results\" as what the command prints. I'll start once you've picked.", "Two formats work.\n\nI read \"the results\" as what the command prints. I'll start once you've picked.", "Which one?", []string{"JSON", "CSV"}, ""},
 	} {
 		rest, q, ok := splitAsk(x.text)
@@ -31,7 +32,6 @@ func TestSplitAsk(t *testing.T) {
 	for _, s := range []string{
 		"What changed?\n- the parser\n- the tests",      // a heading and what follows it
 		"Should I go on?",                               // no choices
-		"Which one?\nA. Only this",                      // one is no choice
 		"Which one?\nA. This\nC. That",                  // not in order
 		"I did it:\nA. First\nB. Second",                // no question
 		"Which one?\nA. This\nB. That\n\nI took A now.", // it answered itself
