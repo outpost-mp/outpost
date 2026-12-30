@@ -267,6 +267,8 @@ func TestInstructionsRememberOtherWriters(t *testing.T) {
 	m.HandleFunc("POST /api/projects/{id}", c.handleUpdateProject)
 	m.HandleFunc("POST /api/projects/{id}/suggestions/{sid}/{act}", c.handleProjectSuggestion)
 	m.HandleFunc("POST /api/memory/suggestion", c.handleMemorySuggestion)
+	m.HandleFunc("POST /api/projects/{id}/duplicate", c.handleDuplicateProject)
+	m.HandleFunc("POST /api/projects", c.handleCreateProject)
 	cookies := map[string]string{adminID: signedIn(c, adminID), "u2": signedIn(c, "u2")}
 	post := func(uid string, signed bool, path, body string) {
 		t.Helper()
@@ -316,12 +318,17 @@ func TestInstructionsRememberOtherWriters(t *testing.T) {
 	}{
 		{"the owner", func() { post(adminID, true, at, save("Use SQLite.")) }, true},
 		{"an editor", func() { post("u2", true, at, save("Use Postgres.")) }, false},
+		{"the owner sends it as it stands", func() { post(adminID, true, at, save("Use Postgres.")) }, true},
+		{"an editor sends it as it stands", func() { post("u2", true, at, save("Use Postgres.")) }, true},
+		{"an editor changes it", func() { post("u2", true, at, save("Use Postgres now.")) }, false},
 		{"the owner saves something else", func() { post(adminID, true, at, `{"fix_rounds":2}`) }, false},
 		{"the owner adds a suggestion", func() { suggest(adminID, "Use tabs.") }, false},
 		{"the owner saves it whole", func() { post(adminID, true, at, save("Use Postgres here.")) }, true},
 		{"the owner adds a rule", func() { rule(adminID, "Use spaces.") }, true},
 		{"an editor adds a rule", func() { rule("u2", "Use nothing.") }, false},
+		{"the owner adds a rule to that", func() { rule(adminID, "Use spaces.") }, false},
 		{"the owner again", func() { post(adminID, true, at, save("Use SQLite.")) }, true},
+		{"the owner adds a suggestion to their own", func() { suggest(adminID, "Use tabs.") }, true},
 		{"an editor adds a suggestion", func() { suggest("u2", "Use both.") }, false},
 		{"the owner once more", func() { post(adminID, true, at, save("Use SQLite now.")) }, true},
 		{"a script of the owner's", func() { post(adminID, false, at, save("Use Postgres.")) }, false},
@@ -329,5 +336,22 @@ func TestInstructionsRememberOtherWriters(t *testing.T) {
 		if x.do(); given() != x.want {
 			t.Errorf("%s: given %v, want %v", x.name, !x.want, x.want)
 		}
+	}
+	others := func(name string) bool {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		for _, x := range c.projects {
+			if x.Name == name {
+				return x.InstrOthers
+			}
+		}
+		t.Fatal("no project " + name)
+		return false
+	}
+	post(adminID, true, at+"/duplicate", "")
+	post(adminID, false, "/api/projects", `{"name":"by script","instructions":"Use SQLite."}`)
+	post(adminID, true, "/api/projects", `{"name":"by hand","instructions":"Use SQLite."}`)
+	if !others(copyName(p.Name)) || !others("by script") || others("by hand") {
+		t.Error("the copy, or a new project")
 	}
 }

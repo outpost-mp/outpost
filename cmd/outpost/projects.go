@@ -487,6 +487,8 @@ type projectReq struct {
 	GitPR         *bool    `json:"git_pr"`
 	GitTasks      *bool    `json:"git_tasks"` // a branch for each task
 	Pinned        *bool    `json:"pinned"`
+
+	byOwner bool // ownerByHand, set by the handler
 }
 
 // apply copies the request onto p (the git URL is only set at creation). Secrets are encrypted.
@@ -531,7 +533,11 @@ func (c *Controller) applyProjectReq(p *Project, req projectReq) error {
 		p.NodeLabel = normLabel(*req.NodeLabel)
 	}
 	if req.Instr != nil {
+		was := p.Instructions
 		p.Instructions = clipInstructions(*req.Instr)
+		if req.byOwner || p.Instructions != was { // in one step with the text; sent again by the owner as it is, it is theirs too
+			p.instrWrittenLocked(req.byOwner, true)
+		}
 	}
 	if req.GitBranch != nil {
 		p.GitBranch = strings.TrimSpace(*req.GitBranch)
@@ -602,11 +608,11 @@ func (c *Controller) handleCreateProject(w http.ResponseWriter, r *http.Request)
 		writeJSON(w, 400, map[string]string{"error": err.Error()})
 		return
 	}
+	req.byOwner = c.ownerByHand(r, p)
 	if err := c.applyProjectReq(p, req); err != nil {
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
 		return
 	}
-	p.instrWrittenLocked(c.ownerByHand(r, p), true) // (nobody else has p yet)
 	if err := os.MkdirAll(p.dir, 0o700); err != nil {
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
 		return
@@ -754,16 +760,13 @@ func (c *Controller) handleUpdateProject(w http.ResponseWriter, r *http.Request)
 			return
 		}
 	}
+	req.byOwner = c.ownerByHand(r, p)
 	if err := c.applyProjectReq(p, req); err != nil {
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
 		return
 	}
-	byOwner := c.ownerByHand(r, p)
 	p.mu.Lock()
 	instrChanged, plannerChanged, newPlanner := p.Instructions != oldInstr, p.Planner != oldPlanner, p.Planner
-	if instrChanged {
-		p.instrWrittenLocked(byOwner, true)
-	}
 	p.mu.Unlock()
 	if err := p.save(); err != nil {
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
