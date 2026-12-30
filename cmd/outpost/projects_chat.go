@@ -912,6 +912,9 @@ func (c *Controller) projectBlocks(p *Project, chatID, text string, scope offerS
 			msg.Text = said + "\n\n" + msg.Text
 		}
 	}
+	if unreadBlock(msg.Text) {
+		msg.Text = unreadBlockNote + "\n\n" + msg.Text // above: a question at the end of the answer stays a card
+	}
 	if msg.Text == "" && msg.Offer == nil && msg.Error == "" && msg.Note != "" {
 		// Nothing came of what the model wrote (a message to a thread that does not exist): that is why the answer
 		// failed, not an empty answer (guardEmptyAnswer).
@@ -955,6 +958,7 @@ func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
 // splitTaskBlocks takes the [start task] blocks out of an answer.
 func splitTaskBlocks(text string) (string, []string) {
 	var asks []string
+	text = shortTaskRe.ReplaceAllString(text, "[start task]\n${1}\n[/start task]")
 	for _, m := range taskBlockRe.FindAllStringSubmatch(text, -1) {
 		if s := strings.TrimSpace(m[1]); s != "" && len(asks) < maxChatTasks {
 			asks = append(asks, s)

@@ -1,0 +1,82 @@
+package main
+
+import (
+	"strings"
+	"testing"
+)
+
+// A local model wrote [task] … [/task] for [start task]: the chat showed it and started nothing, saying nothing.
+func TestProjectShortAndUnreadBlocks(t *testing.T) {
+	g := newChatRig(t)
+	c := g.c
+	dropThreadReportsAtCleanup(t, c)
+	retireTasksAtCleanup(t, c)
+	p := testProjectIn(t, c, "proj_a", "Shed")
+	p.slot <- struct{}{} // the tasks wait
+	ch := g.start(t, `{"text":"hello","project_id":"proj_a"}`, "sA")
+	scope := offerScope{project: p}
+
+	for _, text := range []string{
+		"On it.\n[task]\nAdd a readme\n[/task]",
+		"On it.\n  [ Task ] Add a licence file [/TASK]\nMore soon.",
+	} {
+		m := c.projectBlocks(p, ch.ID, text, scope, false)
+		if len(m.Threads) != 1 || strings.Contains(m.Text, "[") || strings.Contains(m.Text, unreadBlockNote) {
+			t.Fatalf("%q: %+v", text, m)
+		}
+	}
+
+	m := c.projectBlocks(p, ch.ID, "[task]\nAdd a readme\nWhich format?\nA. JSON\nB. CSV", scope, false)
+	if _, q, ok := splitAsk(m.Text); !ok || len(q.Options) != 2 {
+		t.Errorf("the question under an unread block is no card: %q", m.Text)
+	}
+	for _, text := range []string{
+		"[task]\nAdd a readme",
+		"[start-job]\nx\n[/start-job]\n[new task]\nAdd a readme\n[/new task]",
+		"<task>\nAdd a readme\n</task>",
+		"**[Create Task]**\nAdd a readme",
+		"[start research]\nHow?",
+	} {
+		m := c.projectBlocks(p, ch.ID, text, scope, false)
+		if len(m.Threads)+len(m.Tasks) != 0 || !strings.HasPrefix(m.Text, unreadBlockNote) {
+			t.Errorf("%q: %+v", text, m)
+		}
+	}
+
+	// Words about the tags, quotations, lists and links start nothing and need no line above them.
+	for _, text := range []string{
+		"Write [task] and then [/task] around the work.",
+		"```\n[task]\nAdd a readme\n[/task]\n```",
+		"> [task]\n> Add a readme\n> [/task]",
+		"- [ ] task one\n- [x] research two",
+		"[Task list](https://example.local/tasks)",
+		"[tasks]\nworkers = 2",
+	} {
+		m := c.projectBlocks(p, ch.ID, text, scope, false)
+		if len(m.Threads)+len(m.Tasks) != 0 || m.Text != text {
+			t.Errorf("%q: %+v", text, m)
+		}
+	}
+}
+
+// In a project conversation list_tasks lists that project's tasks only; a typed /tasks lists all.
+func TestProjectListTasks(t *testing.T) {
+	g := newChatRig(t)
+	c := g.c
+	ch := g.start(t, `{"text":"hello","project_id":""}`, "sA")
+	uid := ownerID(c.chatOwnerOf(ch.ID))
+	c.mu.Lock()
+	c.tasks["t_in"] = &Task{ID: "t_in", Title: "inside", Status: "done", ProjectID: "proj_a", Owner: uid}
+	c.tasks["t_out"] = &Task{ID: "t_out", Title: "outside", Status: "done", ProjectID: "proj_b", Owner: uid}
+	c.mu.Unlock()
+	got := c.listProjectTasks(10, uid, "proj_a")
+	if !strings.Contains(got, "t_in") || strings.Contains(got, "t_out") || !strings.Contains(got, "1 more belong elsewhere") {
+		t.Errorf("project list: %q", got)
+	}
+	if got = c.listProjectTasks(10, uid, "proj_c"); !strings.HasPrefix(got, "This project has no tasks yet.") {
+		t.Errorf("empty project: %q", got)
+	}
+	if got = c.listTasksFor(10, uid, false); !strings.Contains(got, "t_in") || !strings.Contains(got, "t_out") {
+		t.Errorf("all: %q", got)
+	}
+}

@@ -17,6 +17,24 @@ type actionBlock struct {
 
 // newActionBlock builds the reader for the block called name ("start task"). A missing closing tag is
 // accepted only when unclosedOK, and then only for an opening tag that is alone on its line.
+var (
+	// shortTaskRe is "[task] … [/task]", which a local model writes for [start task]. It counts only when it is closed
+	// and stands on its own lines, so a sentence that names the tags starts nothing.
+	shortTaskRe = regexp.MustCompile(`(?ims)^[ \t]*\[[ \t]*task[ \t]*\]\s*(.*?)\s*\[[ \t]*/[ \t]*task[ \t]*\][ \t]*\r?$`)
+	// unreadBlockRe is a line that opens or closes what looks like an action block, whatever its spelling. It is only
+	// looked for in what is left once the blocks Outpost reads are taken out, to say that nothing came of it.
+	unreadBlockRe = regexp.MustCompile(`(?im)^[ \t]*(?:\*\*)?(?:\[|<)[ \t]*/?[ \t]*(?:(?:start|new|create|begin|open)[ _\-]*(?:a[ _\-]*)?(?:task|thread|research)s?|(?:send[ _\-]*)?to[ _\-]*thread|task|research)[ \t]*(?:[:=][^\]>\n]*)?(?:\]|>)`)
+)
+
+// unreadBlockNote goes above an answer that still holds such a line.
+const unreadBlockNote = "**Outpost could not read a block in this answer, so nothing was started for it.** To have that done, ask for it again."
+
+// unreadBlock reports whether text, outside code fences and quoted lines, still holds what looks like an action block.
+func unreadBlock(text string) bool {
+	masked, _ := maskQuoted(text)
+	return unreadBlockRe.MatchString(masked)
+}
+
 func newActionBlock(name string, unclosedOK bool) *actionBlock {
 	words := strings.Fields(name)
 	for i := range words {
