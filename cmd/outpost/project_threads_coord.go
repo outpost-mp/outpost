@@ -653,6 +653,9 @@ func (c *Controller) flushThreadReports(parent string) {
 		c.postStatus(parent, items)
 		return
 	}
+	if c.postAsItIs(parent, items) {
+		return
+	}
 	label, text := threadReportText(items)
 	outside := false
 	for _, it := range items {

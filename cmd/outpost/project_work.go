@@ -138,6 +138,7 @@ type threadWork struct {
 	line    string
 	last    *StatusItem // how the newest one ended, when none is open
 	lastAt  time.Time
+	unclean bool // one of those that ended is not done with its tests passed
 	prs     []string
 	outside bool // what line, ask or last say may come from outside text
 }
@@ -167,6 +168,9 @@ func (c *Controller) threadWorks(p *Project, uid string) map[string]threadWork {
 			}
 			w.working = true
 		default:
+			t.mu.Lock()
+			w.unclean = w.unclean || t.Status != "done" || t.TestStatus != "passed" || t.Held
+			t.mu.Unlock()
 			w.last, w.lastAt = &si, time.Time{}
 			if ended != nil {
 				w.lastAt = *ended
