@@ -26,6 +26,8 @@ func TestMain(m *testing.M) {
 	}
 	diskKeep = func(string) uint64 { return 0 } // tests set tiny disks; diskroom_test.go puts it back
 	strayQuiet = 0                              // tests copy files in and add them at once
+	// Ignored in this process, every program a later test starts would ignore them too and not stop when asked.
+	ignoreSignals = func(...os.Signal) {} // the tests that send one do it in a process of its own and put it back
 	if len(os.Args) > 1 && os.Args[1] == "sandbox-child" {
 		runSandboxChild(os.Args[2:])
 		return
