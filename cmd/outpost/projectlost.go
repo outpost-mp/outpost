@@ -26,8 +26,9 @@ var lostAllowed = map[string]bool{
 
 // itemRouteNeeds is the project access a task route takes beyond "use", for a task in a project.
 var itemRouteNeeds = map[string]string{
-	"POST /api/tasks/{id}/file":   shareEdit, // a hand edit writes chosen bytes to a chosen path of the shared files
-	"POST /api/tasks/{id}/shares": "owner",   // a public link serves the project's files to anyone who has it
+	"POST /api/tasks/{id}/file":         shareEdit, // a hand edit writes chosen bytes to a chosen path of the shared files
+	"POST /api/tasks/{id}/comments/fix": "owner",   // read with the project's git token, which is the owner's
+	"POST /api/tasks/{id}/shares":       "owner",   // a public link serves the project's files to anyone who has it
 }
 
 const (

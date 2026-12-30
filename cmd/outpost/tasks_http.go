@@ -1304,10 +1304,12 @@ func (t *Task) carryRequestLocked() {
 	}
 	var texts, own, images []string
 	var urls [][]string
+	var quotes []reviewQuote
 	limit, mixed := false, false
 	for _, m := range t.Messages {
 		if m.Round == from && m.Role == "user" && !m.Superseded && (m.Kind == "text" || m.Kind == "answers") {
 			texts, images = append(texts, m.Text), append(images, m.Images...)
+			quotes = append(quotes, m.Quotes...)
 			if m.LimitURLs { // a request a model wrote keeps its limit on which links are read
 				limit, urls, own = true, append(urls, m.AskURLs), append(own, m.ownWords())
 			} else {
@@ -1318,7 +1320,7 @@ func (t *Task) carryRequestLocked() {
 		}
 	}
 	t.Round++
-	carried := TaskMessage{Role: "user", Kind: "text", Text: strings.Join(texts, "\n\n"), Images: images, Mixed: mixed}
+	carried := TaskMessage{Role: "user", Kind: "text", Text: strings.Join(texts, "\n\n"), Images: images, Mixed: mixed, Quotes: quotes}
 	if limit || mixed {
 		carried.Own = strings.TrimSpace(strings.Join(own, "\n\n"))
 	}
