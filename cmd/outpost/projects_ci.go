@@ -490,6 +490,14 @@ func (c *Controller) ciFixRun(ctx context.Context, t *Task, p *Project, sha stri
 		done("CI fix skipped: the task has moved on since the checks ran.")
 		return
 	}
+	if t.GitBranch == "" { // it works in the project's own files, which another task's start may have parked
+		if err := c.unpark(ctx, p); ctx.Err() != nil {
+			return // stopped
+		} else if err != nil {
+			done("CI fix skipped: " + err.Error())
+			return
+		}
+	}
 	if head, err := c.taskGit(ctx, p, t, "rev-parse", "HEAD"); err != nil || strings.TrimSpace(head) != sha {
 		done("CI fix skipped: the branch has changed since the checks ran.")
 		return

@@ -44,8 +44,8 @@ const (
 	msgFailMax   = 5                                  // wrong codes from one app account, then it is not listened to for msgFailWait
 	msgFailWait  = time.Hour
 	msgQueueMax  = 20 // messages of one person that wait for the ones before
-	// msgNumbersLast is how long the number of Telegram's last message says anything about the next (a week). Discord's
-	// numbers are for good.
+	// msgNumbersLast is how long the number of Telegram's last message says anything about the next: six days, as
+	// Telegram may start again at a random number after a week without any. Discord's numbers are for good.
 	msgNumbersLast = 6 * 24 * time.Hour
 )
 
