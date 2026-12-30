@@ -164,8 +164,10 @@ POST /api/projects/{id}/draft-instructions
 POST /api/projects/{id}/duplicate
 POST /api/projects/{id}/file
 POST /api/projects/{id}/git
+POST /api/projects/{id}/pause
 POST /api/projects/{id}/pr-review
 POST /api/projects/{id}/pr-review/post
+POST /api/projects/{id}/resume
 POST /api/projects/{id}/share
 POST /api/projects/{id}/stash
 POST /api/projects/{id}/suggestions/{sid}/{act}
