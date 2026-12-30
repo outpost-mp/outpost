@@ -138,8 +138,10 @@ type threadWork struct {
 	line    string
 	last    *StatusItem // how the newest one ended, when none is open
 	lastAt  time.Time
+	unclean bool // one of those that ended is not done with its tests passed
 	prs     []string
 	outside bool // what line, ask or last say may come from outside text
+	built   []builtPlan
 }
 
 // threadWorks maps a chat's id to the state of the tasks it started, for one person's tasks in the project. It takes
@@ -149,6 +151,10 @@ func (c *Controller) threadWorks(p *Project, uid string) map[string]threadWork {
 	for _, t := range c.projectTasks(p, uid) { // oldest first
 		t.mu.Lock()
 		chat, ended, resuming := t.ChatID, t.Ended, t.Status == "interrupted" && t.AutoResume
+		var approved time.Time
+		if t.Approved != nil {
+			approved = *t.Approved
+		}
 		t.mu.Unlock()
 		if chat == "" {
 			continue
@@ -156,6 +162,9 @@ func (c *Controller) threadWorks(p *Project, uid string) map[string]threadWork {
 		si, w := taskStatusItem(t), out[chat]
 		w.any, w.outside = true, w.outside || c.taskOutside(t)
 		w.prs = addPRs(w.prs, si.PRs...)
+		if !approved.IsZero() {
+			w.built = append(w.built, builtPlan{t.ID, approved})
+		}
 		switch {
 		case si.State == "needs":
 			if !w.needs {
@@ -167,6 +176,9 @@ func (c *Controller) threadWorks(p *Project, uid string) map[string]threadWork {
 			}
 			w.working = true
 		default:
+			t.mu.Lock()
+			w.unclean = w.unclean || t.Status != "done" || t.TestStatus != "passed" || t.Held
+			t.mu.Unlock()
 			w.last, w.lastAt = &si, time.Time{}
 			if ended != nil {
 				w.lastAt = *ended

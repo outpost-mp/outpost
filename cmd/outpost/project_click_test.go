@@ -105,6 +105,13 @@ func TestAsksForPlan(t *testing.T) {
 		"Plan the export page": true, "Can you plan how we add dark mode?": true, "Make a plan for the login page": true, "just a plan please": true,
 		"I need an implementation plan for backups": true, "Add dark mode, but don't build it yet": true, "write me a short plan": true, "Plan it first, then build it, but do not start it yet": true,
 		"Build the export page": false, "Implement the plan in docs/plan.md": false, "Fix the floor plan viewer": false, "Follow the plan and build it": false,
+		"Don't build it.": true, "Don't write any code": true, "don't change anything yet": true, "Do not change any files yet": true, "Tell me how you would do it. Don't change anything.": true,
+		"Make a plan and then build it, but don't start until I approve": true, "Plan it and then build it, but don't start.": true, "Don't build it without my approval": true,
+		"Don't build the export page yet": true, "Don't start the task yet": true, "Don't change any files, just tell me how you would do it": true,
+		"Describe how you'd do it without changing any files": true, "Don't start anything.": true, "Don't build it (yet)": true, "**Don't build it**": true,
+		"Don't write any code or change files": true, "Don't do any work yet": true, "Don't build this one yet": true, "Don't change the files yet": true,
+		"Don't change the README": false, "Rename the button, but don't change the color": false, "Add median. Check the README without changing it.": false,
+		"Don't write any tests": false, "Check the parser, don't change the code.": false, "Don't change anything else": false,
 		"Plan and build the export page": false, "What does the plan say?": false, "Make a plan and then build it": false, "Delete the plan file": false,
 	} {
 		if got := asksForPlan(text); got != want {

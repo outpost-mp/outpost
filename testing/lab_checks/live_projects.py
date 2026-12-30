@@ -2,7 +2,7 @@
 result, rename, pin, duplicate and delete. Every project is deleted at the end (its chats and tasks go with it)."""
 import time
 from . import check, Skip
-from .live_util import new_chat, send, need_live, need_exec, expect, text_of, has
+from .live_util import new_chat, send, wait_answer, post_when_free, need_live, need_exec, expect, text_of, has
 
 
 def _project(x, label, **extra):
@@ -38,6 +38,24 @@ def _wait_task(x, tid, minutes=30):
     raise AssertionError(f"the task did not finish within {minutes} minutes")
 
 
+def started_task(x, a, minutes=10):
+    """The task that an answer of the project chat started, and its thread: the project chat gives every task a thread of
+    its own, so the answer names the thread and the thread names the task. (None, None) when the answer started nothing."""
+    if a.get("tasks"):
+        return a["tasks"][0], None
+    for th in a.get("threads") or []:
+        end = time.time() + minutes * 60
+        while True:
+            c = x.ok("GET", f"/api/chats/{th}")
+            for m in c.get("messages") or []:
+                if m.get("tasks"):
+                    return m["tasks"][0], th
+            if time.time() > end or (not c.get("busy") and any(m.get("role") == "assistant" for m in c.get("messages") or [])):
+                break  # a thread that only answered
+            time.sleep(5)
+    return None, None
+
+
 @check("live.project-instructions", "live")
 def project_instructions(x):
     """The project's instructions reach the project chat's answers."""
@@ -51,8 +69,8 @@ def project_instructions(x):
 
 @check("live.project-chat-task", "live")
 def project_chat_task(x):
-    """The project chat starts a task when asked to change the project's files; the answer carries the task's card,
-    the task writes the file into the project, and the result can be read back."""
+    """The project chat starts a task when asked to change the project's files; the answer names the task's
+    thread, the task writes the file into the project, and the result can be read back."""
     need_live(x)
     need_exec(x)
     pid = _project(x, "chat task")
@@ -60,13 +78,13 @@ def project_chat_task(x):
     cid, ch, a = new_chat(x, "project chat task",
                           "Start a task: add a file greet.py with a function greet(name) that returns 'Hello, ' + name + '!', "
                           "and a test file test_greet.py using unittest that checks greet('Ada') == 'Hello, Ada!'.", project_id=pid)
-    tids = a.get("tasks") or []
-    if not tids:  # the model may answer with a plan first; ask once more, plainly
+    tid, th = started_task(x, a)
+    if not tid and not a.get("threads"):  # the model may answer with a plan first; ask once more, plainly
         _, a = send(x, cid, "Yes, start that task now.")
-        tids = a.get("tasks") or []
-    assert tids, f"the project chat started no task; it wrote: {text_of(a)[:200]!r} (model {a.get('model')})"
-    x.lab.say("info", f"  task {tids[0][-8:]} started from the project chat (model {a.get('model')})")
-    t = _wait_task(x, tids[0])
+        tid, th = started_task(x, a)
+    assert tid, f"the project chat started no task (threads: {len(a.get('threads') or [])}); it wrote: {text_of(a)[:200]!r} (model {a.get('model')})"
+    x.lab.say("info", f"  task {tid[-8:]} started from the project chat (model {a.get('model')})")
+    t = _wait_task(x, tid)
     assert t.get("status") == "done", f"the task {t.get('status')}: {str(t.get('error'))[:200]}"
     x.lab.say("info", f"  task done, tests {t.get('test_status') or 'none'}, {len(t.get('subtasks') or [])} subtask(s)")
     code, _, src = x.raw("GET", f"/api/projects/{pid}/file?path=greet.py")
@@ -74,11 +92,104 @@ def project_chat_task(x):
     assert b"Hello" in src, f"greet.py does not build the greeting: {src[:200]!r}"
     if t.get("test_status") == "failing":
         raise AssertionError(f"the task finished with failing tests (test command {t.get('test_command')!r}): {str(t.get('test_output'))[-400:]!r}")
-    # The task is listed with the project, and the project chat shows its card with the result.
-    tasks = [k for k in (x.ok("GET", "/api/tasks") or []) if k.get("id") == tids[0]]
+    # The task is listed with the project, and the project chat still leads to it.
+    tasks = [k for k in (x.ok("GET", "/api/tasks") or []) if k.get("id") == tid]
     assert tasks and tasks[0].get("project_id") == pid, f"the task is not filed under the project: {tasks[:1]}"
     msgs = x.ok("GET", f"/api/chats/{cid}").get("messages") or []
-    assert any(tids[0] in (m.get("tasks") or []) for m in msgs), "the project chat lost the task's card"
+    assert any(tid in (m.get("tasks") or []) or (th and th in (m.get("threads") or [])) for m in msgs), "the project chat lost the task's line"
+
+
+def _until_status(x, tid, want, minutes=15):
+    """Waits for the task to have the status want. A task that ends first, or asks questions, fails the check."""
+    end = time.time() + minutes * 60
+    while time.time() < end:
+        t = x.ok("GET", f"/api/tasks/{tid}")
+        if t.get("status") == want:
+            return t
+        assert t.get("status") not in ("done", "failed", "cancelled", "interrupted", "awaiting_answers"), \
+            f"the task is {t.get('status')} instead of {want}: {str(t.get('error') or t.get('questions'))[:200]}"
+        time.sleep(5)
+    raise AssertionError(f"the task did not reach {want} within {minutes} minutes")
+
+
+def _say(x, cid, text):
+    """send, but as a person signed in to the web UI: what the project chat does without a model is for a person."""
+    return wait_answer(x, cid, post_when_free(x, cid, {"text": text}, x.person))
+
+
+def _status_items(msg, ids):
+    return [i for i in ((msg.get("status") or {}).get("items") or []) if i.get("id") in ids]
+
+
+@check("live.project-chat-conversation", "live")
+def project_chat_conversation(x):
+    """Several messages in one project chat, judged by what Outpost records, not by the model's words: a task asked for as a
+    plan waits for approval; "What needs me?" lists it; a second task with "don't change the README" starts by itself and
+    leaves the README alone while the first still waits; after the approval nothing needs the person, and no finished task
+    with passing tests is shown as untested."""
+    need_live(x)
+    need_exec(x)
+    readme = "# Greeter\nA tiny greeting library.\n"
+    pid = _project(x, "conversation")
+    x.ok("POST", f"/api/projects/{pid}/file", {"path": "README.md", "content": readme})
+
+    cid, _, a = new_chat(x, "project conversation",
+                         "Just plan it for now, do not build anything yet: a task that adds greet.py with a function greet(name) "
+                         "returning 'Hello, ' + name + '!', and a unittest test_greet.py for it.", project_id=pid)
+    first, th1 = started_task(x, a)
+    if not first:
+        _, a = send(x, cid, "Start that task now, just the plan.")
+        first, th1 = started_task(x, a)
+    assert first, f"the project chat started no task for the plan; it wrote: {text_of(a)[:200]!r} (model {a.get('model')})"
+    _until_status(x, first, "awaiting_approval")
+
+    ch, a = _say(x, cid, "What needs me?")
+    st = a.get("status")
+    assert st, f"\"What needs me?\" was not answered with Outpost's own list: {text_of(a)[:200]!r}"
+    items = _status_items(a, (first, th1))
+    assert any(i.get("state") == "needs" for i in items), f"the plan that waits is not listed as needing the person: {st}"
+    assert "nothing needs you" not in (st.get("summary") or "").lower(), f"the list says nothing needs you while a plan waits: {st}"
+
+    _, a = send(x, cid, "Start a task: add farewell.py with a function farewell(name) returning 'Bye, ' + name + '!', and a unittest "
+                        "test_farewell.py for it. Don't change the README.")
+    second, th2 = started_task(x, a)
+    assert second and second != first, f"the project chat started no second task: {text_of(a)[:200]!r} (model {a.get('model')})"
+    t = _wait_for_end_unapproved(x, second)
+    assert t.get("status") == "done", f"the second task {t.get('status')}: {str(t.get('error'))[:200]}"
+    code, _, body = x.raw("GET", f"/api/projects/{pid}/file?path=README.md")
+    assert code == 200 and body.decode() == readme, f"the README changed although the person said not to: {body[:160]!r}"
+    t1 = x.ok("GET", f"/api/tasks/{first}")
+    assert t1.get("status") == "awaiting_approval", f"the first task left its approval step by itself: {t1.get('status')}"
+
+    code, res = x.person("POST", f"/api/tasks/{first}/approve", {})
+    assert code == 200, f"approving the plan returned {code}: {str(res)[:160]}"
+    done = _wait_task(x, first)
+    assert done.get("status") == "done", f"the approved task {done.get('status')}: {str(done.get('error'))[:200]}"
+
+    ch, a = _say(x, cid, "What needs me?")
+    mine = (first, second, th1, th2)
+    needs = [i for i in _status_items(a, mine) if i.get("state") == "needs"]
+    assert not needs, f"both tasks are done, but the list says they need the person: {needs}"
+    passed = {i for t_, th in ((done, th1), (t, th2)) if t_.get("test_status") == "passed" for i in (t_.get("id"), th) if i}
+    for m in ch.get("messages") or []:
+        for i in _status_items(m, passed):
+            assert i.get("check") != "The tests were not run.", f"Outpost ran the tests and its list says they were not run: {i}"
+
+
+def _wait_for_end_unapproved(x, tid, minutes=30):
+    """Waits for a task to end and fails as soon as it stops for an approval: nobody asked to approve this one."""
+    end = time.time() + minutes * 60
+    while time.time() < end:
+        t = x.ok("GET", f"/api/tasks/{tid}")
+        st = t.get("status")
+        assert st != "awaiting_approval", \
+            f"the second task waits for an approval nobody asked for (held because: {t.get('hold_reason') or ('it counted as a plan only' if t.get('plan_only') else 'not said')})"
+        assert st != "awaiting_answers", f"the planner asked questions about a small, clear task: {str(t.get('questions'))[:200]}"
+        if st in ("done", "failed", "cancelled", "interrupted"):
+            return t
+        time.sleep(5)
+    x.call("POST", f"/api/tasks/{tid}/cancel", {})
+    raise AssertionError(f"the second task did not finish within {minutes} minutes")
 
 
 @check("live.project-lifecycle", "live")

@@ -196,6 +196,10 @@ func (c *Controller) catchUp(ch *Chat, since, now time.Time) bool {
 	if old.Post != nil {
 		fold, since, below = old.Fold, old.Since, old.Below
 		for _, si := range old.Post.Items {
+			if si.Ask != nil && si.State == "done" { // answered for them (tellKnown): its message is folded away
+				known = append(known, si)
+				continue
+			}
 			was := seen[si.ID]
 			note(si)
 			if !was && lines[si.ID] == "" && si.State == "done" { // news since then keeps its own line

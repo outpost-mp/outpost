@@ -9,6 +9,7 @@ package main
 import (
 	"encoding/json"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -37,27 +38,39 @@ const (
 	askMinOptions = 2
 	askMaxOptions = 6
 	askMaxSteps   = 12
+	// of a paragraph after the choices
+	askClosingLines = 4
+	askClosingLen   = 400
 )
 
 var (
 	askOptionRe    = regexp.MustCompile(`^\s*(?:[-*•]\s+)?(?:\*\*|__)?\(?([A-Fa-f])(?:[.):]|\*\*[.):]?)(?:\*\*|__)?\s+(.+)$`)
 	askRecommendRe = regexp.MustCompile(`(?i)\s*[*_]*\((?:my )?recommended\)[*_]*`)
+	closingNotRe   = regexp.MustCompile("^\\s*(?:[-*•+]\\s|\\d+[.)]\\s|#|```|\\||>)") // a list, heading, code, table or quote
+	closingWaitsRe = regexp.MustCompile(`(?i)\b(?:(?:once|when|until|after|as soon as) you|let me know|tell me|your (?:call|choice|answer|pick)|(?:pick|choose) (?:one|either)|waiting (?:for|on) you)\b`)
+	closingChoseRe = regexp.MustCompile(`(?i)\binstead\b|\bI(?:'ve| have)? (?:took|taken|went|gone|chose|chosen|picked|used|did|done|built|finished|kept)\b`) // it went on already
 	askEmphRe      = regexp.MustCompile("\\*\\*|__|`")
 )
 
 // splitAsk reads a question with lettered choices off the end of an answer: rest is what stands before the question.
-// ok is false unless the choices run A, B, C in order after a question, or before a question that ends the answer.
+// ok is false unless the choices run A, B, C in order after a question, or before a question that ends the answer. A
+// short paragraph after the choices that waits for the owner ("I'll start once you've picked.") may follow; it goes into
+// rest, above the question.
 func splitAsk(text string) (rest string, q Question, ok bool) {
 	lines := strings.Split(strings.TrimRight(text, " \n\t"), "\n")
-	end, tail := len(lines), ""
+	end, tail, closing := len(lines), "", ""
 	for end > 0 && strings.TrimSpace(lines[end-1]) == "" {
 		end--
 	}
-	if end > 0 && !askOptionRe.MatchString(lines[end-1]) { // "A. .. B. .. Which one?"
-		if tail = strings.TrimSpace(lines[end-1]); !strings.HasSuffix(strings.Trim(tail, "*_ "), "?") {
+	if end > 0 && !askOptionRe.MatchString(lines[end-1]) {
+		if last := strings.TrimSpace(lines[end-1]); strings.HasSuffix(strings.Trim(last, "*_ "), "?") {
+			tail = last // "A. .. B. .. Which one?"
+			end--
+		} else if at, p := closingParagraph(lines[:end]); at > 0 {
+			end, closing = at, p // "Which one? A. .. B. .. I'll start once you pick."
+		} else {
 			return text, q, false
 		}
-		end--
 	}
 	var opts []string
 	at := end
@@ -104,7 +117,63 @@ func splitAsk(text string) (rest string, q Question, ok bool) {
 	if i := strings.LastIndex(ask, q.Question); i > 0 && strings.Trim(ask[:i], "*_ ") != "" {
 		rest += "\n" + strings.Trim(ask[:i], "*_ ") // the sentences before the question on its line
 	}
+	if closing != "" {
+		rest = strings.TrimSpace(rest) + "\n\n" + closing
+	}
 	return strings.TrimSpace(rest), q, true
+}
+
+// closingParagraph is a short paragraph of plain text set off by an empty line after a list of choices, in which the
+// writer waits for the owner, and where the choices end. at is 0 when the lines do not end that way.
+func closingParagraph(lines []string) (at int, text string) {
+	i := len(lines)
+	for i > 0 && strings.TrimSpace(lines[i-1]) != "" {
+		if askOptionRe.MatchString(lines[i-1]) || closingNotRe.MatchString(lines[i-1]) {
+			return 0, ""
+		}
+		i--
+	}
+	text = strings.TrimSpace(strings.Join(lines[i:], "\n"))
+	if len(lines)-i > askClosingLines || utf8.RuneCountInString(text) > askClosingLen || !closingWaitsRe.MatchString(text) || closingChoseRe.MatchString(text) {
+		return 0, ""
+	}
+	for at = i; at > 0 && strings.TrimSpace(lines[at-1]) == ""; at-- {
+	}
+	if at == i || at == 0 || !askOptionRe.MatchString(lines[at-1]) {
+		return 0, ""
+	}
+	return at, text
+}
+
+// leaveAskRe: a question that asks for leave to build what was planned, which starting the plan settles.
+var leaveAskRe = regexp.MustCompile(`(?i)\bapprov(?:e|al)\b|\bgo[ -]ahead\b|\bproceed\b|\b(?:start|build|run|implement) (?:it|this|that|the plan|the task|on (?:it|this|that))\b|\b(?:this|the) plan (?:look|sound)s? (?:good|right|ok(?:ay)?)\b`)
+
+// builtPlan is a task whose plan was started, by the owner or on its own.
+type builtPlan struct {
+	task string
+	at   time.Time
+}
+
+// settles reports whether m's question is over without an answer in words: it asked for leave to build, and a plan of
+// this thread was started since it was asked, or is the one that m itself started.
+func (w threadWork) settles(m ChatMsg) bool {
+	if !leaveAskRe.MatchString(lastQuestion(m.Text)) {
+		return false
+	}
+	return slices.ContainsFunc(w.built, func(b builtPlan) bool { return b.at.After(m.At) || slices.Contains(m.Tasks, b.task) })
+}
+
+// closeSettled closes the card of a question that a started plan settled. msgs are of a chat whose lock is held.
+func (a *AskCard) closeSettled(w threadWork, msgs []ChatMsg) {
+	if a.Closed {
+		return
+	}
+	for _, m := range msgs {
+		if m.ID == a.Msg {
+			a.Closed = w.settles(m)
+			return
+		}
+	}
 }
 
 // askOfAnswer is the card for a thread whose last answer ends with a question.
@@ -241,7 +310,11 @@ func (c *Controller) chatForPage(ch *Chat) []byte {
 		}
 	}
 	ch.mu.Unlock()
-	var facts []string // for a card that may be offered as one
+	var facts []string              // for a card that may be offered as one
+	var works map[string]threadWork // for questions that a started plan settled
+	if p := c.getProject(pid); project && p != nil {
+		works = c.threadWorks(p, uid)
+	}
 	remember := project && c.memoryOn()
 	if remember {
 		facts = c.mem().forScope(uid, pid)
@@ -263,6 +336,7 @@ func (c *Controller) chatForPage(ch *Chat) []byte {
 			} else if th := c.getChat(post.Items[i].ID); th != nil {
 				th.mu.Lock()
 				a.answeredIn(th.Messages)
+				a.closeSettled(works[th.ID], th.Messages)
 				if k := th.msgIndex(a.Msg); k >= 0 {
 					a.Acts = th.Messages[k].Acts
 				}
@@ -297,6 +371,7 @@ func (c *Controller) chatForPage(ch *Chat) []byte {
 			if rest, q, ok := splitAsk(m.Text); ok {
 				a := &AskCard{Kind: "reply", Msg: m.ID, Text: rest, Questions: []Question{q}, Acts: m.Acts}
 				a.answeredIn(kept)
+				a.closeSettled(works[ch.ID], kept)
 				if remember {
 					a.offerMemory(facts)
 				}
@@ -353,15 +428,18 @@ func foldReport(msgs []ChatMsg, msg *ChatMsg) {
 	}
 	if s := strings.TrimSpace(strings.Join(rest, "\n")); s != "" {
 		post.Summary = s
+		if post.Waiting != "" { // the model's sentence does not take the place of what Outpost knows
+			post.Summary += "\n\n" + post.Waiting
+		}
 	}
 	msg.Status = &post
 }
 
 // lineFor finds the item that a line like "- Title: what came of it" is about.
 func (p *StatusPost) lineFor(ln string) (int, string) {
-	ln = strings.TrimSpace(mdMarkRe.ReplaceAllString(mdLinkRe.ReplaceAllString(listMarkRe.ReplaceAllString(strings.TrimSpace(ln), ""), "$1"), ""))
+	ln = strings.TrimSpace(stripMarks(mdLinkRe.ReplaceAllString(listMarkRe.ReplaceAllString(strings.TrimSpace(ln), ""), "$1")))
 	for i, si := range p.Items {
-		title := strings.TrimSpace(mdMarkRe.ReplaceAllString(si.Title, ""))
+		title := strings.TrimSpace(stripMarks(si.Title))
 		rest, ok := cutFold(strings.TrimLeft(ln, `"'“ `), title)
 		if !ok || title == "" {
 			continue

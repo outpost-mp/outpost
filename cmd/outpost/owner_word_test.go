@@ -355,3 +355,32 @@ func TestInstructionsRememberOtherWriters(t *testing.T) {
 		t.Error("the copy, or a new project")
 	}
 }
+
+// A model's words that the person clicked or edited are a report to the notes, and no fact about the person.
+func TestClickedChoicesAreNoNotesOfThePersons(t *testing.T) {
+	msgs := []ChatMsg{{Role: "user", Text: "typed one"}, {Role: "assistant", Text: "ok"}, {Role: "user", Text: "clicked one", Picked: true}, {Role: "assistant", Text: "ok"},
+		{Role: "user", Text: "edited one", Edited: true}, {Role: "assistant", Text: "ok"}, {Role: "user", Text: "sent one", From: threadFrom}}
+	hist := chatHistoryDocs(msgs, nil, nil)
+	notes, found := summaryRequest("", hist[1:], 9000), excerpts(hist[1:], "typed clicked edited sent", 9000)
+	for text, who := range map[string]string{"typed one": "User", "clicked one": "Report", "edited one": "Report", "sent one": "Report"} {
+		if !strings.Contains(notes, who+": "+text) || !strings.Contains(found, "["+who+"] "+text) {
+			t.Errorf("%q is not a %s:\n%s\n%s", text, who, notes, found)
+		}
+	}
+	if got := typedTexts(hist); !slices.Equal(got, []string{"typed one"}) {
+		t.Errorf("the memory question lists %q", got)
+	}
+	var conv []ProjectChatMsg
+	for _, m := range msgs {
+		conv = append(conv, projectMsgFromChat(m))
+	}
+	if got := typedProjectTexts(conv); !slices.Equal(got, []string{"typed one"}) {
+		t.Errorf("in a project it lists %q", got)
+	}
+	// an address the person added while editing stays theirs
+	st := &webStats{}
+	st.seedFrom(chatHistoryDocs([]ChatMsg{{Role: "user", Text: "see http://192.0.2.7/x", Picked: true, Edited: true}}, nil, nil)[1])
+	if len(st.userURLs) != 1 {
+		t.Error("an edited message's own address")
+	}
+}

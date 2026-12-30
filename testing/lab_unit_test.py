@@ -27,6 +27,7 @@ import bench_history
 import grade_tasks
 import lab_bench
 import lab_datadir
+import lab_features
 import lab_install
 import lab_issue
 import lab_pool
@@ -36,7 +37,7 @@ import lab_update
 import runner
 import selftest
 import tasks as taskset
-from lab_checks import live_util
+from lab_checks import live_projects, live_util
 from lab_tls import PinnedContext
 
 
@@ -260,6 +261,39 @@ def result(**kw):
     return {**rec, **kw}
 
 
+class GraphicsCards(unittest.TestCase):
+    """testing/lab_features.py: what counts as a graphics card a node cannot use."""
+
+    def check(self, hello, heartbeat=None, prefs=None):
+        said = []
+        lab = types.SimpleNamespace(say=lambda *a: None, fail=said.append)
+        lab_features.check_gpus(lab, [{"name": "a", "hello": hello, "heartbeat": heartbeat or {}, "load_prefs": prefs}], ["off"])
+        return said
+
+    def test_what_fails(self):
+        card = [{"name": "RTX", "vendor": "nvidia"}]
+        cuda, cpu = {"variant": "linux-x64-cuda"}, {"variant": "linux-x64-cpu"}
+        self.assertEqual(self.check({"gpus": card, "os": "linux", "runtime": cuda}), [])
+        self.assertEqual(self.check({"os": "linux", "runtime": cpu}), [])  # a node without a card
+        self.assertIn("not found", self.check({"missing_gpus": card})[0])
+        self.assertIn("not usable", self.check({"gpu_trouble": "driver updated"})[0])
+        self.assertIn("without the graphics card", self.check({"gpus": card}, {"loaded_without_gpu": True, "loaded_model": "m"})[0])
+        self.assertIn("processor-only", self.check({"gpus": card, "os": "windows", "runtime": cpu})[0])
+        self.assertEqual(self.check({"gpus": card, "os": "linux", "runtime": cpu}, prefs={"gpu_layers": "0"}), [])
+        self.assertEqual(self.check({"gpus": card, "os": "linux", "runtime": cpu, "gpu_check": {"slower": True}}), [])
+
+
+class FixRoundTask(unittest.TestCase):
+    def test_the_tests_can_all_pass(self):
+        """The long fix-round check asks a model to pass tests that one solution here passes."""
+        src = os.path.join(os.path.dirname(os.path.abspath(__file__)), "lab_checks", "fix_rounds")
+        with tempfile.TemporaryDirectory() as d:
+            shutil.copy(os.path.join(src, "test_ledger.py"), d)
+            shutil.copy(os.path.join(src, "ledger_reference.py"), os.path.join(d, "ledger.py"))
+            r = subprocess.run([sys.executable, "-B", "-m", "unittest", "test_ledger"], cwd=d, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr[-2000:])
+
+
 class BenchHistory(unittest.TestCase):
     def slower(self, history, **kw):
         return [(r[0], r[4]) for r in bench_history.compare(history, result(**kw))]
@@ -475,6 +509,23 @@ class SoakJudging(unittest.TestCase):
         s.call = lambda *a, **k: (409, {"error": "the node is offline"})
         self.assertFalse(s.post("/api/nodes/n/load", "unload", {}, fine="already setting up a model"))
         self.assertEqual(len(s.failures), 2)
+
+    def test_unload_while_the_node_is_away(self):
+        """The refused Unload of an offline node must leave its saved load settings (PR 1219)."""
+        prefs = {"name": "m", "ctx": 4096}
+
+        def run(after, unload=409):
+            s = lab_soak.Soak(types.SimpleNamespace(say=lambda *a: None))
+            seen = iter([{"id": "n", "online": False}])
+            node = {"id": "n", "online": True, "load_prefs": after, "heartbeat": {"loaded_model": "m", "inference_ready": True}}
+            s.state = lambda: {"nodes": [next(seen, node)]}
+            s.call = lambda method, path, *a, **k: (unload if path.endswith("unload") else 200, {})
+            return s.unload_while_away("n", "m", prefs), s.failures
+        self.assertEqual(run(dict(prefs)), (True, []))
+        done, failures = run(None)
+        self.assertIn("name 'm' is now None", failures[0])
+        done, failures = run(dict(prefs), unload=500)
+        self.assertIn("returned 500", failures[0])
 
     def test_upgrade_hours(self):
         day = 1_800_000_000 // 86400 * 86400
@@ -772,6 +823,78 @@ class TaskGrades(unittest.TestCase):
         z = zipfile.ZipFile(io.BytesIO(sent[0][sent[0].index(b"PK\x03\x04"):]))
         self.assertEqual({n.split("/", 1)[1] for n in z.namelist()}, set(t.seed))
 
+    def graded_run(self, away_for, cases=(("a", True, ""),)):
+        """A run of one task against a controller that stops answering for away_for seconds once the task exists. Returns the
+        record and the calls it got."""
+        now, calls, away = [1000.0], [], [0.0]
+        t = next(t for t in taskset.load() if not t.seed and not t.followups)
+
+        def call(method, path, body=None, timeout=60):
+            if now[0] < away[0]:
+                return 0, {"error": "no route to host"}
+            calls.append((method, path, body))
+            if (method, path) == ("POST", "/api/tasks"):
+                away[0] = now[0] + away_for
+                return 200, {"id": "t1"}
+            if path == "/api/state":
+                return 200, {"nodes": [{"id": "n", "online": True, "exec_enabled": True,
+                                        "hello": {"os": "linux", "tools": [{"name": x} for x in ["python", *t.needs]]}}]}
+            return 200, {"status": "done"}
+
+        def raw(method, path, **kw):
+            if now[0] < away[0]:
+                raise ConnectionResetError("gone")  # as lab_checks.Ctx.raw, which does not catch it
+            return 200, "", b"zip"
+        clock = types.SimpleNamespace(time=lambda: now[0], sleep=lambda s: now.__setitem__(0, now[0] + s),
+                                      strftime=time.strftime, gmtime=time.gmtime)
+        api = types.SimpleNamespace(call=call, raw=raw)
+        r = runner.Runner(api, api, lambda *a: None, minutes=1)
+
+        def grade(*a):
+            if cases is None:
+                raise runner.Lost("the checks could not start")
+            return list(cases)
+        with unittest.mock.patch.object(runner, "time", clock), unittest.mock.patch.object(r, "grade", grade):
+            return r.run(t), calls
+
+    def test_a_controller_away_for_hours_is_waited_for(self):
+        rec, calls = self.graded_run(3 * 3600)
+        self.assertEqual(rec["class"], "right", rec)
+        self.assertIn(("DELETE", "/api/tasks/t1", None), calls)
+        self.assertEqual(rec["status"], "done")
+
+    def test_a_task_that_was_not_graded_is_never_deleted(self):
+        for away_for, cases in ((runner.LOST_WAIT * 3, ()), (0, None)):
+            rec, calls = self.graded_run(away_for, cases)
+            self.assertEqual((rec["class"], rec["kept"]), ("not scored", "t1"), rec)
+            self.assertFalse([c for c in calls if c[0] == "DELETE"])
+
+    def test_a_follow_up_whose_answer_was_lost_is_not_sent_twice(self):
+        sent, messages = [], []
+
+        def call(method, path, body=None, timeout=60):
+            if method == "POST":
+                sent.append(body["text"])
+                messages.append({"text": body["text"]})
+                return 0, {"error": "the answer was lost"}
+            return 200, {"status": "done", "messages": messages}
+        r = runner.Runner(types.SimpleNamespace(call=call), None, lambda *a: None)
+        with unittest.mock.patch.object(runner.time, "sleep", lambda s: None):
+            r.follow("t1", types.SimpleNamespace(followups=["and more"]), {"questions": 0})
+        self.assertEqual(sent, ["and more"])
+
+    def test_a_sweep_deletes_only_graded_tasks(self):
+        deleted, said = [], []
+        tasks = [{"id": "a", "title": runner.MARK + "x"}, {"id": "b", "title": runner.GRADED + "y"}, {"id": "c", "title": "mine"}]
+
+        def call(method, path, body=None, timeout=60):
+            if method == "DELETE":
+                deleted.append(path)
+            return 200, tasks
+        runner.Runner(types.SimpleNamespace(call=call), None, lambda level, s: said.append(s)).sweep()
+        self.assertEqual(deleted, ["/api/tasks/b"])
+        self.assertIn("a", said[0])
+
     def test_starting_files_are_sent_as_one_zip(self):
         body, ctype = runner.multipart({"prompt": "x"}, taskset.zip_files({"a/b.txt": "hi"}))
         self.assertIn(b'name="payload"\r\n\r\n{"prompt": "x"}', body)
@@ -780,11 +903,57 @@ class TaskGrades(unittest.TestCase):
         self.assertEqual(zipfile.ZipFile(io.BytesIO(z)).read("a/b.txt"), b"hi")
 
 
+class ProjectChatTask(unittest.TestCase):
+    """live.project-chat-task finds the task that the project chat started: it is in a thread, not in the answer."""
+
+    def find(self, answer, chats):
+        x = types.SimpleNamespace(ok=lambda method, path, body=None: chats[path.rsplit("/", 1)[1]])
+        return live_projects.started_task(x, answer)
+
+    def test_the_task_is_in_the_thread(self):
+        chats = {"th1": {"messages": [{"role": "user"}, {"role": "assistant", "tasks": ["t1"]}]}}
+        self.assertEqual(self.find({"text": "I started it.", "threads": ["th1"]}, chats), ("t1", "th1"))
+
+    def test_a_task_in_the_answer_itself(self):
+        self.assertEqual(self.find({"tasks": ["t1"]}, {}), ("t1", None))
+
+    def test_words_alone_start_nothing(self):
+        self.assertEqual(self.find({"text": "Task has been started."}, {}), (None, None))
+        chats = {"th1": {"messages": [{"role": "user"}, {"role": "assistant", "text": "Which one?"}]}}
+        self.assertEqual(self.find({"threads": ["th1"]}, chats), (None, None))
+
+
 class UpdateVersions(unittest.TestCase):
     def test_dev_builds_are_told_apart(self):
         order = ["1.5.9", "1.5.16-dev.99", "1.5.16-dev.436", "1.5.16", "1.5.17-dev.1"]
         for a, b in zip(order, order[1:]):
             self.assertEqual((lab_update._cmp(a, b), lab_update._cmp(b, "v" + a), lab_update._cmp(a, a)), (-1, 1, 0), (a, b))
+
+
+class Answers(unittest.TestCase):
+    """The answer to a message is not always the last one: a project chat also writes on its own."""
+
+    MINE = {"role": "user", "text": "Start a task"}
+    ANSWER = {"role": "assistant", "text": "I started one.", "threads": ["t2"]}
+    LIST = {"role": "assistant", "text": "Nothing needs you.", "status": {"items": []}}
+
+    def test_answer_after(self):
+        heard = {"role": "assistant", "heard": {}}
+        report = {"role": "user", "auto": "Task finished", "text": "[From Outpost]"}
+        old = [self.MINE, self.ANSWER]
+        for tail in ([self.LIST], [report, {"role": "assistant", "text": "It is done."}]):
+            self.assertIs(live_util.answer_after(old + [self.MINE, self.ANSWER] + tail, 2), self.ANSWER)
+        self.assertIs(live_util.answer_after(old + [self.MINE, heard, self.ANSWER], 2), self.ANSWER)
+        self.assertIsNone(live_util.answer_after(old + [self.MINE], 2))
+        self.assertIsNone(live_util.answer_after(old + [self.LIST], 2))
+
+    def test_a_busy_chat_is_waited_for(self):
+        chats = [{"busy": "answering"}, {"messages": [1, 2]}, {"messages": [1, 2, 3, 4]}]
+        codes = [409, 200]
+        x = types.SimpleNamespace(ok=lambda method, path: chats.pop(0))
+        with unittest.mock.patch.object(live_util.time, "sleep"):
+            n = live_util.post_when_free(x, "c", {"text": "What needs me?"}, lambda *a, **k: (codes.pop(0), {}))
+        self.assertEqual((n, codes, chats), (4, [], []))
 
 
 if __name__ == "__main__":

@@ -262,9 +262,12 @@ func TestCIFixDoesNotRunTheChainAgain(t *testing.T) {
 	c.tasks[tk.ID] = tk
 	c.finishTask(tk)
 	wait := func(n int) int {
-		for i := 0; i < 100 && len(chainTasks(c, b.ID)) < n; i++ {
-			time.Sleep(20 * time.Millisecond)
-		}
+		// The chain's last work is to note the run on the saved task and save that: the task alone is there before it.
+		eventually(t, "the next saved task's run is noted", func() bool {
+			c.mu.Lock()
+			defer c.mu.Unlock()
+			return len(c.templateLocked(b.ID).Runs) >= n
+		})
 		return len(chainTasks(c, b.ID))
 	}
 	if n := wait(1); n != 1 {

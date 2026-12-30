@@ -56,6 +56,7 @@ func ciServerAPI(a *HTTPAPI) bool {
 // (/repos/{owner}/{repo}); same tells two servers apart, so a change while a card waits is seen.
 type workflowServer struct {
 	name, repo, same string
+	host             string // the saved API's host name, "" for the project's own GitHub
 	github           bool   // it runs .github/workflows only
 	token            string // to scrub from file contents (the saved APIs' replies are scrubbed by apiDo)
 	do               func(ctx context.Context, method, path string, body any) (status int, reply []byte, err error)
@@ -99,7 +100,11 @@ func rawInto(method string, raw *json.RawMessage) any {
 }
 
 func (c *Controller) apiWorkflows(a *HTTPAPI, repo string) workflowServer {
-	return workflowServer{name: a.Name, github: a.Kind == apiKindGitHub, repo: repo, same: strings.Join([]string{a.ID, a.BaseURL, a.CertPin, a.HeaderEnc, repo}, "\x00"),
+	host := ""
+	if u, err := url.Parse(a.BaseURL); err == nil {
+		host = strings.TrimPrefix(strings.ToLower(u.Hostname()), "api.") // api.github.com serves github.com
+	}
+	return workflowServer{name: a.Name, host: host, github: a.Kind == apiKindGitHub, repo: repo, same: strings.Join([]string{a.ID, a.BaseURL, a.CertPin, a.HeaderEnc, repo}, "\x00"),
 		do: func(ctx context.Context, method, path string, body any) (int, []byte, error) {
 			res, err := c.apiDo(ctx, a, &apiRequest{Method: method, Path: "/repos/" + repo + path, Body: body})
 			switch {

@@ -137,3 +137,72 @@ func TestStatusPostThreadsOnlyDropsTasks(t *testing.T) {
 		t.Fatalf("a task report may carry on: %v", asks)
 	}
 }
+
+// The summary is about everything that waits for the owner, not only what is on the list.
+func TestStatusPostNamesWhatWaitsFromBefore(t *testing.T) {
+	c, p, main, _, _ := projectWithThreads(t)
+	old := &Task{ID: "t-old", Owner: main.Owner, ProjectID: p.ID, ChatID: main.ID, Title: "Add median to old_notes.txt", Status: "awaiting_approval", Created: time.Now()}
+	done := &Task{ID: "t-done", Owner: main.Owner, ProjectID: p.ID, ChatID: main.ID, Title: "Write the docs", Status: "done", Created: time.Now()}
+	c.mu.Lock()
+	c.tasks[old.ID], c.tasks[done.ID] = old, done
+	c.mu.Unlock()
+	post := c.statusPostFor(main.ID, []threadReport{{id: done.ID, task: done}})
+	want := `Still waiting for you from before: "Add median to old_notes.txt".`
+	if post.Summary != want || post.Needs != 0 || len(post.Items) != 1 {
+		t.Fatalf("%q, %d need, %d items", post.Summary, post.Needs, len(post.Items))
+	}
+	if !strings.Contains(post.modelNote(), want) {
+		t.Error("the model is not told: ", post.modelNote())
+	}
+	// Once it is on the list it is counted there, and not named a second time.
+	post = c.statusPostFor(main.ID, []threadReport{{id: old.ID, task: old}})
+	if post.Summary != "One thing needs you." || post.Waiting != "" {
+		t.Errorf("%q %q", post.Summary, post.Waiting)
+	}
+}
+
+func TestStripMarksKeepsNames(t *testing.T) {
+	for in, want := range map[string]string{
+		"Removed old_notes.txt.": "Removed old_notes.txt.", "_Done_ now": "Done now", "__init__.py is fixed": "__init__.py is fixed",
+		"**__Bold__** and _two words_.": "Bold and two words.", "## `a_b` > c": " a_b  c",
+	} {
+		if got := stripMarks(in); got != want {
+			t.Errorf("%q: %q", in, got)
+		}
+	}
+}
+
+// A model that reads the owner's "plan first" above the built work is told that they approved the plan, and that
+// Outpost ran the tests itself.
+func TestTaskDigestSaysApprovedAndTested(t *testing.T) {
+	task := &Task{ID: "t1", Title: "CLI", Status: "done", Round: 1, TestStatus: "passed", TestRan: "`python3 -m unittest` on node1"}
+	got := taskDigest(task, task.ID, task.Title, task.Status)
+	if strings.Contains(got, "approved") || !strings.Contains(got, "Outpost ran the tests itself (`python3 -m unittest` on node1), and they passed.") {
+		t.Error(got)
+	}
+	task.addMsg(TaskMessage{Role: "event", Kind: "event", Text: planApprovedEvent + "."})
+	if got = taskDigest(task, task.ID, task.Title, task.Status); !strings.Contains(got, "approved it, and only then was it built") {
+		t.Error(got)
+	}
+}
+
+func TestApprovedPlanEvent(t *testing.T) {
+	for text, want := range map[string]bool{
+		planApprovedEvent + ".": true, planApprovedEvent + " with a $2 cap.": true, editedPlanEvent: true,
+		planApprovedEvent + " again; it runs from the start as request 2.": false, "Started on its own.": false,
+	} {
+		if approvedPlanEvent(text) != want {
+			t.Errorf("%q", text)
+		}
+	}
+}
+
+// What waits from before and read outside text is counted, not quoted, so the post is not marked for it.
+func TestStatusPostCountsOutsideWork(t *testing.T) {
+	c, _, main, ths, _ := projectWithThreads(t, "Read the page", "Quiet")
+	ths[0].Messages = []ChatMsg{{Role: "user", Text: "x"}, {Role: "assistant", Text: "Shall I go on?", Outside: true, At: time.Now()}}
+	post := c.statusPostFor(main.ID, []threadReport{{id: ths[1].ID}})
+	if post.outside || post.Summary != "Still waiting for you from before: 1 thread or task." {
+		t.Errorf("%v %q", post.outside, post.Summary)
+	}
+}

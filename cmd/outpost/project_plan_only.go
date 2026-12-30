@@ -15,12 +15,35 @@ const (
 	planOnlyHint = ` When the owner asks for a plan and not yet for the work, start the task all the same with "Plan only" as its first line: its plan then waits for their approval.`
 )
 
+// noBuildPat: words that hold back the work itself. When unsure it holds: a plan that waits costs a click, work that was
+// not wanted costs more. "Not yet", "until" or "without my ok" hold whatever is named. Without such a word, "don't build
+// it" holds, while "don't change the README", "don't write any tests", "don't change the code" and "without changing it"
+// only limit work that is asked for.
+const (
+	noVerb  = `\b(?:do not|don'?t|don’t) `
+	anyVerb = `(?:build|implement|code|write|start|change|do)`
+	// stopHere: the clause ends, or goes on with something that does not narrow it.
+	stopHere = `(?:\s*(?:[.!?;:,()\[\]*_"'”…—–\n]|$)|\s+-\s|\s+(?:at all|or|and|for this)\b)`
+	notYet   = `(?:yet|until|till|unless|before|without (?:my|me)|so (?:that )?i can|for now|right now|just now|now|first|today|and wait)\b`
+	allOfIt  = `(?:anything|any (?:work|code|files|changes))`
+
+	noBuildPat = noVerb + anyVerb + `\b[^.!?;,\n]{0,60}?\b` + notYet +
+		`|` + noVerb + `(?:build|implement|code) (?:it|this|that|any|anything|the)\b` +
+		`|` + noVerb + `(?:build|implement)` + stopHere +
+		`|` + noVerb + `(?:start|do) (?:it|this|that|` + allOfIt + `|the work)` + stopHere +
+		`|` + noVerb + `start` + stopHere +
+		`|` + noVerb + `write (?:it|this|that|the code|` + allOfIt + `)` + stopHere +
+		`|` + noVerb + `change ` + allOfIt + stopHere +
+		`|\bwithout (?:building|implementing) (?:it|this|that|any|anything)\b` +
+		`|\bwithout (?:changing|starting) ` + allOfIt + stopHere
+)
+
 var (
 	planOnlyRe = regexp.MustCompile(`(?i)^[\s*_\[]*plan only[\s*_\].:]*(?:\n|$)`)
 	askPlanRe  = regexp.MustCompile(`(?i)(?:^|[.!?;:,\n]\s*|\b(?:please|pls|you|we|let'?s|let’s|to|then|and|just|only|first|now|ok|okay) )plan (?:it|this|that|these|out|how|what|the|for|a|an|my|our|your|some|adding|changing|first|before)\b` +
 		`|\b(?:make|write|draft|create|give me|show me|send me|come up with|propose|prepare|put together|work out|i need|i want|i'd like|i’d like) (?:me |up )?(?:(?:a|an|the|your|just|only|first|short|quick|detailed|rough|full|step-by-step|implementation|build|project|work) )*plan\b` +
 		`|\b(?:just|only) (?:a |the )?plan(?:ning)?\b|\bplan only\b|\bplan(?:ning)? first\b` +
-		`|\b(?:do not|don'?t|don’t) (?:build|implement|code|write|start|change|do) (?:it|this|that|any|anything|the)\b|\bwithout (?:building|implementing|starting|changing) (?:it|this|that|any|anything)\b`)
+		`|` + noBuildPat)
 	// askWorkRe: the plan is a step on the way or something that exists, and the work is asked for too.
 	askWorkRe = regexp.MustCompile(`(?i)\bplan (?:it |this |that |out )?(?:and|then|, then) (?:then )?(?:build|do|implement|make|run|start|write|code|fix)\b|\b(?:and|then) (?:build|implement|start|run|do) (?:it|that|this)\b`)
 )
@@ -29,10 +52,10 @@ var (
 func asksForPlan(text string) bool {
 	text = knownFenceRe.ReplaceAllString(text, "\n") // quoted code asks for nothing
 	m := askPlanRe.FindString(text)
-	return m != "" && (!askWorkRe.MatchString(text) || strings.Contains(strings.ToLower(m), "without") || dontRe.MatchString(text))
+	return m != "" && (!askWorkRe.MatchString(text) || strings.Contains(strings.ToLower(m), "without") || noBuildRe.MatchString(text))
 }
 
-var dontRe = regexp.MustCompile(`(?i)\b(?:do not|don'?t|don’t) (?:build|implement|code|write|start|change|do)\b`)
+var noBuildRe = regexp.MustCompile(`(?i)` + noBuildPat)
 
 // planOnly takes the mark off a task's text.
 func planOnly(prompt string) (string, bool) {

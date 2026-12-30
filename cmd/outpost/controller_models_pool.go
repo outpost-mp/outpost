@@ -669,13 +669,12 @@ func (c *Controller) checkPoolLocked(main string, pool []string) error {
 	return nil
 }
 
-// lendingToLocked returns the main node that helper lends memory to, if any.
+// lendingToLocked returns the main node that helper lends memory to, if any. A pool whose main node is just being told
+// to unload counts until it was told: if it cannot be, the pool stands.
 func (c *Controller) lendingToLocked(helper string) string {
 	for id, n := range c.nodes {
-		for _, h := range n.Pool {
-			if h == helper {
-				return id
-			}
+		if slices.Contains(n.Pool, helper) || slices.Contains(c.peekLiveLocked(id).unloading.helpers(), helper) {
+			return id
 		}
 	}
 	return ""
@@ -688,6 +687,9 @@ func (c *Controller) lendersLocked() map[string]string {
 	out := map[string]string{}
 	for id, n := range c.nodes {
 		for _, h := range n.Pool {
+			out[h] = id
+		}
+		for _, h := range c.peekLiveLocked(id).unloading.helpers() {
 			out[h] = id
 		}
 	}

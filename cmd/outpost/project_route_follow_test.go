@@ -117,3 +117,28 @@ func TestFollowUpNeedsTwoSigns(t *testing.T) {
 		t.Errorf("a question: %q", s)
 	}
 }
+
+// "Yes, start that task now" while the thread works on it has nothing to pass on: no line says that nothing was sent.
+func TestGoAheadWhileTheThreadWorks(t *testing.T) {
+	setThreadReportTimes(t, time.Hour, 0)
+	c, p, main, ths, _ := projectWithThreads(t, "Add greet.py")
+	th := ths[0]
+	pk := &routePick{choice: "thread", threadID: th.ID, title: "Add greet.py", conf: 0.5}
+	busy := func(s string) { th.mu.Lock(); th.Busy = s; th.mu.Unlock() }
+	defer busy("")
+	for _, x := range []struct {
+		busy, msg string
+		line      bool
+	}{
+		{"answering", "Yes, start that task now.", false},
+		{"answering", "go ahead", false},
+		{"answering", "Yes, and use tabs", true},
+		{"answering", "Start it with Python 3.8", true},
+		{"", "Yes, start that task now.", true}, // it may wait for exactly this
+	} {
+		busy(x.busy)
+		if s := c.notPassedOn(p, main, x.msg, pk); (s != "") != x.line {
+			t.Errorf("busy %q, %q: %q", x.busy, x.msg, s)
+		}
+	}
+}

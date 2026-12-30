@@ -37,6 +37,7 @@ type ProjectChatMsg struct {
 	OwnURLs    []string `json:"own_urls,omitempty"`
 	NotOwnURLs []string `json:"not_own_urls,omitempty"` // ChatMsg.NotOwnURLs
 	Edited     bool     `json:"edited_sent,omitempty"`  // ChatMsg.Edited
+	Picked     bool     `json:"picked,omitempty"`       // ChatMsg.Picked
 	Tasks      []string `json:"tasks,omitempty"`        // tasks this message started
 	Who        string   `json:"who,omitempty"`          // assistant: the model or node that answered
 	Error      string   `json:"error,omitempty"`
@@ -749,13 +750,7 @@ func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *proj
 		}
 		pc.mu.Unlock()
 		if ask {
-			var owner []string
-			for _, m := range hist {
-				if m.Role == "user" && m.Auto == "" { // a report Outpost wrote for the owner is not the owner's words
-					owner = append(owner, m.Text)
-				}
-			}
-			msg.Suggest = suggestMemory(ctx, memInfer, owner, c.mem().forScope(uid, p.ID))
+			msg.Suggest = suggestMemory(ctx, memInfer, typedProjectTexts(hist), c.mem().forScope(uid, p.ID))
 		}
 	}
 	return msg
@@ -777,6 +772,8 @@ func (c *Controller) projectBlocks(p *Project, chatID, text string, scope offerS
 	reply, rq := splitResearchBlocks(reply)
 	reply, threads := splitThreadBlocks(reply)
 	reply, sends := splitToThreadBlocks(reply)
+	reply, short := splitShortTasks(reply)
+	asks = append(asks, short[:min(len(short), maxChatTasks-len(asks))]...)
 	reply, rq = restore(reply), restore(rq)
 	for i := range asks { // a block may hold a code example: put it back
 		asks[i] = restore(asks[i])
@@ -787,8 +784,9 @@ func (c *Controller) projectBlocks(p *Project, chatID, text string, scope offerS
 	for i := range sends {
 		sends[i].message = restore(sends[i].message)
 	}
-	asks, threads, routed := c.routeBlocks(chatID, asks, threads)
 	owner, _ := c.ownerAsk(chatID)
+	asks, threads, sends, rq, copied := dropTemplates(owner, asks, threads, sends, rq)
+	asks, threads, routed := c.routeBlocks(chatID, asks, threads)
 	var pick *routePick
 	if owner != "" {
 		// decide.go: a sure pick of the routing model corrects the blocks, if its thread still exists for this person
@@ -912,11 +910,20 @@ func (c *Controller) projectBlocks(p *Project, chatID, text string, scope offerS
 	if msg.Text == "" && msg.research != "" {
 		msg.Text = "Starting research on: " + msg.research
 	}
-	if ch := c.getChat(chatID); ch != nil && owner != "" && msg.Text != "" && msg.Offer == nil && msg.Error == "" && msg.research == "" && len(msg.Tasks)+len(msg.Threads) == 0 {
-		if said := c.notPassedOn(p, ch, owner, pick); said != "" {
-			msg.Text = said + "\n\n" + msg.Text
-		}
+	// What Outpost says about the answer goes above it, so that a question at its end stays a card.
+	said := ""
+	nothing := msg.Error == "" && msg.research == "" && len(msg.Tasks)+len(msg.Threads) == 0
+	if ch := c.getChat(chatID); ch != nil && owner != "" && msg.Text != "" && msg.Offer == nil && nothing {
+		said = c.notPassedOn(p, ch, owner, pick)
 	}
+	if copied > 0 && nothing {
+		said = joinParagraphs(said, templateBlockNote)
+	} else if unreadBlock(msg.Text) {
+		said = joinParagraphs(said, unreadBlockNote)
+	} else if said == "" && owner != "" && nothing && claimsStart(msg.Text) {
+		said = startedNothingNote
+	}
+	msg.Text = joinParagraphs(said, msg.Text)
 	if msg.Text == "" && msg.Offer == nil && msg.Error == "" && msg.Note != "" {
 		// Nothing came of what the model wrote (a message to a thread that does not exist): that is why the answer
 		// failed, not an empty answer (guardEmptyAnswer).

@@ -775,6 +775,9 @@ type ChatMessage struct {
 	// auto: a user message the person did not write: Outpost's report of a finished task, or a brief or report
 	// from another conversation of the project. Its addresses are not the person's. Never sent.
 	auto bool
+	// reported: the same, or a message whose words a model wrote although the person sent it: a choice they clicked, a report
+	// they edited. The notes and the memory question take it for a report. Never sent.
+	reported bool
 	// ownURLs are the addresses in an auto message that the person gave all the same (ChatMsg.OwnURLs), notOwnURLs the ones
 	// that an edited message had before and that are not theirs (ChatMsg.NotOwnURLs). Never sent.
 	ownURLs, notOwnURLs []string

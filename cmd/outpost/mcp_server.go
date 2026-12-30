@@ -634,20 +634,50 @@ func (c *Controller) clusterStatusFor(uid string, all bool) string {
 
 // listTasksFor is list_tasks; with all false only the person's own tasks.
 func (c *Controller) listTasksFor(n int, uid string, all bool) string {
+	if out := taskList(n, c.tasksFor(uid, all)); out != "" {
+		return out
+	}
+	return "No tasks yet."
+}
+
+// listProjectTasks is list_tasks in a project conversation: the person's tasks of that project, and how many
+// others there are, which are not listed.
+func (c *Controller) listProjectTasks(n int, uid, projectID string) string {
+	var mine []*Task
+	others := 0
+	for _, t := range c.tasksFor(uid, false) {
+		t.mu.Lock()
+		in := t.ProjectID == projectID
+		t.mu.Unlock()
+		if in {
+			mine = append(mine, t)
+		} else {
+			others++
+		}
+	}
+	out := taskList(n, mine)
+	if out == "" {
+		out = "This project has no tasks yet.\n"
+	}
+	if others > 0 {
+		out += fmt.Sprintf("Only this project's tasks are listed. %d more belong elsewhere and are not work of this project; they are on the Tasks page.\n", others)
+	}
+	return out
+}
+
+// taskList is one line for each of the n newest tasks, or "".
+func taskList(n int, tasks []*Task) string {
 	type row struct {
 		id, title, status string
 		at                time.Time
 	}
 	var rows []row
-	for _, t := range c.tasksFor(uid, all) {
+	for _, t := range tasks {
 		t.mu.Lock()
 		rows = append(rows, row{t.ID, t.Title, t.Status, t.Created})
 		t.mu.Unlock()
 	}
 	sort.Slice(rows, func(i, j int) bool { return rows[i].at.After(rows[j].at) })
-	if len(rows) == 0 {
-		return "No tasks yet."
-	}
 	var sb strings.Builder
 	for i, r := range rows {
 		if i >= n {

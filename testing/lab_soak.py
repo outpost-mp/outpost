@@ -20,7 +20,7 @@ One slice (OUTPOST_SOAK_MINUTES, default 20):
   3. OUTPOST_SOAK_WORKERS (3) people at once: chats with follow-ups, Stop, Regenerate, edits, deletes mid-answer, API
      streams read to the end or dropped half way, live pages opened and dropped, projects with files, commands, one task
   4. in the rough hours (00:00 to 06:00 UTC) it also breaks something in the middle: node restart, model unload and
-     load, node or controller rollback and update, update of everything to the newest release, in turn. The other 18 hours have no restart, so a slow leak shows
+     load, Unload while the node is away (it must be refused and forget nothing), node or controller rollback and update, update of everything to the newest release, in turn. The other 18 hours have no restart, so a slow leak shows
   5. lets everything settle, then checks: every node online and listed once, model ready, nothing still running or
      answering, no error reports or crashes in the logs, the kept chats still there word for word, and no process
      restarted that this script did not restart
@@ -68,7 +68,9 @@ SERIES = {              # metric suffix: least growth that counts, in its own un
     "resident_bytes": 64 << 20,
     "open_files": 20,
 }
-BREAKS = ["update", "node-restart", "unload", "node-rollback", "ctl-rollback"]
+# what a Load is asked with, as the node's saved settings name them
+LOAD_KEYS = ("name", "ctx", "gpu_layers", "threads", "cache_type", "flash_attn", "draft", "parallel", "cpu_moe")
+BREAKS = ["update", "node-restart", "unload", "node-rollback", "ctl-rollback", "unload-away"]
 SOAK_DAY = 24 * 3600    # how long a new release is soaked in "releases" mode
 RETRY = 6 * 3600        # before an update that failed is tried again
 PROMPTS = [
@@ -673,9 +675,15 @@ class Soak:
                     return
                 self.post(f"/api/nodes/{nid}/unload", name)
                 time.sleep(5)
-                keys = ("name", "ctx", "gpu_layers", "threads", "cache_type", "flash_attn", "draft", "parallel", "cpu_moe")
-                self.post(f"/api/nodes/{nid}/load", name, {k: prefs[k] for k in keys if prefs.get(k)},
-                          fine="already setting up a model")  # a waiting chat asked for the model first; ready() below checks it
+                self.load_again(nid, name, prefs)
+            elif name == "unload-away":
+                prefs = n.get("load_prefs") or {}
+                if not prefs.get("name"):
+                    self.lab.say("skip", "unload-away: the node has no saved load settings to keep")
+                    return
+                self.expected.add(who)
+                if not self.unload_while_away(nid, model, prefs):
+                    return
             elif name == "node-rollback":
                 self.expected.add(who)
                 if not self.switch_node(nid, n):
@@ -693,6 +701,38 @@ class Soak:
                 self.lab.say("ok", f"{name}: node and model back after {int(time.time() - span[0])} s")
         finally:
             span[1] = time.time()
+
+    def unload_while_away(self, nid, model, prefs):
+        """Presses Unload while the node is away for a restart. It must be refused, and the node must keep its model and
+        its saved load settings (PR 1219: a refused Unload forgot them). False when the break could not be done."""
+        def node():
+            return next((n for n in (self.state() or {}).get("nodes") or [] if n["id"] == nid), None)
+        if not self.post(f"/api/nodes/{nid}/restart", "unload-away"):
+            return False
+        if not self.until(lambda: (lambda n: n and not n.get("online"))(node()), 30, 0.2):
+            self.lab.say("skip", "unload-away: the node was never seen offline during its restart")
+            self.ready(nid, model, 600)
+            return False
+        code, res = self.call("POST", f"/api/nodes/{nid}/unload", {}, timeout=60)
+        if code == 200:  # it had connected again in between: a real Unload, so load it as before
+            self.lab.say("skip", "unload-away: the node was back before the Unload reached the controller")
+            self.load_again(nid, "unload-away", prefs)
+            self.ready(nid, model, 600)
+            return False
+        if code != 409:
+            self.fail(f"unload-away: Unload on the offline node returned {code}: {str(res)[:200]}")
+        if not self.ready(nid, model, 600):
+            return True  # do_break reports that the model is not back
+        now = (node() or {}).get("load_prefs") or {}
+        lost = [k for k in LOAD_KEYS if (prefs.get(k) or None) != (now.get(k) or None)]
+        if lost:
+            self.fail("unload-away: the refused Unload changed the node's saved load settings: "
+                      + ", ".join(f"{k} {prefs.get(k)!r} is now {now.get(k)!r}" for k in lost))
+        return True
+
+    def load_again(self, nid, what, prefs):
+        # a waiting chat may have asked for the model first; ready() checks it afterwards
+        self.post(f"/api/nodes/{nid}/load", what, {k: prefs[k] for k in LOAD_KEYS if prefs.get(k)}, fine="already setting up a model")
 
     def post(self, path, what, body=None, fine=None):
         """Sends a request that must work. fine: words of a refusal (409) that is no fault."""

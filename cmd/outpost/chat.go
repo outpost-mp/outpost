@@ -244,10 +244,11 @@ type Chat struct {
 	// opinionOutside: the answer being written has an opinion that saw text from outside. The marked answer it is about has
 	// left the conversation, so chatOutside asks this as well.
 	opinionOutside bool
-	delivering     bool   // somebody is waiting to deliver Queued
-	answerNode     string // the model choice of the answer being written, also one for this message only; memory only
-	deleted        bool   // set when the chat is removed: saveLocked then does nothing
-	sender         string // who last posted to this chat's routes (recall.go); memory only
+	delivering     bool         // somebody is waiting to deliver Queued
+	untaken        []keptReport // Unreported as it was read from disk, until takeUpWaiting has taken it up; memory only
+	answerNode     string       // the model choice of the answer being written, also one for this message only; memory only
+	deleted        bool         // set when the chat is removed: saveLocked then does nothing
+	sender         string       // who last posted to this chat's routes (recall.go); memory only
 	mu             sync.Mutex
 }
 
@@ -334,6 +335,7 @@ func (c *Controller) readyLoadedChat(ch *Chat) {
 		// so the old answer can still be picked.
 		ch.Messages = append(ch.Messages, ChatMsg{ID: newID("m"), Role: "assistant", Error: chatRestartNote, At: time.Now(), Alts: ch.PendingAlts, Ver: ch.PendingVer})
 	}
+	ch.untaken = ch.Unreported
 	ch.PendingAlts, ch.PendingVer = nil, 0
 	stopCutOffResearch(ch.Messages, "stopped: the controller restarted while this research was running")
 	opinionCutOff(ch.Messages)
@@ -1146,7 +1148,7 @@ func chatHistoryDocs(msgs []ChatMsg, load func(string) string, doc func(DocInfo)
 			}
 		}
 		text += runsSummary(m.Runs)
-		out = append(out, ChatMessage{Role: m.Role, Content: text, Images: imgOf[i], typed: typed, quote: quote, codeDoc: codeDoc, carried: m.Role == "user" && (len(m.Docs) > 0 || len(m.Images) > 0 || m.notWritten()), auto: m.Role == "user" && (m.Auto != "" || m.From != ""), ownURLs: m.OwnURLs, notOwnURLs: m.NotOwnURLs})
+		out = append(out, ChatMessage{Role: m.Role, Content: text, Images: imgOf[i], typed: typed, quote: quote, codeDoc: codeDoc, carried: m.Role == "user" && (len(m.Docs) > 0 || len(m.Images) > 0 || m.notWritten()), auto: m.Role == "user" && (m.Auto != "" || m.From != ""), reported: m.Picked || m.notWritten(), ownURLs: m.OwnURLs, notOwnURLs: m.NotOwnURLs})
 		if m.Role == "user" && len(m.Threads) > 0 {
 			out = append(out, ChatMessage{Role: "assistant", Content: "(A thread works on this; its result is reported below.)"})
 		} else if m.Role == "user" && len(m.Tasks) > 0 {
@@ -1593,12 +1595,7 @@ func (c *Controller) answerChatOnce(ctx context.Context, chatID, pref string, hi
 		// from a link or a quoted answer, which the content also holds, and not a message Outpost wrote for them.
 		// (When the question rides on the answer's prompt, memoryOnChat, the model still sees the conversation,
 		// attachments included: accepted for the person's own files, since nothing is saved without their click.)
-		var owner []string
-		for _, m := range hist {
-			if m.Role == "user" && !m.auto {
-				owner = append(owner, firstNonEmpty(m.typed, m.Content))
-			}
-		}
+		owner := typedTexts(hist)
 		plain := func(ctx context.Context, spec InferenceSpec) (*InferenceOutput, error) {
 			ctx = withoutCapture(ctx)
 			// Carry on from the prompt the node just read, so it reads nothing
@@ -1805,12 +1802,13 @@ func (c *Controller) nodeMayBecomeReady(pref string, want func(string) bool) boo
 func (c *Controller) acquireNodeWhere(ctx context.Context, pref string, want func(string) bool, noneErr error, wait time.Duration) (string, error) {
 	spot := c.line.join(lineUser(ctx))
 	defer c.leaveLine(spot)
-	return c.acquireInLine(ctx, spot, pref, want, noneErr, wait)
+	return c.acquireInLine(ctx, spot, pref, want, noneErr, wait, nil)
 }
 
 // acquireInLine is acquireNodeWhere for a call that already has its place in the line (fairline.go). It gives up when
-// the line has not moved for wait, or in any case after lineLongest(wait).
-func (c *Controller) acquireInLine(ctx context.Context, spot *lineSpot, pref string, want func(string) bool, noneErr error, wait time.Duration) (string, error) {
+// the line has not moved for wait, or in any case after lineLongest(wait). order, when given, says which free node is
+// taken first.
+func (c *Controller) acquireInLine(ctx context.Context, spot *lineSpot, pref string, want func(string) bool, noneErr error, wait time.Duration, order func([]string) []string) (string, error) {
 	model, byModel := strings.CutPrefix(pref, chatModelPref)
 	also := want // what is left to ask of a node that has the model
 	if byModel {
@@ -1835,6 +1833,9 @@ func (c *Controller) acquireInLine(ctx context.Context, spot *lineSpot, pref str
 				continue
 			}
 			cands = append(cands, id)
+		}
+		if order != nil {
+			cands = order(cands)
 		}
 		c.wantNodes(spot, cands)
 		for _, id := range cands {

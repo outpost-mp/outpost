@@ -85,6 +85,25 @@ for example `lab-live-feature-runs` for only the live checks. Add the optional s
 sessions, TLS and backup can sign in; without it they are skipped. The run ends with a table of every roadmap row: passed, failed,
 skipped, covered only by the local rig or another stage, or **NO CHECK**. Details and how to add a check: `testing/README.md`.
 
+## Pull requests on your Gitea
+The `live` tier has two checks that open, check and merge pull requests on your own Gitea (or Forgejo) from a project chat
+(`rows` `lab-gitea-checks` runs them with the project chat conversation). Each run makes private repositories named
+`lab-test-...` and deletes them; it touches no other repository. Without the token they are skipped. To set up once:
+1. In Gitea, make a **separate account** for this, such as `outpost-lab`, with no other repositories and no access to any.
+   The token is given to the controller (in a test project and a saved API, both deleted at the end), so it should reach nothing else.
+2. Signed in as that account: **Settings → Applications → Generate New Token**, with **repository: Read and Write** and
+   **user: Read and Write**.
+3. In the mirror: **Settings → Actions → Secrets**, add `OUTPOST_LAB_GITEA_TOKEN`. The server is the one the workflow runs
+   on; set the variable `OUTPOST_LAB_GITEA_URL` if the controller reaches it under another address.
+
+The address must be `https://` with a certificate the controller's machine trusts (Outpost takes a project's repository
+over https only); otherwise the checks say so and are skipped. `OUTPOST_LAB_PASSWORD` is needed too. The second check also
+needs Actions on for new repositories: its workflow asks for a runner nobody has, so it waits and runs nothing.
+
+## Long fix rounds
+Start by hand: stages `features`, tiers `tasks`, rows `lab-long-fix-rounds`. One harder task that usually needs several fix
+rounds; up to 90 minutes. It fails when answers cut off at the length limit kept it from finishing.
+
 ## Project task grades
 Tier `tasks` runs 32 realistic project tasks on the models already loaded and grades the results with hidden checks
 (`testing/task_grade/README.md`). Start it by hand on an idle cluster: stages `features`, tiers `tasks`, rows `project-task-grades`. It
@@ -100,7 +119,7 @@ result and how to read the trend.
 
 ## Soak
 `.gitea/workflows/lab-soak.yml` (the **Lab soak** workflow) keeps the **second, throwaway cluster** busy for days: chats, API
-streams, files, commands and tasks around the clock, and from 00:00 to 06:00 UTC also node restarts, model unloads, updates and
+streams, files, commands and tasks around the clock, and from 00:00 to 06:00 UTC also node restarts, model unloads (also while the node is away), updates and
 rollbacks. It looks for memory, goroutines and open files that keep rising, work that never ends, lost chats, crashes and
 restarts nobody asked for. It uses only the `OUTPOST_LAB2_*` secrets and refuses any other cluster. Snapshot both machines
 of that cluster first.

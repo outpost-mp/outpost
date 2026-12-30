@@ -31,7 +31,8 @@ type StatusPost struct {
 	Needs   int          `json:"-"`
 	Failed  int          `json:"-"`
 	Working int          `json:"-"`
-	Label   string       `json:"-"` // what it covers, counted before the list is cut
+	Label   string       `json:"-"`                 // what it covers, counted before the list is cut
+	Waiting string       `json:"waiting,omitempty"` // what still waits for the owner and is not on this list, also part of Summary
 	outside bool         // a line quotes a thread whose answer used text from outside the cluster (statusNow)
 }
 
@@ -46,15 +47,24 @@ type StatusItem struct {
 	Check string   `json:"check,omitempty"` // what the controller knows is not checked, whatever a model says of it
 	Ask   *AskCard `json:"ask,omitempty"`   // the question it waits with, answered on the page (project_ask.go)
 	Work  bool     `json:"work,omitempty"`  // a thread that ran a task, whose next step the project chat may start
+
+	outside bool // statusNow: this row's text may come from outside the cluster
 }
 
 var (
-	prLinkRe      = regexp.MustCompile(`https://[A-Za-z0-9.-]+/[\w.-]+/[\w.-]+/(?:pull|merge_requests)/\d+`)
-	mdLinkRe      = regexp.MustCompile(`\[([^\]]*)\]\([^)]*\)`)
-	mdMarkRe      = regexp.MustCompile("[*_`#>]+")
+	prLinkRe = regexp.MustCompile(`https://[A-Za-z0-9.-]+/[\w.-]+/[\w.-]+/(?:pull|merge_requests)/\d+`)
+	mdLinkRe = regexp.MustCompile(`\[([^\]]*)\]\([^)]*\)`)
+	mdMarkRe = regexp.MustCompile("[*`#>]+")
+	// mdUnderRe: underscores used as emphasis. Those inside a name, as in old_notes.txt or __init__.py, are kept.
+	mdUnderRe     = regexp.MustCompile(`(^|[\s("'“])_{1,2}([^_\s](?:[^_]*[^_\s])?)_{1,2}($|[\s)"'”]|[.,;:!?](?:\s|$))`)
 	sentenceEndRe = regexp.MustCompile(`[.!?](\s|$)`)
 	listMarkRe    = regexp.MustCompile(`^\s*(?:[-•+]|\d+[.)])\s+`)
 )
+
+// stripMarks takes Markdown's marks out of a line.
+func stripMarks(s string) string {
+	return mdUnderRe.ReplaceAllString(mdMarkRe.ReplaceAllString(s, ""), "$1$2$3")
+}
 
 // statusLine is the first sentence of a text, without Markdown, cut to statusLineLen.
 func statusLine(text string) string {
@@ -63,8 +73,8 @@ func statusLine(text string) string {
 		if strings.HasPrefix(strings.TrimSpace(ln), "#") {
 			continue // a heading says what follows, not what happened
 		}
-		ln = mdMarkRe.ReplaceAllString(mdLinkRe.ReplaceAllString(ln, "$1"), "")
-		if ln = strings.TrimSpace(listMarkRe.ReplaceAllString(ln, "")); ln != "" {
+		ln = stripMarks(mdLinkRe.ReplaceAllString(ln, "$1"))
+		if ln = withoutTemplate(strings.TrimSpace(listMarkRe.ReplaceAllString(ln, ""))); ln != "" {
 			out = ln
 			break
 		}
@@ -90,7 +100,7 @@ func lastQuestion(text string) string {
 	if _, q, ok := splitAsk(text); ok {
 		return clip(q.Question, statusLineLen)
 	}
-	t := strings.TrimSpace(mdMarkRe.ReplaceAllString(mdLinkRe.ReplaceAllString(text, "$1"), ""))
+	t := strings.TrimSpace(stripMarks(mdLinkRe.ReplaceAllString(text, "$1")))
 	t = strings.TrimRight(t, " )\"'\n") // as threadStateLocked reads it: "(fix it?)" is a question
 	if i := strings.LastIndexAny(strings.TrimRight(t, "? \n"), ".!?\n"); i >= 0 {
 		t = t[i+1:]
@@ -210,7 +220,49 @@ func (c *Controller) statusPostFor(parent string, items []threadReport) *StatusP
 		}
 	}
 	post.count()
+	if p := c.getProject(pid); p != nil {
+		c.addWaiting(post, p, owner)
+	}
 	return post
+}
+
+// addWaiting adds to the summary what waits for the owner from before and is not on this list, so that it does not say
+// that nothing needs them while a plan or a question is still open. The counts stay those of the list. The caller holds
+// no lock.
+func (c *Controller) addWaiting(post *StatusPost, p *Project, uid string) {
+	listed := map[string]bool{}
+	for _, si := range post.Items {
+		listed[si.ID] = true
+	}
+	var titles []string
+	total := 0
+	for _, si := range c.statusNow(p, uid, "").Items {
+		if si.State != "needs" || listed[si.ID] {
+			continue
+		}
+		total++
+		// A title of work that read outside text is counted, not quoted: quoting it would mark this post, and hold the
+		// work that its report starts, for something the post is not about.
+		if !si.outside && len(titles) < 3 {
+			titles = append(titles, `"`+clip(listName(si.Title), 60)+`"`)
+		}
+	}
+	if total == 0 {
+		return
+	}
+	named := strings.Join(titles, ", ")
+	switch n := total - len(titles); {
+	case len(titles) == 0:
+		named = countNoun(n, "thread or task", "threads or tasks")
+	case n > 0:
+		named += fmt.Sprintf(" and %d more", n)
+	}
+	post.Waiting = "Still waiting for you from before: " + named + "."
+	if post.Needs == 0 {
+		post.Summary = post.Waiting
+	} else {
+		post.Summary += " " + post.Waiting
+	}
 }
 
 // count fills in the counts, the label and the summary line from the items, and cuts a long list.
@@ -373,6 +425,9 @@ func (p *StatusPost) modelNote() string {
 		b.WriteString("\nWrite one opening sentence before the lines only if something matters across them. Outpost puts the lines into a list with links, grouped by state, so write no headings and no states.")
 	} else {
 		b.WriteString("\nBegin with the result, in one to four short sentences: what was found or done, how it was checked, and any decision or problem that is left. Do not write headings or a status list, and do not say that a thread answered.")
+	}
+	if p.Waiting != "" {
+		b.WriteString("\n" + p.Waiting + " Do not say that nothing needs the owner.")
 	}
 	if asks {
 		b.WriteString("\nWhat waits for the owner is shown as a card they can answer: do not ask it again.")

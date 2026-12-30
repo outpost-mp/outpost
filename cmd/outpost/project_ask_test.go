@@ -17,6 +17,8 @@ func TestSplitAsk(t *testing.T) {
 		{"bold and brackets", "It works. Which one?\n\n**A)** Blue\n\n**B)** Green", "It works.", "Which one?", []string{"Blue", "Green"}, ""},
 		{"list marks", "Which one?\n- A: Blue\n- B: Green\n- C: Something else", "", "Which one?", []string{"Blue", "Green", "Something else"}, ""},
 		{"question last", "Two ways:\nA. Fast\nB. Safe (recommended)\n\nWhich do you want?", "Two ways:", "Which do you want?", []string{"Fast", "Safe"}, "Safe"},
+		{"closing question", "Two ways:\nA. Fast\nB. Safe\n\nWhat's your call?", "Two ways:", "What's your call?", []string{"Fast", "Safe"}, ""},
+		{"a closing paragraph", "Two formats work.\n\nWhich one?\nA. JSON\nB. CSV\n\nI read \"the results\" as what the command prints. I'll start once you've picked.", "Two formats work.\n\nI read \"the results\" as what the command prints. I'll start once you've picked.", "Which one?", []string{"JSON", "CSV"}, ""},
 	} {
 		rest, q, ok := splitAsk(x.text)
 		if !ok || rest != x.rest || q.Question != x.question || strings.Join(q.Options, "|") != strings.Join(x.opts, "|") || strings.Join(q.Recommended, "") != x.rec {
@@ -33,6 +35,8 @@ func TestSplitAsk(t *testing.T) {
 		"Which one?\nA. This\nC. That",                  // not in order
 		"I did it:\nA. First\nB. Second",                // no question
 		"Which one?\nA. This\nB. That\n\nI took A now.", // it answered itself
+		"Which one?\nA. This\nB. That\n\n- let me know", // a list goes on
+		"Which one?\nA. This\nB. That\n\nI took A for now and finished it. Let me know if you want B instead.",
 		"", "?",
 	} {
 		if _, _, ok := splitAsk(s); ok {

@@ -9,6 +9,7 @@ package main
 import (
 	"fmt"
 	"log"
+	"slices"
 	"strings"
 	"time"
 )
@@ -20,7 +21,7 @@ const maxAutoSteps = 5
 // the project chat is told instead. One for the project chat itself waits until it is free. One research run alone may take 45 minutes.
 var continuePoll, continueWait = 3 * time.Second, 2 * time.Hour
 
-const continueAsk = "Carry on with the owner's original request using this. If the next step is clear, start it (a task or research); ask the owner only if a real decision is left, and if everything is done, say so briefly."
+const continueAsk = "Carry on with the owner's original request using this. If a next step of that request is clear and no task or thread in this project is doing or has done it, start it (a task or research); ask the owner only if a real decision is left, and if everything is done, say so briefly."
 
 // autoSteps counts the continuations since the owner's last message.
 func autoSteps(msgs []ChatMsg) int {
@@ -110,9 +111,10 @@ func (c *Controller) taskFinishedToChat(t *Task) {
 	if chat == "" {
 		return
 	}
-	// The thread's model carries on only from the first round of a task it started; how any other round in a thread
-	// ended goes straight to the project chat.
-	carryOn := from && round <= 1
+	// The thread's model carries on only from the first round of a task it started, and only when nothing else of the
+	// project chat is at work: it has one part of the request, and would start the other parts a second time. How any
+	// other task in a thread ended goes straight to the project chat, which sees all of them.
+	carryOn := from && round <= 1 && !c.othersAtWork(t)
 	if ch := c.getChat(chat); !carryOn && (ch == nil || ch.parentID() == "") {
 		return // outside a thread the task's card shows how it ended
 	}
@@ -138,6 +140,56 @@ func (c *Controller) taskFinishedToChat(t *Task) {
 	c.continueProject(chat, label, digest, outside)
 }
 
+// othersAtWork reports whether the project chat that t's thread belongs to has other work open: a task that has not
+// ended in the chat or in another of its threads, or another thread that is answering it.
+func (c *Controller) othersAtWork(t *Task) bool {
+	t.mu.Lock()
+	chat, project, id := t.ChatID, t.ProjectID, t.ID
+	t.mu.Unlock()
+	th := c.getChat(chat)
+	if th == nil {
+		return false
+	}
+	parent := th.parentID()
+	if parent == "" {
+		return false // not a thread
+	}
+	family := map[string]bool{parent: true}
+	c.chatMu.Lock()
+	list := make([]*Chat, 0, len(c.chats))
+	for _, ch := range c.chats {
+		list = append(list, ch)
+	}
+	c.chatMu.Unlock()
+	for _, ch := range list {
+		ch.mu.Lock()
+		sibling := ch.ParentID == parent && ch.ID != chat
+		busy := sibling && ch.Busy != "" && reportsUp(ch.Messages)
+		ch.mu.Unlock()
+		if busy {
+			return true
+		}
+		family[ch.ID] = family[ch.ID] || sibling
+	}
+	c.mu.Lock()
+	var tasks []*Task
+	for _, o := range c.tasks {
+		if o.ID != id && o.ProjectID == project {
+			tasks = append(tasks, o)
+		}
+	}
+	c.mu.Unlock()
+	for _, o := range tasks {
+		o.mu.Lock()
+		open := family[o.ChatID] && !taskEnded(o.Status)
+		o.mu.Unlock()
+		if open {
+			return true
+		}
+	}
+	return false
+}
+
 // taskDigest is what the lead is told about a finished task: how it ended, what an investigation
 // found, and the files written.
 func taskDigest(t *Task, id, title, status string) string {
@@ -147,10 +199,24 @@ func taskDigest(t *Task, id, title, status string) string {
 	fmt.Fprintf(&b, "[From Outpost, not the owner] Task %q (%s) %s.", title, id, status)
 	if status == "done" {
 		b.WriteString(" " + resultText(t))
+		if t.TestRan != "" && (t.TestStatus == "passed" || t.TestStatus == "failing") {
+			// Without this a model says nobody has run the tests, as it ran nothing itself.
+			result := "passed"
+			if t.TestStatus == "failing" {
+				result = "failed"
+			}
+			fmt.Fprintf(&b, " Outpost ran the tests itself (%s), and they %s.", t.TestRan, result)
+		}
 	} else if t.Error != "" {
 		b.WriteString(" " + clip(t.Error, 500))
 	}
 	b.WriteString("\n")
+	// Without this a model that reads "plan first" above the built work says it was built without leave.
+	if slices.ContainsFunc(t.Messages, func(m TaskMessage) bool {
+		return m.Round == t.Round && m.Kind == "event" && approvedPlanEvent(m.Text)
+	}) {
+		b.WriteString("The owner saw this task's plan and approved it, and only then was it built. If they asked to see a plan first, that was done: do not say it was built without their leave, and do not ask whether to keep or undo it for that reason.\n")
+	}
 	var found []string
 	for _, st := range t.Subtasks {
 		if r := strings.TrimSpace(st.Report); r != "" {

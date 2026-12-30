@@ -286,6 +286,108 @@ func TestAlwaysMergeAsksWhenTheOtherServerIsUnknown(t *testing.T) {
 	}
 }
 
+// "Always allow" asks when the other server tests each change by itself and has not started on this one (the owner's
+// choice, 2026-12-30), and not when its runs are only started by hand, by a schedule or for the base branch.
+func TestOtherServerThatHasNotStartedYet(t *testing.T) {
+	c, p, ch, s := workflowFixture(t)
+	const sha = "1111111122222222"
+	run := func(event, branch, sha string) string {
+		return fmt.Sprintf(`{"path":"lab.yml","event":%q,"head_branch":%q,"head_sha":%q,"status":"completed","conclusion":"success"}`, event, branch, sha)
+	}
+	list := func(runs ...string) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.runs = fmt.Sprintf(`{"total_count":%d,"workflow_runs":[%s]}`, len(runs), strings.Join(runs, ","))
+	}
+	pp := c.newProjectPulls(context.Background(), p, "u1", ch.ID)
+	for name, x := range map[string]struct {
+		runs []string
+		bad  bool
+	}{
+		"a push to a task's branch ran":       {[]string{run("push", "outpost/fix", "aaaa")}, true},
+		"a push to the project's branch ran":  {[]string{run("push", "outpost", "aaaa")}, true},
+		"a pull request opened on the mirror": {[]string{run("pull_request", "#7", "aaaa")}, false},
+		"a deleted task's branch ran":         {[]string{run("push", "outpost-old-work-1a2b3c", "aaaa")}, true},
+		"pull requests run":                   {[]string{run("pull_request", "outpost/fix", "aaaa")}, true},
+		"only a run by hand for this commit":  {[]string{run("workflow_dispatch", "main", sha), run("push", "outpost-x-1a2b3c", "aaaa")}, true},
+		"this commit ran":                     {[]string{run("push", "outpost/fix", sha), run("push", "outpost/fix", "aaaa")}, false},
+		"by hand and by schedule only":        {[]string{run("workflow_dispatch", "outpost/fix", "aaaa"), run("schedule", "main", "bbbb")}, false},
+		"pushes to the base branch only":      {[]string{run("push", "main", "aaaa")}, false},
+		"pushes to a branch that is not ours": {[]string{run("push", "release", "aaaa")}, false},
+		"nothing ever ran":                    {nil, false},
+	} {
+		list(x.runs...)
+		if got, bad := pp.otherChecks(context.Background(), sha); bad != x.bad || x.bad != strings.Contains(got, "has not started") {
+			t.Errorf("%s: %q %v", name, got, bad)
+		}
+	}
+	// Where the project's work goes straight to its base branch, those pushes say nothing about pull requests.
+	list(run("push", "main", "aaaa"))
+	p.GitBranch = "main"
+	if got, bad := pp.otherChecks(context.Background(), sha); bad {
+		t.Errorf("base branch: %q", got)
+	}
+	p.GitBranch = "outpost"
+	// The server that has the project's pull requests: any of them shows the habit.
+	list(run("pull_request", "#7", "aaaa"))
+	was := p.GitURL
+	p.GitURL = "https://127.0.0.1/ops/app.git"
+	if got, bad := pp.otherChecks(context.Background(), sha); !bad {
+		t.Errorf("the project's own server: %q", got)
+	}
+	p.GitURL = was
+	// In the merge itself: the grant is there, and the card comes all the same.
+	merge := func(answer string) (card, got string) {
+		t.Helper()
+		say(ch, "merge 1")
+		pp := c.newProjectPulls(context.Background(), p, "u1", ch.ID)
+		done := make(chan string, 1)
+		go func() { done <- pullCall(pp, toolMergePull, 1) }()
+		if answer == "" {
+			return "", <-done
+		}
+		seen := <-answerCardWith(t, c, ch, answer, nil)
+		return seen, <-done
+	}
+	list(run("schedule", "main", "bbbb"))
+	if _, got := merge("always"); !strings.Contains(got, "Merged pull request #1") || len(grants(p)) != 1 {
+		t.Fatalf("always: %s %v", got, grants(p))
+	}
+	if _, got := merge(""); !strings.Contains(got, "without asking (Always allow)") {
+		t.Fatalf("no card expected: %s", got)
+	}
+	list(run("push", "outpost/fix", "aaaa"))
+	if card, got := merge("no"); !strings.Contains(card, "no-always") || !strings.Contains(card, "has not started") || got != actionDeclined {
+		t.Fatalf("not started yet: %s / %s", card, got)
+	}
+	if card, got := merge("yes"); card == "no card" || !strings.Contains(got, "Merged pull request #1") {
+		t.Fatalf("a yes on that card merges: %s / %s", card, got)
+	}
+	// The server starts while the card waits: the yes still counts, unless something failed.
+	for state, merges := range map[string]bool{"running": true, "success": true, "failure": false} {
+		list(run("push", "outpost/fix", "aaaa"))
+		say(ch, "merge 1")
+		pp := c.newProjectPulls(context.Background(), p, "u1", ch.ID)
+		done := make(chan string, 1)
+		go func() { done <- pullCall(pp, toolMergePull, 1) }()
+		<-answerCardWith(t, c, ch, "yes", func() {
+			// the fixture's pull request is at this commit
+			list(strings.Replace(run("push", "outpost/fix", "1111111122222222"), `"success"`, `"`+state+`"`, 1))
+		})
+		if got := <-done; strings.Contains(got, "Merged pull request #1") != merges {
+			t.Errorf("%s meanwhile: %s", state, got)
+		}
+	}
+}
+
+// A yes covers what the card showed of one server, not another one picked meanwhile.
+func TestYesIsForTheServerOnTheCard(t *testing.T) {
+	card := otherResult{same: "a", line: "not started", bad: true}
+	if !card.betterNow(otherResult{same: "a", line: "passed"}) || card.betterNow(otherResult{same: "b", line: "passed"}) {
+		t.Fatal("the server is not told apart")
+	}
+}
+
 // A saved API named github does not stand in for the project's own repository on GitHub.
 func TestPickServerTellsTwoGitHubsApart(t *testing.T) {
 	two := []workflowServer{{name: "github", repo: "a/b"}, {name: "GitHub", repo: "c/d"}}

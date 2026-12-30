@@ -36,6 +36,7 @@ func projectWebRig(t *testing.T, webOn bool, replies ...string) (*Controller, *P
 	t.Cleanup(srv.Close)
 	t.Setenv("OUTPOST_ANTHROPIC_URL", srv.URL)
 	c := testController(t)
+	dropThreadReportsAtCleanup(t, c) // a task a thread started can still save its chat after the test
 	enc, err := c.encrypt("sk-test")
 	if err != nil {
 		t.Fatal(err)
