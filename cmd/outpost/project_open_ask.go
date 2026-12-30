@@ -11,7 +11,9 @@ package main
 //   - a plan they asked to see and not build yet still waits for their approval, unless they just said to go ahead or
 //     asked for this work themselves.
 //
-// A question about other work holds nothing: it must share a telling word with the task. In doubt it holds.
+// A question about other work holds nothing: it must share a telling word with the task. In doubt it holds. Nor does a
+// question that the model asked by itself hold what the owner, or a program with their access, plainly orders after it
+// (ownOrder). A program's words that only answer the question, or that say to go ahead, are no such order.
 
 import (
 	"fmt"
@@ -75,8 +77,7 @@ func (c *Controller) openAsk(p *Project, chatID, title, request string) string {
 		if id == chatID && id != mainID || len(work) == 0 {
 			return true
 		}
-		other := workWords(about)
-		return len(other) == 0 || sharedWords(work, workWords(title)) > 0 || sharedWords(work, other) >= min(2, len(work), len(other))
+		return sharedWords(work, workWords(title)) > 0 || sharesWork(work, workWords(about))
 	}
 
 	// What the answer that starts the task was written for.
@@ -98,6 +99,10 @@ func (c *Controller) openAsk(p *Project, chatID, title, request string) string {
 		asksIt = typed && !answers && sharedWords(work, workWords(text)) > 0
 		break
 	}
+
+	order := newOrder(self, all, mainID)
+	// ordered: this work was plainly ordered after question m was asked.
+	ordered := func(m ChatMsg) bool { return order.after(m, title, request, work) }
 
 	now := time.Now()
 	told := c.ownerSaysIn(chatID, now, now)
@@ -127,8 +132,16 @@ func (c *Controller) openAsk(p *Project, chatID, title, request string) string {
 				continue
 			}
 			q := openQuestion(all, v, works[v.id])
+			if q == "" {
+				continue
+			}
+			m := *lastAsked(v.msgs)
+			about := related(v.id, v.title, v.about+"\n"+questionText(m)) || namesChoice(m, doneWords(title, request))
+			if v.id == mainID { // its title is only its first message
+				about = asksAbout(m, work)
+			}
 			switch {
-			case q == "" || !related(v.id, v.title, v.about+"\n"+q):
+			case !about || ordered(m):
 			case v.outside || works[v.id].outside:
 				return "a question in one of its threads is not answered yet"
 			default:
@@ -141,8 +154,9 @@ func (c *Controller) openAsk(p *Project, chatID, title, request string) string {
 		t.mu.Lock()
 		in, name, about, planOnly := t.ChatID, t.Title, clip(t.Prompt, 1500), t.PlanOnly && t.Round == 1
 		card := askOfTaskLocked(t)
+		asked := taskAsksLocked(t, card)
 		t.mu.Unlock()
-		if card == nil || len(card.Questions) == 0 || !slices.ContainsFunc(all, func(v convo) bool { return v.id == in }) || goAhead || asksIt {
+		if card == nil || len(card.Questions) == 0 || !slices.ContainsFunc(all, func(v convo) bool { return v.id == in }) || goAhead || asksIt || len(asked) > 0 && !slices.ContainsFunc(asked, func(m ChatMsg) bool { return !ordered(m) }) {
 			continue
 		}
 		q := card.Questions[0].Question
@@ -157,6 +171,199 @@ func (c *Controller) openAsk(p *Project, chatID, title, request string) string {
 		}
 	}
 	return ""
+}
+
+// sharesWork: two texts are about the same work, as far as their words tell. In doubt they are.
+func sharesWork(work, other map[string]bool) bool {
+	return len(other) == 0 || sharedWords(work, other) >= min(2, len(work), len(other))
+}
+
+// questionText is a question itself, with its choices.
+func questionText(m ChatMsg) string {
+	if _, q, ok := splitAsk(m.Text); ok {
+		return q.Question + "\n" + strings.Join(q.Options, "\n")
+	}
+	return lastQuestion(m.Text)
+}
+
+// asksAbout reports whether a question of the project chat is about the work. One word is enough, as "JSON or CSV?" may
+// share no more with it. "What should I do about these?" only says what it is about with the answer it ends.
+func asksAbout(m ChatMsg, work map[string]bool) bool {
+	if w := workWords(questionText(m)); len(w) > 0 {
+		return len(work) == 0 || sharedWords(work, w) > 0
+	}
+	return sharesWork(work, workWords(m.Text))
+}
+
+// taskAsksLocked are the questions on a task's card as messages of a chat, none for a plan. t.mu is held.
+func taskAsksLocked(t *Task, card *AskCard) (out []ChatMsg) {
+	if card == nil || card.Kind == "plan" {
+		return nil
+	}
+	for _, m := range t.Messages {
+		if m.ID != card.Msg {
+			continue
+		}
+		for _, q := range m.Questions {
+			text := q.Question
+			for i, o := range q.Options {
+				text += fmt.Sprintf("\n%c. %s", 'A'+i, o)
+			}
+			out = append(out, ChatMsg{Role: "assistant", Text: text, At: m.Time})
+		}
+	}
+	return out
+}
+
+// ownOrder is the message that the starting answer was written for, when it orders work: said are its sentences that
+// do. It may be a program's (byHand is false), which can give work but answer nothing for the owner.
+type ownOrder struct {
+	said   string
+	at     time.Time
+	byHand bool
+}
+
+// orderRe: a sentence that gives work, by its verb. Verbs that also pick a choice ("use JSON", "keep it") are left out,
+// and so is "do it".
+var orderRe = regexp.MustCompile(`(?i)(?:^|[:;]\s+)(?:(?:please|pls|now|then|next|also|and|ok(?:ay)?|first(?:ly)?|second(?:ly)?|third(?:ly)?|finally|separately|(?:can|could|would|will) you|i(?:['’]d| would) like (?:you )?to|i (?:want|need) (?:you )?to|let['’]?s)[\s,:]+)*` +
+	`(?:add|build|change|check|clean|compare|convert|create|delete|document|extend|find|fix|handle|implement|improve|investigate|make|merge|move|plan|port|refactor|remove|rename|replace|review|rewrite|speed|split|support|test|turn|update|write)\b` +
+	`|\b(?:must|should|shall|needs? to|has to|have to)\b`)
+
+func newOrder(self convo, all []convo, mainID string) (o ownOrder) {
+	for _, m := range slices.Backward(self.msgs) {
+		if m.Role != "user" || len(m.Tasks)+len(m.Threads) > 0 {
+			continue
+		}
+		if n := len(m.Fwd); n > 0 && m.Auto == "" { // passed on by the project chat: the message itself says who wrote it
+			id := m.Fwd[n-1].ID
+			m = ChatMsg{}
+			for _, v := range all {
+				if i := slices.IndexFunc(v.msgs, func(x ChatMsg) bool { return x.ID == id && id != "" }); v.id == mainID && i >= 0 {
+					m = v.msgs[i]
+				}
+			}
+		}
+		if m.Role != "user" || m.notWritten() || m.Outside || m.Picked {
+			return o
+		}
+		var said []string
+		for _, s := range saidSentences(clip(m.Text, limitTextMax)) {
+			if orderRe.MatchString(s) && (!strings.HasSuffix(s, "?") || liftAskRe.MatchString(s)) {
+				said = append(said, s)
+			}
+		}
+		return ownOrder{strings.Join(said, "\n"), m.At, m.byPerson()}
+	}
+	return o
+}
+
+// after reports whether the order asks for this work and was written after question q. It must say enough of the work,
+// and something that the answer with the question did not: "write it as JSON" only answers "JSON or CSV?".
+func (o ownOrder) after(q ChatMsg, title, request string, work map[string]bool) bool {
+	if o.said == "" || q.At.IsZero() || !o.at.After(q.At) {
+		return false
+	}
+	said, seen := map[string]bool{}, workWords(q.Text)
+	fresh := 0
+	for w := range workWords(o.said) {
+		if work[w] {
+			said[w] = true
+			if !seen[w] {
+				fresh++
+			}
+		}
+	}
+	if fresh == 0 || fresh < 2 && len(said) < 3 {
+		return false
+	}
+	return o.byHand || !answersFor(q, workWords(o.said), title, request)
+}
+
+// answersFor reports whether work that a program ordered takes the decision that question q leaves to the owner: the
+// work names one of the choices in full, whoever put it there, or order and work repeat all of the question, or the work
+// is called after something that only the question names. What the work is told to leave alone does not count.
+func answersFor(q ChatMsg, order map[string]bool, title, request string) bool {
+	work := doneWords(title, request)
+	if namesChoice(q, work) {
+		return true
+	}
+	if asked := workWords(lastQuestion(q.Text)); hasWords(order, asked) && hasWords(work, asked) {
+		return true
+	}
+	called := workWords(title)
+	for w := range workWords(questionText(q)) {
+		if called[w] && !hasWord(order, w) {
+			return true
+		}
+	}
+	return false
+}
+
+var (
+	leaveRe = regexp.MustCompile(`(?i)^(?:do not|don['’]?t|never|leave|keep)\b`)
+	orRe    = regexp.MustCompile(`(?i)\bor\b`)
+)
+
+// doneWords are the telling words of a task without its sentences about what to leave alone.
+func doneWords(title, request string) map[string]bool {
+	does := []string{title}
+	for _, s := range saidSentences(request) {
+		if !leaveRe.MatchString(s) {
+			does = append(does, s)
+		}
+	}
+	return workWords(strings.Join(does, "\n"))
+}
+
+// namesChoice reports whether work names one of the choices of question q in full.
+func namesChoice(q ChatMsg, work map[string]bool) bool {
+	return slices.ContainsFunc(choiceWords(q), func(w map[string]bool) bool { return hasWords(work, w) })
+}
+
+// choiceWords are the words of each choice of a question. "Should it write JSON or CSV?" has the two beside the "or".
+func choiceWords(q ChatMsg) (out []map[string]bool) {
+	if _, ask, ok := splitAsk(q.Text); ok {
+		for _, w := range optionWords(ask) {
+			for k := range w {
+				if commonWork[k] {
+					delete(w, k)
+				}
+			}
+			out = append(out, w)
+		}
+		return out
+	}
+	s := lastQuestion(q.Text)
+	for _, at := range orRe.FindAllStringIndex(s, limitMaxHits) {
+		for i, side := range []string{s[:at[0]], s[at[1]:]} {
+			words := wordRe.FindAllString(strings.ToLower(side), -1)
+			if i == 0 {
+				slices.Reverse(words)
+			}
+			for _, w := range words {
+				if len(workWords(w)) > 0 {
+					out = append(out, map[string]bool{w: true})
+					break
+				}
+			}
+		}
+	}
+	return out
+}
+
+// hasWords: all of words, and at least one.
+func hasWords(in, words map[string]bool) bool {
+	for w := range words {
+		if !hasWord(in, w) {
+			return false
+		}
+	}
+	return len(words) > 0
+}
+
+// hasWord: "match" is also in "it matches".
+func hasWord(in map[string]bool, w string) bool {
+	return in[w] || in[w+"s"] || in[w+"es"] || len(w) > 3 && (in[strings.TrimSuffix(w, "s")] || in[strings.TrimSuffix(w, "es")])
 }
 
 // askFirst is the sentence that tells the chat to ask before it works, or "".
