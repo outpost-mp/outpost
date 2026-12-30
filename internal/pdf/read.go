@@ -800,6 +800,7 @@ func (r *Reader) fromStream(strm, id uint32, depth int) (obj object) {
 	}()
 	b := newBuffer(bytes.NewReader(s.data[s.list[i].off:]), 0)
 	b.allowEOF = true
+	b.allowStream = false // none may be kept in here, and its place would count inside the unpacked data, not the file
 	return b.readObject()
 }
 
@@ -809,7 +810,7 @@ func (r *Reader) fromStream(strm, id uint32, depth int) (obj object) {
 func (r *Reader) streamEnd(x stream) int {
 	from := int(x.offset)
 	if from > len(r.data) {
-		return from
+		return len(r.data)
 	}
 	length := int64(-1)
 	switch n := x.hdr["Length"].(type) {

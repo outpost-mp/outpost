@@ -348,6 +348,12 @@ func nameSome(all []string, what string) []string {
 // for, kept says which new line stands for the others. Each word or cell of a new line stands for one old one, so of two
 // equal lines both are looked for, and two paragraphs that were joined into one are both found in it.
 func lostLines(before, after []docLine) (lost []int, kept map[int]int) {
+	lost, kept = lostNear(before, after)
+	return placeShort(before, after, lost, kept), kept
+}
+
+// lostNear is lostLines before its last step: lines found word for word, or mostly.
+func lostNear(before, after []docLine) (lost []int, kept map[int]int) {
 	kept = make(map[int]int, len(before))
 	key := func(l docLine) string { return strings.Join(l.toks, "\x00") }
 	same := map[string][]int{}
@@ -405,37 +411,64 @@ func lostLines(before, after []docLine) (lost []int, kept map[int]int) {
 			free[best][t]--
 		}
 	}
+	return lost, kept
+}
+
+// placeShort is the last step of lostLines, which takes out of lost the short lines that changed whole.
+func placeShort(before, after []docLine, lost []int, kept map[int]int) []int {
 	// A short text such as a date or "Draft" changes whole. It counts as changed when a new short text stands in its
 	// place, between the same neighbours. Not so for a row: a new row in the place of an old one is the usual accident.
 	taken := map[int]bool{}
 	for _, j := range kept {
 		taken[j] = true
 	}
+	// The walks below are kept short for a list of many thousand short lines of which few are kept: the nearest kept
+	// line after each old line is worked out once, the one before it is followed along (lost is in rising order, and a
+	// line that finds its place here is kept from then on), and the new lines that are still free are found by skipping.
+	nextKept := make([]int, len(before)+1) // the new line of the nearest kept old line at or after i, or len(after)
+	nextKept[len(before)] = len(after)
+	for i := len(before) - 1; i >= 0; i-- {
+		if j, ok := kept[i]; ok {
+			nextKept[i] = j
+		} else {
+			nextKept[i] = nextKept[i+1]
+		}
+	}
+	skip := make([]int, len(after)+1) // skip[j]: a new line at or after j that may still be free
+	for j := range skip {
+		skip[j] = j
+	}
+	freeFrom := func(j int) int { // the first short new line at or after j that stands for nothing yet, or len(after)
+		for j < len(after) {
+			switch {
+			case skip[j] != j:
+				skip[j] = skip[skip[j]]
+				j = skip[j]
+			case taken[j] || after[j].row || len(after[j].toks) > 4:
+				skip[j] = j + 1
+				j++
+			default:
+				return j
+			}
+		}
+		return j
+	}
+	seen, from := 0, -1 // old lines before seen have been looked at; from is the new line of the last kept one of them
 	return slices.DeleteFunc(lost, func(i int) bool {
+		for ; seen < i; seen++ {
+			if j, ok := kept[seen]; ok {
+				from = j
+			}
+		}
 		if l := before[i]; l.row || len(l.toks) > 4 {
 			return false
 		}
-		from, to := -1, len(after)
-		for p := i - 1; p >= 0; p-- {
-			if j, ok := kept[p]; ok {
-				from = j
-				break
-			}
-		}
-		for n := i + 1; n < len(before); n++ {
-			if j, ok := kept[n]; ok {
-				to = j
-				break
-			}
-		}
-		for j := from + 1; j < to; j++ {
-			if !taken[j] && !after[j].row && len(after[j].toks) <= 4 {
-				kept[i], taken[j] = j, true
-				return true
-			}
+		if j := freeFrom(from + 1); j < nextKept[i+1] {
+			kept[i], taken[j] = j, true
+			return true
 		}
 		return false
-	}), kept
+	})
 }
 
 // lineScore is how much of the old line l is in the new one, from 0 to 1. In a row, what names it (its first cell, and
