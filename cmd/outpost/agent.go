@@ -642,7 +642,16 @@ func (a *agentRun) run(ctx context.Context, command string) string {
 	}
 	if err != nil {
 		if status == "timed_out" {
-			return fmt.Sprintf("error: the command timed out after %s", limit.Round(time.Second)) + printedBefore(out, a.resCap)
+			msg := fmt.Sprintf("error: the command timed out after %s", limit.Round(time.Second))
+			t.mu.Lock()
+			plan := t.Plan
+			t.mu.Unlock()
+			if plan != nil {
+				if tests := firstNonEmpty(c.ownTestCommand(t, plan), strings.TrimSpace(plan.TestCommand)); tests != "" && strings.Contains(command, tests) {
+					msg += ". " + runsTestsItself
+				}
+			}
+			return msg + printedBefore(out, a.resCap)
 		}
 		return "error: could not run: " + err.Error()
 	}
@@ -656,6 +665,22 @@ func (a *agentRun) run(ctx context.Context, command string) string {
 	}
 	return fmt.Sprintf("exit code %d\n%s", out.ExitCode, text) + noSuchFolderNote(command, text)
 }
+
+// longTestNote tells an agent not to run the whole test command when a run of it does not fit into the time one
+// command of an agent gets: it would wait for its limit and learn nothing. "" otherwise.
+func (t *Task) longTestNote() string {
+	t.mu.Lock()
+	took := t.testTook
+	t.mu.Unlock()
+	if took <= agentRunLimit*4/5 { // near the limit: a busier node is over it
+		return ""
+	}
+	return fmt.Sprintf("The whole test command took %s, and a command of yours is stopped after %s at the most, so do not run it whole. %s\n",
+		took.Round(time.Second), agentRunLimit, runsTestsItself)
+}
+
+// runsTestsItself is what an agent is told in place of running all the tests.
+const runsTestsItself = "Outpost runs the whole test command itself after your change: run only the tests that concern it."
 
 // ---------- asking the user ----------
 
@@ -1124,6 +1149,7 @@ func (c *Controller) agentFix(ctx context.Context, t *Task, plan *Plan, cmd, out
 	var b strings.Builder
 	b.WriteString(t.instructionsBlock() + c.limitsBlock(t))
 	fmt.Fprintf(&b, "Project: %s\n%s\n%s\nTest command: %s\n", plan.Title, plan.Summary, fixRequest(t, c.plannerBudget(t)), cmd)
+	b.WriteString(t.longTestNote())
 	shown := output
 	if len(shown) > 8000 {
 		shown = "…" + strings.ToValidUTF8(shown[len(shown)-8000:], "")

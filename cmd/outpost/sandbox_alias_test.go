@@ -28,6 +28,12 @@ func TestMain(m *testing.M) {
 	strayQuiet = 0                              // tests copy files in and add them at once
 	// Ignored in this process, every program a later test starts would ignore them too and not stop when asked.
 	ignoreSignals = func(...os.Signal) {} // the tests that send one do it in a process of its own and put it back
+	// Tests do not ask the NVIDIA driver of the machine they run on. Inside a job its nvidia-smi only prints an error, and
+	// what it said stayed for the whole process, so that later tests' made-up cards counted as broken. A run that an
+	// earlier test left behind could say it at any time.
+	smiTool.name = "outpost-tests-have-no-nvidia-smi"
+	// No test may put the machine it runs on to sleep: one that forgets its stand-in ends the run here.
+	sleepSysNow.suspend = func() error { panic("a test tried to suspend this machine: give it a stand-in with setSleepSys") }
 	if len(os.Args) > 1 && os.Args[1] == "sandbox-child" {
 		runSandboxChild(os.Args[2:])
 		return
