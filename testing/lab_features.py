@@ -11,6 +11,9 @@ Checks, per online node:
   peer port  the node's model-sharing port (Settings > Hello "peer") accepts a TCP connection
              from the runner. This is the Windows firewall rule (port 8444) and any other node's
              firewall. Skip nodes the runner cannot route to with OUTPOST_LAB_SKIP_PEER=name,name
+  gpus       every online node with a graphics card can use it: no card gone missing, no card it cannot use, no model that
+             runs on the processor although there is a card, and no processor-only llama.cpp build beside a card. A node
+             that is off is skipped, not failed
   macOS      a Mac node is online and its node log has no "blocked by the Local Network setting"
              line (the LaunchDaemon change). The Apple Silicon / Metal path is reported as untested
              when no arm64 Mac is in the cluster
@@ -91,6 +94,32 @@ def check_pick_best(lab, nodes):
                           f"{best.get('speed_note') or 'no speed note'}")
         if h.get("loaded_model") and not any(o.get("evicts") or o.get("on_node") for o in opts):
             lab.say("info", f"{name}: a model is loaded; no option mentions unloading it")
+
+
+def check_gpus(lab, nodes, offline=()):
+    """Reads what Outpost itself reports about each node's graphics card (a driver update can take one away)."""
+    if offline:
+        lab.say("info", "graphics cards: not checked on nodes that are off: " + ", ".join(offline))
+    for n in nodes:
+        name, h, hb = n.get("name"), n.get("hello") or {}, n.get("heartbeat") or {}
+        cards = [g for g in h.get("gpus") or [] if g.get("vendor") != "apple"]
+        missing = h.get("missing_gpus") or []
+        asked_cpu = (n.get("load_prefs") or {}).get("gpu_layers") == "0"
+        slower = (h.get("gpu_check") or {}).get("slower")  # measured: the processor is faster on this machine
+        bad = []
+        if missing:
+            bad.append("graphics card not found: " + ", ".join(g.get("name") or "?" for g in missing))
+        if h.get("gpu_trouble"):
+            bad.append("graphics card not usable: " + str(h["gpu_trouble"])[:200])
+        if hb.get("loaded_without_gpu"):
+            bad.append(f"{hb.get('loaded_model')} was loaded without the graphics card and runs on the processor")
+        variant = (h.get("runtime") or {}).get("variant") or ""
+        if cards and h.get("os") != "darwin" and variant.endswith("-cpu") and not (asked_cpu or slower or hb.get("engine")):
+            bad.append(f"has {cards[0].get('name')} but its llama.cpp build is the processor-only one ({variant})")
+        if bad:
+            lab.fail(f"{name}: " + "; ".join(bad))
+        elif cards or h.get("gpus"):
+            lab.say("ok", f"{name}: graphics card in use ({', '.join(g.get('name') or '?' for g in h.get('gpus'))})")
 
 
 def check_peer_ports(lab, nodes):
@@ -220,6 +249,7 @@ def run(lab, st):
     nodes = [n for n in (st.get("nodes") or []) if n.get("online")]
     check_versions(lab, st, nodes)
     check_pick_best(lab, nodes)
+    check_gpus(lab, nodes, [n.get("name") for n in st.get("nodes") or [] if not n.get("online")])
     check_peer_ports(lab, nodes)
     check_macs(lab, nodes)
     check_windows(lab, nodes)

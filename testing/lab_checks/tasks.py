@@ -64,3 +64,42 @@ def grade(x):
         raise Skip("no task could be scored: " + recs[0]["why"])
     lost = [f"{q['task']} ({q['why'][:80]})" for q in recs if q["class"] == "not scored" and not q.get("no_tool")]
     assert not lost, "not scored: " + "; ".join(lost)
+
+
+LONG_TASK = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fix_rounds")
+
+
+@check("tasks.fix-rounds", "tasks")
+def fix_rounds(x):
+    """A task hard enough to need fix rounds (fix_rounds/test_ledger.py: a ledger module with strict rounding, limits and layout,
+    checked by 15 tests). It fails when answers that were cut off at the length limit kept the fixing from finishing
+    (PR 1222). A model that gets it right at once proves nothing, and the log says so."""
+    from .live_projects import _project, _wait_task
+    from .live_util import need_exec, need_live
+    need_live(x)
+    need_exec(x)
+    pid = _project(x, "fix rounds")
+    with open(os.path.join(LONG_TASK, "test_ledger.py"), encoding="utf-8") as f:
+        x.ok("POST", f"/api/projects/{pid}/file", {"path": "test_ledger.py", "content": f.read()})
+    prompt = (f"{x.name}: write ledger.py, a small bookkeeping module with a class Ledger and an exception LedgerError, so that "
+              "every test in test_ledger.py passes. Work out the behaviour from the tests, use decimal arithmetic, and do not "
+              "change the test file. Run the tests with: python3 -m unittest test_ledger")
+    code, res = x.call("POST", "/api/tasks", {"prompt": prompt, "project": pid, "planner": "auto"}, timeout=120)
+    assert code in (200, 201), f"POST /api/tasks returned {code}: {str(res)[:200]}"
+    tid = res["id"]
+    try:
+        t = _wait_task(x, tid, minutes=90)
+    finally:  # also when the wait ends badly: why it did is in the task's events
+        t = x.ok("GET", f"/api/tasks/{tid}")
+        notes = [e.get("text", "") for e in t.get("events") or [] if e.get("level") in ("warn", "error")]
+        for n in notes[-8:]:
+            x.lab.say("info", "  task: " + n[:200])
+    cut = [n for n in notes + [t.get("error") or ""] if "ran out of room" in n or "cut off" in n]
+    rounds, tests = t.get("fix_rounds") or 0, t.get("test_status") or ""
+    x.lab.say("info", f"  task {t.get('status')}, tests {tests or 'not run'}, {rounds} fix round(s), {len(cut)} notes of a cut-off answer")
+    good = t.get("status") == "done" and tests == "passed"
+    assert good or not cut, f"answers cut off at the length limit and the task did not get there (tests {tests or 'not run'}): {cut[-1][:200]}"
+    if not good:
+        x.lab.say("warn", "  the model did not solve the task, but no answer was cut off: that is the model, not this check")
+    elif not rounds:
+        x.lab.say("warn", "  solved without a fix round, so long fixes were not tried this time")

@@ -85,6 +85,11 @@ def _sweep(x):
             if (it.get(key) or "").startswith(PREFIX) and it.get("id"):
                 x.call("DELETE", base + it["id"])
                 x.lab.say("info", f"swept leftover {path} item {it.get(key)}")
+    try:
+        from lab_checks.live_gitea import sweep
+        sweep(x)
+    except Exception as e:
+        x.lab.say("warn", f"could not sweep the Gitea test repositories: {e}")
     code, res = x.call("GET", "/api/memory")
     for m in ((res or {}).get("memories") or []) if code == 200 else []:
         if (m.get("text") or "").startswith(PREFIX):
