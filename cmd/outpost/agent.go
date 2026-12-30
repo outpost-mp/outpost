@@ -138,6 +138,8 @@ type agentRun struct {
 	resCap  int    // characters per tool result
 	budget  int    // characters of conversation kept
 	maxOut  int
+	// unfinished: the run ended on an answer cut at its length limit, or at its time limit.
+	unfinished bool
 	// mustWrite: the run is there to change files; ending without a change gets one reminder.
 	mustWrite bool
 	calls     int           // most tool calls
@@ -825,6 +827,12 @@ func dropWritten(c toolCall) string {
 // noChangeNote is the one reminder a fixer gets when it ends without having changed a file.
 const noChangeNote = "You have not changed any file, so the tests still fail. Describing a fix does not make it: call edit_file or write_file now. Only if you are sure that nothing in the project can be changed to fix this, say so in one sentence."
 
+// stepCutNote follows a step that stopped at the length limit before it was done, at most maxStepCutRetries times when it
+// made no tool call.
+const stepCutNote = "Your answer reached the length limit and was cut off, so what was unfinished has not been done. Do it now in smaller steps: think briefly, change an existing file with edit_file and only the lines that change, and write a long new file as a first part with write_file, then the rest with append_file."
+
+const maxStepCutRetries = 2
+
 // capWaitKey marks a call's context with where to add up the time it stood paused at a spending cap.
 type capWaitKey struct{}
 
@@ -840,14 +848,14 @@ func countCapWait(ctx context.Context, since time.Time) {
 func (a *agentRun) loop(ctx context.Context) error {
 	a.msgs = []agentMsg{{Role: "user", Text: a.user}}
 	same, repeated := map[string]int{}, false // calls made since a file last changed
-	nudged := false
+	nudged, cuts := false, 0
 	for {
 		if a.Calls >= a.calls {
 			a.Stopped = fmt.Sprintf("it used all %d tool calls", a.calls)
 			break
 		}
 		if a.active >= a.limit {
-			a.Stopped = fmt.Sprintf("it ran for %d minutes", int(a.limit.Minutes()))
+			a.Stopped, a.unfinished = fmt.Sprintf("it ran for %d minutes", int(a.limit.Minutes())), true
 			break
 		}
 		if repeated {
@@ -882,12 +890,19 @@ func (a *agentRun) loop(ctx context.Context) error {
 		// The tries are per step. Counted over the whole run, the third cut-off call of a long piece of work ended
 		// it, however many good steps lay between, and what the agent had worked out so far was thrown away.
 		a.parseFails = 0
+		a.unfinished = resp.Cut
 		if resp.Cut {
 			a.t.logf("warn", "%s: the answer was cut off: %s.", a.label, cutReason(resp))
 		} else if refused(resp) {
 			a.t.logf("warn", "%s: the model refused to answer (%s).", a.label, resp.StopReason)
 		}
 		if len(resp.Calls) == 0 {
+			// Cut off before it did anything: ending here threw the whole step away.
+			if a.mustWrite && resp.Cut && !resp.Looped && cuts < maxStepCutRetries && len(parseFileBlocks(resp.Text)) == 0 {
+				cuts++
+				a.msgs = append(a.msgs, agentMsg{Role: "assistant", Text: firstNonEmpty(tailBytes(resp.Text, 2000), "(cut off)")}, agentMsg{Role: "user", Text: stepCutNote})
+				continue
+			}
 			if a.mustWrite && !nudged && len(a.Written) == 0 && len(parseFileBlocks(resp.Text)) == 0 {
 				// Local models often end with a description of the fix instead of making it, and the task then ended with failing tests.
 				nudged = true
@@ -908,7 +923,12 @@ func (a *agentRun) loop(ctx context.Context) error {
 			a.t.logf("info", "%s: %s %s", a.label, call.Name, firstLine(call.Args, 140))
 			a.noteCall(call, "")
 			t0, waited := time.Now(), a.waited
-			out := a.execute(ctx, call)
+			var out string
+			if resp.Cut && !json.Valid([]byte(call.Args)) {
+				out = "error: " + stepCutNote // "not a JSON object" had the model send the same long call again
+			} else {
+				out = a.execute(ctx, call)
+			}
 			a.noteCall(call, out)
 			a.active += max(0, time.Since(t0)-(a.waited-waited)) // waiting for the user is free, also for a yes to a command
 			if ctx.Err() != nil {
@@ -1072,6 +1092,9 @@ func (c *Controller) agentFix(ctx context.Context, t *Task, plan *Plan, cmd, out
 		note = "stopped because " + a.Stopped + ". " + note
 	}
 	t.logf("info", "Fix round %d agent: %d tool call(s). %s", round+1, a.Calls, note)
+	if len(changed) == 0 && a.unfinished && !t.cloudPlanner() {
+		return nil, errFixUnfinished
+	}
 	return changed, nil
 }
 

@@ -377,7 +377,7 @@ func (c *Controller) nodeCall(ctx context.Context, t *Task, nodeID string, req l
 		if !spec.Params.NoThink {
 			var note string
 			var used bool
-			infer = withThinkBudget(thinkingAsNotes(infer, c.nodeCtx(nodeID), &used), req.MaxTokens, thinkBudgetOf(req.MaxTokens), &note)
+			infer = withThinkBudget(thinkingAsNotes(withRoomForAnswer(infer, &note), c.nodeCtx(nodeID), &used), req.MaxTokens, thinkBudgetOf(req.MaxTokens), &note)
 			defer func() {
 				if p := recover(); p != nil { // running after a fault (crash.go)
 					defer crashAfterCleanup("nodeCall", p)()

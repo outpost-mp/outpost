@@ -101,6 +101,29 @@ func withThinkBudget(infer inferFn, maxOut, budget int, note *string) inferFn {
 	}
 }
 
+// withRoomForAnswer wraps infer, for tasks, so that an answer cut off at its length limit after much thinking is
+// asked again without thinking: thinking that stayed under its share can still leave too little for a long file or
+// tool call. note is set when that happened. "Much" is as many characters of thinking as the limit has tokens, about
+// a quarter of it: with less, a second try would be cut at nearly the same place.
+func withRoomForAnswer(infer inferFn, note *string) inferFn {
+	return func(ctx context.Context, spec InferenceSpec) (*InferenceOutput, error) {
+		out, err := infer(ctx, spec)
+		if err != nil || out == nil || spec.Params.NoThink || out.FinishReason != "length" || len(out.Reasoning) < spec.Params.MaxTokens {
+			return out, err
+		}
+		spec.Params.NoThink, spec.Params.ThinkBudget = true, 0
+		again, err := infer(ctx, spec)
+		if ctx.Err() != nil {
+			return again, err // stopped by the person
+		}
+		if err != nil || again == nil || strings.TrimSpace(again.Text) == "" && len(again.ToolCalls) == 0 {
+			return out, nil // what the first try finished is better than nothing
+		}
+		*note = "The answer was cut off after much thinking, so it was asked again to answer directly."
+		return again, nil
+	}
+}
+
 // maxThinkNotes is how many characters of cut off thinking a task's second try gets, about 4,000 tokens.
 const maxThinkNotes = 14000
 
