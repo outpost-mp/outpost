@@ -3,10 +3,10 @@ title: Plans follow the owner's own words
 status: Built (this PR); untested with real models and on the real cluster
 size: M
 release: 1.0
-manual: Unit tests with stub planners (cmd/outpost/project_owner_words_test.go); how a real model takes the words needs a model
+manual: Unit tests with stub planners (cmd/outpost/project_owner_words_test.go, project_open_ask_test.go); how a real model takes the words needs a model
 ---
 A project chat on the real cluster changed the README after "Don't change the README", because the chat's model left the
-sentence out of the request and the planner never saw it. Five faults of that run:
+sentence out of the request and the planner never saw it. Faults of that run and the one after it:
 
 - **The planner gets the owner's messages** that led to the task, word for word and marked as theirs
   (`cmd/outpost/project_owner_words.go`). Workers and fix rounds get only the sentences that set a limit.
@@ -21,7 +21,15 @@ sentence out of the request and the planner never saw it. Five faults of that ru
 - **The status list says** when a file was changed that the owner had said to leave alone, and the project chat's model
   is told which files a thread's tasks wrote.
 
-What counts as the owner's word did not change ([owners-word](owners-word.md)): these words only add reasons to wait. They
+- **No work on an answer the owner never gave** (`project_open_ask.go`). A model wrote "The thread got your answer: JSON"
+  and built it. A task is now planned but waits, with the open question as the reason, when the owner said to ask them
+  first and answered nothing since; when it is started on a report or on the project chat's own word while a related
+  question is open; and when a plan they asked to see first still waits. The answer that started it says so on top. The
+  project chat's own message to a thread is marked as no answer, and no longer ends "plan it, don't build it yet";
+  "Go ahead" after it does. A question about other work (no telling word in common) holds nothing.
+
+What counts as the owner's word did not change ([owners-word](owners-word.md)): these words only add reasons to wait. The words
+
 are read from the chat when needed, not saved with the task; they add no link to read and allow no rewrite. Clicked choices and outside text are left out. A message that a
 program sent with the owner's token can set a limit, never take one back.
 

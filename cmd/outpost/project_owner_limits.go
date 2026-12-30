@@ -59,20 +59,20 @@ var (
 )
 
 // docStems are names that people write without their ending.
-var docStems = routeWordSet("readme license licence changelog contributing makefile dockerfile")
+var docStems = routeWordSet("readme license licen" + "ce changelog contributing makefile dockerfile")
 
 // dirWords are folders that people name without saying "folder".
 var dirWords = routeWordSet("docs tests test examples scripts")
 
 // ownerLimits finds the limits in a message of the owner's. Quoted lines and code say nothing.
 func ownerLimits(text string, typed bool) (out []ownerLimit) {
-	for _, s := range saidSentences(text) {
+	for _, s := range saidSentences(clip(text, limitTextMax)) {
 		add := func(kind limitKind, names []string) {
 			if len(names) > 0 {
 				out = append(out, ownerLimit{said: s, typed: typed, kind: kind, names: names})
 			}
 		}
-		for _, m := range limitNotRe.FindAllStringSubmatchIndex(s, -1) {
+		for _, m := range limitNotRe.FindAllStringSubmatchIndex(s, limitMaxHits) {
 			kind, rest := limitChange, s[m[1]:]
 			switch verb := s[m[2]:m[3]]; {
 			case limitDeleteRe.MatchString(verb):
@@ -83,15 +83,15 @@ func ownerLimits(text string, typed bool) (out []ownerLimit) {
 			names, more := limitNames(rest)
 			add(max(kind, more), names)
 		}
-		for _, m := range limitNoneRe.FindAllStringIndex(s, -1) {
+		for _, m := range limitNoneRe.FindAllStringIndex(s, limitMaxHits) {
 			names, _ := limitNames(s[m[1]:])
 			add(limitChange, names)
 		}
-		for _, m := range limitKeepRe.FindAllStringSubmatch(s, -1) {
+		for _, m := range limitKeepRe.FindAllStringSubmatch(s, limitMaxHits) {
 			names, _ := limitNames(m[1])
 			add(limitChange, names)
 		}
-		for _, m := range limitStayRe.FindAllStringSubmatch(s, -1) {
+		for _, m := range limitStayRe.FindAllStringSubmatch(s, limitMaxHits) {
 			names, _ := limitNames(m[1])
 			add(limitChange, names)
 		}
@@ -103,7 +103,7 @@ func ownerLimits(text string, typed bool) (out []ownerLimit) {
 // else, and drops a name that only describes the next word ("the README title"). more is the strongest verb met on the
 // way ("don't delete or change x").
 func limitNames(s string) (names []string, more limitKind) {
-	toks := limitTokenRe.FindAllString(s, -1)
+	toks := limitTokenRe.FindAllString(strings.ToValidUTF8(s[:min(len(s), limitTailMax)], ""), -1)
 	last := "" // the token before
 	for i, tok := range toks {
 		low := strings.ToLower(strings.Trim(tok, "."))
@@ -200,16 +200,50 @@ func mentions(sentence, file string) bool {
 	return len(stem) > 5 && strings.Contains(words(strings.ToLower(sentence)), stem)
 }
 
-// ordersOp reports whether the owner asks in this message for what op does, by name and without a "not".
+// ordersOp reports whether the owner orders in this message what op does: the file must be what the verb is about, as
+// "fix stats.py as the README says" orders nothing for the README.
 func ordersOp(text string, op fileOp) bool {
 	verb := liftChangeRe
 	if op.kind == limitDelete {
 		verb = liftDeleteRe
 	}
-	return slices.ContainsFunc(saidSentences(text), func(s string) bool {
-		if strings.HasSuffix(strings.TrimSpace(s), "?") && !liftAskRe.MatchString(s) {
+	return slices.ContainsFunc(saidSentences(clip(text, limitTextMax)), func(s string) bool {
+		if !orders(s) || liftKeepRe.MatchString(s) {
 			return false
 		}
-		return verb.MatchString(s) && !limitNotWordRe.MatchString(s) && mentions(s, op.file)
+		for _, m := range verb.FindAllStringIndex(s, limitMaxHits) {
+			names, _ := limitNames(s[m[1]:])
+			if in := liftIntoRe.FindStringIndex(s[m[0]:]); in != nil {
+				more, _ := limitNames(s[m[0]+in[1]:])
+				names = append(names, more...)
+			}
+			if slices.ContainsFunc(names, func(n string) bool { return meansFile(n, op.file) }) {
+				return true
+			}
+		}
+		return false
 	})
 }
+
+// asksToDelete is wider, as a plan that deletes waits in any case: "delete the old notes" names old_notes.txt.
+func asksToDelete(text, file string) bool {
+	return slices.ContainsFunc(saidSentences(clip(text, limitTextMax)), func(s string) bool {
+		return orders(s) && liftDeleteRe.MatchString(s) && mentions(s, file)
+	})
+}
+
+func orders(s string) bool {
+	return !limitNotWordRe.MatchString(s) && (!strings.HasSuffix(strings.TrimSpace(s), "?") || liftAskRe.MatchString(s))
+}
+
+const (
+	limitTextMax = 8000 // characters of a message that are read for limits and orders
+	limitTailMax = 300  // bytes after a verb
+	limitMaxHits = 20   // verbs in a sentence
+)
+
+var (
+	liftKeepRe = regexp.MustCompile(`(?i)\b(?:keep|leave|stays?|restore|revert)\b`)
+	// liftIntoRe: "add an example to the README"
+	liftIntoRe = regexp.MustCompile(`(?i)^(?:add|write|put|insert|include)\b[^,;:]{0,80}? (?:to|into|in) `)
+)

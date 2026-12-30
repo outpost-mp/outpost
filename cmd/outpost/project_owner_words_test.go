@@ -77,17 +77,23 @@ func TestOwnerLimits(t *testing.T) {
 // Only the owner's own later order takes a limit back.
 func TestOwnerLimitIsTakenBack(t *testing.T) {
 	for later, stands := range map[string]bool{
-		"Now update the README too":               false,
-		"Can you fix the README now?":             false,
-		"Check every claim in the README":         true,
-		"Did you update the README?":              true,
-		"I still would not update the README":     true,
-		"Now update stats.py":                     true,
-		"Thanks. Add a median function":           true,
-		"Remove README.md":                        true, // that is about deleting it
-		"Update it.\n> the README says otherwise": true,
+		"Now update the README too":                                     false,
+		"Can you fix the README now?":                                   false,
+		"Check every claim in the README":                               true,
+		"Did you update the README?":                                    true,
+		"I still would not update the README":                           true,
+		"Now update stats.py":                                           true,
+		"Add an example to the README":                                  false,
+		"Fix stats.py and the README":                                   false,
+		"Fix stats.py and keep the README.":                             true,
+		"Please create notes.md; README stays.":                         true,
+		"Restore the README from git, and this time fix only stats.py.": true,
+		"Update stats.py so it matches what the README says.":           true,
+		"Thanks. Add a median function":                                 true,
+		"Remove README.md":                                              true, // that is about deleting it
+		"Update it.\n> the README says otherwise":                       true,
 	} {
-		told := ownerSays{all: []ownerLine{{text: "Fix mean. Don't change the README.", typed: true}, {text: later, typed: true}}}
+		told := ownerSays{all: []ownerLine{newOwnerLine("1", "Fix mean. Don't change the README.", true, time.Time{}), newOwnerLine("2", later, true, time.Time{})}}
 		if got := told.limitOn(fileOp{"README.md", limitChange}) != nil; got != stands {
 			t.Errorf("%q: stands %v", later, got)
 		}
@@ -299,9 +305,11 @@ func TestBlockThatOnlyReportsAStart(t *testing.T) {
 		"First task is already started. I've started one task that covers both changes, and you see it soon.": true,
 		"add median() to stats.py, and fix the README":                                                        true,
 		"Fix the README.": false,
-		"The background task is not running: fix it.":                false,
-		"The server is already running on 8080. Move it to 9090.":    false,
-		"Add a log line that says: I started a task. Then run tests": false,
+		"The background task is not running: fix it.":                                               false,
+		"It is already running in production but crashes on empty input, so make parse() return []": false,
+		"The work is already in progress on branch feature-x: finish the parser in parse.py":        false,
+		"The server is already running on 8080. Move it to 9090.":                                   false,
+		"Add a log line that says: I started a task. Then run tests":                                false,
 	} {
 		out, _ := dropSaidStarts([]string{real, text})
 		if (len(out) == 1) != dropped || out[0] != real {
@@ -310,5 +318,27 @@ func TestBlockThatOnlyReportsAStart(t *testing.T) {
 	}
 	if out, _ := dropSaidStarts([]string{"I've started one task that covers both changes."}); len(out) != 1 {
 		t.Error("the only block was dropped")
+	}
+}
+
+// A limit that was taken back is no longer told to anyone, and many files cost nothing.
+func TestStandingLimits(t *testing.T) {
+	repo := t.TempDir()
+	for _, f := range []string{"README.md", "stats.py"} {
+		writeAt(t, filepath.Join(repo, f), "x")
+	}
+	for i := range 3000 {
+		writeAt(t, filepath.Join(repo, "lib", "m", "f"+strings.Repeat("a", i%50)+string(rune('a'+i%26))+".js"), "x")
+	}
+	line := func(id, s string) ownerLine { return newOwnerLine(id, s, true, time.Time{}) }
+	first, second := line("1", "Fix mean. Don't change the README. Don't add a CHANGELOG."), line("2", "Ok, now update the README too.")
+	told := ownerSays{asked: []ownerLine{first, second}, all: []ownerLine{first, second}}
+	start := time.Now()
+	if got := told.standing(repo); !slices.Equal(got, []string{"Don't add a CHANGELOG."}) {
+		t.Errorf("%q", got)
+	}
+	newOwnerLine("3", strings.Repeat("don't change x without ", 40000), true, time.Time{})
+	if d := time.Since(start); d > 5*time.Second {
+		t.Errorf("took %v", d)
 	}
 }

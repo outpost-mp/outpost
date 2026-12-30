@@ -29,6 +29,7 @@ type ownerLine struct {
 	id, text string
 	typed    bool // by the person at the web UI
 	at       time.Time
+	limits   []ownerLimit // read once: a project may have many files to compare them with
 }
 
 // ownerSays is what the owner said that bears on a task.
@@ -37,17 +38,30 @@ type ownerSays struct {
 	all   []ownerLine // that and the messages before it, oldest first, also those written since
 }
 
+func newOwnerLine(id, text string, typed bool, at time.Time) ownerLine {
+	text = strings.TrimSpace(text)
+	return ownerLine{id, text, typed, at, ownerLimits(text, typed)}
+}
+
 func ownerLineOf(m ChatMsg) (ownerLine, bool) {
 	ok := m.Role == "user" && !m.notWritten() && !m.Picked && !m.Outside && strings.TrimSpace(m.Text) != ""
-	return ownerLine{m.ID, strings.TrimSpace(m.Text), m.ByHand || m.Typed, m.At}, ok
+	if !ok {
+		return ownerLine{}, false
+	}
+	return newOwnerLine(m.ID, m.Text, m.ByHand || m.Typed, m.At), true
 }
 
 // ownerToldFor collects it from the conversation that started the task and, for a thread, from its project chat, up to
 // until. It is empty for a task that no conversation started. The caller holds no lock.
-func (c *Controller) ownerToldFor(t *Task, until time.Time) (told ownerSays) {
+func (c *Controller) ownerToldFor(t *Task, until time.Time) ownerSays {
 	t.mu.Lock()
 	id, created := t.ChatID, t.Created
 	t.mu.Unlock()
+	return c.ownerSaysIn(id, created, until)
+}
+
+// ownerSaysIn is the same for work that conversation id starts, or started, at created.
+func (c *Controller) ownerSaysIn(id string, created, until time.Time) (told ownerSays) {
 	read := func(id string) (msgs []ChatMsg, parent string) {
 		ch := c.getChat(id)
 		if ch == nil {
@@ -118,12 +132,12 @@ func (c *Controller) ownerToldFor(t *Task, until time.Time) (told ownerSays) {
 func (told ownerSays) limitOn(op fileOp) (hit *ownerLimit) {
 	for _, l := range told.all {
 		found := false
-		for _, lim := range ownerLimits(l.text, l.typed) {
+		for _, lim := range l.limits {
 			if lim.covers(op) {
 				hit, found = &lim, true
 			}
 		}
-		if !found && l.typed && ordersOp(l.text, op) {
+		if hit != nil && !found && l.typed && ordersOp(l.text, op) {
 			hit = nil
 		}
 	}
@@ -133,20 +147,34 @@ func (told ownerSays) limitOn(op fileOp) (hit *ownerLimit) {
 // standing are the sentences that say what to leave alone and still hold: all from the request itself, and older ones
 // for as long as a file they are about is there and was not asked for since.
 func (told ownerSays) standing(repo string) (out []string) {
+	if !slices.ContainsFunc(told.all, func(l ownerLine) bool { return len(l.limits) > 0 }) {
+		return nil
+	}
 	files := listRepo(repo)
 	for _, l := range told.all {
-		now := slices.ContainsFunc(told.asked, func(a ownerLine) bool { return a.id == l.id }) // "asked" may be the newest
-		for _, lim := range ownerLimits(l.text, l.typed) {
-			ok := now || slices.ContainsFunc(files, func(f repoFile) bool {
+		now := slices.ContainsFunc(told.asked, func(a ownerLine) bool { return a.id == l.id })
+		for _, lim := range l.limits {
+			about, holds := false, false // a file it is about is there; it still holds for one
+			for _, f := range files {
 				op := fileOp{f.Path, limitChange}
 				if lim.kind == limitDelete {
 					op.kind = limitDelete
 				}
-				hit := told.limitOn(op)
-				return hit != nil && hit.said == lim.said
-			})
-			if ok {
-				out = appendUnique(out, clip(oneLine(lim.said), 300))
+				if !lim.covers(op) {
+					continue
+				}
+				about = true
+				if hit := told.limitOn(op); hit != nil && hit.said == lim.said {
+					holds = true
+					break
+				}
+			}
+			if holds || now && !about {
+				said := clip(oneLine(lim.said), 300)
+				if !lim.typed {
+					said += " (sent by a program with the owner's access)"
+				}
+				out = appendUnique(out, said)
 			}
 		}
 	}
@@ -273,7 +301,7 @@ func (told ownerSays) unaskedDeletes(repo string, p *Plan) (files []string, any 
 		del = p.Delete
 	}
 	for _, f := range del {
-		if !slices.ContainsFunc(told.all, func(l ownerLine) bool { return ordersOp(l.text, fileOp{shortRel(f), limitDelete}) }) {
+		if !slices.ContainsFunc(told.all, func(l ownerLine) bool { return l.typed && asksToDelete(l.text, f) }) {
 			files = append(files, shortRel(f))
 		}
 	}
@@ -329,13 +357,17 @@ func (c *Controller) changedAgainst(t *Task) string {
 	}
 	told := c.ownerToldFor(t, until)
 	var files, said []string
+	who := "the owner had said"
 	for _, f := range touched {
 		if lim := told.limitOn(fileOp{f, limitChange}); lim != nil {
+			if !lim.typed {
+				who = "the message it was started with said"
+			}
 			files, said = append(files, f), appendUnique(said, fmt.Sprintf("%q", clip(oneLine(lim.said), 200)))
 		}
 	}
 	if len(files) == 0 {
 		return ""
 	}
-	return fmt.Sprintf("%s was changed, although the owner had said %s.", fewOf(files), strings.Join(said, " and "))
+	return fmt.Sprintf("%s was changed, although %s %s.", fewOf(files), who, strings.Join(said, " and "))
 }

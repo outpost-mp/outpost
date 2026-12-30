@@ -247,6 +247,14 @@ func (c *Controller) sendToThreads(p *Project, parentID, uid string, sends []toT
 				}
 			}
 		}
+		if len(msg.Fwd) == 0 {
+			th.mu.Lock()
+			open := openQuestion(th.Messages, threadWork{}) != ""
+			th.mu.Unlock()
+			if open {
+				msg.addNote(notAnsweredNote)
+			}
+		}
 		c.queueToThread(th, msg)
 		ids = append(ids, th.ID)
 	}
@@ -709,6 +717,9 @@ func threadReportText(items []threadReport) (label, text string) {
 			fmt.Fprintf(&sb, "\nThread %q (%s) could not answer: %s\n", it.title, it.id, clip(it.errText, 400))
 		default:
 			fmt.Fprintf(&sb, "\nThread %q (%s) answered:\n%s\n", it.title, it.id, clip(strings.TrimSpace(it.text), per))
+			if asksBack(it.text) {
+				sb.WriteString(reportOpenNote + "\n")
+			}
 		}
 	}
 	if tasks > 0 || worked {

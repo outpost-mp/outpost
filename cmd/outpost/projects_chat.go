@@ -842,6 +842,7 @@ func (c *Controller) projectBlocks(p *Project, chatID, text string, scope offerS
 			msg.Text = regenText
 		}
 	}
+	waits := "" // what was started waits for an answer the owner owes
 	wantPlan := len(asks) > 0 && c.ownerAsksPlan(chatID)
 	for _, prompt := range asks {
 		title := ""
@@ -857,7 +858,10 @@ func (c *Controller) projectBlocks(p *Project, chatID, text string, scope offerS
 		} else {
 			req.Planner = c.plannerOfChoice(chatID)
 		}
-		opt := createOpts{FromChat: true, ChatID: chatID, Owner: taskOwner, HoldReason: hold, Written: true, Known: scope.known, PlanOnly: wantPlan || marked}
+		opt := createOpts{FromChat: true, ChatID: chatID, Owner: taskOwner, HoldReason: hold, Written: true, Known: scope.known, PlanOnly: wantPlan || marked, OpenAsk: c.openAsk(p, chatID, title, prompt)}
+		if opt.OpenAsk != "" {
+			waits = opt.OpenAsk
+		}
 		if main {
 			th, _, _, terr := c.startTaskThread(p, chatID, threadBlock{title: title, part: split}, "", tainted, req, nil, opt)
 			if terr != nil {
@@ -935,6 +939,9 @@ func (c *Controller) projectBlocks(p *Project, chatID, text string, scope offerS
 		said = joinParagraphs(said, unreadBlockNote)
 	} else if said == "" && owner != "" && nothing && claimsStart(msg.Text) {
 		said = startedNothingNote
+	}
+	if waits != "" && len(msg.Tasks)+len(msg.Threads) > 0 {
+		said = joinParagraphs(openAskNote(waits), said)
 	}
 	msg.Text = joinParagraphs(said, msg.Text)
 	if msg.Text == "" && msg.Offer == nil && msg.Error == "" && msg.Note != "" {

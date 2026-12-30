@@ -93,6 +93,9 @@ func asksForPlanIn(msgs []ChatMsg) bool {
 		if m.Auto != "" || len(m.Tasks) > 0 {
 			continue // a report is no new request: the one before it still stands
 		}
+		if m.From != "" && len(m.Fwd) == 0 && i > 0 {
+			continue // nor is what the project chat says by itself
+		}
 		found = true
 		texts := []string{m.Text}
 		if m.From != "" {
@@ -101,10 +104,15 @@ func asksForPlanIn(msgs []ChatMsg) bool {
 				texts = append(texts, f.Text)
 			}
 		}
-		if slices.ContainsFunc(texts, asksForPlan) {
-			return true
+		for _, s := range slices.Backward(texts) { // the newest decides: "Go ahead" after "don't build it yet"
+			if asksForPlan(s) {
+				return true
+			}
+			if goAheadRe.MatchString(s) {
+				return false
+			}
 		}
-		if m.From != "" || slices.ContainsFunc(texts, goAheadRe.MatchString) {
+		if m.From != "" {
 			return false
 		}
 	}

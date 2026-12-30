@@ -76,7 +76,7 @@ func plainBlockTags(text string) string {
 var toolClosersRe = regexp.MustCompile(`(?im)^[ \t]*(?:</[ \t]*(?:tool_call|function|parameter)[ \t]*>[ \t]*)+$`)
 
 // startedRe is the other half of a report of a start: "First task is already started."
-var startedRe = regexp.MustCompile(`(?i)\b(?:tasks?|threads?|work|it|both|one|part)\b[^.!?\n]{0,40}\b(?:is|are|was|has|have)\b(?: been)? (?:already|now)(?: been)? (?:started|running|under ?way|in progress|being worked on)\b`)
+var startedRe = regexp.MustCompile(`(?i)\b(?:tasks?|threads?|work|it|both|one|part)\b[^.!?\n]{0,40}\b(?:is|are|was|has|have)\b(?: been)? (?:already|now)(?: been)? (?:started|running|under ?way|in progress|being worked on)[\s.!…*]*$`)
 
 const saidStartNote = "Outpost left out a second task that asked for nothing: its text only said that the work had started."
 

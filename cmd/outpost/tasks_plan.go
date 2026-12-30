@@ -171,6 +171,7 @@ func (c *Controller) planTask(ctx context.Context, t *Task) {
 		}
 		if err != nil {
 			if ctx.Err() == nil && against != nil && !errors.Is(err, errCancelled) {
+				t.logf("warn", "The planner could not be asked again (%v); its first plan is kept.", err)
 				break
 			}
 			if ctx.Err() == nil {
@@ -467,6 +468,8 @@ func autoApproveHold(t *Task, p *Plan) string {
 		return "the planner could not make a plan, so you choose whether to run it as one agent task"
 	case t.HoldReason != "":
 		return t.HoldReason
+	case t.OpenAsk != "":
+		return t.OpenAsk
 	case t.PlanOnly:
 		return planOnlyHold
 	case t.LinkAnswered:
