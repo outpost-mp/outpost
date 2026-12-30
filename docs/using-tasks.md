@@ -835,11 +835,13 @@ approve them. Anyone who can change the repository can change such a text, and i
 - **When a skill is used:** in the project chat the model sees the names and descriptions and reads a skill when the question
   calls for it (a chip shows it); one you name is used by any model. A task's planner sees the list and the text of the skills your request names;
   the writers, the reviewer and the fix rounds get the text of a skill that your request or the plan names. The task's log says which
-  skill was followed. A skill with `disable-model-invocation: true` is used only when you name it.
+  skill was followed. A skill with `disable-model-invocation: true` is used only when your message or the task's request names it.
 - **A task goes by its own copy.** If the skill in the task's files differs from what you approved (another branch, or the task
   itself changed it), the task does not use it, and says so in its log when your request named it.
+- **Before the approval** the project chat can't open the files in `.claude/skills` as plain files either. A task that works on them can, like any
+  other file of the project; when a skill was named that waits, the workers are told not to follow it.
 - **Limits.** At most 60 skills, each up to 100 files and 512 KB, `SKILL.md` up to 32 KB; larger ones, links and folder names other than
-  lower-case letters, digits and dashes are listed as **Cannot be used**. In a task the skills share the 8,000 characters of the instructions. The
+  lower-case letters, digits and dashes are listed as **Cannot be used**, as is one with a text file that is not UTF-8. In a task up to 8,000 characters of skills go into one prompt, after the instructions. The
   programs in a skill are not run by Outpost itself, and `allowed-tools` and lines that run a command in Claude Code have no effect.
   Skills that `.outpostignore` hides are left out, and a duplicate of a project starts with none approved.
   In a project made from a repository, a chat answer that read a skill counts as one that read outside text: a task it starts waits for your click.

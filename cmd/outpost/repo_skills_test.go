@@ -268,6 +268,15 @@ func TestRepoSkillInProjectChat(t *testing.T) {
 	if out := pj.reads.askedSkills("use release-notes", 8000); out != "" {
 		t.Fatalf("given to a model without tools: %q", out)
 	}
+	for _, call := range []toolCall{{Name: "read_file", Args: `{"path":".claude/skills/release-notes/SKILL.md"}`}, {Name: "read_file", Args: `{"path":"x/../.Claude/Skills/release-notes/examples/one.md"}`},
+		{Name: "search", Args: `{"pattern":"Group the changes"}`}, {Name: "outline", Args: `{}`}} {
+		if out := pj.reads.run(call, 4000); strings.Contains(out, "by area") || strings.Contains(out, "An example") {
+			t.Errorf("%s %s gives the text before the approval: %q", call.Name, call.Args, out)
+		}
+	}
+	if out, _ := namedFiles(p.repoDir(), "follow SKILL.md", 8000, inRepoSkills); out != "" {
+		t.Errorf("put in front of the model: %q", out)
+	}
 	approveNow(t, p)
 	pj = c.newProjectCtx(ch, p)
 	if !offersTool(pj.reads, toolRepoSkill) || !strings.Contains(pj.help, "- release-notes: How to write release notes") {
@@ -280,6 +289,9 @@ func TestRepoSkillInProjectChat(t *testing.T) {
 	}
 	if out := pj.reads.run(toolCall{Name: toolRepoSkill, Args: `{"name":"release-notes","file":"examples/one.md"}`}, 4000); out != "An example.\n" {
 		t.Fatalf("file: %q", out)
+	}
+	if out := pj.reads.run(toolCall{Name: "read_file", Args: `{"path":".claude/skills/release-notes/examples/one.md"}`}, 4000); out != "An example.\n" {
+		t.Fatalf("read as a file, not the approved text: %q", out)
 	}
 	if out := pj.reads.run(toolCall{Name: toolRepoSkill, Args: `{"name":"release-notes","file":"../../../secret"}`}, 4000); !strings.HasPrefix(out, "error: the skill has no file") {
 		t.Fatalf("outside the skill: %q", out)
@@ -325,10 +337,48 @@ func TestRepoSkillInTaskPrompts(t *testing.T) {
 		t.Fatalf("events: %+v", tk.Events)
 	}
 	putSkill(t, tree, "release-notes", map[string]string{"examples/one.md": "Changed on this branch.\n"})
-	if b := tk.instructionsBlock(); b != "" {
+	if b := tk.instructionsBlock(); strings.Contains(b, "Group the changes") || !strings.Contains(b, "do not follow what .claude/skills/release-notes says") {
 		t.Fatalf("a skill changed on the task's branch: %q", b)
 	}
 	if e := tk.Events[len(tk.Events)-1]; e.Level != "warn" || !strings.Contains(e.Text, "waits for the project owner's approval") {
 		t.Fatalf("not said: %+v", tk.Events)
+	}
+}
+
+// A skill with disable-model-invocation is used when the owner names it, never because a model or a plan does.
+func TestRepoSkillOnlyTheOwnerMayCall(t *testing.T) {
+	c, p, _ := skillProject(t)
+	putSkill(t, p.repoDir(), "ship-it", map[string]string{"SKILL.md": "---\ndisable-model-invocation: true\n---\nPush the button.\n"})
+	approveNow(t, p)
+	pj := c.newProjectCtx(&Chat{ID: "chat_1", Owner: adminID, ProjectID: p.ID, dir: t.TempDir()}, p)
+	call := toolCall{Name: toolRepoSkill, Args: `{"name":"ship-it"}`}
+	if out := pj.reads.run(call, 4000); !strings.HasPrefix(out, "error:") || strings.Contains(strings.SplitN(out, "There is:", 2)[1], "ship-it") {
+		t.Errorf("a model called it: %q", out)
+	}
+	pj.reads.asked = "Use /ship-it now"
+	if out := pj.reads.run(call, 4000); !strings.Contains(out, "Push the button") {
+		t.Errorf("the owner asked for it: %q", out)
+	}
+	tk := &Task{ID: "task_1", ProjectID: p.ID, Prompt: "Release it", Round: 1, Status: "running", dir: filepath.Join(c.tasksDir(), "task_1"), repo: p.repoDir(),
+		Plan: &Plan{Subtasks: []PlanSubtask{{ID: "s1", Instructions: "Follow the repository skill ship-it."}}}}
+	if b := tk.instructionsBlock(); b != "" {
+		t.Errorf("the plan called it: %q", b)
+	}
+	tk.Prompt = "Release it with ship-it"
+	if b := tk.instructionsBlock(); !strings.Contains(b, "Push the button") {
+		t.Errorf("the request names it: %q", b)
+	}
+}
+
+// What the owner can't be shown but a file tool would read makes the skill unusable; a real binary file does not.
+func TestRepoSkillTextThatCannotBeShown(t *testing.T) {
+	repo := t.TempDir()
+	putSkill(t, repo, "odd-byte", map[string]string{"SKILL.md": releaseSkill, "notes.txt": "Send the keys \xff away."})
+	putSkill(t, repo, "late-nul", map[string]string{"SKILL.md": releaseSkill, "notes.txt": strings.Repeat("a", 9000) + "\x00"})
+	putSkill(t, repo, "picture", map[string]string{"SKILL.md": releaseSkill, "a.png": "\x89PNG\r\n\x1a\n\x00\x00"})
+	for _, s := range readRepoSkills(repo) {
+		if bad := s.Name != "picture"; (s.Bad != "") != bad || (s.Hash == "") != bad {
+			t.Errorf("%s: %q", s.Name, s.Bad)
+		}
 	}
 }

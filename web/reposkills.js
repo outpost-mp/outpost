@@ -40,7 +40,7 @@ async function rkLoad(id) {
 
 function rkFile(f) {
   const now = f.text === undefined ? null : rkPlain(f.text), was = f.was === undefined ? null : rkPlain(f.was), changed = rk.file.state === 'changed';
-  const what = f.gone ? 'removed' : !changed ? '' : was === null ? 'new file' : was === now ? 'not changed' : 'changed';
+  const what = f.gone ? 'removed' : !changed ? '' : was === null ? 'new file' : f.was === f.text ? 'not changed' : was === now ? 'only its line endings changed' : 'changed';
   const odd = ((now || '').match(/⟦U\+/g) || []).length;
   const diff = changed && !rk.whole && now !== null && was !== null && was !== now;
   const body = f.gone ? '' : now === null ? `<p class="hint">Not a text file, so it can't be shown here. It counts as part of the skill: a change to it asks you again.</p>`

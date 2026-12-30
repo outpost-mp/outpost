@@ -93,8 +93,14 @@ func repoSkillDir(repo string) string {
 	return dir
 }
 
-// readRepoSkills reads every skill folder of repo, by name. One that .outpostignore hides, also in part, is left out.
-func readRepoSkills(repo string) []*repoSkill {
+// inRepoSkills reports whether the path rel of a project is in the skills folder, also as a disk that ignores case has it.
+func inRepoSkills(rel string) bool {
+	return len(rel) >= len(repoSkillsPath) && strings.EqualFold(rel[:len(repoSkillsPath)], repoSkillsPath) && (len(rel) == len(repoSkillsPath) || rel[len(repoSkillsPath)] == '/')
+}
+
+// readRepoSkills reads every skill folder of repo, by name, or those that want picks. One that .outpostignore hides,
+// also in part, is left out.
+func readRepoSkills(repo string, want ...func(name string) bool) []*repoSkill {
 	dir := repoSkillDir(repo)
 	if dir == "" {
 		return nil
@@ -103,7 +109,7 @@ func readRepoSkills(repo string) []*repoSkill {
 	entries, _ := os.ReadDir(dir)
 	var out []*repoSkill
 	for _, e := range entries {
-		if !e.IsDir() || len(out) == maxRepoSkills {
+		if !e.IsDir() || len(out) == maxRepoSkills || len(want) > 0 && !want[0](e.Name()) {
 			continue
 		}
 		s := &repoSkill{Name: e.Name()}
@@ -183,6 +189,12 @@ func (s *repoSkill) look() error {
 	case len(md) > maxSkillMD:
 		return fmt.Errorf("SKILL.md is larger than %d KB", maxSkillMD>>10)
 	}
+	for _, p := range s.others() {
+		// The owner can't be shown it whole, and a tool that reads files would still give a model its text.
+		if b := s.Files[p]; !skillText(string(b)) && textFile(b) {
+			return fmt.Errorf("%s can't be shown to you whole, but a model could read it (text has to be UTF-8)", clip(p, 80))
+		}
+	}
 	f, _, body, _ := parseFrontMatter(string(md))
 	s.Description = oneLine(f["description"])
 	if s.Description == "" {
@@ -228,6 +240,12 @@ func repoSkillsOKLocked(dir string) map[string]repoSkillOK {
 	return out
 }
 
+// approvedText is the text of a skill as it was approved, kept to show later what changed.
+type approvedText struct {
+	Hash  string            `json:"hash"` // the approval it goes with
+	Files map[string]string `json:"files"`
+}
+
 func approvedCopy(dir, name string) string {
 	return filepath.Join(dir, "skills-approved", name+".json")
 }
@@ -236,6 +254,9 @@ func approvedCopy(dir, name string) string {
 func saveRepoSkills(dir, uid string, add []*repoSkill, drop []string) error {
 	repoSkillMu.Lock()
 	defer repoSkillMu.Unlock()
+	if _, err := os.ReadFile(filepath.Join(dir, "skills.json")); err != nil && !os.IsNotExist(err) {
+		return err // written over now, the other approvals would be gone
+	}
 	ok := repoSkillsOKLocked(dir)
 	for _, name := range drop {
 		delete(ok, name)
@@ -252,7 +273,7 @@ func saveRepoSkills(dir, uid string, add []*repoSkill, drop []string) error {
 				text[p] = string(b)
 			}
 		}
-		b, _ := json.Marshal(text)
+		b, _ := json.Marshal(approvedText{s.Hash, text})
 		if err := writeFileAtomic(approvedCopy(dir, s.Name), b, 0o600); err != nil {
 			return err
 		}
@@ -271,9 +292,9 @@ func saveRepoSkills(dir, uid string, add []*repoSkill, drop []string) error {
 }
 
 // approvedRepoSkills are the skills in repo that the owner of the project in dir approved as they are now.
-// waiting names the others that could be used.
-func approvedRepoSkills(dir, repo string) (use []*repoSkill, waiting []string) {
-	all := readRepoSkills(repo)
+// waiting names the others that could be used. With want only the skills it picks are looked at.
+func approvedRepoSkills(dir, repo string, want ...func(name string) bool) (use []*repoSkill, waiting []string) {
+	all := readRepoSkills(repo, want...)
 	if len(all) == 0 {
 		return nil, nil
 	}
@@ -366,14 +387,24 @@ func (pr *projectReads) repoSkillsHelp() string {
 		firstNonEmpty(repoSkillList(pr.skills), "(only ones that the owner asks for by name)\n")
 }
 
+// findSkill is the approved skill of that name. One that only the owner may call has to be named in their message.
 func (pr *projectReads) findSkill(name string) *repoSkill {
 	name = strings.TrimPrefix(strings.ToLower(strings.TrimSpace(name)), "/")
 	for _, s := range pr.skills {
-		if s.Name == name {
+		if s.Name == name && (!s.Manual || asksForSkill(pr.asked, s.Name)) {
 			return s
 		}
 	}
 	return nil
+}
+
+// readSkillPath answers a read_file call for a file in the skills folder: the approved text, or that it waits.
+func (pr *projectReads) readSkillPath(rel string, from, resCap int) string {
+	name, file, _ := strings.Cut(strings.Trim(rel[len(repoSkillsPath):], "/"), "/")
+	if name != "" && pr.findSkill(name) != nil {
+		return pr.readSkill(name, file, from, resCap)
+	}
+	return "error: the files in " + repoSkillsPath + " can be read only for a skill that the project's owner approved (Project settings, Skills). Tell the owner so if it matters here."
 }
 
 // readSkill answers a repo_skill call from the content that was checked against the approval, not from the disk.
@@ -382,7 +413,9 @@ func (pr *projectReads) readSkill(name, file string, from, resCap int) string {
 	if s == nil {
 		var names []string
 		for _, x := range pr.skills {
-			names = append(names, x.Name)
+			if !x.Manual {
+				names = append(names, x.Name)
+			}
 		}
 		return "error: no approved repository skill named " + clip(name, 70) + ". There is: " + strings.Join(names, ", ")
 	}
@@ -466,13 +499,14 @@ func viewRepoSkill(s *repoSkill, ok map[string]repoSkillOK) repoSkillView {
 
 // withFiles adds the text the owner reads before approving, and what it was before.
 func (v *repoSkillView) withFiles(s *repoSkill, dir string) {
-	was := map[string]string{}
+	var was map[string]string // stays empty when the copy can't be read or is not the approved version: everything then shows as new
 	if v.State == "changed" {
 		repoSkillMu.Lock()
 		b, err := os.ReadFile(approvedCopy(dir, s.Name))
 		repoSkillMu.Unlock()
-		if err != nil || json.Unmarshal(b, &was) != nil {
-			was = map[string]string{} // everything then shows as new
+		var kept approvedText
+		if err == nil && json.Unmarshal(b, &kept) == nil && kept.Hash == repoSkillsOK(dir)[s.Name].Hash {
+			was = kept.Files
 		}
 	}
 	names := s.names()
@@ -571,6 +605,7 @@ func (c *Controller) handleApproveRepoSkills(w http.ResponseWriter, r *http.Requ
 		}
 		add = append(add, s)
 	}
+	had := repoSkillsOK(p.dir)
 	uid := c.me(r).ID
 	if err := saveRepoSkills(p.dir, uid, add, req.Remove); err != nil {
 		writeJSON(w, 500, map[string]string{"error": explainErr(err)})
@@ -582,7 +617,7 @@ func (c *Controller) handleApproveRepoSkills(w http.ResponseWriter, r *http.Requ
 		c.projectEvent(p, "skills", "Repository skill approved: "+s.Name)
 	}
 	for _, name := range req.Remove {
-		if ok := now[name]; ok != nil {
+		if _, was := had[name]; was { // also one whose folder is gone from the files
 			c.audit(r, "project.skill_remove", p.ID+" "+name)
 			c.projectEvent(p, "skills", "Repository skill no longer used: "+name)
 		}
@@ -619,6 +654,10 @@ func repoSkillsWaiting(dir, repo string) (int, string) {
 	if ok && now.Sub(w.at) < repoCountTTL {
 		return w.n, w.key
 	}
+	w.at = now // others that ask meanwhile get the last answer, so that one read is enough for all of them
+	skillsWaitingNow.mu.Lock()
+	skillsWaitingNow.m[dir] = w
+	skillsWaitingNow.mu.Unlock()
 	w = skillsWaiting{at: now}
 	if all := readRepoSkills(repo); len(all) > 0 {
 		approved, sum := repoSkillsOK(dir), sha256.New()
