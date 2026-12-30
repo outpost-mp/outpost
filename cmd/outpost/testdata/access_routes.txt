@@ -132,6 +132,7 @@ project:use              GET /api/projects/{id}/file
 project:use              GET /api/projects/{id}/overview
 project:use              GET /api/projects/{id}/suggested-commands
 project:owner            GET /api/projects/{id}/always
+project:owner            GET /api/projects/{id}/repo-skills
 project:owner            GET /api/projects/{id}/share
 account                  GET /api/scorecard
 account                  GET /api/search
@@ -344,6 +345,7 @@ project:edit             POST /api/projects/{id}/draft-instructions
 project:owner            POST /api/projects/{id}/duplicate
 project:edit             POST /api/projects/{id}/file
 project:edit             POST /api/projects/{id}/pause
+project:owner            POST /api/projects/{id}/repo-skills # refuses every API token itself: only a click in the web UI approves
 project:edit             POST /api/projects/{id}/resume
 project:owner            POST /api/projects/{id}/git
 admin                    GET /api/projects/{id}/ci-server

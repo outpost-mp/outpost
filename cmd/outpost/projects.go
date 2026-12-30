@@ -159,6 +159,7 @@ func (c *Controller) loadProjects() {
 			}
 			c.noteLost("project "+e.Name(), file, err, "It is listed as \""+p.Name+"\" with its files, tasks and chats, and with default settings; only the admin sees it until it is shared again.")
 			p.dir = dir
+			os.Remove(filepath.Join(dir, "skills.json")) // approved by its owner, who may be somebody else than who has it now
 			if err := p.save(); err != nil {
 				log.Printf("project %s: %v", p.ID, explainErr(err))
 			}
@@ -390,8 +391,10 @@ type projectView struct {
 	Role          string              `json:"role,omitempty"`      // "owner", "edit" or "use"; the people it is shared with see their own role
 	SharedBy      string              `json:"shared_by,omitempty"` // the owner's name, for a project shared with you
 	SharedWith    int                 `json:"shared_with,omitempty"`
-	Virtual       bool                `json:"virtual,omitempty"` // the Inbox (projects_inbox.go)
-	Threads       *threadCounts       `json:"threads,omitempty"` // projects_counts.go
+	Virtual       bool                `json:"virtual,omitempty"`        // the Inbox (projects_inbox.go)
+	SkillsWait    int                 `json:"skills_waiting,omitempty"` // skills in the files that wait for the owner's approval (repo_skills.go)
+	SkillsKey     string              `json:"skills_key,omitempty"`     // which ones, for "Not now"
+	Threads       *threadCounts       `json:"threads,omitempty"`        // projects_counts.go
 }
 
 // projectViews are the user's real projects; projectList (projects_inbox.go) puts the Inbox in front for the API.
@@ -453,6 +456,7 @@ func (c *Controller) projectViews(uid string) []projectView {
 		}
 		out[len(out)-1].Files = countRepoFiles(p.repoDir()) // repocount.go
 		if role == "owner" {
+			out[len(out)-1].SkillsWait, out[len(out)-1].SkillsKey = repoSkillsWaiting(p.dir, p.repoDir())
 			out[len(out)-1].MonthSpentUSD = c.spendLedger().projectTotal(p.ID, time.Now())
 		}
 	}
@@ -474,6 +478,8 @@ func (c *Controller) projectRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/projects/{id}/git", c.auth(c.handleConnectGit))
 	mux.HandleFunc("POST /api/projects/{id}/stash", c.auth(c.handleProjectStash))
 	mux.HandleFunc("POST /api/projects/{id}/draft-instructions", c.auth(c.handleDraftInstructions))
+	mux.HandleFunc("GET /api/projects/{id}/repo-skills", c.auth(c.handleRepoSkills))
+	mux.HandleFunc("POST /api/projects/{id}/repo-skills", c.auth(c.handleApproveRepoSkills))
 	mux.HandleFunc("GET /api/projects/{id}/always", c.auth(c.handleAlways))
 	mux.HandleFunc("DELETE /api/projects/{id}/always/{grant}", c.auth(c.handleAlways))
 	mux.HandleFunc("GET /api/projects/{id}/ci-server", c.auth(c.handleCIServer))

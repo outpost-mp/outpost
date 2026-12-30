@@ -637,6 +637,7 @@ func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *proj
 	}
 	pr := newProjectReads(repo)
 	pr.fromGit = p.GitURL != ""
+	pr.skills, pr.asked = c.repoSkillsForChat(p), last
 	pr.withArtifacts(p.artifactsDir())
 	pr.artsHeld = isCloudPlanner(planner)
 	pr.images = files.images
@@ -686,11 +687,11 @@ func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *proj
 	}
 	defer onNote(nil)
 	var text string
-	resp, err := projectToolLoop(ctx, step, system+projectToolsHelp+pr.artifactsHelp()+webHelp+pullHelp, user, maxOut, resCap, budget, pr, onNote)
+	resp, err := projectToolLoop(ctx, step, system+projectToolsHelp+pr.artifactsHelp()+pr.repoSkillsHelp()+webHelp+pullHelp, user, maxOut, resCap, budget, pr, onNote)
 	if errors.Is(err, errAgentUnsupported) && ctx.Err() == nil {
 		// No tools: put the files the owner's message names in front of the model.
-		u := user
-		if files, names := namedFiles(repo, last, budget/3); files != "" {
+		u := user + pr.askedSkills(last, min(repoSkillRoom, budget/3))
+		if files, names := namedFiles(repo, last, budget/3, inRepoSkills); files != "" {
 			u += "\n\nProject files the owner's last message names:\n" + files
 			pr.outside, pr.carried = pr.outside || pr.fromGit, true
 			for _, n := range names {

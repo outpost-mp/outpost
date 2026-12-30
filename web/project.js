@@ -492,7 +492,7 @@ function pjWorkLine() {
 function pjEventsFor() { return pjData && pjDataFor === chatProject && pjData.events ? pjData.events : []; }
 function pjEventSig() { const e = pjEventsFor(); return e.length ? e.length + '@' + e[e.length - 1].at : ''; }
 // A quiet line for a change to the project, with the place to manage it.
-const PJ_EV_ACT = { instructions: ['proj-ctx-instr', 'Manage'], planner: ['proj-planner-pick', 'Manage'], upload: ['proj-arts', 'View'], memory: ['proj-open-ctx', 'Manage'] };
+const PJ_EV_ACT = { skills: ['proj-skills', 'Manage'], instructions: ['proj-ctx-instr', 'Manage'], planner: ['proj-planner-pick', 'Manage'], upload: ['proj-arts', 'View'], memory: ['proj-open-ctx', 'Manage'] };
 function pjEventLine(e) {
   const a = e.kind !== 'upload' && e.kind !== 'memory' && !pjCanEdit(projectById(chatProject) || {}) ? null : PJ_EV_ACT[e.kind];
   return `<div class="pj-auto pj-ev"><span>${esc(e.text)}</span>${a ? ` <a href="#" data-act="${a[0]}" data-id="${esc(chatProject)}">${a[1]}</a>` : ''}</div>`;
@@ -761,6 +761,7 @@ function renderProjectPage() {
     setHTML('pj-gone', projects ? `<div class="pj-empty"><h3>This project does not exist any more.</h3><p><a href="#/projects">All projects</a></p></div>` : '');
     setHTML('pj-threads', '');
     pjPauseBanner(null);
+    rkBanner(null);
     return;
   }
   document.title = pageTitle(p.name);
@@ -768,6 +769,7 @@ function renderProjectPage() {
   // The header stays one slim row: the name opens the project's menu, and the file count, test command and git branch are its tooltip.
   $('pj-name-btn').title = `${p.files} file${p.files === 1 ? '' : 's'}${p.test_command ? ` · tests ${p.test_command}` : ''}${p.git_url ? ` · git → ${pjGitTo(p)}${p.last_push ? ' · pushed ' + ago(p.last_push) : ''}` : ''}`;
   pjPauseBanner(p);
+  rkBanner(p);
   setHTML('pj-sub', (p.paused_at ? '<span class="pill">⏸ Paused</span> ' : '') + (pjIsOwner(p) ? (p.shared_with ? `<span class="pill share-pill">Shared with ${p.shared_with}</span>` : '') : `<span class="pill share-pill">Shared by ${esc(p.shared_by || 'the owner')} · can ${p.role}</span>`));
   const waiting = pjGroups(p).waiting.length;
   $('pj-threads-n').textContent = waiting || '';
@@ -1118,7 +1120,7 @@ function pjModelOptions(own) {
 
 let pjSetWas = null; // what the settings dialog showed when it was opened
 // The sections of the dialog, and which section each field sits in (for the dot that marks unsaved changes).
-const PJ_SECS = [['general', 'General'], ['repo', 'Repository'], ['models', 'Models &amp; spending'], ['checks', 'Checks'], ['nodes', 'Nodes &amp; permissions']];
+const PJ_SECS = [['general', 'General'], ['repo', 'Repository'], ['models', 'Models &amp; spending'], ['checks', 'Checks'], ['skills', 'Skills'], ['nodes', 'Nodes &amp; permissions']];
 const PJ_SEC_OF = { name: 'general', instructions: 'general', git_push: 'repo', git_pr: 'repo', git_tasks: 'repo', git_base: 'repo', git_token: 'repo', git_ssh_key: 'repo', ci_api: 'repo', ci_repo: 'repo', planner: 'models', claude_model: 'models', monthly_cap_usd: 'models', setup_command: 'checks', format_command: 'checks', test_command: 'checks', fix_rounds: 'checks', test_minutes: 'checks', review: 'checks', node_label: 'nodes', agent_commands: 'nodes' };
 function pjSetFields(id) {
   const f = (k) => $('pj-set-body').querySelector(`[data-pf=${k}]`);
@@ -1238,7 +1240,8 @@ function openPjSettings(id = pageArg, focus, section) {
     <select id="pj-set-agent" data-pf="agent_commands" data-id="${pid}" ${own ? '' : 'disabled title="Only the owner can change the commands that run on the nodes"'}>${[['', 'Run all, flag risky ones (default)'], ['ask_risky', 'Ask before risky commands'], ['ask_all', 'Ask before every command']].map(([v, w]) => `<option value="${v}" ${(p.agent_commands || '') === v ? 'selected' : ''}>${w}</option>`).join('')}</select>
     <p class="hint">Risky means a download piped into a shell, an upload or remote connection, <code>git push</code>, <code>sudo</code> or reading secrets. A scheduled run that nobody watches skips what would need a question.</p>
     ${own ? `<div data-always="${pid}"></div>` : ''}`;
-  const html = { general, repo, models, checks, nodes }, secs = PJ_SECS.filter(([k]) => html[k]);
+  const skills = own ? `<div data-rkskills="${pid}"></div>` : ''; // reposkills.js
+  const html = { general, repo, models, checks, skills, nodes }, secs = PJ_SECS.filter(([k]) => html[k]);
   $('pj-set-title').textContent = 'Project settings · ' + p.name;
   $('pj-set-body')._h = null; // the same HTML as last time would be skipped, and what was typed before a Cancel would still be there
   setHTML('pj-set-body', `<div class="pset-main"><nav class="pset-nav" aria-label="Sections">${secs.map(([k, t]) => `<button type="button" data-psec="${k}">${t}</button>`).join('')}</nav>
@@ -1276,6 +1279,7 @@ function openPjSettings(id = pageArg, focus, section) {
   openModal('modal-pj-settings');
   pjCiServer(p.id);
   pjAlways(p.id);
+  rkLoad(p.id);
   if (focus) { const el = $(focus === 'name' ? 'pj-edit-name' : 'pj-edit-instr'); el.focus(); if (focus === 'name') el.select(); }
 }
 
@@ -1430,6 +1434,8 @@ async function projPageAction(act, el) {
   const id = el.dataset.id;
   switch (act) {
     case 'proj-new': npGit(false); npFiles = []; npFilesDraw(); openModal('modal-newproj'); $('np-name').focus(); return;
+    case 'proj-skills': openPjSettings(id, '', 'skills'); return;
+    case 'proj-skills-later': rkLater(id); return;
     case 'proj-resume': await pjPause(id, 'resume'); return;
     case 'proj-pause-now': await pjPause(id, 'now'); return;
     case 'proj-planner-pick': case 'proj-settings': openPjSettings(id, '', 'models'); return;

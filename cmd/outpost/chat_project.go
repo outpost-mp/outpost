@@ -382,6 +382,7 @@ func (c *Controller) newProjectCtx(ch *Chat, p *Project) *projectCtx {
 		}
 	}
 	pj.reads.fromGit = gitURL != ""
+	pj.reads.skills = c.repoSkillsForChat(p)
 	pj.reads.withArtifacts(p.artifactsDir())
 	pj.reads.thread = func(ref string) string { return c.threadTranscript(p, ch.Owner, ref) }
 	pj.help = projectToolsHelp + projectNoWebHelp
@@ -391,11 +392,12 @@ func (c *Controller) newProjectCtx(ch *Chat, p *Project) *projectCtx {
 	if pj.reads.thread != nil {
 		pj.help += projectThreadHelp
 	}
-	pj.help += pj.reads.artifactsHelp()
+	pj.help += pj.reads.artifactsHelp() + pj.reads.repoSkillsHelp()
 	ch.mu.Lock()
 	for i := len(ch.Messages) - 1; i >= 0; i-- {
 		if ch.Messages[i].Role == "user" && len(ch.Messages[i].Tasks) == 0 { // not one that only started a task
 			pj.last = ch.Messages[i].Text
+			pj.reads.asked = pj.last
 			break
 		}
 	}
@@ -465,7 +467,10 @@ func (c *Controller) answerWithProject(ctx context.Context, infer inferFn, model
 			pj.reads.outside = pj.reads.outside || strings.Contains(t, threadOutsideNote)
 		}
 	}
-	if files, names := namedFiles(pj.reads.repo, pj.last, ctxTok-maxOut); files != "" && h2[last].Role == "user" {
+	if t := pj.reads.askedSkills(pj.last, min(repoSkillRoom, ctxTok-maxOut)); t != "" && h2[last].Role == "user" {
+		h2[last].addOwn("\n" + t)
+	}
+	if files, names := namedFiles(pj.reads.repo, pj.last, ctxTok-maxOut, inRepoSkills); files != "" && h2[last].Role == "user" {
 		h2[last].addOwn("\n\nProject files the owner's last message names:\n" + files)
 		pj.reads.outside = pj.reads.outside || pj.reads.fromGit
 		pj.reads.carried = true

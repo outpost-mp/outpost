@@ -67,6 +67,7 @@ GET /api/openrouter/models
 GET /api/placement
 GET /api/projects
 GET /api/projects/{id}/always
+GET /api/projects/{id}/repo-skills
 GET /api/projects/{id}/artifacts
 GET /api/projects/{id}/artifacts/file
 GET /api/projects/{id}/download
@@ -167,6 +168,7 @@ POST /api/projects/{id}/duplicate
 POST /api/projects/{id}/file
 POST /api/projects/{id}/git
 POST /api/projects/{id}/pause
+POST /api/projects/{id}/repo-skills
 POST /api/projects/{id}/pr-review
 POST /api/projects/{id}/pr-review/post
 POST /api/projects/{id}/resume

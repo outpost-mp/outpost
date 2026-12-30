@@ -1,4 +1,4 @@
-# Project settings: five sections, one at a time; a dot on a section with something not saved; a saved token is
+# Project settings: its sections, one at a time; a dot on a section with something not saved; a saved token is
 # never shown and can be replaced or removed; "Review a pull request" is in the project's menu. Needs the rig.
 # Screenshots (light, dark, phone) go to run/projsettings/.
 import asyncio, os, json

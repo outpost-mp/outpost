@@ -3220,3 +3220,15 @@ html.fv-right .fv.beside { left: calc(100vw - var(--fv-w)); }
 #pj-set-body [data-sec] > :first-child { margin-top: 12px; }
 #models-list details.holders.chk > summary { border: 0; background: none; padding: 0 4px; margin-left: 4px; color: var(--warn); }
 #models-list details.holders.chk > summary::after { content: none; }
+/* Project settings, Skills (reposkills.js) */
+.rk-list { border-top: 1px solid var(--line); margin-top: 12px; }
+.rk-row { padding: 11px 0; border-bottom: 1px solid var(--line); }
+.rk-top { display: flex; align-items: flex-start; gap: 8px; }
+.rk-what { flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; }
+.rk-what .hint { margin: 3px 0 0; }
+.rk-acts { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 2px; position: sticky; top: 0; background: var(--panel); padding: 6px 0; z-index: 1; }
+.rk-file { margin-top: 8px; }
+.rk-file > summary { cursor: pointer; font-size: 12.5px; overflow-wrap: anywhere; }
+.rk-file pre.out { min-height: 0; white-space: pre-wrap; overflow-wrap: anywhere; } /* nothing may run out of sight to the right */
+.rk-warn { color: var(--warn); }
+mark.rk-odd { background: color-mix(in srgb, var(--warn) 45%, transparent); color: inherit; border-radius: 3px; }

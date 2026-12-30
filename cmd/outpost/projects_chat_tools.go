@@ -72,7 +72,9 @@ type projectReads struct {
 	arts string
 	// artsHeld: a paid model answers, so the Artifacts tools refuse; held is the line for the person once it tried.
 	artsHeld bool
-	images   []llmImage // pictures attached to the conversation, for a paid model; they go with its first message
+	skills   []*repoSkill // the repository's own skills that the owner approved (repo_skills.go)
+	asked    string       // the owner's last message: a skill only they may call has to be named in it
+	images   []llmImage   // pictures attached to the conversation, for a paid model; they go with its first message
 	held     string
 }
 
@@ -81,6 +83,9 @@ func (pr *projectReads) tools() []agentTool {
 	t := projectReadTools
 	if pr.thread != nil {
 		t = append(append([]agentTool(nil), t...), threadReadTool)
+	}
+	if len(pr.skills) > 0 {
+		t = append(append([]agentTool(nil), t...), repoSkillTool)
 	}
 	if pr.arts != "" {
 		t = append(append([]agentTool(nil), t...), toolListArtifacts, toolReadArtifact)
@@ -95,7 +100,8 @@ func (pr *projectReads) tools() []agentTool {
 }
 
 func newProjectReads(repo string) *projectReads {
-	return &projectReads{repo: repo, files: promptFiles(repo), ig: loadIgnore(repo)}
+	// A skill's files are not read as plain files: only repo_skill gives them, and only what the owner approved.
+	return &projectReads{repo: repo, files: slices.DeleteFunc(promptFiles(repo), func(f repoFile) bool { return inRepoSkills(f.Path) }), ig: loadIgnore(repo)}
 }
 
 func (pr *projectReads) note(s string) {
@@ -157,6 +163,8 @@ func (pr *projectReads) run(call toolCall, resCap int) string {
 		return out
 	}
 	switch call.Name {
+	case toolRepoSkill:
+		return pr.readSkill(s("name"), s("file"), n("start_line"), resCap)
 	case "read_thread":
 		if pr.thread == nil {
 			return "error: no such tool read_thread"
@@ -183,6 +191,9 @@ func (pr *projectReads) run(call toolCall, resCap int) string {
 		}
 		if pr.ig.ignored(rel) {
 			return "error: " + rel + " is hidden by .outpostignore"
+		}
+		if inRepoSkills(rel) {
+			return pr.readSkillPath(rel, n("start_line"), resCap)
 		}
 		from, to := n("start_line"), n("end_line")
 		label := "Read " + rel
@@ -308,11 +319,14 @@ const maxSameName = 4 // files shown for a name that several share
 var namedPathRe = regexp.MustCompile(`[\w./-]+\.[A-Za-z0-9]{1,8}\b`)
 
 // namedFiles is the fallback for models without tools: the project files the
-// owner's last message names, in the file format, up to budget bytes.
-func namedFiles(repo, text string, budget int) (string, []string) {
+// owner's last message names, in the file format, up to budget bytes. Those that skip says are left out.
+func namedFiles(repo, text string, budget int, skip ...func(rel string) bool) (string, []string) {
 	known := map[string]bool{}
 	base := map[string][]string{}
 	for _, f := range promptFiles(repo) {
+		if len(skip) > 0 && skip[0](f.Path) {
+			continue
+		}
 		known[f.Path] = true
 		base[path.Base(f.Path)] = append(base[path.Base(f.Path)], f.Path)
 	}

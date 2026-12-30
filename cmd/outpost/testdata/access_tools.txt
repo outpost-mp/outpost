@@ -55,6 +55,7 @@ owner   tool     search
 owner   tool     outline
 owner   tool     list_artifacts
 owner   tool     read_artifact
+owner   tool     repo_skill         # only skills in the project's files that the project's owner approved as they are now
 owner   tool     read_thread        # the owner's own threads
 owner   tool     pull_requests      # the project owner only: it uses the project's GitHub token
 owner   tool     workflows          # the project owner only: the project's GitHub token, or (an admin) a saved API picked for the project
