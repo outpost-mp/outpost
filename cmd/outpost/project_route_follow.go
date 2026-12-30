@@ -105,15 +105,34 @@ func (c *Controller) notPassedOn(p *Project, ch *Chat, owner string, pk *routePi
 		return ""
 	}
 	title := ""
-	if th := c.meantThread(p, c.chatOwnerOf(ch.ID), owner); th != nil {
+	uid := c.chatOwnerOf(ch.ID)
+	if th := c.meantThread(p, uid, owner); th != nil {
 		th.mu.Lock()
 		title = th.Title
 		th.mu.Unlock()
 	} else if pk != nil && pk.choice == "thread" && !askInfoRe.MatchString(strings.TrimSpace(owner)) {
+		if justGoRe.MatchString(strings.TrimSpace(owner)) && c.threadAtWork(p, uid, pk.threadID) {
+			return "" // "Yes, start that task now." while it runs: there is nothing to pass on, and the line would read as if nothing had started
+		}
 		title = pk.title
 	}
 	if title == "" {
 		return ""
 	}
 	return "**Nothing was sent to the thread \"" + mdPlain(title) + "\".** To pass your message on, open the thread and write it there."
+}
+
+// justGoRe is a message that only says to go ahead, with nothing in it that a thread would have to be told.
+var justGoRe = regexp.MustCompile(`(?i)^` + politeWords + `(?:yes|ok|okay|sure|go ahead|go for it|do (?:it|that|this)|(?:start|begin|build|run)(?: (?:it|that|this|working|(?:on )?(?:the|that|this) (?:task|work|job)))?)(?:[ ,]+(?:please|now))*[.!]*$`)
+
+// threadAtWork reports whether the thread is answering or a task of it is being worked on, and it does not wait for the person.
+func (c *Controller) threadAtWork(p *Project, uid, id string) bool {
+	w := c.threadWorks(p, uid)[id]
+	th := c.getChat(id)
+	if th == nil || w.needs {
+		return false
+	}
+	th.mu.Lock()
+	defer th.mu.Unlock()
+	return w.working || th.Busy != ""
 }

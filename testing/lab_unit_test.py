@@ -36,7 +36,7 @@ import lab_update
 import runner
 import selftest
 import tasks as taskset
-from lab_checks import live_util
+from lab_checks import live_projects, live_util
 from lab_tls import PinnedContext
 
 
@@ -778,6 +778,26 @@ class TaskGrades(unittest.TestCase):
         self.assertTrue(body.rstrip().endswith(ctype.split("boundary=")[1].encode() + b"--"))
         z = body[body.index(b"PK\x03\x04"):]
         self.assertEqual(zipfile.ZipFile(io.BytesIO(z)).read("a/b.txt"), b"hi")
+
+
+class ProjectChatTask(unittest.TestCase):
+    """live.project-chat-task finds the task that the project chat started: it is in a thread, not in the answer."""
+
+    def find(self, answer, chats):
+        x = types.SimpleNamespace(ok=lambda method, path, body=None: chats[path.rsplit("/", 1)[1]])
+        return live_projects.started_task(x, answer)
+
+    def test_the_task_is_in_the_thread(self):
+        chats = {"th1": {"messages": [{"role": "user"}, {"role": "assistant", "tasks": ["t1"]}]}}
+        self.assertEqual(self.find({"text": "I started it.", "threads": ["th1"]}, chats), ("t1", "th1"))
+
+    def test_a_task_in_the_answer_itself(self):
+        self.assertEqual(self.find({"tasks": ["t1"]}, {}), ("t1", None))
+
+    def test_words_alone_start_nothing(self):
+        self.assertEqual(self.find({"text": "Task has been started."}, {}), (None, None))
+        chats = {"th1": {"messages": [{"role": "user"}, {"role": "assistant", "text": "Which one?"}]}}
+        self.assertEqual(self.find({"threads": ["th1"]}, chats), (None, None))
 
 
 class UpdateVersions(unittest.TestCase):
