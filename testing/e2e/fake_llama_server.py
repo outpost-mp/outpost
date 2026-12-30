@@ -90,13 +90,13 @@ class H(BaseHTTPRequestHandler):
         self.send_response(200); self.send_header("content-type", "application/json"); self.send_header("content-length", str(len(out))); self.end_headers(); self.wfile.write(out)
     def decide(self, body):
         # A decision model's /v1/systemone (routedecide.py, node_decide.go): the first option that shares the word after
-        # "about the" with the owner's message, 93% sure, or 55% when the message says "maybe"; else answer_here.
+        # "about the" with the owner's message, 93% sure, or 55% when the message says "maybe"; else answer_here, or the first option when that is not one (modellibrary.py).
         q = body["questions"]["q"]
         said = body["state"].split("Owner's message in the project chat: ")[-1].lower()
         word = re.search(r"about the (\w+)", said)
         hit = next((k for k, v in q["criteria"].items() if word and k.startswith("thread_") and word.group(1) in (v or "").lower()), None)
         sure = 0.55 if "maybe" in said else 0.93
-        pick = hit or "answer_here"
+        pick = hit or ("answer_here" if "answer_here" in q["criteria"] else next(iter(q["criteria"])))
         rest = [k for k in q["criteria"] if k != pick]
         probs = {pick: sure, **{k: (1 - sure) / len(rest) for k in rest}}
         out = json.dumps({"model": body.get("model"), "answers": {"q": {"type": "choice", "choice": pick, "confidence": sure, "probabilities": probs}}}).encode()

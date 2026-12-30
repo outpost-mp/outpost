@@ -193,6 +193,7 @@ Then, with `OUTPOST_E2E_DIR=$PWD/testing/e2e/run`:
 | `modelsampling.py` | Models page: per-model Sampler settings dialog (range check, save, pill, reset) and the Settings "Download models from" address (bad address refused, good one saved). |
 | `modelcleanup.py` | Models page: the Last used column reads "now" for the loaded model, the File warning fold opens on a stub model file that is not a GGUF, and the cluster-wide Clean up… dialog says nothing is unused on a fresh rig. |
 | `modelupload.py` | Models page: ＋ Add model jumps to the Add a model section and its four tabs show one way at a time; upload a GGUF in chunks (and a non-GGUF refused) and download one from a web address (loopback refused until the local-network box is ticked), and a GGUF copied into the controller's models folder is found, added and pinned. |
+| `modellibrary.py` | `testing/model_library.py` on the rig: models of six kinds are downloaded into a network folder (a temp folder), checked on the node and removed from it, the node gets its own model back, a model that cannot work is recorded, and a second run does nothing. With `E2E_FULL=1` it also waits (about 6 minutes) until the helper models' copies are gone from the node. |
 | `modelshare.py` | Settings → Models → Model folders on the network: a temp folder stands in for a mounted share; a relative path is refused, the folder is read, a model found there is added to the library without being copied, and Add new models adds the other one by itself. |
 | `chatqueue.py` | Queue a message while an answer streams: Send becomes Queue, one message waits with a cancel, it goes out when the answer ends, a second is refused (light, dark, phone). |
 | `projresearch.py` | Project research: with chat web search on, the node planner looks an unknown name up ("Searched the web" chip), starts research, lanes run live with Stop, the report lands in the conversation and in the project's Stash, the Stash link opens it (light, dark, phone). |
@@ -553,6 +554,14 @@ pool (fixed since; the new check has run only against a simulated controller); t
 **Stage `benchmark`** (`testing/lab_bench.py`) **loads and unloads models** on the nodes it measures, one after another, and puts
 each node's own model back. It times loads, first words, reading and writing, compares them with `testing/bench/history.jsonl`
 and fails when a node got slower twice in a row. Refused on a scheduled run. See `docs/BENCHMARK.md`.
+
+**`testing/model_library.py LIST.json`** (not a stage) **downloads a list of models and checks each on a node**: it fills the network
+folder ticked **Download here** two downloads at a time, and for each model loads it on the best idle node, asks fixed questions
+with known answers for its type (chat, code with a tool call, pictures, translation, embedding, reranker, speech, decision), unloads
+it, deletes the node's copy and loads the node's own model back. It never starts without such a folder, never copies a model that
+would push a node over its storage limit (Outpost would delete the owner's models to make room), and stops when a node could not be
+put back. Results go to a JSON file and a progress page, which `OUTPOST_LIBRARY_PROJECT` also puts into a project's Artifacts; models with a result are skipped on the next start. A coding model's test
+function runs as a command on a Linux node that allows commands, in its sandbox. The header lists the variables and the format of the list.
 
 **Stage `chaos`** (`testing/lab_chaos.py`) **breaks one node, and the controller when you let it**, each time in the middle of a long chat
 answer: set `OUTPOST_LAB_CHAOS_NODE` (or the workflow's `load_node`) to a node with a model loaded. Refused on a scheduled run; snapshot the

@@ -35,6 +35,7 @@ import lab_round
 import lab_scrub
 import lab_soak
 import lab_update
+import model_library
 import runner
 import selftest
 import tasks as taskset
@@ -981,6 +982,89 @@ class ScrubReport(unittest.TestCase):
         for own in ("My tax letter", "Attic-Box", "Quarterly zebra numbers"):
             said = self.s.control({"tag": "a", "text": own, "sig": "A||open-chat||" + own + "|#0"})
             self.assertEqual(said, "<a open-chat>", own)
+
+
+class ModelLibrary(unittest.TestCase):
+    """testing/model_library.py: grading, the choice of a node, and that a node is put back."""
+
+    def node(self, name, **kw):
+        n = {"id": name, "name": name, "online": True, "heartbeat": {"storage": {"disk_free": 100e9, "total": 20e9}}, "hello": {"models": []}}
+        return {**n, **kw}
+
+    def pick(self, nodes, fits=None, held=(), size=5e9):
+        fits = fits or [{"node_id": n["id"], "fit": "vram", "rating": 3} for n in nodes]
+        n, why = model_library.choose_node({"name": "m", "type": "Chat", "bytes": size}, nodes, fits, held)
+        return n and n["name"], why
+
+    def test_answers(self):
+        self.assertTrue(model_library.has("It is **43**.", "43"))
+        self.assertFalse(model_library.has("It is 143.", "43"))
+        self.assertEqual(model_library.code_of("x\n```python\na = 1\n```\ny"), "a = 1\n")
+        self.assertEqual(model_library.word_errors("The old bridge", "the old, bridge!"), 0)
+        self.assertAlmostEqual(model_library.word_errors("one two three four", "one three for"), 0.5)
+
+    def test_pictures(self):
+        for data, _, _ in model_library.test_pictures():
+            self.assertNotEqual(model_library.picture_problem(data), "the file is damaged")
+        self.assertIn("flat", model_library.picture_problem(model_library.png(200, 200, lambda x, y: (9, 9, 9))))
+        self.assertIn("not a PNG", model_library.picture_problem(b"GIF89a"))
+
+    def test_page(self):
+        lab = types.SimpleNamespace(call=None, failures=[], say=lambda *a: None)
+        todo = [{"name": x, "type": "Chat", "gb": 2} for x in ("a", "b", "c")]
+        lib = model_library.Library(lab, todo, os.path.join(tempfile.mkdtemp(), "r.json"))
+        for done in (0.5e9, 1e9):
+            with unittest.mock.patch.object(time, "time", return_value=1000 + done / 1e8):
+                lib.look({"a": {"status": "ready"}, "b": {"status": "downloading", "bytes_done": done, "bytes_total": 2e9}})
+        self.assertEqual(lib.now, ["Downloading: b, 50% of 2.0 GB, 100 MB/s"])
+        lib.record(todo[0], "works", node="n")
+        with open(lib.path[:-5] + ".md", encoding="utf-8") as f:
+            page = f.read()
+        for want in ("1 of 3 downloaded", "1 work, 0 fail", "2 waiting", "- Downloading: b", "| a | Chat | 2 | works | n |", "| c | Chat | 2 | waiting |"):
+            self.assertIn(want, page)
+
+    def test_hours(self):
+        self.assertTrue(model_library.in_hours("23-7", 23) and model_library.in_hours("23-7", 6))
+        self.assertFalse(model_library.in_hours("23-7", 7) or model_library.in_hours("9-17", 17))
+
+    def test_best_node(self):
+        a, b = self.node("a"), self.node("b")
+        fits = [{"node_id": "a", "fit": "ram", "rating": 2}, {"node_id": "b", "fit": "vram", "rating": 5}]
+        self.assertEqual(self.pick([a, b], fits)[0], "b")
+        self.assertEqual(self.pick([a, b], fits, held=("b",))[0], "a")
+
+    def test_left_alone(self):
+        full = {"storage": {"disk_free": 100e9, "total": 48e9}}
+        for n, say in ((self.node("a", online=False), "offline"), (self.node("a", running_jobs=["x"]), "busy"),
+                       (self.node("a", lending_to="b"), "pool"), (self.node("a", heartbeat={"storage": {"disk_free": 6e9}}), "disk"),
+                       (self.node("a", heartbeat=full, storage_limit_gb=48), "storage limit"),
+                       (self.node("a", heartbeat={"loaded_model": "own", "storage": {"disk_free": 100e9}}), "put back")):
+            got, why = self.pick([n])
+            self.assertIsNone(got, say)
+            self.assertIn(say, why)
+
+    def test_node_is_put_back_after_a_failure(self):
+        calls, state = [], {"loaded": "m", "models": ["own", "m"]}
+
+        def call(method, path, body=None, timeout=30):
+            calls.append((method, path, body))
+            if path.endswith("/unload"):
+                state["loaded"] = ""
+            elif method == "DELETE":
+                state["models"].remove(path.rsplit("/", 1)[1])
+            elif path.endswith("/load"):
+                state["loaded"] = body["name"]
+            elif path == "/api/state":
+                return 200, {"nodes": [self.node("a", heartbeat={"loaded_model": state["loaded"], "inference_ready": True},
+                                                 hello={"models": [{"name": x} for x in state["models"]]})]}
+            return 200, {}
+        lab = types.SimpleNamespace(call=call, failures=[], say=lambda *a: None)
+        lab.fail = lab.failures.append
+        lib = model_library.Library(lab, [], os.path.join(tempfile.mkdtemp(), "r.json"))
+        with unittest.mock.patch.object(time, "sleep"):
+            lib.put_back({"id": "a", "name": "a"}, "m", "own", {"name": "own", "ctx": 4096}, False)
+        self.assertEqual((state, lab.failures), ({"loaded": "own", "models": ["own"]}, []))
+        self.assertIn(("POST", "/api/nodes/a/load", {"name": "own", "ctx": 4096}), calls)
 
 
 if __name__ == "__main__":

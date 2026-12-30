@@ -693,6 +693,11 @@ failure, for 10 minutes.
 
 **Routing model (optional).** A decision model (*Nemotron 3.5 Decision 8B*, marked *Routing* on the Models page) checks which thread a project chat message belongs to; it is never a chat model. See using-tasks.md, *Routing model*.
 
+**Trying a helper model.** Outpost picks the speech, reranker and routing model itself, so a newly added one is not asked while a
+listed one is in the library. An admin can ask one by name: `POST /api/models/{name}/try` with `{"node": "NODE_ID"}` and, by kind,
+`"audio"` (a 16 kHz mono WAV in base64), `"query"` and `"docs"` (rerankers and embedding models; one score per text comes back), or
+`"state"`, `"instructions"` and `"options": [{"key": "yes"}, {"key": "no"}]`. The model is copied to that node first if it is not there.
+
 Untested: scanned PDFs (no text means no passages; the file shows *failed*), and Safari, Firefox and real phones.
 
 ### The Anthropic and Ollama APIs

@@ -308,6 +308,7 @@ admin                    POST /api/models/{name}/retry
 admin                    POST /api/models/{name}/sampling
 admin                    POST /api/models/{name}/store
 admin                    POST /api/models/{name}/tier
+admin                    POST /api/models/{name}/try
 admin                    POST /api/models/{name}/kind
 admin                    POST /api/models/{name}/unstore
 admin                    POST /api/nodes/update
