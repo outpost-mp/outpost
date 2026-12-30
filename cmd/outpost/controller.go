@@ -196,6 +196,7 @@ type Controller struct {
 	line          fairLine                                                                                         // everything that waits for a model slot, in turn (fairline.go)
 	embedTurns    turnLock                                                                                         // one batch of texts at a time on each node (embed.go)
 	loanKick      wakeup                                                                                           // fired when a task ended or was deleted: its nodes may get their models back (task_loans.go)
+	askKick       wakeup                                                                                           // fired when a plan was approved, stopped or deleted: tasks may wait for it (project_open_ask_look.go)
 	loanStart     time.Time                                                                                        // when this run of the controller first looked at the loans; zero in most tests
 	nodeWake      wakeup                                                                                           // fired when a node may have become free or ready: a heartbeat or a released slot (acquireNodeWhere, which also looks again by itself every half second)
 	modelShares   shareState                                                                                       // network model folders (model_share.go); its own lock, taken after c.mu
@@ -474,6 +475,7 @@ func runController(args []string) error {
 	go c.caRenewLoop()
 	go c.poolKeeper()
 	go c.loanLoop()
+	go c.askLoop()
 	go c.treeLoop()
 	go c.backupLoop()
 	go c.heartbeatLoop()

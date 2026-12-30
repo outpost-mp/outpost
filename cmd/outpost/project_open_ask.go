@@ -42,9 +42,19 @@ type convo struct {
 	outside          bool // its words may come from outside: they are not quoted
 }
 
-// openAsk says why a task that the conversation chatID is about to start waits for the owner's answer, "" when it does
-// not. The caller holds no lock.
+// openHold is why a task waits, and the tasks whose plans it waits for when that is why.
+type openHold struct {
+	why   string
+	plans []string
+}
+
 func (c *Controller) openAsk(p *Project, chatID, title, request string) string {
+	return c.openHoldOf(p, chatID, title, request).why
+}
+
+// openHoldOf says why a task that the conversation chatID is about to start waits for the owner's answer, nothing when
+// it does not. The caller holds no lock.
+func (c *Controller) openHoldOf(p *Project, chatID, title, request string) (hold openHold) {
 	read := func(ch *Chat) (v convo, parent, uid string) {
 		ch.mu.Lock()
 		defer ch.mu.Unlock()
@@ -56,7 +66,7 @@ func (c *Controller) openAsk(p *Project, chatID, title, request string) string {
 	}
 	ch := c.getChat(chatID)
 	if ch == nil {
-		return ""
+		return hold
 	}
 	self, mainID, uid := read(ch)
 	all := []convo{self}
@@ -120,7 +130,7 @@ func (c *Controller) openAsk(p *Project, chatID, title, request string) string {
 			return sharedWords(wants, workWords(q)) > 0 || v.id == chatID && answers && len(wants) == 0 || related(v.id, v.title, v.about+"\n"+lastQuestion(q))
 		}
 		if !(goAhead && !asked) && !answeredSince(all, l.at, about) {
-			return fmt.Sprintf("you wrote %q, and no question about it was answered by you", clip(oneLine(s), 200))
+			return openHold{why: fmt.Sprintf("you wrote %q, and no question about it was answered by you", clip(oneLine(s), 200))}
 		}
 		break // the newest such word counts
 	}
@@ -143,9 +153,9 @@ func (c *Controller) openAsk(p *Project, chatID, title, request string) string {
 			switch {
 			case !about || ordered(m):
 			case v.outside || works[v.id].outside:
-				return "a question in one of its threads is not answered yet"
+				return openHold{why: "a question in one of its threads is not answered yet"}
 			default:
-				return fmt.Sprintf("you have not answered %q yet", q)
+				return openHold{why: fmt.Sprintf("you have not answered %q yet", q)}
 			}
 		}
 	}
@@ -162,15 +172,19 @@ func (c *Controller) openAsk(p *Project, chatID, title, request string) string {
 		q := card.Questions[0].Question
 		switch {
 		case card.Kind == "plan" && (!planOnly || !related(in, name, about)), card.Kind != "plan" && !related(in, name, about+"\n"+q):
+		case card.Kind == "plan": // a question goes before it: only that one has an answer to wait for
+			if hold.plans = append(hold.plans, t.ID); hold.why == "" {
+				if hold.why = planWaits(firstNonEmpty(name, about)); out {
+					hold.why = planWaitsOut
+				}
+			}
 		case out:
-			return "a question or a plan of another task still waits for you"
-		case card.Kind == "plan":
-			return fmt.Sprintf("the plan %q that you asked to see first still waits for you", clip(oneLine(firstNonEmpty(name, about)), 80))
+			return openHold{why: planWaitsOut}
 		default:
-			return fmt.Sprintf("you have not answered %q yet", clip(oneLine(q), statusLineLen))
+			return openHold{why: fmt.Sprintf("you have not answered %q yet", clip(oneLine(q), statusLineLen))}
 		}
 	}
-	return ""
+	return hold
 }
 
 // sharesWork: two texts are about the same work, as far as their words tell. In doubt they are.

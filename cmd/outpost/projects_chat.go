@@ -901,9 +901,9 @@ func (c *Controller) projectBlocks(p *Project, chatID, text string, scope offerS
 		} else {
 			req.Planner = c.plannerOfChoice(chatID)
 		}
-		opt := createOpts{FromChat: true, ChatID: chatID, Owner: taskOwner, HoldReason: hold, Written: true, Known: scope.known, PlanOnly: wantPlan || marked, OpenAsk: c.openAsk(p, chatID, title, prompt)}
-		if opt.OpenAsk != "" {
-			waits = opt.OpenAsk
+		opt := createOpts{FromChat: true, ChatID: chatID, Owner: taskOwner, HoldReason: hold, Written: true, Known: scope.known, PlanOnly: wantPlan || marked, OpenAsk: c.openHoldOf(p, chatID, title, prompt)}
+		if opt.OpenAsk.why != "" {
+			waits = opt.OpenAsk.why
 		}
 		if main {
 			th, _, _, terr := c.startTaskThread(p, chatID, threadBlock{title: title, part: split}, "", tainted, req, nil, opt)

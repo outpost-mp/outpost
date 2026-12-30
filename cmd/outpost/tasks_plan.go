@@ -382,6 +382,7 @@ func (c *Controller) planTask(ctx context.Context, t *Task) {
 	shared := t.sharedNames(plan)
 	told = c.ownerToldFor(t, time.Now()) // with what they wrote while this was planned
 	ownerHold := told.holdText(t.repoDir(), plan)
+	look, looked := c.lookAgain(t) // the plan it waits for may be approved by now
 	t.mu.Lock()
 	if ctx.Err() != nil { // the user steered meanwhile; a newer planning run owns the task
 		t.mu.Unlock()
@@ -419,6 +420,9 @@ func (c *Controller) planTask(ctx context.Context, t *Task) {
 		t.EstimateUSD = t.CostUSD + 1.5*fix
 	}
 	t.Status = "awaiting_approval"
+	if looked {
+		look.applyLocked(t)
+	}
 	cp := *plan
 	shownBefore := t.planShownLocked() // checked before this plan joins the messages
 	t.addMsgLocked(TaskMessage{Role: "assistant", Kind: "plan", Plan: &cp, Text: strings.TrimSpace(plan.Note)})

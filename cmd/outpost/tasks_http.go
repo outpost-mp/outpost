@@ -176,7 +176,7 @@ type createOpts struct {
 	FromChat   bool     // the project conversation started it: its first plan starts on its own (autoApproveHold)
 	HoldReason string   // when set, the first plan waits for the owner anyway (Task.HoldReason)
 	PlanOnly   bool     // the owner asked for a plan: it waits for them (Task.PlanOnly)
-	OpenAsk    string   // the owner still owes an answer (Task.OpenAsk)
+	OpenAsk    openHold // the owner still owes an answer (Task.OpenAsk)
 	ChatID     string   // the conversation that started it
 	Chain      []string // saved tasks already run in this chain (chains.go)
 	// Written: a model wrote the request, not the person. Planning then reads only the addresses in it that
@@ -284,7 +284,7 @@ func (c *Controller) createTask(req createReq, files []attachedFile, opt createO
 	review := req.Review == nil || *req.Review
 	t = &Task{Owner: owner, ProjectID: req.Project, ID: newID("task"), Prompt: strings.TrimSpace(req.Prompt), Planner: req.Planner, AfterPlan: req.AfterPlan, ClaudeModel: req.ClaudeModel, ORModel: req.ORModel, Review: review,
 		Instructions: joinInstructions(set.Instructions, projectInstructions(proj)), Mockup: req.Mockup, TestFirst: req.TestFirst, MaxFix: clampFixRounds(req.FixRounds), TestMinutes: clampTestMinutes(req.TestMinutes), CapUSD: req.CapUSD, Status: "planning", Created: time.Now(), Subtasks: []*SubtaskState{}, Events: []TaskEvent{}, Round: 1,
-		NodeLabel: normLabel(req.NodeLabel), Unattended: opt.Unattended, Template: opt.Template, FromChat: opt.FromChat, HoldReason: opt.HoldReason, PlanOnly: opt.PlanOnly, OpenAsk: opt.OpenAsk, ChatID: opt.ChatID, Chain: opt.Chain}
+		NodeLabel: normLabel(req.NodeLabel), Unattended: opt.Unattended, Template: opt.Template, FromChat: opt.FromChat, HoldReason: opt.HoldReason, PlanOnly: opt.PlanOnly, OpenAsk: opt.OpenAsk.why, OpenAskPlans: opt.OpenAsk.plans, ChatID: opt.ChatID, Chain: opt.Chain}
 	t.dir = filepath.Join(c.tasksDir(), t.ID)
 	if proj != nil {
 		t.repo = proj.repoDir()
@@ -918,6 +918,7 @@ func (c *Controller) approvePlan(t *Task, o approveOpts) (int, string) {
 		t.logf("info", "Plan approved.")
 	}
 	c.startTask(t, c.execTask)
+	c.askKick.fire()
 	return 200, ""
 }
 
@@ -1030,6 +1031,7 @@ func (c *Controller) handleCancelTask(w http.ResponseWriter, r *http.Request) {
 		cancel()
 	}
 	t.setStatus("cancelled")
+	c.askKick.fire()
 	if !t.running() {
 		// Interrupted by a restart, or never started: no run ends that would see to its models (task_loans.go).
 		c.settleSwaps(t)
@@ -1079,6 +1081,7 @@ func (c *Controller) dropTask(t *Task) {
 	c.forgetJobs(t.ID)     // no job record names it on the Nodes page (forget.go); before the spending, which looks
 	c.spendDeleted(t.ID)   // its cost stays on the Spending page, marked deleted and without its title
 	c.forgetNotices(t.ID)  // and no notification names it any longer
+	c.askKick.fire()       // a task may have waited for its plan (project_open_ask_look.go)
 	c.loanKick.fire()      // nodes that ran a model for it get their own back (task_loans.go)
 }
 
