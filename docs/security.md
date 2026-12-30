@@ -65,7 +65,7 @@ Checked on 2026-12-24 with made-up secrets on a test rig (`testing/e2e/leaks.py`
 - **Programs Outpost starts** (llama.cpp, vLLM, uv, the browser, the built-in node, the PDF reader, a command on a node whose sandbox is off) do not get environment variables whose names say they hold a login (`*TOKEN*`, `*SECRET*`, `*PASSWORD*`, `*_KEY`, `SSH_AUTH_SOCK` and the like). A sandboxed command gets only a short list of variables, as before. If a command needs a token, give it in the task, not in the node's environment.
 - **A sign-in that fails with a name no account has** is noted in the audit log without the name: people type their password into the name box.
 - **The built-in node** on the controller runs commands only where the sandbox keeps them out of the controller's own files (Linux with Landlock, sandbox not off); elsewhere tasks and **Run command** use other nodes.
-- **A model's extra arguments** may not make llama-server write prompts to the node's log or disk or replace its key (`--verbose`, `--log-file`, `--log-prompts-dir`, `--api-key`, `--api-key-file` and their short forms, and a `--verbosity` above 3).
+- **A model's extra arguments** may not make llama-server write prompts to the node's log or disk or replace its key (`--verbose`, `--log-file`, `--log-prompts-dir`, `--cache-disk`, `--lookup-cache-dynamic`, `--kv-offload-dir`, `--api-key`, `--api-key-file` and their short forms, and a `--verbosity` above 3).
 
 Not secret by design, so mind what you type there: the audit log keeps SSH commands as typed; a support bundle made with **Include task prompts** ticked holds task prompts; kept model calls (off unless an admin turns them on) hold what models were sent; an admin can open any chat.
 
