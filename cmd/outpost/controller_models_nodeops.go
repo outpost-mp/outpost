@@ -527,6 +527,7 @@ func (c *Controller) loadPipelineOn(ctx context.Context, id string, ml ModelLoad
 	}
 	// 1. llama.cpp (one build across a pool, so the RPC protocol matches)
 	c.mu.Lock()
+	pool = append([]string(nil), n.Pool...) // read again: the look at the releases takes a while, and an unload ends a pool
 	if len(pool) > 0 && !n.PoolDue {
 		n.PoolDue = true
 		c.saveNodesSoonLocked()
