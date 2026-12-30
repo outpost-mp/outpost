@@ -135,6 +135,17 @@ func stateOf(v reflect.Value) string {
 	return fmt.Sprintf("%v", v)
 }
 
+// ignoredSignals is what the system says: signal.Ignored is false for some that are still ignored.
+func ignoredSignals() string {
+	if os.Getenv("OUTPOST_RESET_CHILD")+os.Getenv("OUTPOST_RESTORE_CHILD") != "" {
+		return "" // a process of its own, which ignores them for real
+	}
+	b, _ := os.ReadFile("/proc/self/status")
+	_, rest, _ := strings.Cut(string(b), "SigIgn:")
+	line, _, _ := strings.Cut(rest, "\n")
+	return strings.TrimSpace(line)
+}
+
 func sharedState() map[string]string {
 	dir, _ := os.Getwd()
 	env := os.Environ()
@@ -143,6 +154,7 @@ func sharedState() map[string]string {
 		"local-only mode (netguard.SetOn)": fmt.Sprint(netguard.On()),
 		"the working folder":               dir,
 		"the environment":                  strings.Join(env, "\n"),
+		"ignored signals":                  ignoredSignals(), // every program started afterwards ignores them too
 		"where the log goes":               stateOf(reflect.ValueOf(log.Writer())),
 		"http.DefaultTransport":            stateOf(reflect.ValueOf(&http.DefaultTransport).Elem()),
 `)

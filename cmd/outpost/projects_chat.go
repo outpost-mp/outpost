@@ -831,6 +831,17 @@ func (c *Controller) projectBlocks(p *Project, chatID, text string, scope offerS
 	for i := range threads {
 		threads[i].part = split
 	}
+	if ids, sent, tasks, short := c.earlierWork(chatID); len(ids)+len(tasks) > 0 && len(asks)+len(threads)+len(sends)+len(msg.research) > 0 { // project_regen.go
+		asks, threads, sends, msg.research = nil, nil, nil, ""
+		msg.Threads, msg.SentTo, msg.Tasks = ids, sent, tasks
+		msg.Note = joinNotes(msg.Note, regenNote)
+		if short != "" {
+			msg.Note = joinNotes(msg.Note, "Earlier, it "+short+".")
+		}
+		if msg.Text == "" {
+			msg.Text = regenText
+		}
+	}
 	wantPlan := len(asks) > 0 && c.ownerAsksPlan(chatID)
 	for _, prompt := range asks {
 		title := ""

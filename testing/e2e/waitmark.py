@@ -24,14 +24,15 @@ async def main():
             await pg.wait_for_selector("#chat-text")
             await pg.fill("#chat-text", "Please review the README and tell me what to add")
             await pg.click("#chat-send")
+            th = ""  # a new thread does not open by itself: the list says which one was started
             for _ in range(300):
-                if await pg.evaluate("() => /\\/pane\\/chat_/.test(location.hash)"): break
+                th = await pg.evaluate("(p) => fetch('/api/chats?project=' + p).then((r) => r.json()).then((l) => ((l.find((c) => c.parent_id && !c.busy) || {}).id || ''))", pid)
+                if th: break
                 await pg.wait_for_timeout(100)
-            th = (await pg.evaluate("location.hash")).rsplit("/", 1)[1]
             async def mark(route):
                 r = await route.fetch(); data = await r.json()
                 for m in data:
-                    if m["id"] == th: m["waiting"] = True; m["busy"] = ""
+                    if m["id"] == th: m["waiting"] = True; m["state"] = "needs"; m["line"] = "Needs you: which section first?"; m["busy"] = ""
                 await route.fulfill(response=r, body=json.dumps(data))
             await pg.route("**/api/chats?project=*", mark)
             await pg.goto(U + "/#/projects/" + pid)

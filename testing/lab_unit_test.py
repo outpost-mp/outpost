@@ -32,6 +32,7 @@ import lab_install
 import lab_issue
 import lab_pool
 import lab_round
+import lab_scrub
 import lab_soak
 import lab_update
 import runner
@@ -954,6 +955,32 @@ class Answers(unittest.TestCase):
         with unittest.mock.patch.object(live_util.time, "sleep"):
             n = live_util.post_when_free(x, "c", {"text": "What needs me?"}, lambda *a, **k: (codes.pop(0), {}))
         self.assertEqual((n, codes, chats), (4, [], []))
+
+
+class ScrubReport(unittest.TestCase):
+    """What the button check's report may say (lab_scrub.py): nothing of the cluster's."""
+    def setUp(self):
+        web = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "web")
+        names = lab_scrub.private_names({"nodes": [{"name": "Attic-Box", "hostname": "attic"}], "chats": [{"title": "My tax letter"}]})
+        self.s = lab_scrub.Scrub(web, names)
+
+    def test_free_text(self):
+        for said, kept in (("GET /api/chats/chat_001a2c6fd57a84d2/events", "GET /api/chats/chat_<id>/events"),
+                           ("Attic-Box did not answer 192.0.2.7:8443", "<name> did not answer <ip>:8443"),
+                           ("at https://box.example.local:8443/x", "at https://<host>/x"),
+                           ("fe80::1c2b:3aff:fe4d:5e6f refused admin@example.com", "<ip> refused <email>"),
+                           ("open /home/someone/x with op_AbCdEf0123456789AbCdEf0123456789", "open /home/<user>/x with <token>")):
+            self.assertEqual(self.s.text(said), kept)
+        self.assertEqual(self.s.text("overflow 40px at 12:30:05"), "overflow 40px at 12:30:05")
+
+        self.assertEqual(self.s.page("settings@outpost.settingsSec=mem"), "settings@outpost.settingsSec=mem")
+        self.assertEqual(self.s.page("chat/chat_001a2c6fd57a84d2"), "chat/chat_<id>")
+
+    def test_controls(self):
+        self.assertEqual(self.s.control({"tag": "button", "text": "Delete"}), "Delete")
+        for own in ("My tax letter", "Attic-Box", "Quarterly zebra numbers"):
+            said = self.s.control({"tag": "a", "text": own, "sig": "A||open-chat||" + own + "|#0"})
+            self.assertEqual(said, "<a open-chat>", own)
 
 
 if __name__ == "__main__":

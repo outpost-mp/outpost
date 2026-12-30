@@ -204,6 +204,11 @@ async function chatLoad(id) {
   try { c = await api('/api/chats/' + id); } catch (e) {
     if (e.message === SIGNED_OUT) return; // the sign-in page is up
     if (e.status === 404 && chatShows(id) && chatCur && chatCur.id === id) { chatGone(); return; }
+    if (e.status === 404 && chatShows(id) && chatProject && id !== pjMainChat()) { // a link to a thread that was deleted since
+      const say = 'That conversation was deleted.', go = '#/projects/' + chatProject;
+      if (EMBED) embedTell({ changed: true, go, say }); else { if (pjConvSel === id) pjConvSel = ''; chatWant = ''; toast(say); location.replace(go); }
+      return;
+    }
     if (e.message === NO_ANSWER && chatShows(id)) { clearTimeout(chatAgain); chatAgain = setTimeout(() => { if (chatShows(id)) chatLoad(id); }, 3000); } // the news that brought us here comes only once
     if (chatShows(id)) { if (chatCur && chatCur.id === id) { if (!chatLoadBad || e.message !== NO_ANSWER) toast(e.message); chatLoadBad = true; } else setHTML('chat-msgs', `<p class="error-msg">${esc(e.message)}</p>`); } // a conversation that is on screen stays there
     return;
@@ -501,7 +506,9 @@ function chatBubble(m, i, last) {
   if (m.cmd) return chatCmdCard(m);
   if (m.heard) return pjHeard(m);
   const meta = [m.model && `${esc(m.model)}`, m.node && `on ${esc(m.node)}`, m.tok_s && `${m.tok_s} tok/s`, chatCacheTag(m), m.note && esc(m.note), chatNeedTag(m)].filter(Boolean).join(' · ');
-  const again = i > 0 && chatCur.messages[i - 1].role === 'user'; // a research report follows the answer that started it: the controller cannot write it again on its own
+  // A research report follows the answer that started it: the controller cannot write it again on its own. In a project
+  // chat, writing an older answer that started work again would fold away what its threads have reported since.
+  const again = i > 0 && chatCur.messages[i - 1].role === 'user' && !(chatProject && (m.threads || m.tasks || []).length && i < chatCur.messages.length - 1);
   const acts = `<div class="chat-acts">${chatVer(m)}${again ? `<button data-regen="${esc(m.id)}" data-idle title="Answer again; this answer stays as an earlier version"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-redo"/></svg> Regenerate</button>${chatTryOn(m)}` : ''}${opinionBtn(m)}${m.cut && i === chatCur.messages.length - 1 ? `<button data-continue data-idle title="The answer stopped at the length limit: ask the model to carry on">▶ Continue</button>` : ''}${m.partial ? `<button data-copy-msg="${i}" title="Copy what was written"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-copy"/></svg> Copy</button>` : ''}${m.text ? `<button data-copy-msg="${i}" title="Copy the answer"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-copy"/></svg> Copy</button><button data-reply="${esc(m.id)}" title="Quote this answer in your next message"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-reply"/></svg> Reply</button>` : ''}${m.research && m.text ? `<button data-rs-open="${esc(m.id)}" title="Open the report in the side panel to download it or save it to a project">¶ Open report</button>` : ''}<button data-branch="${esc(m.id)}" title="Start a new chat with the conversation up to here"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-branch"/></svg> Branch</button>${m.text && typeof skillAnswerAct === 'function' ? skillAnswerAct(chatCur.messages, i) : ''}</div>${chatReactNoteBox(m)}`;
   if (m.research && chatRsPane()) return chatRsLine(m.research.stage, chatRsHref(m.id), (m.research.lanes || []).length, m.question || chatAskedBefore(i), rsWorking(m.research)) + (chatProject ? `<div class="chat-answer pj-answer">${pjResearchSaved(m)}</div>`.replace('<div class="chat-answer pj-answer"></div>', '') : '') + pjTaskCards(m.tasks);
   const pj = chatProject; // project conversations add what the planner read, the research question and where it was saved, and the tasks it started
