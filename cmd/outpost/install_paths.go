@@ -357,7 +357,7 @@ func trayOf(cmdline []string, data, defaultData string, all bool) bool {
 // ~/Library/LaunchAgents that belongs to root would keep every other program from adding a login item.
 func mkdirFor(home *os.Root, dir string, chown func(dir string) error) error {
 	var made []string
-	for d := dir; d != "."; d = filepath.Dir(d) {
+	for d := dir; d != filepath.Dir(d); d = filepath.Dir(d) { // ends at "."
 		if _, err := home.Lstat(d); err == nil {
 			break
 		}

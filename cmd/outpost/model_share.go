@@ -325,8 +325,8 @@ func scanShareTree(root string) (finds []shareFind, sizes map[string]int64, unre
 			if name == shareDownloadMark {
 				ours = true // a model Outpost downloaded here: already in the library, not a find
 			}
-			if strings.HasPrefix(name, ".") || e.Type()&fs.ModeSymlink != 0 {
-				continue
+			if strings.HasPrefix(name, ".") || e.Type()&fs.ModeSymlink != 0 || strings.Contains(name, modelTrashMark) {
+				continue // the last: what is left of a removed download (dropRemovedShareFolder)
 			}
 			if e.IsDir() {
 				if depth < shareScanDepth {

@@ -120,6 +120,8 @@ func TestTrayAgentStaysInTheHomeFolder(t *testing.T) {
 	uid, gid := os.Getuid(), os.Getgid()
 	if uid == 0 {
 		uid, gid = 12345, 12345
+	} else {
+		t.Log("not root: that no owner changes outside is not checked")
 	}
 	agent, logs := trayAgentPath(""), trayLogDir("")
 
@@ -336,6 +338,18 @@ func TestRemovedShareDownloadLeavesANewOne(t *testing.T) {
 		t.Errorf("the new download: %q %v", b, err)
 	}
 	waitFor(t, func() bool { return leftovers() == 0 })
+
+	// What could not be deleted there is no find.
+	left := filepath.Join(root, "x"+modelTrashMark+"ab")
+	os.MkdirAll(left, 0o755)
+	os.WriteFile(filepath.Join(left, "x.gguf"), ggufBytes(10, 'x'), 0o644)
+	c.scanAllShares()
+	for _, f := range c.foundModels() {
+		if strings.Contains(f.Dir, modelTrashMark) {
+			t.Errorf("offered as found: %+v", f)
+		}
+	}
+	os.RemoveAll(left)
 
 	// Added again before the new download made its folder: it goes on from the files that are there.
 	c.mu.Lock()
