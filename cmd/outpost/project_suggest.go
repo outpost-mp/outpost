@@ -150,8 +150,9 @@ func (c *Controller) handleProjectSuggestion(w http.ResponseWriter, r *http.Requ
 		writeJSON(w, 404, map[string]string{"error": "unknown action: reload the page, or check the API call against the docs"})
 		return
 	}
+	byOwner := c.ownerByHand(r, p)
 	p.mu.Lock()
-	oldInstr := p.Instructions
+	oldInstr, oldOthers := p.Instructions, p.InstrOthers
 	i := slices.IndexFunc(p.Suggestions, func(s ProjectSuggestion) bool { return s.ID == sid })
 	if i < 0 {
 		p.mu.Unlock()
@@ -166,6 +167,7 @@ func (c *Controller) handleProjectSuggestion(w http.ResponseWriter, r *http.Requ
 			return
 		}
 		p.Instructions = text
+		p.instrWrittenLocked(byOwner, false)
 	}
 	card, newInstr := p.Suggestions[i], p.Instructions
 	p.Suggestions = append(p.Suggestions[:i:i], p.Suggestions[i+1:]...)
@@ -173,7 +175,7 @@ func (c *Controller) handleProjectSuggestion(w http.ResponseWriter, r *http.Requ
 	if err := p.save(); err != nil {
 		p.mu.Lock() // the card stays up, so a second press must not add the rule twice
 		if p.Instructions == newInstr {
-			p.Instructions = oldInstr
+			p.Instructions, p.InstrOthers = oldInstr, oldOthers
 		}
 		p.Suggestions = slices.Insert(slices.Clone(p.Suggestions), min(i, len(p.Suggestions)), card)
 		p.mu.Unlock()

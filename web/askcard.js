@@ -60,7 +60,8 @@ function askCard(a, it) {
 function askKnown(a, it) {
   const k = a.known; if (!k) return '';
   const change = a.kind === 'reply' && k.fixed ? '' : a.kind === 'reply' ? '<button type="button" class="link-btn" data-ask-act="change">Change</button>' : it ? `<a href="#/tasks/${esc(a.task)}">Change in the task</a>` : '';
-  return `<div class="ask-under"><span>The project chat answered. You said ${esc(k.where)}: <q dir="auto">${esc(k.quote)}</q></span>${change}</div>`;
+  const from = { "in the project's instructions": "The project's instructions say", "in the project's memory": "The project's memory says" }[k.where] || `You said ${k.where}`; // knownIn... in project_known.go
+  return `<div class="ask-under"><span>The project chat answered. ${esc(from)}: <q dir="auto">${esc(k.quote)}</q></span>${change}</div>`;
 }
 // A decision made on a card can be kept for the project: nothing is saved without this click.
 function askMemory(a, key) {

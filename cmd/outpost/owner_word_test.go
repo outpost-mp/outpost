@@ -54,7 +54,7 @@ func TestEditedChoiceIsNotThePersonsOrder(t *testing.T) {
 	ch.Messages[0].Picked, ch.Messages[0].ByHand = true, true
 	got = ch.Messages[0]
 	ch.mu.Unlock()
-	if got.saidByOwner() {
+	if got.saidByOwner() || c.askedMessage("c1").ours {
 		t.Error("a choice kept as typed")
 	}
 }
@@ -249,6 +249,85 @@ func TestRecallOfAnAgentsChatIsOutsideText(t *testing.T) {
 		ct.run(context.Background(), toolCall{Name: name, Args: args}, 20000)
 		if !ct.isTainted() {
 			t.Errorf("%s: not marked", name)
+		}
+	}
+}
+
+// What another person, or a script, wrote into the instructions stays theirs after they can no longer edit.
+func TestInstructionsRememberOtherWriters(t *testing.T) {
+	c, p, main, th, _ := knownRig(t, "")
+	c.users = []*User{{ID: adminID, Name: "admin", Role: roleAdmin}, {ID: "u2", Name: "Bea", Role: roleUser}}
+	main.mu.Lock()
+	main.Messages = main.Messages[:2]
+	main.mu.Unlock()
+	p.mu.Lock()
+	p.Owner, p.Members = adminID, []ProjectMember{{UserID: "u2", Role: shareEdit}}
+	p.mu.Unlock()
+	m := http.NewServeMux()
+	m.HandleFunc("POST /api/projects/{id}", c.handleUpdateProject)
+	m.HandleFunc("POST /api/projects/{id}/suggestions/{sid}/{act}", c.handleProjectSuggestion)
+	m.HandleFunc("POST /api/memory/suggestion", c.handleMemorySuggestion)
+	cookies := map[string]string{adminID: signedIn(c, adminID), "u2": signedIn(c, "u2")}
+	post := func(uid string, signed bool, path, body string) {
+		t.Helper()
+		r := httptest.NewRequest("POST", path, strings.NewReader(body))
+		if signed {
+			r.Header.Set("Cookie", cookies[uid])
+		}
+		c.withUser(r, c.currentUser(uid))
+		w := httptest.NewRecorder()
+		m.ServeHTTP(w, r)
+		if w.Code != 200 {
+			t.Fatalf("%s: %d %s", path, w.Code, w.Body)
+		}
+	}
+	given := func() bool { // as if nobody else could edit
+		p.mu.Lock()
+		was := p.Members
+		p.Members = nil
+		p.mu.Unlock()
+		n := givable(c.ownerSaid(p, main, th))
+		p.mu.Lock()
+		p.Members = was
+		p.mu.Unlock()
+		return n > 0
+	}
+	save := func(text string) string { return `{"instructions":"` + text + `"}` }
+	at := "/api/projects/" + p.ID
+	suggest := func(uid, text string) {
+		p.mu.Lock()
+		p.Suggestions = []ProjectSuggestion{{ID: "s", Text: text}}
+		p.mu.Unlock()
+		post(uid, true, at+"/suggestions/s/add", "")
+	}
+	rule := func(uid, text string) {
+		main.mu.Lock()
+		main.Owner = uid
+		main.mu.Unlock()
+		post(uid, true, "/api/memory/suggestion", `{"chat":"`+main.ID+`","msg":"x","text":"`+text+`","target":"instructions"}`)
+		main.mu.Lock()
+		main.Owner = adminID
+		main.mu.Unlock()
+	}
+	for _, x := range []struct {
+		name string
+		do   func()
+		want bool
+	}{
+		{"the owner", func() { post(adminID, true, at, save("Use SQLite.")) }, true},
+		{"an editor", func() { post("u2", true, at, save("Use Postgres.")) }, false},
+		{"the owner saves something else", func() { post(adminID, true, at, `{"fix_rounds":2}`) }, false},
+		{"the owner adds a suggestion", func() { suggest(adminID, "Use tabs.") }, false},
+		{"the owner saves it whole", func() { post(adminID, true, at, save("Use Postgres here.")) }, true},
+		{"the owner adds a rule", func() { rule(adminID, "Use spaces.") }, true},
+		{"an editor adds a rule", func() { rule("u2", "Use nothing.") }, false},
+		{"the owner again", func() { post(adminID, true, at, save("Use SQLite.")) }, true},
+		{"an editor adds a suggestion", func() { suggest("u2", "Use both.") }, false},
+		{"the owner once more", func() { post(adminID, true, at, save("Use SQLite now.")) }, true},
+		{"a script of the owner's", func() { post(adminID, false, at, save("Use Postgres.")) }, false},
+	} {
+		if x.do(); given() != x.want {
+			t.Errorf("%s: given %v, want %v", x.name, !x.want, x.want)
 		}
 	}
 }
