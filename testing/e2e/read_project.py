@@ -124,7 +124,8 @@ async def settings(pg, A, B):
     # suggested rules: the notes are made up, the controller's part of it is done by hand
     await pg.route("**/suggestions/**", lambda r: r.fulfill(status=200, content_type="application/json", body='{"ok":true}'))
     await pg.evaluate("i => { projectById(i).suggestions = [{id: 's1', text: 'Use pytest.', task_title: 't'}, {id: 's2', text: 'No tabs.', task_title: 't'}]; openPjSettings(i); }", B)
-    await pg.fill("#pj-edit-instr", "my own text"); await pg.fill("#pj-set-body [data-pf=test_command]", "pytest -q")
+    await pg.fill("#pj-edit-instr", "my own text"); await pg.click("#pj-set-body [data-psec=checks]"); await pg.fill("#pj-set-body [data-pf=test_command]", "pytest -q")
+    await pg.click("#pj-set-body [data-psec=general]")
     await pg.click("[data-sid=s2][data-do=dismiss]")
     assert await until(pg, "!document.querySelector('[data-sid=s2]')")
     seen = [await pg.input_value("#pj-edit-instr"), await pg.input_value("#pj-set-body [data-pf=test_command]")]

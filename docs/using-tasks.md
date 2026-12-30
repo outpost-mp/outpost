@@ -373,7 +373,7 @@ continues with whatever it changed. Investigations a plan would run side by side
 - **Risky commands are flagged.** Before the agent runs a command, a simple rule check (no model) looks for
   a download piped into a shell, uploads and remote connections (`curl -d`, `scp`, `ssh`, `nc`), `git push`,
   `sudo`, reading secrets (`printenv`, `~/.ssh`) and deletes outside the project. A match adds a warning
-  to the task's log with the reason. By default the command still runs. In **Project settings → Agent commands**
+  to the task's log with the reason. By default the command still runs. In **Project settings → Nodes & permissions → Commands the agent runs**
   you can instead have the agent **ask before risky commands** or **before every command**: the question appears in
   the task thread, with the whole command, **Run it** and **Skip it** (typing an answer skips the command and passes your words on).
   A scheduled run nobody is watching skips such commands instead of waiting.
@@ -783,7 +783,7 @@ something in them is waiting on you; the pin is stored on the controller, so it 
   task menu, or **Resolve all** on Idle) only tidies it away: nothing is deleted, the card leaves the
   middle (a link shows the hidden ones) and the task moves to Resolved. A follow-up, a retry or
   anything that needs you brings it back to the other groups by itself; **Reopen** does it by hand. A task that finished successfully and has been quiet for 24 hours is resolved on its own (failed and stopped ones wait for you; a task you reopened stays open).
-- The header is one row: the project's name, **Threads** and **＋ New thread**. Click the **name** (or right-click the project anywhere) for its menu: **Pin**, **Rename…**, **Instructions…**, **Settings…** (the project's defaults, its git settings and **Delete project**), **Share…**, **Files**, **Searchable files**, **Download files (.zip)**, **Export project chat…**, **Copy link**, **Duplicate**, **Clear project chat…**, **Delete…** and **All projects**. While the menu is open the letter beside an item runs it (P, R, I, S, F, D, Del). Hover the name for the file count, test command and git branch.
+- The header is one row: the project's name, **Threads** and **＋ New thread**. Click the **name** (or right-click the project anywhere) for its menu: **Pin**, **Rename…**, **Instructions…**, **Settings…** (five sections: **General** with the name, instructions and **Delete project**; **Repository**; **Models & spending**; **Checks**; **Nodes & permissions**), **Share…**, **Files**, **Review a pull request…** (GitHub repositories), **Searchable files**, **Download files (.zip)**, **Export project chat…**, **Copy link**, **Duplicate**, **Clear project chat…**, **Delete…** and **All projects**. While the menu is open the letter beside an item runs it (P, R, I, S, F, D, Del). Hover the name for the file count, test command and git branch.
 - The main view is always the **project chat**. Threads and tasks open in the pane on the right. **On a phone** there is one thing at a time: the project chat, the list (**Threads**), or a thread, which has **Threads ›** and its title on top and **Chat** to go to the project chat. A quiet line above the message box says which thread needs you or is working, and in a thread which step it is at ("4/8 done"). A thread opened in the main view shows its title in the header with its own **⋯** menu, which also holds **Instructions for this thread…** and **Export…**.
 - **Starters**: an empty project chat offers **Pick up recent work**, **Make a plan** and **Add context**; they go away with the first message. The first two fill the message box (they never send); Add context opens the pane's Context tab.
 
@@ -803,7 +803,7 @@ are refused.
 controller clones it (needs the `git` command on the controller VM, `sudo apt install git`). Each
 finished round is committed to the branch you choose (default `outpost`, created if missing),
 with your request as the commit message, and pushed if *push* is on. An HTTPS token or an SSH
-private key is stored encrypted with `secret.key`. A URL with a name, token or password in it (`https://name:token@…`) is refused: paste the token into the *Access token* box instead. Under that box Outpost says which permissions the token needs on your server, with a link to make one on github.com (the permissions come filled in), gitlab.com and Codeberg. A token that expired or was made too narrow is replaced in the project's settings, under **Git**. When the server turns a clone or push away, the message says why in plain words. A project uses only the token or key pasted into it, whoever owns it: never the SSH keys, SSH agent, saved git logins or `~/.gitconfig` of the account the controller runs as. (Projects that relied on that account's own SSH key stopped working with this version: paste a deploy key or token into the project.) Git hooks in a project's repository are never run on the controller. Symbolic links in a repository are kept as small plain files holding the link's target (the way git stores them where links are not available), so nothing on the controller follows one; a build or test that needs a real link has to make it itself. With a token, *open a pull request* also opens one from that branch to the project's **base branch** (which servers: [below](#git-servers)).
+private key is stored encrypted with `secret.key`. A URL with a name, token or password in it (`https://name:token@…`) is refused: paste the token into the *Access token* box instead. Under that box Outpost says which permissions the token needs on your server, with a link to make one on github.com (the permissions come filled in), gitlab.com and Codeberg. A token that expired or was made too narrow is replaced in the project's settings, under **Repository** (**Replace…**, then **Save**). **Remove** there forgets it; an SSH key is replaced or removed the same way. A saved token or key is never shown. When the server turns a clone or push away, the message says why in plain words. A project uses only the token or key pasted into it, whoever owns it: never the SSH keys, SSH agent, saved git logins or `~/.gitconfig` of the account the controller runs as. (Projects that relied on that account's own SSH key stopped working with this version: paste a deploy key or token into the project.) Git hooks in a project's repository are never run on the controller. Symbolic links in a repository are kept as small plain files holding the link's target (the way git stores them where links are not available), so nothing on the controller follows one; a build or test that needs a real link has to make it itself. With a token, *open a pull request* also opens one from that branch to the project's **base branch** (which servers: [below](#git-servers)).
 The **base branch** is where work starts from and where pull requests go, for example `dev`; leave it empty for the repository's
 default branch. A branch to commit to that does not exist yet is made from it. You can change it later in the project's settings: the name is
 looked up in the repository first, the working branch moves to the new base if it has no work of its own yet (nothing uncommitted,
@@ -876,7 +876,7 @@ report or routed message, and needs a model that can call tools.
 and to start one on a branch, with inputs. It works with GitHub Actions on the project's own repository (the token needs
 *Actions* read and write), and with a second server for checks that run elsewhere, such as a mirror on your own Gitea or
 Forgejo: an admin who owns the project picks a saved HTTP API and the repository there under **Project settings →
-Workflows on another server**. What that server ran on a pull request's commit is shown beside the other checks. Starting
+Repository → Checks on another server**. What that server ran on a pull request's commit is shown beside the other checks. Starting
 shows a card with the workflow, branch and every input (or runs without it, see below), only for a message you typed;
 it is recorded in the audit log, and the token never reaches a model.
 
@@ -893,9 +893,9 @@ Anything more shows the card: a question, a second sentence or line, a condition
 So does a message sent with an API token or from a messaging app, asking for the same answer again, a pull request whose
 checks did not pass or could not be read, or a changed workflow file. Text in a pull request, a log or a file cannot
 start anything by itself. A *green* merge made without the card takes the branch's newest commit, and the answer says
-that it was done without asking. Take a permission back in **Project settings → Always allowed in this project's chat**.
+that it was done without asking. Take a permission back in **Project settings → Nodes & permissions → Always allowed in this project's chat**.
 
-**Review a pull request.** In the settings of a project whose repository is on github.com (owner only), **Review a pull request** takes the address of a pull request in that same repository, such as `https://github.com/owner/repo/pull/12`. The controller reads the pull request and its diff from GitHub with the project's own token (public repositories read without one), and the project's planner (a node model or, if you chose it, Claude or OpenRouter, which then receives the diff) writes a draft review: a summary, concerns with file names, and suggestions. The draft appears in a box you can edit. Nothing is posted and nothing is kept: **Post as a comment on GitHub…** asks first and then posts the text as one comment, with a line saying a model drafted it, using the project's token (it needs permission to comment on pull requests). The pull request's own text is treated as data to review, never as instructions. Addresses in other repositories are refused, so the token is never sent anywhere else. Very large diffs are cut to what the model can read, and the box says so. Only one draft runs per project at a time. It is a first pass for you, not a replacement for reading the change.
+**Review a pull request.** In the menu of a project whose repository is on github.com (owner only), **Review a pull request…** takes the address of a pull request in that same repository, such as `https://github.com/owner/repo/pull/12`. The controller reads the pull request and its diff from GitHub with the project's own token (public repositories read without one), and the project's planner (a node model or, if you chose it, Claude or OpenRouter, which then receives the diff) writes a draft review: a summary, concerns with file names, and suggestions. The draft appears in a box you can edit. Nothing is posted and nothing is kept: **Post as a comment on GitHub…** asks first and then posts the text as one comment, with a line saying a model drafted it, using the project's token (it needs permission to comment on pull requests). The pull request's own text is treated as data to review, never as instructions. Addresses in other repositories are refused, so the token is never sent anywhere else. Very large diffs are cut to what the model can read, and the box says so. Only one draft runs per project at a time. It is a first pass for you, not a replacement for reading the change.
 
 **After a restart** (a controller update, for example), a task that was running on a local-model
 planner resumes by itself the moment its planner node reconnects with its model loaded; there is
@@ -911,7 +911,7 @@ resuming off under Settings → Tasks → Running tasks.
 
 ### A project's spending cap
 
-**Project settings → Monthly spending cap** limits what one project's Claude and OpenRouter calls cost in a calendar
+**Project settings → Models & spending → Monthly spending cap** limits what one project's Claude and OpenRouter calls cost in a calendar
 month, besides the cap in Settings: tasks (everybody's, in a shared project), the project chat, second opinions, drafts
 and reviews. Empty means no cap of its own. A task at the cap pauses like at the monthly one, and goes on when the cap
 is raised, the next month starts or you switch it to a planner on a node. Chat calls are cut short or refused. Only the
@@ -920,7 +920,7 @@ task is deleted.
 
 ### A project's Claude model
 
-**Project settings → Claude model** sets the Claude model for one project: its tasks and its project chat use it
+**Project settings → Models & spending → Claude model** sets the Claude model for one project: its tasks and its project chat use it
 whenever Claude plans or answers there. **Default** follows the model in Settings. A model picked for one task or
 message still wins, and a model that Anthropic no longer offers gives way to the one in Settings. Only the project's
 owner can change it. The planner is set the same way, just above it.

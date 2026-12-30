@@ -210,7 +210,7 @@ Then, with `OUTPOST_E2E_DIR=$PWD/testing/e2e/run`:
 | `nodetools.py` | Nodes page notices "No node has Chromium/OpenSCAD": recommended node, Install posts the right request, Not now hides it. State is patched in the browser; nothing is downloaded. |
 | `advisor.py` | Hardware advisor card on the Models page ("What would unlock more"): closed by default, opens, lists bigger models with an estimate note. Shots in `run/shots/advisor/`. |
 | `projdraft.py` | "Draft from the files" in a project's settings: with no files it says so; with a README and go.mod the stub planner's draft is added under the rules already typed, and nothing is stored until Save. |
-| `prreview.py` | Review a pull request in a GitHub project's settings: draft appears, can be edited, Post asks first and sends the edited text (the project's git address and the API calls are patched in the browser; light, dark, phone). |
+| `prreview.py` | Review a pull request from a GitHub project's menu: draft appears, can be edited, Post asks first and sends the edited text (the project's git address and the API calls are patched in the browser; light, dark, phone). |
 | `tryout.py` | Try a model on my chats (Models page): replays the last question of a recent chat on the loaded model and shows the old and new answers side by side with speeds (light, dark, phone). |
 | `tightfit.py` | Tight fits at 1280 px and on a phone, with 25 simulated nodes: the update chip stays whole beside a long node name, the Models library keeps its row buttons in view, the Usage cards form rows of three, palette rows are the same height, a task's name keeps room in the pane beside its chat, and on a phone the Nodes heading buttons and an answer's actions stay on one line and the node details badges stay clear of the arrows, Recent jobs in the details fits, a long message is not squeezed and settings labels flow as one text. Tick boxes take the chosen color. |
 | `energy.py` | Electricity estimate card on the Spending page (kWh, nodes, nodes without a sensor, price saved); the response is patched in the browser (light, dark, phone). |
@@ -288,6 +288,7 @@ Then, with `OUTPOST_E2E_DIR=$PWD/testing/e2e/run`:
 | `browserpass_new.py` | Browser pass, newer features with state edited in the browser: first-task load progress, sleeping nodes, llama.cpp line, Web search card, MoE load option, plan cards, the folded answer and a queued message kept over a reload. |
 | `projectshare.py` | Project sharing between two people: the Share dialog, roles, own project conversation, losing access when unshared. |
 | `projmenu.py` | The project menu: right click, ⋯ buttons, keyboard, Edit, Pin, copy link, delete, long press on a phone. |
+| `projsettings.py` | Project settings: one section at a time with Save in view, the unsaved dot, replacing and removing a saved token, "Review a pull request" from the menu; light, dark, phone, with screenshots. |
 | `scalepages.py` | The update table and Models page with many simulated nodes: grouped rows, holders list, summarised fit badges. |
 | `settingsphone.py` | Settings shows one section at a time; the phone task header folds Files, Activity and Delete into ⋯. Needs a task (run `flow.py` first). |
 | `userprefs.py` | Per-person defaults under Settings, Mine: own planner and instructions, empty goes back to the cluster value. |
