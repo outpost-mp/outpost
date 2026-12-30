@@ -46,6 +46,7 @@ var llamaOutboundArgs = map[string]bool{
 // that replace the key Outpost gives it. A node keeps nothing of a job, and its log is shown in the web UI.
 var llamaTellingArgs = map[string]bool{
 	"-v": true, "--verbose": true, "--log-verbose": true, "--log-file": true, "--log-prompts-dir": true, "--api-key": true, "--api-key-file": true,
+	"-cdisk": true, "--cache-disk": true, // the disk prompt cache: whole prompts, unencrypted, kept after a restart
 }
 
 // llamaVerbosityArgs take a level: up to 3 (llama.cpp's own default, "info") says nothing of prompts, and lower
