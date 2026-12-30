@@ -1,0 +1,31 @@
+name: llama.cpp watch
+
+# Once a week: has llama.cpp got what Outpost is waiting for (router mode, a separate prefill node)? .github/llama-watch.sh
+# opens one issue per event and never repeats it. A failing run is reported by "Notify on failure".
+on:
+  schedule:
+    - cron: '47 8 * * 4' # Thursdays, about 3:47 AM in Indianapolis
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: llama-watch
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Look at llama.cpp
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: sh .github/llama-watch.sh
