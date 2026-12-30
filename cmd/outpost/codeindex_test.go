@@ -109,16 +109,21 @@ func TestPlannerPromptUsesIndexForLargeRepo(t *testing.T) {
 		_ = os.WriteFile(filepath.Join(repo, n), data, 0o644)
 	}
 	c := &Controller{}
-	small := c.plannerPrompt(task, 100000, nil)
+	small := c.plannerPrompt(task, 100000)
 	if strings.Contains(small, "Project index") || !strings.Contains(small, "<<<FILE a.go>>>") {
 		t.Errorf("small budget should paste files whole:\n%.300s", small)
 	}
-	large := c.plannerPrompt(task, 20000, []string{"b.go", "../x", "missing.go"})
+	large := c.plannerPrompt(task, 20000)
+	more, _ := moreFiles(repo, large, "", []string{"b.go", "../x", "missing.go"}, 5000, 5000, 1)
+	large += more
 	if !strings.Contains(large, "Project index") || !strings.Contains(large, "func A()") {
 		t.Errorf("index missing:\n%.400s", large)
 	}
 	if strings.Contains(large, "x := 1") || !strings.Contains(large, "<<<FILE b.go>>>") {
 		t.Errorf("only asked-for files should be pasted")
+	}
+	if !strings.Contains(large, "Not in the project: ../x, missing.go.") {
+		t.Error("nothing is said about paths that do not exist")
 	}
 }
 

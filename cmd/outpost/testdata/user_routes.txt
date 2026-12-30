@@ -50,6 +50,7 @@ GET /api/images/models
 GET /api/images/settings
 GET /api/images/{id}
 GET /api/images/{id}/files/{index}
+GET /api/images/{id}/input
 GET /api/invite/{token}
 GET /api/me
 GET /api/me/connectors

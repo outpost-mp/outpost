@@ -21,6 +21,9 @@ const (
 	jobTmpEnough = 32             // a path this short needs no other name
 )
 
+// jobTmpLinksIn is where the short names are made (a variable for tests: inside a job /tmp takes no new files).
+var jobTmpLinksIn = swappableOf("/tmp")
+
 // jobTempEnv makes the temporary folder for the commands in the job's folder dir and returns the settings that lead a
 // command there. Call done when the command has ended.
 //
@@ -37,8 +40,9 @@ func jobTempEnv(dir string) (env []string, done func()) {
 		return []string{"TEMP=" + tmp, "TMP=" + tmp}, done
 	}
 	if len(tmp) > jobTmpEnough || strings.ContainsAny(tmp, " \t") {
-		dropDeadTmpLinks("/tmp", filepath.Dir(tmp))
-		link := filepath.Join("/tmp", jobTmpLinks+randHex(8))
+		in := jobTmpLinksIn.get()
+		dropDeadTmpLinks(in, filepath.Dir(tmp))
+		link := filepath.Join(in, jobTmpLinks+randHex(8))
 		if os.Symlink(tmp, link) == nil { // without it the long name still works for most programs
 			tmp, done = link, func() { _ = os.Remove(link) }
 		}

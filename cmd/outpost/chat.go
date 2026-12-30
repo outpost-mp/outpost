@@ -1037,10 +1037,12 @@ func (c *Controller) beginAnswerLocked(ch *Chat, alts []ChatAlt, ver int) {
 				if pj != nil {
 					sc.known, sc.own = pj.ws.knownURL, pj.ws.userURL
 				}
-				asked := false
+				asked, own := false, ""
 				if c.mayAskAgain(ch.ID, msg.Text) {
-					if again := c.askNodeAgain(capCtx, ch.ID, pref, hist, msg.Text); again != "" {
+					if again, said := c.askNodeAgain(capCtx, ch.ID, pref, hist, msg.Text); again != "" {
 						msg.Text, asked, msg.Calls = again, true, kept.list()
+					} else {
+						msg.Text, own = c.startOwnWords(ch.ID, msg.Text, said)
 					}
 				}
 				if errors.Is(ctx.Err(), context.Canceled) {
@@ -1050,6 +1052,9 @@ func (c *Controller) beginAnswerLocked(ch *Chat, alts []ChatAlt, ver int) {
 				c.applyProjectBlocks(ch, proj, &msg, sc, outFlag.get() || pj.tainted() || chatOutside(ch))
 				if asked {
 					msg.Note = joinNotes(msg.Note, askedAgainNote)
+				}
+				if len(msg.Threads) > 0 {
+					msg.Note = joinNotes(msg.Note, own)
 				}
 			default:
 				sc := scope

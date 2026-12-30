@@ -100,3 +100,14 @@ func orBody(r io.Reader, live Sink) []byte {
 	b, _ := readOpenRouterStream(r, live)
 	return b
 }
+
+// What web searches bring in is read, and paid for, too: the final count has it, the first one does not.
+func TestStreamCountsWhatSearchesBroughtIn(t *testing.T) {
+	r, err := readClaudeStream(strings.NewReader(strings.Join([]string{
+		`data: {"type":"message_start","message":{"usage":{"input_tokens":100,"cache_read_input_tokens":40}}}`,
+		`data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"input_tokens":900,"cache_creation_input_tokens":300,"cache_read_input_tokens":80,"output_tokens":33}}`,
+		`data: {"type":"message_stop"}`, ``}, "\n\n")), nil)
+	if err != nil || r.InTokens != 900 || r.CacheWrite != 300 || r.CacheRead != 80 {
+		t.Errorf("%+v %v", r, err)
+	}
+}

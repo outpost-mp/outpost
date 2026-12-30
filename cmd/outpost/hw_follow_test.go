@@ -14,6 +14,13 @@ import (
 // card's device folder; the PCI slot is the folder's name, as in sysfs.
 func fakeDRM(t *testing.T, cards []map[string]string) {
 	t.Helper()
+	noDriver(t)
+	fakeCards(t, cards)
+}
+
+// fakeCards is fakeDRM for a test that has said what the driver answers, and then changes the cards.
+func fakeCards(t *testing.T, cards []map[string]string) {
+	t.Helper()
 	root := t.TempDir()
 	for i, files := range cards {
 		dev := filepath.Join(root, "devices", fmt.Sprintf("0000:%02d:00.0", i+1))
@@ -34,6 +41,27 @@ func fakeDRM(t *testing.T, cards []map[string]string) {
 		}
 	}
 	swap(t, drmCards, filepath.Join(root, "class", "card[0-9]*"))
+}
+
+// noDriver hides what the driver of the machine that runs the tests says: its nvidia-smi (which inside a job may only
+// print an error), its Vulkan drivers, and what an earlier test or detection learned from them. A test that needs one
+// of these sets its own afterwards.
+func noDriver(t *testing.T) {
+	t.Helper()
+	swap(t, nvidiaSMIRun, func() map[string]nvidiaStat { return nil })
+	swap(t, vulkanICDDirs, []string{t.TempDir()})
+	problem := smiLast()
+	smiProblem.Store(smiTrouble{})
+	totals := map[any]any{}
+	smiTotals.Range(func(k, v any) bool { totals[k] = v; return true })
+	smiTotals.Clear()
+	t.Cleanup(func() {
+		smiProblem.Store(problem)
+		smiTotals.Clear()
+		for k, v := range totals {
+			smiTotals.Store(k, v)
+		}
+	})
 }
 
 // A desktop with AMD graphics in its CPU (2 GB set aside for them) and an NVIDIA card, where the node starts before

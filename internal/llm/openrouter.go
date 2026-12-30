@@ -195,7 +195,11 @@ func OpenRouterEstimate(model string, inputChars, maxOut int) float64 {
 	if m.maxOut > 0 {
 		maxOut = min(maxOut, m.maxOut) // as the request itself is cut to
 	}
-	return float64(inputChars/3)*m.inTok + float64(maxOut)*m.outTok
+	inTok := m.inTok
+	if strings.HasPrefix(model, "anthropic/") {
+		inTok *= 1.25 // callOpenRouter has these keep the prompt in their cache, and writing it there costs more
+	}
+	return float64(inputChars/CharsPerToken)*inTok + float64(maxOut)*m.outTok
 }
 
 func OpenRouterLabel(model string) string {
@@ -233,6 +237,9 @@ func callOpenRouter(ctx context.Context, key, model string, req Request) (*Respo
 	var system any = req.System
 	if strings.HasPrefix(model, "anthropic/") {
 		system = []map[string]any{{"type": "text", "text": req.System, "cache_control": map[string]string{"type": "ephemeral"}}}
+	}
+	if !strings.HasPrefix(model, "anthropic/") {
+		req.CacheAt = nil // the others that have a cache use it by themselves
 	}
 	body := map[string]any{
 		"model":      model,
@@ -641,7 +648,16 @@ func readOpenRouterStream(body io.Reader, live Sink) ([]byte, orStream) {
 
 // openRouterUser is the user turn: plain text, or text plus image_url parts
 // (data URIs) when images are attached.
-func openRouterUser(req Request) any { return openAIContent(req.User, req.Images) }
+func openRouterUser(req Request) any {
+	if len(req.CacheAt) == 0 {
+		return openAIContent(req.User, req.Images)
+	}
+	parts := cachedText(req)
+	for _, img := range req.Images {
+		parts = append(parts, map[string]any{"type": "image_url", "image_url": map[string]string{"url": img.DataURI()}})
+	}
+	return parts
+}
 
 func openAIContent(text string, images []Image) any {
 	if len(images) == 0 {

@@ -433,7 +433,7 @@ func (p *StatusPost) modelNote() string {
 		}
 		b.WriteString("\nWrite one opening sentence before the lines only if something matters across them. Outpost puts the lines into a list with links, grouped by state, so write no headings and no states.")
 	} else {
-		b.WriteString("\nBegin with the result, in one to four short sentences: what was found or done, how it was checked, and any decision or problem that is left. Do not write headings or a status list, and do not say that a thread answered.")
+		b.WriteString("\nBegin with the result, in one to four short sentences: what was found or done, how it was checked, and any decision or problem that is left. Leave out what your earlier answers already told the owner. Do not write headings or a status list, and do not say that a thread answered.")
 	}
 	if p.Waiting != "" {
 		b.WriteString("\n" + p.Waiting + " Do not say that nothing needs the owner.")

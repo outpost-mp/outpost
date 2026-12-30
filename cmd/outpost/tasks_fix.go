@@ -155,6 +155,7 @@ func (c *Controller) testRounds(ctx context.Context, t *Task, plan *Plan, ref *r
 		if len(skipped) > 0 {
 			t.logf("warn", "Not sent to the test node (over the 2 GiB limit): %s", strings.Join(skipped, ", "))
 		}
+		began := time.Now()
 		out, res, err := c.runExecJobFiles(ctx, node, c.setupArgv(node, c.ownSetupCommand(t, plan) != "", c.setupCommand(t, plan), testCmd), inputs, srcs, nil, t.Title+" · tests", t.testLimit())
 		status := ""
 		if res != nil {
@@ -179,6 +180,9 @@ func (c *Controller) testRounds(ctx context.Context, t *Task, plan *Plan, ref *r
 			continue
 		}
 		if err == nil || status == "timed_out" {
+			t.mu.Lock()
+			t.testTook = time.Since(began)
+			t.mu.Unlock()
 			nodeRetries = 0 // the limit is for one run of the tests, not for the whole task
 		}
 		var output string

@@ -25,7 +25,7 @@ sentence out of the request and the planner never saw it. Faults of that run and
   first and answered nothing since; when it is started on a report or on the project chat's own word while a related
   question is open; and when a plan they asked to see first still waits. The answer that started it says so on top. The
   project chat's own message to a thread is marked as no answer, and no longer ends "plan it, don't build it yet";
-  "Go ahead" after it does. A question about other work (no telling word in common) holds nothing. Like a plan that waits
+  "Go ahead" after it does. A question about other work (no telling word in common) holds nothing, nor does a side question hold a plain order that came after it ([side-questions-hold-nothing](side-questions-hold-nothing.md)). Like a plan that waits
   for a click, such a plan is approved in the web UI only, not by an API token, an MCP client or a notification link.
 
 What counts as the owner's word did not change ([owners-word](owners-word.md)): these words only add reasons to wait. They

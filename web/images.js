@@ -31,6 +31,70 @@ async function imgPoll() {
 let imgStoreIn = ''; // the network folder that kept models go to; empty: the controller's own disk
 let imgFor = ''; // the model the size and length lists were last set for
 const imgSizeList = (k) => imgSizes[k].map(([v, l]) => `<option value="${v}">${l}</option>`).join('');
+let imgInput = null; // the picture to start from: { name, data } (tools.js, readImage)
+let imgInputTurn = 0; // counts choices of a picture, so that one that is still being read cannot replace a later one
+// The picture, and the button for it: only with a model that can use one.
+function imgInputRender(m) {
+  const on = !!(m && m.input);
+  $('img-add').classList.toggle('hidden', !on);
+  $('img-add').title = imgKind === 'video' ? 'The clip starts from this picture' : 'The model changes this picture, or draws after it';
+  $('img-add-n').textContent = imgInput ? 'Change picture' : on && m.input === 'required' ? 'Add a picture (needed)' : 'Add a picture';
+  setHTML('img-input', on && imgInput ? `<span class="img-chip"><img src="${esc(imgInput.data)}" alt="The picture to start from"><button type="button" id="img-input-x" aria-label="Remove the picture">×</button></span>` : '');
+}
+async function imgTakePicture(file) {
+  const err = $('img-err'); err.classList.add('hidden');
+  try {
+    if (!file || !/^image\//.test(file.type) || file.type === 'image/gif') throw new Error('Choose a PNG, JPEG, WebP, BMP or TIFF picture.');
+    const turn = ++imgInputTurn, got = await imgSmaller(await readImage(file)); if (turn !== imgInputTurn) return;
+    imgInput = got; imgInputRender(imgSel()); imgSizeLike();
+  } catch (x) { err.textContent = x.message; err.classList.remove('hidden'); }
+}
+// A photo with more pixels than a model looks at, or a kind that grows when the controller turns it into PNG, becomes a JPEG of at most 2048.
+function imgSmaller(p) {
+  return new Promise((resolve) => {
+    const im = new Image();
+    im.onerror = () => resolve(p); // not a kind this browser shows, such as TIFF: the controller reads it
+    im.onload = () => {
+      const k = Math.min(1, 2048 / Math.max(im.width, im.height));
+      if (k === 1 && /^data:image\/(png|jpeg)/.test(p.data)) return resolve(p);
+      const c = document.createElement('canvas'), g = c.getContext('2d');
+      c.width = Math.max(1, Math.round(im.width * k)); c.height = Math.max(1, Math.round(im.height * k));
+      g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(im, 0, 0, c.width, c.height);
+      resolve({ name: p.name, data: c.toDataURL('image/jpeg', 0.92) });
+    };
+    im.src = p.data;
+  });
+}
+// A result has the shape of the picture it starts from, with about as many pixels as the model is made for.
+function imgSizeLike() {
+  const m = imgSel(); if (!m || !m.input || !imgInput || !m.size) return;
+  const im = new Image();
+  im.onload = () => {
+    if (imgSel() !== m && (imgSel() || {}).id !== m.id || !im.width || !im.height) return;
+    const k = Math.sqrt(m.size * (m.height || m.size) / (im.width * im.height)), most = m.kind === 'video' ? 1280 : 2048;
+    const [w, h] = [im.width, im.height].map((n) => Math.min(most, Math.max(256, Math.round(n * k / 16) * 16)));
+    imgPickOr('img-size', w + 'x' + h, `${w} × ${h} like the picture`);
+  };
+  im.src = imgInput.data;
+}
+$('img-file').addEventListener('change', () => { const f = $('img-file').files[0]; $('img-file').value = ''; if (f) imgTakePicture(f); });
+$('img-input').addEventListener('click', (e) => { if (!e.target.closest('#img-input-x')) return; imgInputTurn++; imgInput = null; const m = imgSel(); imgInputRender(m); if (m) imgDefaults(m); $('img-prompt').focus(); });
+$('img-prompt').addEventListener('paste', (e) => {
+  const f = [...(e.clipboardData && e.clipboardData.files) || []].find((x) => /^image\//.test(x.type)), m = imgSel();
+  if (f && m && m.input) { e.preventDefault(); imgTakePicture(f); }
+});
+// The picture an earlier request started from, for Variations and Use prompt.
+async function imgInputOf(g) {
+  if (!g.input) return null;
+  const r = await fetch(`/api/images/${encodeURIComponent(g.id)}/input`);
+  if (!r.ok) throw new Error(r.status === 404 ? 'The picture this started from is gone.' : 'The picture this started from could not be read. Reload the page and try again.');
+  const b = await r.blob(); // as it was stored: another round of JPEG would change it
+  return new Promise((resolve, reject) => {
+    const fr = new FileReader();
+    fr.onerror = () => reject(new Error('The picture this started from could not be read.')); fr.onload = () => resolve({ name: g.input, data: fr.result });
+    fr.readAsDataURL(b);
+  });
+}
 const imgPickOr = (id, v, text) => { const l = $(id); if (![...l.options].some((o) => o.value === v)) l.add(new Option(text, v)); l.value = v; };
 // A model draws well only near the size it was trained at, and clips differ in frames a second: start from its own numbers.
 function imgDefaults(m) {
@@ -67,12 +131,14 @@ function imgRender() {
     // First visit: start on a model that can run now, else one already downloaded, else one that fits an online node,
     // so the default choice does not end in "no online node can run ..." when a smaller model would work.
     const ofKind = imgModels.filter((m) => m.kind === imgKind);
-    const pick = ofKind.find((m) => m.nodes.some((n) => n.online && n.can_run)) || ofKind.find((m) => m.nodes.some((n) => n.has_model))
-      || ofKind.find((m) => m.nodes.some((n) => n.online && n.fit && n.fit !== 'no'));
+    const free = ofKind.filter((m) => m.input !== 'required'); // one that needs a picture is no place to start
+    const pick = free.find((m) => m.nodes.some((n) => n.online && n.can_run)) || free.find((m) => m.nodes.some((n) => n.has_model))
+      || free.find((m) => m.nodes.some((n) => n.online && n.fit && n.fit !== 'no'));
     if (pick) sel.value = pick.id;
   }
   const m = imgSel();
-  if (m && m.id !== was) imgDefaults(m);
+  if (m && m.id !== was) { imgDefaults(m); imgSizeLike(); }
+  imgInputRender(m);
 
   const nodes = (m ? m.nodes : []).filter((n) => n.online);
   const can = nodes.filter((n) => n.can_run).length;
@@ -163,7 +229,7 @@ function imgModelsCard() {
       return `<div class="prog"><span>${esc(n.name)}: ${esc(o.state)}${o.bytes_total ? ` ${bytes(o.bytes_done)} of ${bytes(o.bytes_total)}` : '…'}</span>${bar(pct, 'good')}</div>`;
     }).join('');
     const kept = imgStoredHTML(m), toNode = targets.length && me.role === 'admin';
-    return `<div class="card gen-model"><div class="rowline"><b>${esc(m.label)}</b> <span class="pill ${m.restricted ? 'st-warn' : 'st-pending'}" title="${m.restricted ? 'Limits how you may use the pictures' : 'Open license'}">${esc(m.license)}</span>${m.untried ? '<span class="pill st-warn" title="Outpost has the files and settings for it, but nobody has made anything with it yet">Not tried yet</span>' : ''}
+    return `<div class="card gen-model"><div class="rowline"><b>${esc(m.label)}</b> <span class="pill ${m.restricted ? 'st-warn' : 'st-pending'}" title="${m.restricted ? 'Limits how you may use the pictures' : 'Open license'}">${esc(m.license)}</span>${m.input ? `<span class="pill st-pending" title="${m.input === 'required' ? 'Add a picture for it to change or to bring to life' : 'You can add a picture for it to start from'}">${m.input === 'required' ? 'Needs a picture' : 'Can use a picture'}</span>` : ''}${m.untried ? '<span class="pill st-warn" title="Outpost has the files and settings for it, but nobody has made anything with it yet">Not tried yet</span>' : ''}
         <span class="spacer"></span><span class="sub">${bytes(m.bytes)}</span></div>
       <div class="sub">${esc(m.about)}</div>
       <div class="sub">${fitTxt}${have.length ? ' · downloaded on ' + have.map((n) => esc(n.name)).join(', ') : ''}</div>${kept.line}${progress}
@@ -184,12 +250,16 @@ document.addEventListener('click', async (e) => {
       case 'retry': await post(`/api/images/${id}/retry`); break;
       case 'keep': await post(`/api/images/${id}/keep`, { keep: !!b.dataset.keep }); break;
       case 'del': if (!await askConfirm('Delete these images?')) return; await api(`/api/images/${id}`, { method: 'DELETE' }); break;
-      case 'again': if (g) { await post('/api/images', { model: g.model, prompt: g.prompt, negative: g.negative, width: g.width, height: g.height, steps: g.steps, cfg: g.cfg, sampler: g.sampler, count: g.count, frames: g.frames, fps: g.fps }); toast('Queued'); } break;
+      case 'again': if (g) { const from = await imgInputOf(g); await post('/api/images', { image: from ? from.data : undefined, model: g.model, prompt: g.prompt, negative: g.negative, width: g.width, height: g.height, steps: g.steps, cfg: g.cfg, sampler: g.sampler, count: g.count, frames: g.frames, fps: g.fps }); toast('Queued'); } break;
       case 'reuse': if (g) {
+        const turn = ++imgInputTurn; let from = null;
+        try { from = await imgInputOf(g); } catch (x) { toast(x.message); }
+        if (turn !== imgInputTurn) break; // another one was chosen meanwhile
+        imgInput = from;
         $('img-prompt').value = g.prompt; $('img-neg').value = g.negative || '';
         imgSetKind(g.kind === 'video' ? 'video' : 'image');
         if (imgModels.some((m) => m.id === g.model)) $('img-model').value = g.model;
-        const its = imgSel(); if (its) imgDefaults(its); // first, or the next redraw would put the size back
+        const its = imgSel(); if (its) { imgDefaults(its); imgInputRender(its); } // first, or the next redraw would put the size back
         // Made through the API: a size that is not in the list.
         imgPickOr('img-size', g.width + 'x' + g.height, `${g.width} × ${g.height}`); if (g.frames) imgPickOr('img-len', String(g.frames), `${g.frames} frames`);
         // A number that is only the model's own default stays out of the box, or it would follow to the next model chosen.
@@ -226,6 +296,9 @@ $('img-go').onclick = async () => {
   if ($('img-steps').value) body.steps = +$('img-steps').value;
   if ($('img-cfg').value) body.cfg = +$('img-cfg').value;
   if ($('img-seed').value) body.seed = +$('img-seed').value;
+  const im = imgSel();
+  if (im && im.input === 'required' && !imgInput) { err.textContent = `${im.label} works from a picture: add one.`; err.classList.remove('hidden'); return; }
+  if (im && im.input && imgInput) body.image = imgInput.data;
   $('img-go').disabled = true;
   try { await post('/api/images', body); imgPoll(); }
   catch (x) { err.textContent = x.message; err.classList.remove('hidden'); }

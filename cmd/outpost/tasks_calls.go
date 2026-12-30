@@ -155,7 +155,11 @@ func (c *Controller) plannerCall(ctx context.Context, t *Task, req llmRequest) (
 			resp.Limit = resp.ModelMax
 		}
 		total := c.meterCall(t, planner, resp)
-		t.logf("cost", "%s: %s in / %s out tokens, $%.4f (task total $%.4f)", req.Label, fmtInt(resp.InTokens+resp.CacheRead+resp.CacheWrite), fmtInt(resp.OutTokens), resp.CostUSD, total)
+		fromCache := ""
+		if resp.CacheRead > 0 {
+			fromCache = fmt.Sprintf(" (%s from the cache)", fmtInt(resp.CacheRead))
+		}
+		t.logf("cost", "%s: %s in%s / %s out tokens, $%.4f (task total $%.4f)", req.Label, fmtInt(resp.InTokens+resp.CacheRead+resp.CacheWrite), fromCache, fmtInt(resp.OutTokens), resp.CostUSD, total)
 		if resp.WebSearches > 0 {
 			t.logf("cost", "%s: %d web search(es), %s of that call", req.Label, resp.WebSearches, fmtUSD(float64(resp.WebSearches)*webSearchUSD))
 		}

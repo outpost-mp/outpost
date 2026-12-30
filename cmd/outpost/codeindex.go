@@ -200,6 +200,7 @@ type indexEntry struct {
 	Bytes   int64
 	Summary string
 	Decls   []string
+	words   map[string]bool // the wanted words that are in the file, only for ranking (noteWords)
 }
 
 // textFile reports whether data looks like source text.
@@ -426,7 +427,7 @@ func wantedFiles(repo string, want []string, budget int, hint string) string {
 	ig := loadIgnore(repo)
 	var b strings.Builder
 	for i, rel := range want {
-		if i >= 12 {
+		if i >= maxWantedFiles {
 			break
 		}
 		rel = strings.TrimPrefix(path.Clean(filepath.ToSlash(rel)), "./")
@@ -441,7 +442,7 @@ func wantedFiles(repo string, want []string, budget int, hint string) string {
 		s := string(data)
 		if b.Len()+len(s) > budget {
 			room := budget - b.Len()
-			if i < min(len(want), 12)-1 {
+			if i < min(len(want), maxWantedFiles)-1 {
 				room /= 2 // the others want some too
 			}
 			if room >= minParts {

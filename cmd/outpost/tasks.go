@@ -155,6 +155,7 @@ type Task struct {
 	TestOutput   string          `json:"test_output,omitempty"`
 	FixNote      string          `json:"fix_note,omitempty"` // what the last fix round said, while the tests still fail: a follow-up is told
 	roundSaid    string          // the same of the round that is running
+	testTook     time.Duration   // how long the last test run took; 0 before the first one
 	TestRan      string          `json:"test_ran,omitempty"`     // the command of the last test run and the node it ran on
 	BuildStatus  string          `json:"build_status,omitempty"` // "" | passed | failed | skipped
 	BuildOutput  string          `json:"build_output,omitempty"`

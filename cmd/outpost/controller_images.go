@@ -72,6 +72,7 @@ type GenRec struct {
 	Count    int        `json:"count"`
 	Frames   int        `json:"frames,omitempty"` // video
 	FPS      int        `json:"fps,omitempty"`    // video
+	Input    string     `json:"input,omitempty"`  // the file beside the results that it starts from (gen_input.go)
 	Source   string     `json:"source"`           // web | api:<token name>
 	Keep     bool       `json:"keep,omitempty"`
 	Created  time.Time  `json:"created"`
@@ -160,6 +161,7 @@ func (c *Controller) loadGens() {
 	if c.loadList("image settings", c.genSettingsPath(), "The defaults are in use.", func(b []byte) error { return json.Unmarshal(b, &g.settings) }) != nil {
 		g.settings = genSettings{RetentionDays: genDefaultDays, MaxGB: genDefaultGB}
 	}
+	dropLoneInputs(c.genDir())
 	loadItems(c, "image", c.genDir(), "meta.json", func(r *GenRec) string { return r.ID }, func(_ string, rec *GenRec) {
 		rec.Items = slices.DeleteFunc(rec.Items, func(it *GenItem) bool { return it == nil })
 		for _, it := range rec.Items {
@@ -423,7 +425,7 @@ func (c *Controller) ensureSDOnNode(ctx context.Context, id string, d *ImageMode
 	if variant == "" {
 		return fmt.Errorf("no stable-diffusion.cpp build for %s: %s", c.nodeLabel(id), note)
 	}
-	if d.MinBuild > 0 && !hasFeature(hello.Features, featGenTune) {
+	if !d.nodeKnows(hello.Features) {
 		return fmt.Errorf("%s runs an older Outpost that cannot use %s; update it first", c.nodeLabel(id), d.Label)
 	}
 	if hello.SDRuntime == nil || hello.SDRuntime.Variant != variant || sdTooOld(hello.SDRuntime.Build, d) {
@@ -626,7 +628,7 @@ func (c *Controller) genNodesFramesLocked(d *ImageModelDef, w, h, frames int) []
 			gn.Why = "update this node's Outpost to make images"
 		case frames > 0 && !hasFeature(hello.Features, "node.video"):
 			gn.Why = "update this node's Outpost to make video"
-		case d.MinBuild > 0 && !hasFeature(hello.Features, featGenTune):
+		case !d.nodeKnows(hello.Features):
 			gn.Why = "update this node's Outpost to use this model"
 		case gn.Paused:
 			gn.Why = "paused"
@@ -643,7 +645,7 @@ func (c *Controller) genNodesFramesLocked(d *ImageModelDef, w, h, frames int) []
 			}
 		}
 		gn.restarts = !gn.Online && time.Since(c.peekLiveLocked(id).lastSeen) < genRestartFor && gn.Fit != fitNo && !gn.noRun && !gn.Paused && (hb == nil || !hb.GPUGame) &&
-			lenders[id] == "" && hasFeature(hello.Features, "node.gen") && (frames == 0 || hasFeature(hello.Features, "node.video")) && (d.MinBuild == 0 || hasFeature(hello.Features, featGenTune))
+			lenders[id] == "" && hasFeature(hello.Features, "node.gen") && (frames == 0 || hasFeature(hello.Features, "node.video")) && d.nodeKnows(hello.Features)
 		out = append(out, gn)
 	}
 	sort.Slice(out, func(i, j int) bool { return strings.ToLower(out[i].Name) < strings.ToLower(out[j].Name) })
@@ -757,7 +759,7 @@ func (c *Controller) dispatchGens() (waiting bool) {
 				continue
 			}
 			i := slices.IndexFunc(rec.Items, func(it *GenItem) bool { return it.Status == "queued" })
-			def := imageModel(rec.Model)
+			def := rec.model()
 			if i < 0 || def == nil {
 				continue
 			}
@@ -877,7 +879,12 @@ func (c *Controller) runGenItem(rec *GenRec, it *GenItem, gn GenNode, def *Image
 			return
 		}
 	}
-	spec := GenSpec{Kind: rec.Kind, Model: rec.Model, Dir: def.Dir(), Files: args, Offload: gn.Offload, Prompt: rec.Prompt,
+	input, err := c.genInput(rec)
+	if err != nil {
+		c.failGenItem(rec, it, gn.ID, err, false)
+		return
+	}
+	spec := GenSpec{Kind: rec.Kind, Input: input, Model: rec.Model, Dir: def.Dir(), Files: args, Offload: gn.Offload, Prompt: rec.Prompt,
 		Negative: rec.Negative, Width: rec.Width, Height: rec.Height, Steps: rec.Steps, CFG: rec.CFG, Sampler: rec.Sampler, Seed: it.Seed,
 		Frames: rec.Frames, FPS: rec.FPS, Tune: def.tuneFor(rec.Steps)}
 	b, _ := json.Marshal(spec)
@@ -1077,6 +1084,7 @@ type GenRequest struct {
 	Frames   int     `json:"frames"` // video
 	FPS      int     `json:"fps"`    // video
 	Seed     *int64  `json:"seed"`
+	Image    string  `json:"image"` // the picture to start from: base64 or a data: address (gen_input.go)
 }
 
 // newGen validates a request and queues its pictures.
@@ -1084,6 +1092,14 @@ func (c *Controller) newGen(req GenRequest, source string) (*GenRec, error) {
 	def := imageModel(req.Model)
 	if def == nil {
 		return nil, fmt.Errorf("there is no image or video model %q: Models lists the ones there are", req.Model)
+	}
+	input, inputName, err := readGenInput(def, req.Image)
+	if err != nil {
+		return nil, err
+	}
+	def = def.startingFrom(input != nil)
+	if input != nil && req.Width == 0 && req.Height == 0 {
+		req.Width, req.Height = sizeLike(def, input)
 	}
 	if req.Width == 0 {
 		req.Width = def.Size
@@ -1151,9 +1167,19 @@ func (c *Controller) newGen(req GenRequest, source string) (*GenRec, error) {
 		base = *req.Seed
 	}
 	rec := &GenRec{ID: newID("gen"), Owner: req.Owner, Kind: def.Kind, Model: def.ID, Label: def.Label, Prompt: strings.TrimSpace(req.Prompt), Negative: req.Negative,
-		Width: req.Width, Height: req.Height, Steps: req.Steps, CFG: req.CFG, Sampler: req.Sampler, Count: req.Count, Frames: req.Frames, FPS: req.FPS, Source: source, Created: time.Now()}
+		Width: req.Width, Height: req.Height, Steps: req.Steps, CFG: req.CFG, Sampler: req.Sampler, Count: req.Count, Frames: req.Frames, FPS: req.FPS, Source: source, Input: inputName, Created: time.Now()}
 	for i := 0; i < req.Count; i++ {
 		rec.Items = append(rec.Items, &GenItem{Index: i, Seed: base + int64(i), Status: "queued", Steps: req.Steps})
+	}
+	if input != nil {
+		dir := filepath.Join(c.genDir(), rec.ID)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return nil, err
+		}
+		if err := writeFileAtomic(filepath.Join(dir, inputName), input, 0o600); err != nil {
+			os.RemoveAll(dir)
+			return nil, fmt.Errorf("the picture could not be stored: %w", err)
+		}
 	}
 	c.gens.mu.Lock()
 	c.gens.recs[rec.ID] = rec
