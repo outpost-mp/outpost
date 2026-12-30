@@ -66,6 +66,9 @@ async def main():
             await until(pg, f"chatCur && chatCur.id === '{main_id}'")  # still the project chat in the middle
             await pg.wait_for_timeout(600)
             await pg.screenshot(path=OUT + f"thread-open-{scheme}.png")
+            # the thread beside the project chat is narrow: its message box stays one row, the model at its own width
+            one_row = "() => { const y = (q) => { const r = document.querySelector(q).getBoundingClientRect(); return r.y + r.height / 2; }; return Math.abs(y('#chat-plus') - y('#chat-send')) < 6 && Math.abs(y('#pick-btn') - y('#chat-send')) < 6; }"
+            assert await (await (await pg.query_selector("#pj-frame")).content_frame()).evaluate(one_row), "the thread's message box wraps"
             # the project chat coordinates: a follow-up goes into the existing thread (no duplicate), and it can read the thread
             await pg.fill("#chat-text", "Tell the README thread to also check the LICENSE")
             await pg.click("#chat-send")
