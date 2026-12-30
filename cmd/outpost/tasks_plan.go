@@ -300,6 +300,7 @@ func (c *Controller) planTask(ctx context.Context, t *Task) {
 		if !mockup {
 			c.useOwnSetupCommand(t, p)
 			c.useOwnTestCommand(t, p)
+			t.keepTestCommand(p)
 		}
 		if testFirst && !mockup {
 			if err := enforceTestFirst(p); err != nil {
@@ -334,6 +335,7 @@ func (c *Controller) planTask(ctx context.Context, t *Task) {
 		plan = singleAgentPlan(t, lastErr)
 		c.useOwnSetupCommand(t, plan)
 		c.useOwnTestCommand(t, plan)
+		t.keepTestCommand(plan)
 		t.logf("warn", "The planner did not produce a usable plan (%v); offering to run it as a single agent task.", lastErr)
 	}
 	if plan == nil {
