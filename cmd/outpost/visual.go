@@ -512,7 +512,10 @@ func (c *Controller) visualCheck(ctx context.Context, t *Task) {
 		return
 	}
 	c.shotMessage(t, "shots", "What it looks like at desktop (1280 px) and phone (390 px) width.", shots)
-	if err := c.checkPlannerVision(t.Planner, t.ORModel); err != nil {
+	t.mu.Lock()
+	planner, orModel := t.Planner, t.ORModel
+	t.mu.Unlock()
+	if err := c.checkPlannerVision(planner, orModel); err != nil {
 		t.logf("info", "Visual review skipped: the planner cannot read images (%v)", err)
 		return
 	}

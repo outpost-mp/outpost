@@ -591,6 +591,13 @@ func (c *Controller) handleEditConnector(w http.ResponseWriter, r *http.Request)
 		}
 		c.oauthBumpLocked(id)
 	}
+	moved := cp.URL != x.URL
+	if moved {
+		// Another address may be another server: its tools are asked for anew, and none of them runs unasked because
+		// the old one's did. "Off" stays. This holds also when the new server cannot be asked.
+		cp.Tools, cp.Changed = nil, nil
+		maps.DeleteFunc(cp.Policies, func(_, p string) bool { return p == connAlways })
+	}
 	*x = cp
 	err := c.connSaveLocked()
 	c.conn.mu.Unlock()
@@ -599,6 +606,9 @@ func (c *Controller) handleEditConnector(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	c.audit(r, "connector.edit", cp.Name)
+	if moved {
+		c.pruneConnAllowed() // no tools are known now: every person's "Always allow" for it goes, too
+	}
 	if program != nil {
 		c.mcpStopConn(id) // the running copies have the old sites and settings
 		c.mcpForgive(id)

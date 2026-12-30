@@ -547,7 +547,11 @@ func (c *Controller) handleNodeMessageLocked(nodeID string, env *Envelope, res *
 		if j.Status == "dispatched" {
 			j.Status = "running"
 		}
-		if j.Truncated || j.OutBytes+len(o.Data) > maxJobOutputBytes { // once cut, a short piece that still fits is not put behind the gap
+		if o.Data == "" {
+			return // it would take room and say nothing
+		}
+		// Once cut, a short piece that still fits is not put behind the gap. A node's stream names are short words.
+		if j.Truncated || j.OutBytes+len(o.Data) > maxJobOutputBytes || len(j.Chunks) >= maxJobOutputChunks || len(o.Stream) > 32 {
 			j.Truncated = true
 			return
 		}
