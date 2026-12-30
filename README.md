@@ -70,7 +70,7 @@ The [Getting started guide](docs/getting-started.md) walks through each step wit
 ### Tasks and projects
 
 - **Parallel tasks.** A plan is split into subtasks that run on different nodes at once, with peer review, test runs on an exec-enabled node and automatic fix rounds. **Agent mode** investigates and fixes existing code.
-- **Projects.** Each keeps its files, git settings and instructions, and has a page where you talk to the project (it can start tasks for you) next to a panel of its threads.
+- **Projects.** Each keeps its files, git settings and instructions, and has a project chat that answers quick questions, gives each piece of work a thread of its own and tells you what came of it. Link a [git repository](docs/own-repository.md) for a branch and pull request per task.
 - **Your choice of planner.** Claude, OpenRouter, a local model on a node, or an *Auto* order that tries your own nodes first and falls back to the cloud only if you allow it.
 - **Hands-off runs.** Saved, scheduled and event-started tasks, working hours, Wake-on-LAN, notifications, spending caps for cloud planners, and tasks that resume after a controller restart.
 
@@ -204,7 +204,7 @@ Take an encrypted backup (Settings) before you put real work in it, and keep it 
 | --- | --- |
 | [Getting started](docs/getting-started.md) | From nothing to a working cluster, step by step; [troubleshooting](docs/troubleshooting.md) when a step fails |
 | [Integration recipes](docs/integrations.md) | Hermes, OpenClaw, Home Assistant, Open WebUI, LiteLLM, n8n and MCP servers |
-| [User guide](docs/USER-GUIDE.md) | Everything else, by topic: [install and first run](docs/install.md), [models](docs/models.md), [tasks](docs/using-tasks.md), [nodes working together](docs/cluster.md), [chat and API](docs/chat-and-api.md), [updates, security and operations](docs/operations.md), [known limits](docs/known-limits.md) |
+| [User guide](docs/USER-GUIDE.md) | Everything else, by topic: [install and first run](docs/install.md), [models](docs/models.md), [tasks](docs/using-tasks.md), [your own repository](docs/own-repository.md), [nodes working together](docs/cluster.md), [chat and API](docs/chat-and-api.md), [updates, security and operations](docs/operations.md), [known limits](docs/known-limits.md) |
 | [SECURITY.md](SECURITY.md) | Threat model, protections, limits, reporting a problem |
 | [docs/BUILDING.md](docs/BUILDING.md) | Verifying downloads, building from source |
 | [docs/BENCHMARK.md](docs/BENCHMARK.md) | Measuring node speed over time, to spot a slower release |
