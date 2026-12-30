@@ -93,10 +93,14 @@ def check_kept(checker, t, folder, out, say):
         with open(os.path.join(folder, t.id + ".json"), encoding="utf-8") as f:
             planner = (json.load(f).get("planner") or "").removeprefix("node:")
     except (OSError, ValueError):
-        pass  # only the .zip is needed; an unreadable one is an error in the record
-    with open(os.path.join(folder, t.id + ".zip"), "rb") as f:
-        z = f.read()
-    rec = checker.check(t, z, planner)
+        pass  # only the .zip is needed
+    try:
+        with open(os.path.join(folder, t.id + ".zip"), "rb") as f:
+            z = f.read()
+    except OSError as e:
+        rec = {"task": t.id, "error": str(e)}
+    else:
+        rec = checker.check(t, z, planner)
     with open(out, "a", encoding="utf-8") as f:
         f.write(json.dumps(rec) + "\n")
     say("info", "request check: " + request_check.line(rec))

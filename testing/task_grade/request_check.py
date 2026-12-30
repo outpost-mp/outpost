@@ -64,7 +64,7 @@ Write one line for each example, in this form, and nothing after the last one:
 
 BLOCK = re.compile(r"^<<<EXAMPLE\s+(\w+)>>>\s*\n(.*?)^<<<END>>>", re.M | re.S)
 # "1: no - why", also as "- **1** - No."; but not "1. No error is raised", which is the model thinking aloud
-VERDICT = re.compile(r"^[ \t>*#-]*(?:example[ \t]*)?(\d+)[ \t*:.)–—-]+(yes|no)\b(?=[ \t*]*(?:$|[:.,;(–—-]))[ \t*:.,;–—-]*(.*)$", re.M | re.I)
+VERDICT = re.compile(r"^[ \t>*#-]*(?:example[ \t]*)?(\d+)[ \t*:.)–—-]+(yes\b|no\b(?=[ \t*]*(?:$|[:.,;(–—-]|because|the |it )))[ \t*:.,;–—-]*(.*)$", re.M | re.I)
 
 # Goes in front of the examples in the check that kit.py runs. An example fails when a comparison in it does not hold;
 # anything else that goes wrong (a missing file, a crash, a mistake in the example) says less, and is counted apart, and so is
@@ -95,6 +95,8 @@ def expect_error(kind, fn, *a, **kw):
         got = fn(*a, **kw)
     except kind:
         return
+    except Exception as e:
+        got = e
     _no(got, kind)
 def sh(*argv, stdin='', env=None):
     argv = list(argv[0]) if len(argv) == 1 and isinstance(argv[0], (list, tuple)) else [str(a) for a in argv]
@@ -144,25 +146,22 @@ func expect(t *testing.T, got, want any) {
 
 def example(lang, code):
     if lang == "python":
-        code = re.sub(r"(?m)^(?:import (?:sh|expect\w*)|from \w+ import (?:sh|expect\w*)(?:, *(?:sh|expect\w*))*)[ \t]*$", "", code)  # they are there already
+        code = re.sub(r"(?m)^(?:import (?:sh|expect|expect_error)|from \w+ import (?:sh|expect|expect_error)(?:, *(?:sh|expect|expect_error))*|from __future__ import .*)[ \t]*$", "", code)  # they are there already
         end = "\nif not _ran:\n    sys.exit('nothing was compared')\n"
+        class Count(ast.NodeTransformer):  # an assert that is reached is a comparison
+            def visit_Assert(self, n):
+                return [ast.parse("_ran.append(1)").body[0], n]
         try:
-            top, asserts = list(ast.parse(code).body), 0
-            while top:
-                n = top.pop()
-                asserts += isinstance(n, ast.Assert)
-                if not isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
-                    top += ast.iter_child_nodes(n)
-            end = "" if asserts else end
+            code = ast.unparse(Count().visit(ast.parse(code)))
         except SyntaxError:
-            end = ""
+            pass  # Python says so itself when it runs
         write("_example.py", PY + code + end)
         out = run(sys.executable, "_example.py", ok=False)
     elif lang == "node":
         write("_helpers.mjs", JS)  # a module of its own, so that an example may use the same names
-        code = re.sub(r"(?m)^import \{[^}]*\b(?:expect|expectError|sh|load)\b[^}]*\} from .*$", "", code)
+        code = re.sub(r"(?m)^import \{[^}]*\b(?:expect|expectError|sh|load)\b[^}]*\} from ['\"][^.'\"].*$|^import \{ *(?:expect|expectError)(?: *, *(?:expect|expectError|sh|load))* *\} from .*$", "", code)
         code, own = re.subn(r"\bthrow new Error\(", "throw new ExampleError(", code)  # how some write a comparison
-        write("_example.mjs", "import './_helpers.mjs';\n" + ("_ran = 1;\n" if own or re.search(r"\bassert\b", code) else "") + code)
+        write("_example.mjs", "import './_helpers.mjs';\n" + ("_ran = 1;\n" if own or re.search(r"\bassert\b", re.sub(r"(?m)(^|\s)//.*$", "", code)) else "") + code)
         out = run("node", "_example.mjs", ok=False)
     else:
         pkg = "main"
@@ -300,6 +299,8 @@ class Checker:
             ns = self.r.fresh_nodes()
             self.first = (ns.get(planner) or {}).get("model", "")
             cases = self.r.grade(t, project_zip, ns)
+            if not cases:
+                raise RuntimeError("the hidden checks gave no result")
             rec["right"] = all(c[1] for c in cases)
             rec["grade"] = [sum(1 for c in cases if c[1]), len(cases)]
             t0, said = time.time(), request_text(t)
@@ -312,7 +313,7 @@ class Checker:
             t1 = time.time()
             shown = "\n\n".join(f"Example {i + 1} ({e['lang']}), from \"{e['says']}\": {e['so']}\n{e['code']}" for i, e in enumerate(exs))
             verdicts = self.ask(AGREE, said + "\n\nThe examples. Each runs in the folder of the finished project. Helpers that are there without an import: expect(got, want) compares; expect_error wants an error; sh(...) runs a program and gives .code, .out and .err; load(...) loads a JavaScript module.\n\n" + shown)[0]
-            for n, yes, why in VERDICT.findall(verdicts):
+            for n, yes, why in VERDICT.findall(verdicts.replace("\r\n", "\n")):
                 if 1 <= int(n) <= len(exs):
                     exs[int(n) - 1].update(agreed=yes.lower() == "yes", why=why.strip()[:200])
             if not any("agreed" in e for e in exs):  # no answer is not a no: it would look as if the call dropped them all

@@ -958,6 +958,10 @@ class RequestCheck(unittest.TestCase):
         with unittest.mock.patch.object(request_check, "parse", side_effect=ValueError("x")):
             self.assertIn("ValueError", self.checked({"m.py": ""}, "", "")[0]["error"])
 
+    def test_verdicts(self):
+        got = request_check.VERDICT.findall("1: yes because it matches\n2: Yes it must\n3: no\n4. No error is raised\n**5**: no - it differs")
+        self.assertEqual([(n, v.lower()) for n, v, _ in got], [("1", "yes"), ("2", "yes"), ("3", "no"), ("5", "no")])
+
     def test_only_a_loaded_model_is_asked(self):
         have = [{"id": "auto", "loaded": True}, {"id": "on-disk", "loaded": False}, {"id": "a", "loaded": True}, {"id": "b", "loaded": True}]
         c = request_check.Checker(types.SimpleNamespace(user=None, call=lambda *a: (200, {"data": have})))
@@ -979,15 +983,19 @@ class RequestCheck(unittest.TestCase):
 
     def test_examples_in_go_and_node(self):
         have = [x for x in ("go", "node") if shutil.which(x)]
-        files = {"go.mod": "module cache\n\ngo 1.21\n", "m.go": "package cache\n\nfunc Two() int { return 2 }\n", "m.mjs": "export const two = () => ({n: 2});\n"}
+        files = {"go.mod": "module cache\n\ngo 1.21\n", "m.go": "package cache\n\nfunc Two() int { return 2 }\n", "m.mjs": "export const two = () => ({n: 2});\n",
+                 "m2.mjs": "export const two = () => ({n: 2});\nexport const load = () => 2;\n"}
         g = lambda body: f'package cache\n\nimport (\n\t"testing"\n\t"time"\n)\n\nfunc TestExample(t *testing.T) {{\n\t{body}\n\t_ = time.Now\n}}'
         code = {"go": tuple(g(x) for x in ("expect(t, Two(), int(2*time.Nanosecond))", "expect(t, Two(), 3+int(0*time.Second))", "expect(t, Three(), 3)")),
                 "node": ("const { two } = await load('./m.mjs');\nexpect(two(), {n: 2});\nawait expectError(() => two().x.y);", "expect([1], [2])", "await load('./none.mjs')")}
         more = [("python", "expect({'a': [0.1 + 0.2]}, {'a': [0.3]})", "passed"), ("python", "assert 1 == 2, 'x'", "failed"), ("python", "assert 1 == 1", "passed"),
                 ("python", "def test_a():\n    expect(1, 2)", "error"), ("python", "try:\n    expect(1, 2)\nexcept BaseException:\n    pass", "failed"), ("python", "expect(", "error"),
+                ("python", "from __future__ import annotations\nfrom math import inf as expected_rate\nexpect(expected_rate > 1, True)", "passed"),
+                ("python", "expect_error(ValueError, lambda: None.x)", "failed"), ("python", "if 1 > 2:\n    assert False", "error"),
                 ("python", "import sh\nfrom helpers import expect, sh\nexpect(sh('echo', 'hi').out, 'hi\\n')", "passed")]
         if "node" in have:
             more += [("node", "import assert from 'node:assert';\nassert.equal(1, 2)", "failed"), ("node", "const f = () => expect(1, 2)", "error"), ("node", "if (1 !== 2) throw new Error('not one')", "failed"), ("node", "if (1 !== 1) throw new Error('x')", "passed"),
+                     ("node", "import { two, load } from './m2.mjs';\nexpect(load(), two().n)", "passed"), ("node", "// assert nothing\nconst a = 1", "error"),
                      ("node", "import { expect } from './helpers.js';\nconst { two } = await load('./m.mjs');\nconst sh = 1;\nexpect(two().n, sh)", "failed"),
                      ("node", "expect(sh('cat', {stdin: 'hi'}), {code: 0, out: 'hi', err: ''})", "passed")]
         if "go" in have:
