@@ -3,6 +3,7 @@ package main
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 // A local model wrote [task] … [/task] for [start task]: the chat showed it and started nothing, saying nothing.
@@ -15,6 +16,7 @@ func TestProjectShortAndUnreadBlocks(t *testing.T) {
 	p.slot <- struct{}{} // the tasks wait
 	ch := g.start(t, `{"text":"hello","project_id":"proj_a"}`, "sA")
 	scope := offerScope{project: p}
+	t.Cleanup(func() { waitThreadsIdle(t, c) })
 
 	for _, text := range []string{
 		"On it.\n[task]\nAdd a readme\n[/task]",
@@ -68,7 +70,7 @@ func TestProjectShortAndUnreadBlocks(t *testing.T) {
 		"[Task list](https://example.local/tasks)",
 		"[tasks]\nworkers = 2",
 		"[task] opens the block, and the work goes below it.",
-		"    [task]\n    Add a readme\n    [/task]",
+		"The format:\n\n    [task]\n    Add a readme\n    [/task]",
 		"[Research](https://example.local/r) has the details.",
 		"[task]: https://example.local/t",
 		"[Task] Add a readme - done\n[Research] Compare formats - open",
@@ -100,4 +102,67 @@ func TestProjectListTasks(t *testing.T) {
 	if got = c.listTasksFor(10, uid, false); !strings.Contains(got, "t_in") || !strings.Contains(got, "t_out") {
 		t.Errorf("all: %q", got)
 	}
+}
+
+// A 35B model said twice that it had started a task, with no block at all: nothing said otherwise.
+func TestProjectStartClaimWithoutBlock(t *testing.T) {
+	for text, want := range map[string]bool{
+		"I started a task to add the `mode(xs)` function and fix `mean()`.": true,
+		"Starting one task to cover both (same files).":                     true,
+		"Good idea. I’ve just created a new thread for the review.":         true,
+		"I'm starting a task now.":                                          true,
+		"**Starting a task** for that.":                                     true,
+		"Sure, starting a research thread on it.":                           true,
+		"I already started a task for this.":                                false,
+		"I started a task for that earlier; it is done.":                    false,
+		"I have not started a task yet.":                                    false,
+		"Shall I start a task for it?":                                      false,
+		"I can start a thread if you like.":                                 false,
+		"Starting the server takes a minute.":                               false,
+		"> I started a task.\nThat line is from the log.":                   false,
+		"The program starts a thread for each request.":                     false,
+	} {
+		if got := claimsStart(text); got != want {
+			t.Errorf("claimsStart(%q) = %v", text, got)
+		}
+	}
+	g := newChatRig(t)
+	c := g.c
+	dropThreadReportsAtCleanup(t, c)
+	retireTasksAtCleanup(t, c)
+	p := testProjectIn(t, c, "proj_a", "Shed")
+	p.slot <- struct{}{} // the tasks wait
+	ch := g.start(t, `{"text":"fix mean","project_id":"proj_a"}`, "sA")
+	scope := offerScope{project: p}
+	if m := c.projectBlocks(p, ch.ID, "I started a task to fix it.", scope, false); !strings.HasPrefix(m.Text, startedNothingNote) {
+		t.Errorf("claim: %q", m.Text)
+	}
+	if m := c.projectBlocks(p, ch.ID, "I started a task to fix it.\n[start task]\nFix mean\n[/start task]", scope, false); strings.Contains(m.Text, startedNothingNote) {
+		t.Errorf("with a task: %q", m.Text)
+	}
+}
+
+// waitThreadsIdle waits for the answers of the threads a test started: one that ends later would save into the
+// test's folder while that is removed.
+func waitThreadsIdle(t *testing.T, c *Controller) {
+	t.Helper()
+	for i := 0; i < 3000; i++ {
+		c.chatMu.Lock()
+		var all []*Chat
+		for _, ch := range c.chats {
+			all = append(all, ch)
+		}
+		c.chatMu.Unlock()
+		busy := false
+		for _, ch := range all {
+			ch.mu.Lock()
+			busy = busy || ch.Busy != ""
+			ch.mu.Unlock()
+		}
+		if !busy {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Error("a thread stayed busy")
 }

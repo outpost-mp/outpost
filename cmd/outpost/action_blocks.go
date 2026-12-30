@@ -29,6 +29,38 @@ const unreadName = `(?:(?:start|new|create|begin|open)[ _\-]*(?:a[ _\-]*)?(?:tas
 // unreadBlockNote goes above an answer that still holds such a line.
 const unreadBlockNote = "**Outpost could not read a block in this answer, so nothing was started for it.** To have that done, ask for it again."
 
+// startClaimRe is an answer saying that it is starting work: "I started a task to …", "Starting one task to cover
+// both". English only. A sentence about earlier work ("I already started a task") is not one.
+var (
+	startClaimRe = regexp.MustCompile(`(?im)(?:\bI(?:['’](?:ve|m)| have| am)?(?: (?:just|now))? |(?:^|[.!?:] +)(?:\*\*)?(?:(?:ok|okay|sure|done)[,.!] +)?)` +
+		`(?:started|starting|created|creating|opened|opening|queued|queuing|launched|launching|kicked off|kicking off) ` +
+		`(?:a|an|one|two|three|another|the|\d) (?:(?:new|single|separate|follow-up|research) )?(?:task|thread|research)s?\b[^.!?\n]*`)
+	earlierRe = regexp.MustCompile(`(?i)\b(?:already|earlier|before|previously|yesterday|last)\b`)
+)
+
+// startedNothingNote goes above an answer that says it started work when it started and sent nothing. It is worded so
+// that it stays true when the answer meant work started some other time.
+const startedNothingNote = "**This answer started nothing.** No task or thread was created by it. If you expected one, ask for it again."
+
+// claimsStart reports whether text, outside code fences and quoted lines, says that it is starting work.
+func claimsStart(text string) bool {
+	masked, _ := maskQuoted(text)
+	for _, s := range startClaimRe.FindAllString(masked, -1) {
+		if !earlierRe.MatchString(s) {
+			return true
+		}
+	}
+	return false
+}
+
+// joinParagraphs puts b under a, or returns the one that is not empty.
+func joinParagraphs(a, b string) string {
+	if a == "" || b == "" {
+		return a + b
+	}
+	return a + "\n\n" + b
+}
+
 // splitShortTasks takes the "[task]" blocks out of an answer. It runs after the other blocks are out, so one written
 // inside a thread's brief, a message or a task's request stays part of that text.
 func splitShortTasks(text string) (string, []string) {
