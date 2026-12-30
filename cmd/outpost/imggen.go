@@ -299,7 +299,7 @@ var imageCatalog = []ImageModelDef{
 		Size: 1024, Steps: 20, CFG: 3, Sampler: "euler", Negative: true, ComputeMB: 1300, Tune: GenTune{FlowShift: 5},
 	},
 	{
-		ID: "ovis-image-7b-q4", Label: "Ovis Image 7B (Q4)", Kind: genImage, Untried: true, MinBuild: 563,
+		ID: "ovis-image-7b-q4", Label: "Ovis Image 7B (Q4)", Kind: genImage, MinBuild: 563,
 		About:   "Made for text in pictures, open license. 20 steps. Fits an 8 GB card.",
 		License: "Apache-2.0", LicenseURL: "https://huggingface.co/ATH-MaaS/Ovis-Image-7B",
 		Files: []ImageFileDef{
