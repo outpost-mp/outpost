@@ -229,10 +229,10 @@ func TestOpenRouterModelList(t *testing.T) {
 	if c.tries.Load() != 3 {
 		t.Error("asked again too soon")
 	}
-	if got := OpenRouterEstimate("b/priced", 3000, 300); !near(got, 1000*0.000002+40*0.00001) {
+	if got := OpenRouterEstimate("b/priced", 2000, 300); !near(got, 1000*0.000002+40*0.00001) {
 		t.Error(got)
 	}
-	if got := OpenRouterEstimate("b/priced"+orBatchSuffix, 3000, 0); !near(got, 0.002) || OpenRouterEstimate("none", 3000, 300) != 0 {
+	if got := OpenRouterEstimate("b/priced"+orBatchSuffix, 2000, 0); !near(got, 0.002) || OpenRouterEstimate("none", 3000, 300) != 0 {
 		t.Error(got)
 	}
 	for in, want := range map[string]string{"b/priced": "Priced via OpenRouter", "b/priced" + orBatchSuffix: "Priced via OpenRouter", "q/new": "q/new via OpenRouter", "": "OpenRouter"} {
@@ -356,7 +356,7 @@ func TestPricesAndEstimates(t *testing.T) {
 	if got := UsageCost("claude-sonnet-5-5", 200000, 0, 0, 0); !near(got, 0.2*s.In) {
 		t.Error("a model with one price", got)
 	}
-	if got := EstimateCost("claude-sonnet-5-5", 3000, 300); !near(got, (1000*s.CacheWrite+300*s.Out)/1e6) {
+	if got := EstimateCost("claude-sonnet-5-5", 2000, 300); !near(got, (1000*s.CacheWrite+300*s.Out)/1e6) {
 		t.Error(got)
 	}
 }

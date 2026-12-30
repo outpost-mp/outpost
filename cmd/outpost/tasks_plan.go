@@ -412,7 +412,7 @@ func (c *Controller) planTask(ctx context.Context, t *Task) {
 		repoTok := files * 1200
 		var fix float64
 		if t.Planner == "openrouter" {
-			fix = openRouterEstimate(t.ORModel, (repoTok+3000)*3, (repoTok/2+500)*3)
+			fix = openRouterEstimate(t.ORModel, (repoTok+3000)*charsPerToken, (repoTok/2+500)*3)
 		} else {
 			fix = usageCost(t.ClaudeModel, repoTok+3000, repoTok/2+500, 0, 0)
 		}

@@ -68,7 +68,7 @@ func UsageCost(model string, in, out, cacheW, cacheR int) float64 {
 // EstimateCost gives an upper-bound guess for a call that may write up to maxOut tokens: every one of them (a model's
 // thinking counts among them), and the input at the price of writing it to the cache, which is the highest.
 func EstimateCost(model string, inputChars, maxOut int) float64 {
-	in := inputChars / 3
+	in := inputChars / CharsPerToken
 	return UsageCost(model, 0, maxOut, in, 0)
 }
 

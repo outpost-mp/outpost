@@ -9,6 +9,11 @@ import (
 // ImageTokenChars is a rough cost estimate per image, in prompt characters.
 const ImageTokenChars = 4500
 
+// CharsPerToken is how many characters of a prompt are taken for one token where a spending cap is checked. Prose has
+// three to four, but a list of paths and declarations, such as a project's index, came to little more than two on Claude's
+// current models: a cap must hold for that too.
+const CharsPerToken = 2
+
 type Tool struct {
 	Name        string
 	Description string
