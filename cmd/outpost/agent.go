@@ -87,7 +87,14 @@ func toolCallParseError(err error) bool {
 		return false
 	}
 	s := strings.ToLower(err.Error())
-	return strings.Contains(s, "failed to parse tool call") || (strings.Contains(s, "parse_error") && strings.Contains(s, "tool"))
+	return strings.Contains(s, "failed to parse tool call") || (strings.Contains(s, "parse_error") && strings.Contains(s, "tool")) || droppedToolCall(err)
+}
+
+// droppedToolCall recognises llama-server's "Invalid diff: now finding less tool calls!": it saw a call begin, and could not
+// read the finished one. No tool of that answer has run, because calls run only once the whole answer is there. Unlike other
+// calls that cannot be read, a first one says that the model does call tools, so it is asked again.
+func droppedToolCall(err error) bool {
+	return err != nil && strings.Contains(err.Error(), invalidDiff) && strings.Contains(err.Error(), "tool call")
 }
 
 const toolParseNote = "Your last tool call could not be read: its JSON was cut off or badly escaped, so nothing was done. Keep each tool call short. To change part of a file, use edit_file with just the lines you change. For a new long file, call write_file with only the first part (about 60 lines), then add the rest with append_file in several calls. Avoid long single-line strings. Try again now."

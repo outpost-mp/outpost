@@ -695,7 +695,9 @@ prompt on a CPU) keeps answering its health check and is left alone. Two more ca
 that stops halfway and brings no new word for 5 minutes is ended (the server stays up; a server that cannot say whether it still works gets 10, and requests that offer tools are then left alone), and a llama-server whose health
 check still answers while the part that runs the model has been stuck for 10 minutes is restarted. A llama-server that lost its
 graphics card (a driver update or reset, a laptop that slept) answers every question with "Compute error." from then on: it is
-restarted at the first one, and another node may answer. When someone presses
+restarted at the first one, and another node may answer. The same goes for a server that gives any other internal error (500) to
+everything: after the same error twice in a row the node asks a tiny question of its own, and restarts the server when that fails
+in the same way too. A request that fails while the tiny question is answered keeps its error, and the server stays up. When someone presses
 **Stop** on an answer that had gone quiet, the node checks its server right away and restarts it if it is frozen, so the next
 person does not run into it. An answer that ignores its length limit is cut off there.
 
