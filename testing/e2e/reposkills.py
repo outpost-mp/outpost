@@ -76,6 +76,8 @@ async def run():
         phone = await open_as(viewport={"width": 390, "height": 844}, device_scale_factor=2)
         await phone.goto(url); await phone.wait_for_selector("#pj-skills-wait:not(.hidden)"); await phone.screenshot(path=OUT + "banner-phone.png")
         await phone.click("#pj-skills-wait [data-act=proj-skills]"); await phone.wait_for_selector(".rk-row")
+        shown = await phone.evaluate("() => { const n = document.querySelector('.pset-nav').getBoundingClientRect(), c = document.querySelector('.pset-nav [aria-current]').getBoundingClientRect(); return c.left >= n.left && c.right <= n.right; }")
+        assert shown, "the open section's button is off the side of the row"
         await phone.click("[data-rk=open][data-name=release-notes]"); await phone.wait_for_selector(".rk-file .d-add"); await phone.screenshot(path=OUT + "changed-phone.png")
         over = await phone.evaluate("() => document.querySelector('.pset-body').scrollWidth - document.querySelector('.pset-body').clientWidth")
         assert over <= 0, "the phone dialog is %d px too wide" % over

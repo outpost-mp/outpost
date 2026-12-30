@@ -51,7 +51,7 @@ marked *Download here* they go into that folder instead. vLLM folder models and 
 are left as they are.
 
 Each library row shows the model, how well it **Runs**, its size and where it is stored, when it was last used and
-which nodes hold it. **Load…** is the one button; everything else is under **⋯**, including **Strength** (used to send
+which nodes hold a copy. **Load…** is the one button; everything else is under **⋯**, including **Strength** (used to send
 hard subtasks to the strongest model) and the model's repository. Drag the edge of a column heading to resize it; the
 widths are kept in this browser, and double-clicking an edge goes back to automatic widths.
 

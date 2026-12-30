@@ -359,7 +359,20 @@ function placeTableMenu(d) {
   const below = r.bottom + 4, h = list.offsetHeight;
   list.style.top = (below + h > innerHeight - 8 && r.top - h - 4 > 8 ? r.top - h - 4 : below) + 'px';
 }
-document.addEventListener('toggle', (e) => { const d = e.target; if (d.open && d.closest && d.closest('.table-wrap')) placeTableMenu(d); }, true);
+// A rating's list is wide and opens under its mark: one that would pass the right edge of the window moves left.
+function keepInWindow(d) {
+  const list = d.querySelector(':scope > .rate-list');
+  if (!list || d.closest('.table-wrap.hscroll')) return;
+  list.style.left = '';
+  const r = list.getBoundingClientRect(), over = r.right - (document.documentElement.clientWidth - 8);
+  if (over > 0) list.style.left = `${list.offsetLeft - Math.min(over, Math.max(0, r.left - 8))}px`;
+}
+document.addEventListener('toggle', (e) => {
+  const d = e.target;
+  if (!d.open || !d.closest) return;
+  if (d.closest('.table-wrap')) placeTableMenu(d);
+  if (d.classList.contains('rate-pop')) keepInWindow(d);
+}, true);
 document.addEventListener('scroll', (e) => {
   document.querySelectorAll('.table-wrap.hscroll details[open]').forEach((d) => { if (!(e.target instanceof Node) || !d.contains(e.target)) d.open = false; });
 }, true);

@@ -14,8 +14,9 @@ function pjPanelPref() { try { const v = localStorage.getItem('pj-panel'); retur
 let pjPanelOpen = pjPanelPref() ?? pjWide();
 // Without a saved choice the panel opens only once the project has tasks; an empty one is just empty headings.
 const pjPanelDefault = (id) => pjWide() && (projectTasks(id).length > 0 || (pjConvsFor === id && pjConvs.some(pjIsThread)));
-const pjNoTasks = tasks; // the empty list from before the first answer
-let pjPanelWait = false; // the page was opened before the task list came (a reload): that choice is made when it comes
+// Whether this visit has seen a thread: the panel opens with the first one, however the news of it comes (the task
+// list, the chat list, or the task list of a reload), and not again after ✕.
+let pjHadThreads = false;
 
 // 
 const projectById = (id) => (projects || []).find((p) => p.id === id);
@@ -119,7 +120,7 @@ function projectRoute() {
     pjQuery = ''; pjView = ''; $('pj-find-in').value = '';
     pjConvs = []; pjConvsFor = ''; pjConvSel = ''; chatProject = ''; // the conversation view is opened again for this project
     pjPanelOpen = pjPanelPref() ?? pjPanelDefault(pageArg);
-    pjPanelWait = tasks === pjNoTasks;
+    pjHadThreads = false;
     if (!pjWide()) pjPanelOpen = false; // the phone opens the panel by hand, as a sheet
   }
   if (paneChat) pjConvSel = paneChat;
@@ -153,7 +154,7 @@ async function pjConvsFetch() {
   pjConvsFetching = true;
   try {
     const list = await api('/api/chats?project=' + encodeURIComponent(id));
-    if (page === 'project' && pageArg === id) { const was = pjPanelDefault(id); pjConvs = list; pjConvsFor = id; if (!EMBED && !was && !pjPanelOpen && pjPanelPref() === null) pjPanelOpen = pjPanelDefault(id); /* with its first thread, not again after ✕ */ pjConvSync(); renderProjectPage(); }
+    if (page === 'project' && pageArg === id) { pjConvs = list; pjConvsFor = id; pjConvSync(); renderProjectPage(); }
   } catch (e) { /* offline: the list stays as it was */ }
   pjConvsFetching = false;
   const again = pjConvsAgain; pjConvsAgain = false;
@@ -750,8 +751,8 @@ function pjArtsArrows() {
 }
 
 function renderProjectPage() {
-  if (pjPanelWait && tasks !== pjNoTasks) { pjPanelWait = false; if (pjPanelPref() === null && pjPanelDefault(pageArg)) pjPanelOpen = true; }
   if (page !== 'project') return;
+  if (!pjHadThreads && pjPanelDefault(pageArg)) { pjHadThreads = true; if (!EMBED && pjPanelPref() === null) pjPanelOpen = true; }
   const p = projectById(pageArg);
   $('pj-wrap').classList.toggle('panel-open', pjPanelOpen);
   pjPaneChrome();
@@ -795,7 +796,7 @@ function pjPauseBanner(p) {
   const ts = projectTasks(p.id), held = ts.filter((t) => t.status === 'interrupted' && t.project_paused).length;
   const busy = ts.filter((t) => WORKING.includes(t.status)).length;
   const edit = pjCanEdit(p), pid = esc(p.id);
-  const said = [`Paused by ${p.paused_by ? esc(p.paused_by) : 'you'} ${esc(ago(p.paused_at))}.</b> Nothing starts on its own.`,
+  const said = [`Paused by ${p.paused_by ? esc(p.paused_by) : 'you'} ${srvNow() - new Date(p.paused_at) < 60000 ? 'just now' : esc(ago(p.paused_at))}.</b> Nothing starts on its own.`,
     busy ? `${busy} task${busy === 1 ? ' is' : 's are'} still finishing a step.` : held ? `${held} task${held === 1 ? ' waits' : 's wait'} for Resume.` : ''].join(' ');
   setHTML('pj-paused', `<span aria-hidden="true">⏸</span><span><b>${said}</span><span class="spacer"></span>${edit && busy ? `<button class="small" data-act="proj-pause-now" data-id="${pid}" title="Drop the step under way; it is done again on Resume">Stop it now</button>` : ''}${edit ? `<button class="small primary" data-act="proj-resume" data-id="${pid}">Resume</button>` : ''}`);
 }
@@ -1145,6 +1146,13 @@ function pjSetSection(sec) {
   body.querySelectorAll('[data-psec]').forEach((b) => { if (b.dataset.psec === sec) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
   body.querySelectorAll('[data-sec]').forEach((d) => d.classList.toggle('hidden', d.dataset.sec !== sec));
   body.querySelector('.pset-body').scrollTop = 0;
+  pjShowSection();
+}
+// On a phone the sections are one row that scrolls sideways: the open one must show.
+function pjShowSection() {
+  const nav = $('pj-set-body').querySelector('.pset-nav'), cur = nav.querySelector('[aria-current]');
+  const n = nav.getBoundingClientRect(), c = cur.getBoundingClientRect();
+  nav.scrollLeft += Math.max(0, c.right - n.right + 10) + Math.min(0, c.left - n.left - 10);
 }
 // A saved token or key is never shown: its row says that there is one, and Replace opens an empty box.
 // Remove puts "-" in the box, which the controller takes as "forget it" when the dialog is saved.
@@ -1277,6 +1285,7 @@ function openPjSettings(id = pageArg, focus, section) {
   }).catch(() => {});
   pjSetSection(focus ? 'general' : section || 'general');
   openModal('modal-pj-settings');
+  pjShowSection(); // again now that the dialog can be measured
   pjCiServer(p.id);
   pjAlways(p.id);
   rkLoad(p.id);
