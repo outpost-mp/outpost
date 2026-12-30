@@ -115,6 +115,7 @@ func benchNode(t *testing.T) (s *startNode, runs func() []int) {
 	t.Helper()
 	fakeDRM(t, []map[string]string{{"vendor": "0x1002", "mem_info_vram_total": "17179869184"}})
 	s = newStartNode(t)
+	s.hello() // the card is noted now: a timing says hello when it ends, and that one must not write after the test
 	s.rt.Variant = "linux-x64-vulkan"
 	s.script("llama-bench", `echo $$ >> "$d/bench"; while [ ! -e "$d/go" ]; do sleep 0.05; done; echo '[{"n_gen":32,"avg_ts":20}]'`)
 	s.model("little", "little.gguf")
