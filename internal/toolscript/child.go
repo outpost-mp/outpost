@@ -160,7 +160,9 @@ func RunChild(ctx context.Context, argv []string, src string, tools []Tool, call
 		if ctx.Err() != nil {
 			return fail("stopped")
 		}
-		return fail("Error: the script could not be started.")
+		// It started, and ended or stopped reading before it had the request: the loop below says how it ended, as
+		// it does for a child that ends a moment later.
+		_ = cmd.Process.Kill()
 	}
 
 	timer := time.NewTimer(lim.MaxCompute + childSlack)
