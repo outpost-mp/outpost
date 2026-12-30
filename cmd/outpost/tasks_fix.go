@@ -195,8 +195,9 @@ func (c *Controller) testAndFix(ctx context.Context, t *Task) {
 				return
 			}
 		}
+		ran := fmt.Sprintf("`%s` on %s", clip(oneLine(testCmd), 200), c.nodeLabel(node))
 		t.mu.Lock()
-		t.TestOutput = output
+		t.TestOutput, t.TestRan = output, ran
 		t.mu.Unlock()
 		if passed {
 			t.mu.Lock()

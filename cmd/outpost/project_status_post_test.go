@@ -137,3 +137,51 @@ func TestStatusPostThreadsOnlyDropsTasks(t *testing.T) {
 		t.Fatalf("a task report may carry on: %v", asks)
 	}
 }
+
+// The summary is about everything that waits for the owner, not only what is on the list.
+func TestStatusPostNamesWhatWaitsFromBefore(t *testing.T) {
+	c, p, main, _, _ := projectWithThreads(t)
+	old := &Task{ID: "t-old", Owner: main.Owner, ProjectID: p.ID, ChatID: main.ID, Title: "Add median to old_notes.txt", Status: "awaiting_approval", Created: time.Now()}
+	done := &Task{ID: "t-done", Owner: main.Owner, ProjectID: p.ID, ChatID: main.ID, Title: "Write the docs", Status: "done", Created: time.Now()}
+	c.mu.Lock()
+	c.tasks[old.ID], c.tasks[done.ID] = old, done
+	c.mu.Unlock()
+	post := c.statusPostFor(main.ID, []threadReport{{id: done.ID, task: done}})
+	want := `Still waiting for you from before: "Add median to old_notes.txt".`
+	if post.Summary != want || post.Needs != 0 || len(post.Items) != 1 {
+		t.Fatalf("%q, %d need, %d items", post.Summary, post.Needs, len(post.Items))
+	}
+	if !strings.Contains(post.modelNote(), want) {
+		t.Error("the model is not told: ", post.modelNote())
+	}
+	// Once it is on the list it is counted there, and not named a second time.
+	post = c.statusPostFor(main.ID, []threadReport{{id: old.ID, task: old}})
+	if post.Summary != "One thing needs you." || post.Waiting != "" {
+		t.Errorf("%q %q", post.Summary, post.Waiting)
+	}
+}
+
+func TestStripMarksKeepsNames(t *testing.T) {
+	for in, want := range map[string]string{
+		"Removed old_notes.txt.": "Removed old_notes.txt.", "_Done_ now": "Done now", "__init__.py is fixed": "__init__.py is fixed",
+		"**__Bold__** and _two words_.": "Bold and two words.", "## `a_b` > c": " a_b  c",
+	} {
+		if got := stripMarks(in); got != want {
+			t.Errorf("%q: %q", in, got)
+		}
+	}
+}
+
+// A model that reads the owner's "plan first" above the built work is told that they approved the plan, and that
+// Outpost ran the tests itself.
+func TestTaskDigestSaysApprovedAndTested(t *testing.T) {
+	task := &Task{ID: "t1", Title: "CLI", Status: "done", Round: 1, TestStatus: "passed", TestRan: "`python3 -m unittest` on node1"}
+	got := taskDigest(task, task.ID, task.Title, task.Status)
+	if strings.Contains(got, "approved") || !strings.Contains(got, "Outpost ran the tests itself (`python3 -m unittest` on node1), and they passed.") {
+		t.Error(got)
+	}
+	task.addMsg(TaskMessage{Role: "event", Kind: "event", Text: planApprovedEvent + "."})
+	if got = taskDigest(task, task.ID, task.Title, task.Status); !strings.Contains(got, "approved it, and only then was it built") {
+		t.Error(got)
+	}
+}

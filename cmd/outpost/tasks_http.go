@@ -842,6 +842,9 @@ func (c *Controller) handleApproveTask(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 
+// planApprovedEvent starts the line that a task's conversation gets when a person approves its plan (taskDigest reads it).
+const planApprovedEvent = "You approved the plan"
+
 // approveOpts is one approval of a waiting plan.
 type approveOpts struct {
 	CapUSD      float64 // 0 keeps the task's cap
@@ -882,7 +885,7 @@ func (c *Controller) approvePlan(t *Task, o approveOpts) (int, string) {
 		t.AutoModels, t.KeepModels, t.ModelCapGB = o.AutoModels, o.KeepModels, o.ModelCapGB
 	}
 	t.ModelSwaps = nil // a new round picks again
-	ev := "You approved the plan"
+	ev := planApprovedEvent
 	if o.Via != "" {
 		ev += " " + o.Via
 	}

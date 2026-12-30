@@ -144,6 +144,7 @@ type Task struct {
 	TestStatus   string          `json:"test_status"`            // "" | passed | failing | skipped
 	CompileOnly  bool            `json:"compile_only,omitempty"` // skipped: only compileCheck ran, and it succeeded
 	TestOutput   string          `json:"test_output,omitempty"`
+	TestRan      string          `json:"test_ran,omitempty"`     // the command of the last test run and the node it ran on
 	BuildStatus  string          `json:"build_status,omitempty"` // "" | passed | failed | skipped
 	BuildOutput  string          `json:"build_output,omitempty"`
 	Artifacts    []Artifact      `json:"artifacts,omitempty"`

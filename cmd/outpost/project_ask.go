@@ -353,15 +353,18 @@ func foldReport(msgs []ChatMsg, msg *ChatMsg) {
 	}
 	if s := strings.TrimSpace(strings.Join(rest, "\n")); s != "" {
 		post.Summary = s
+		if post.Waiting != "" { // the model's sentence does not take the place of what Outpost knows
+			post.Summary += "\n\n" + post.Waiting
+		}
 	}
 	msg.Status = &post
 }
 
 // lineFor finds the item that a line like "- Title: what came of it" is about.
 func (p *StatusPost) lineFor(ln string) (int, string) {
-	ln = strings.TrimSpace(mdMarkRe.ReplaceAllString(mdLinkRe.ReplaceAllString(listMarkRe.ReplaceAllString(strings.TrimSpace(ln), ""), "$1"), ""))
+	ln = strings.TrimSpace(stripMarks(mdLinkRe.ReplaceAllString(listMarkRe.ReplaceAllString(strings.TrimSpace(ln), ""), "$1")))
 	for i, si := range p.Items {
-		title := strings.TrimSpace(mdMarkRe.ReplaceAllString(si.Title, ""))
+		title := strings.TrimSpace(stripMarks(si.Title))
 		rest, ok := cutFold(strings.TrimLeft(ln, `"'“ `), title)
 		if !ok || title == "" {
 			continue

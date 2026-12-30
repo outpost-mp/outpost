@@ -489,7 +489,13 @@ func (c *Controller) tellKnown(mainID string, si StatusItem, qs []Question, all 
 	}
 	post := &StatusPost{Summary: "Nothing needs you right now.", Items: []StatusItem{si}}
 	go c.postWhenFree(mainID, func() *ChatMsg {
-		return &ChatMsg{Text: b.String(), Status: post, Known: all[0]}
+		now := *post
+		if ch := c.getChat(mainID); ch != nil {
+			if p := c.getProject(ch.projectID()); p != nil {
+				c.addWaiting(&now, p, c.chatOwnerOf(mainID))
+			}
+		}
+		return &ChatMsg{Text: b.String(), Status: &now, Outside: now.outside, Known: all[0]}
 	})
 }
 
