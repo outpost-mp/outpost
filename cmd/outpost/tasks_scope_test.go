@@ -241,7 +241,7 @@ func TestAgentRunsWithoutTheJobFolderCd(t *testing.T) {
 			t.Errorf("%s: %q", id, got)
 		}
 	}
-	if got := run("job_0a1", "cat /etc/passwd"); got != scopeRefusal("/etc/passwd") || len(r.cmds) != n {
+	if got := run("job_0a1", "cat /etc/passwd"); got != scopeRefusal("cat /etc/passwd", "/etc/passwd") || len(r.cmds) != n {
 		t.Errorf("%q", got)
 	}
 }

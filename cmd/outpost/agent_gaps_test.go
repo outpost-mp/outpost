@@ -343,7 +343,7 @@ func TestTheActivityLineOfAnAgent(t *testing.T) {
 		{"run", `{"command":"make"}`, "exit code 0\nOK", "running make", "Ran make: ", "ok"},
 		{"run", `{"command":"make"}`, "exit code 2\nno", "running make", "Ran make: ", "bad"},
 		{"run", `{"command":"rm x"}`, commandDeclined, "running rm x", "Skipped rm x (not approved)", "warn"},
-		{"run", `{"command":"cat /etc/x"}`, scopeRefusal("/etc/x"), "running cat /etc/x", "Skipped cat /etc/x (outside the project)", "warn"},
+		{"run", `{"command":"cat /etc/x"}`, scopeRefusal("cat /etc/x", "/etc/x"), "running cat /etc/x", "Skipped cat /etc/x (outside the project)", "warn"},
 		{"edit_file", `{"path":"a.py"}`, "error: no match", "editing a.py", "Edited a.py (error: no match)", "bad"},
 		{"browse", `{"target":"index.html"}`, "fine", "opening index.html in a browser", "Opened index.html in a browser", "ok"},
 		{"ask_user", `{}`, "x", "waiting for your answer", "Asked you a question", "ok"},

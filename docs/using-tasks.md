@@ -307,7 +307,7 @@ round, and nothing runs when a file is written.
 **When the tests fail**, the planner gets its fix rounds (3 unless changed). Each round sees the test output and
 which files earlier rounds changed, and your request in your own words, and works as an agent (below). It treats the tests as the
 specification and only edits a test that is clearly wrong or expects something you did not ask for. When it changes a test, the task's log says so.
-A round that changes no file is reminded once to make the change. When the plan makes a web app and it does not start, that gets
+A round that changes no file is reminded once to make the change. Half way through its tool calls or time it is told to write its best fix, and a round that is stopped with nothing written (the same call over and over, out of calls or out of time) gets one short last turn to write it. What a round says at its end is given to the next round, and to a follow-up if the tests still fail. With a local planner, a round that still changed nothing because it was stopped or cut off does not end the fixing: the rounds that are left still run. When the plan makes a web app and it does not start, that gets
 fix rounds too, even if the tests pass (unless the node lacks a package it needs, or the port is taken).
 Where the fix is one request with no tools, a file too large to be in that request is left as it is, also
 if the answer contains a new version of it, and the task log says so. If the answer of a model on your nodes reaches its length limit before it changed a file, it is asked up to twice more to do the change in smaller steps; a round that still changes nothing for that reason, or because it ran out of time, does not stop the rounds that are left. (With a paid planner such a round ends the fixing, because another one costs money.)
@@ -352,7 +352,7 @@ continues with whatever it changed. Investigations a plan would run side by side
   unless the call says `"shrink": true`.
 - **`run`** executes a command on an exec-enabled node with a fresh copy of the project, on a node
   that has the tools the command names (see the Nodes page). Nothing persists between runs, so the
-  agent chains steps with `&&`. A command that names a folder outside the project (`/tmp`, `../`) is not run; a
+  agent chains steps with `&&`. A command that names a folder outside the project (`/tmp`, `../`) is not run (regular expressions and comments in `node -e` code are not read as folders); a
   leading `cd` into the folder of one of this task's earlier runs is left out and the rest runs. With no node that runs commands the agent is told so and reads the code instead.
 - **`browse`** opens a page of the project in headless Chromium on an exec node and returns it as text: every
   link, button and field has a number in square brackets, plus the console errors and failed requests. The agent
