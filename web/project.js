@@ -29,9 +29,12 @@ function projectGroup(t) {
   if (ACTIVE.includes(t.status) || resuming(t)) return 'working';
   return t.resolved ? 'resolved' : 'idle';
 }
+// What a project's card counts: what its Threads pane lists. The controller counts the threads; the tasks that
+// belong to none of them are added here.
 function projectCounts(id) {
-  const c = { waiting: 0, working: 0, idle: 0, resolved: 0 };
-  projectTasks(id).forEach((t) => { c[projectGroup(t)]++; });
+  const n = (projectById(id) || {}).threads || {}, ids = new Set(n.ids || []);
+  const c = { waiting: n.waiting || 0, working: n.working || 0, idle: n.idle || 0, resolved: n.resolved || 0 };
+  projectTasks(id).filter((t) => !ids.has(t.chat_id)).forEach((t) => { c[projectGroup(t)]++; });
   return c;
 }
 
@@ -52,7 +55,7 @@ function renderProjects() {
   const pq = fold(pjListQ.trim()), shownP = all.length < PJ_FILTER_MIN ? all : all.filter((p) => (!pq || fold(p.name).includes(pq)) && (pjListChip === 'all' || projectCounts(p.id)[pjListChip] > 0));
   const cards = shownP.map((p) => {
     const c = projectCounts(p.id);
-    const ts = projectTasks(p.id), last = ts.reduce((m, t) => (t.updated > m ? t.updated : m), '');
+    const ts = projectTasks(p.id), last = ts.reduce((m, t) => (new Date(t.updated) > new Date(m) ? t.updated : m), (p.threads && p.threads.active) || 0);
     const pills = [c.waiting ? `<span class="pill pj-needs">${c.waiting} need${c.waiting === 1 ? 's' : ''} you</span>` : '', c.working ? `<span class="pill pj-work">${c.working} working</span>` : '',
       c.idle ? `<span class="pill">${c.idle} idle</span>` : '', c.resolved ? `<span class="pill">${c.resolved} resolved</span>` : ''].join('');
     return `<div class="pj-card-wrap ${ctxProjId === p.id ? 'menu-open' : ''}" data-proj="${esc(p.id)}"><a class="pj-card pj-card-link" href="#/projects/${esc(p.id)}" aria-keyshortcuts="Shift+F10 F2 Delete"><span class="pj-card-name" dir="auto">${p.pinned ? '<span class="pin-mark" aria-label="Pinned"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-pin"/></svg></span>' : ''}▤ ${esc(p.name)}</span>
@@ -1007,7 +1010,7 @@ window.addEventListener('message', (e) => {
     $('pj-frame').dataset.chat = pageArg + '/' + e.data.thread; // already showing it: no reload
     location.replace(`#/projects/${pageArg}/pane/${e.data.thread}`);
     pjConvsFetch();
-  } else if (typeof e.data.go === 'string' && /^#\//.test(e.data.go)) location.hash = e.data.go;
+  } else if (typeof e.data.go === 'string' && /^#\//.test(e.data.go)) { location.hash = e.data.go; if (typeof e.data.say === 'string') toast(e.data.say); }
   else if (typeof e.data.show === 'string') pjShowMsg(e.data.show);
   else if (e.data.changed && page === 'project') pjConvsFetch();
 });

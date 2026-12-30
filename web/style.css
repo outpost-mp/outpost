@@ -3165,7 +3165,7 @@ html.fv-right .fv.beside { left: calc(100vw - var(--fv-w)); }
 /* ---- Project chat polish (2026-12-30) ---- */
 /* A narrow message box with nothing but +, Dictate, the model and Send (the project chat and its threads) is one row:
    the model keeps its own width instead of being stretched over a row of its own. Files or a skill bring the wrap back. */
-@container compose (min-width: 300px) and (max-width: 620px) {
+@container compose (min-width: 270px) and (max-width: 620px) {
   .chat-bar:has(#pj-mode.hidden):has(#chat-chips:empty) { flex-wrap: nowrap; }
   .chat-bar:has(#pj-mode.hidden):has(#chat-chips:empty)::before { content: none; }
 }
