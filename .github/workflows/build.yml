@@ -79,10 +79,11 @@ jobs:
           grep -aF "OUTPOST_BUILD_INFO|$V|" dist/outpost-$V/bin/outpost-linux-amd64 >/dev/null
       - name: Is this commit already a release?
         id: tagged
-        # A hand-run or a re-run on an already released commit must not mint another version from it.
+        # A hand-run or a re-run on an already released commit, or on one older than a release, must not mint another
+        # version from it: it would be a newer number on the same or older code.
         run: |
-          if git tag --points-at "$GITHUB_SHA" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
-            echo "done=yes" >> "$GITHUB_OUTPUT"; echo "This commit is already released; not publishing again."
+          if git tag --contains "$GITHUB_SHA" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "done=yes" >> "$GITHUB_OUTPUT"; echo "This commit is already in a release; not publishing again."
           fi
       - name: Make the draft release (once per version)
         id: draft
