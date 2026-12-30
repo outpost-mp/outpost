@@ -35,11 +35,12 @@ func TestHeldRefusalNamesTheReason(t *testing.T) {
 }
 
 // A node's model that says it starts a task and writes no block is asked once more, and the second answer's block
-// starts the task. A second answer without one leaves the first, with the line that says nothing was started.
+// starts the task. When that has none either, Outpost starts it with the owner's own words.
 func TestProjectChatAsksAgainWhenNothingStarted(t *testing.T) {
 	for name, second := range map[string]string{
-		"block":    "Starting a task to delete old_notes.txt.\n[start task]\nDelete old_notes.txt\n[/start task]",
-		"no block": "I'm starting a task now.",
+		"block":         "Starting a task to delete old_notes.txt.\n[start task]\nDelete old_notes.txt\n[/start task]",
+		"no block":      "I'm starting a task now.",
+		"takes it back": "It is gone already, so nothing is to do.",
 	} {
 		t.Run(name, func(t *testing.T) {
 			g := newChatRig(t)
@@ -75,8 +76,14 @@ func TestProjectChatAsksAgainWhenNothingStarted(t *testing.T) {
 				if len(m.Threads) != 1 || strings.Contains(m.Text, startedNothingNote) || !strings.Contains(m.Note, askedAgainNote) {
 					t.Fatalf("%+v", m)
 				}
-			} else if len(m.Threads) != 0 || !strings.HasPrefix(m.Text, startedNothingNote) || strings.Contains(m.Note, askedAgainNote) {
-				t.Fatalf("%+v", m)
+			} else if name == "takes it back" {
+				if len(m.Threads) != 0 || !strings.HasPrefix(m.Text, startedNothingNote) {
+					t.Fatalf("%+v", m)
+				}
+			} else if len(m.Threads) != 1 || strings.Contains(m.Text, startedNothingNote) || m.Note != ownWordsNote {
+				t.Fatalf("%+v", m) // still none: Outpost starts it with the owner's words
+			} else if tk := threadTask(t, c, m.Threads[0]); tk.Prompt != "delete old_notes.txt" {
+				t.Errorf("request %q", tk.Prompt)
 			}
 		})
 	}

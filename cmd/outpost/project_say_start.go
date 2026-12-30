@@ -44,9 +44,9 @@ func (c *Controller) mayAskAgain(chatID, text string) bool {
 	return len(ids)+len(tasks) == 0
 }
 
-// askNodeAgain asks a node's model once more, without tools. It returns "" when the answer still starts nothing, or
-// when no node could give one.
-func (c *Controller) askNodeAgain(ctx context.Context, chatID, pref string, hist []ChatMessage, first string) string {
+// askNodeAgain asks a node's model once more, without tools. again is "" when the answer still starts nothing; said is
+// that answer, "" when no node could give one.
+func (c *Controller) askNodeAgain(ctx context.Context, chatID, pref string, hist []ChatMessage, first string) (again, said string) {
 	var want func(string) bool
 	for _, m := range hist {
 		if len(m.Images) > 0 {
@@ -56,20 +56,20 @@ func (c *Controller) askNodeAgain(ctx context.Context, chatID, pref string, hist
 	node, err := c.acquireChatNode(ctx, chatID, pref, want, errNoVisionChat, chatWait)
 	if err != nil {
 		log.Printf("chat %s: the model was not asked again: %v", chatID, explainErr(err))
-		return ""
+		return "", ""
 	}
 	defer c.releaseNode(node)
 	ctxTok := c.nodeCtx(node)
 	maxOut := min(projectChatOut, ctxTok/2)
-	again := append(append([]ChatMessage(nil), hist...),
+	msgs := append(append([]ChatMessage(nil), hist...),
 		ChatMessage{Role: "assistant", Content: clip(first, sayStartClip)}, ChatMessage{Role: "user", Content: sayStartAgain})
-	out, err := c.runInferenceJob(ctx, node, InferenceSpec{Messages: fitHistory(again, (ctxTok-maxOut)*3), Params: InferenceParams{MaxTokens: maxOut}}, "Project chat", projectChatMax)
+	out, err := c.runInferenceJob(ctx, node, InferenceSpec{Messages: fitHistory(msgs, (ctxTok-maxOut)*3), Params: InferenceParams{MaxTokens: maxOut}}, "Project chat", projectChatMax)
 	if err != nil {
 		log.Printf("chat %s: the model was not asked again: %v", chatID, explainErr(err))
-		return ""
+		return "", ""
 	}
 	owner, _ := c.ownerAsk(chatID)
-	return startingAnswer(owner, out.Text)
+	return startingAnswer(owner, out.Text), out.Text
 }
 
 // startingAnswer is the second answer when it can be used: it holds a block that starts something.

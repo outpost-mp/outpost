@@ -410,6 +410,7 @@ func (c *Controller) planTask(ctx context.Context, t *Task) {
 			t.addMsgLocked(TaskMessage{Role: "event", Kind: "event", Text: "Started on its own: the project conversation asked for this work. Stop it any time."})
 			t.mu.Unlock()
 			t.logf("info", "Plan ready: %d subtasks; started on its own (from the project conversation).", len(plan.Subtasks))
+			c.stopReplacedPlans(t)
 			c.spendRename(t.ID, renamed) // does nothing without a new name
 			c.startTask(t, c.execTask)
 			return
@@ -420,6 +421,7 @@ func (c *Controller) planTask(ctx context.Context, t *Task) {
 		t.addMsgLocked(TaskMessage{Role: "event", Kind: "event", Text: "Before you approve: " + ownerHold + "."})
 	}
 	t.mu.Unlock()
+	c.stopReplacedPlans(t)
 	c.spendRename(t.ID, renamed)
 	c.notifyTask(t, "plan", fmt.Sprintf("Plan ready with %d subtasks. Review it and approve to start.", len(plan.Subtasks)))
 	t.logf("info", "Plan ready: %d subtasks. Review it and approve to start.", len(plan.Subtasks))

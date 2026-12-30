@@ -32,7 +32,7 @@ const unreadBlockNote = "**Outpost could not read a block in this answer, so not
 // startClaimRe is an answer saying that it is starting work: "I started a task to …", "Starting one task to cover
 // both". English only. A sentence about earlier work ("I already started a task") is not one.
 var (
-	startClaimRe = regexp.MustCompile(`(?im)(?:\bI(?:['’](?:ve|m)| have| am)?(?: (?:just|now))? |(?:^|[.!?:] +)(?:\*\*)?(?:(?:ok|okay|sure|done)[,.!] +)?)` +
+	startClaimRe = regexp.MustCompile(`(?im)(?:\b(?:I(?:['’](?:ve|m)| have| am)?|Outpost(?: has)?)(?: (?:just|now))? |(?:^|[.!?:] +)(?:\*\*)?(?:(?:ok|okay|sure|done)[,.!] +)?)` +
 		`(?:started|starting|created|creating|opened|opening|queued|queuing|launched|launching|kicked off|kicking off) ` +
 		`(?:a|an|one|two|three|another|the|\d) (?:(?:new|single|separate|follow-up|research) )?(?:task|thread|research)s?\b[^.!?\n]*`)
 	earlierRe = regexp.MustCompile(`(?i)\b(?:already|earlier|before|previously|yesterday|last)\b`)

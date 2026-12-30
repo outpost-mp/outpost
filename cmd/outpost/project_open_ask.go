@@ -225,9 +225,10 @@ type ownOrder struct {
 
 // orderRe: a sentence that gives work, by its verb. Verbs that also pick a choice ("use JSON", "keep it") are left out,
 // and so is "do it".
-var orderRe = regexp.MustCompile(`(?i)(?:^|[:;]\s+)(?:(?:please|pls|now|then|next|also|and|ok(?:ay)?|first(?:ly)?|second(?:ly)?|third(?:ly)?|finally|separately|(?:can|could|would|will) you|i(?:['’]d| would) like (?:you )?to|i (?:want|need) (?:you )?to|let['’]?s)[\s,:]+)*` +
-	`(?:add|build|change|check|clean|compare|convert|create|delete|document|extend|find|fix|handle|implement|improve|investigate|make|merge|move|plan|port|refactor|remove|rename|replace|review|rewrite|speed|split|support|test|turn|update|write)\b` +
-	`|\b(?:must|should|shall|needs? to|has to|have to)\b`)
+var orderRe = regexp.MustCompile(orderVerbPat + `|(?i:\b(?:must|should|shall|needs? to|has to|have to)\b)`)
+
+const orderVerbPat = `(?i:(?:^|[:;]\s+)(?:(?:please|pls|now|then|next|also|and|ok(?:ay)?|first(?:ly)?|second(?:ly)?|third(?:ly)?|finally|separately|(?:can|could|would|will) you|i(?:['’]d| would) like (?:you )?to|i (?:want|need) (?:you )?to|let['’]?s)[\s,:]+)*` +
+	`(?:add|build|change|check|clean|compare|convert|create|delete|document|extend|find|fix|handle|implement|improve|investigate|make|merge|move|plan|port|refactor|remove|rename|replace|review|rewrite|speed|split|support|test|turn|update|write)\b)`
 
 func newOrder(self convo, all []convo, mainID string) (o ownOrder) {
 	for _, m := range slices.Backward(self.msgs) {

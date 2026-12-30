@@ -721,7 +721,7 @@ func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *proj
 	case err != nil:
 		return ProjectChatMsg{Who: who, Error: explainErr(err), Cost: cost, Reads: pr.Notes, Held: joinNotes(files.note(), pr.held)}
 	}
-	askedAgain := false
+	askedAgain, own := false, ""
 	if c.mayAskAgain(pc.chatID, text) { // step holds a paid model to the spending caps
 		sys := system
 		if webOn {
@@ -736,6 +736,8 @@ func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *proj
 			log.Printf("project chat: the model was not asked again: %v", explainErr(aerr))
 		case startingAnswer(last, r.Text) != "":
 			resp, text, askedAgain = r, startingAnswer(last, r.Text), true
+		default:
+			text, own = c.startOwnWords(pc.chatID, text, r.Text)
 		}
 	}
 	if ws.problem != "" {
@@ -749,6 +751,9 @@ func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *proj
 	guardEmptyAnswer(&msg, 0)
 	if askedAgain {
 		msg.Note = joinNotes(msg.Note, askedAgainNote)
+	}
+	if len(msg.Threads) > 0 {
+		msg.Note = joinNotes(msg.Note, own)
 	}
 	if isCloudPlanner(planner) {
 		if msg.Error != "" || strings.TrimSpace(msg.Text) == "" {
@@ -815,6 +820,10 @@ func (c *Controller) projectBlocks(p *Project, chatID, text string, scope offerS
 	owner, _ := c.ownerAsk(chatID)
 	asks, saidStart := dropSaidStarts(asks)
 	asks, threads, sends, rq, copied := dropTemplates(owner, asks, threads, sends, rq)
+	apart := ""
+	if len(threads)+len(sends)+len(scheds) == 0 && rq == "" && c.isMainChat(chatID) {
+		asks, apart = tasksApart(owner, asks)
+	}
 	asks, threads, alsoNow := notAlsoNow(owner, scheds, asks, threads)
 	asks, threads, routed := c.routeBlocks(chatID, asks, threads)
 	cards, noSchedule := scheduleCards(scheds, scope.own, tainted)
@@ -836,7 +845,7 @@ func (c *Controller) projectBlocks(p *Project, chatID, text string, scope offerS
 		}
 	}
 	reply, offer := c.takeOffer(reply, scope)
-	msg := ProjectChatMsg{Text: reply, Offer: offer, Note: joinNotes(routed, saidStart), Schedules: cards}
+	msg := ProjectChatMsg{Text: reply, Offer: offer, Note: joinNotes(joinNotes(routed, saidStart), apart), Schedules: cards}
 	if rq != "" {
 		if c.projectWebOn() {
 			msg.research = rq
