@@ -7,7 +7,6 @@ package main
 
 import (
 	"encoding/json"
-	"io"
 	"log"
 	"net/http"
 	"path/filepath"
@@ -109,7 +108,7 @@ func (c *Controller) handleCreateGroup(w http.ResponseWriter, r *http.Request) {
 		Name  string `json:"name"`
 		Color string `json:"color"`
 	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&req); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&req); err != nil {
 		writeJSON(w, 400, map[string]string{"error": msgBadRequest})
 		return
 	}
@@ -159,7 +158,7 @@ func (c *Controller) handleUpdateGroup(w http.ResponseWriter, r *http.Request) {
 		Color    *string `json:"color"`
 		Position *int    `json:"position"`
 	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&req); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&req); err != nil {
 		writeJSON(w, 400, map[string]string{"error": msgBadRequest})
 		return
 	}
@@ -302,7 +301,7 @@ func (c *Controller) handleChatMeta(w http.ResponseWriter, r *http.Request) {
 		// Pinned keeps a project thread at the top of the Threads pane; resolving it unpins it.
 		Pinned *bool `json:"pinned"`
 	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&req); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&req); err != nil {
 		writeJSON(w, 400, map[string]string{"error": msgBadRequest})
 		return
 	}
@@ -386,7 +385,11 @@ func (c *Controller) handleChatMeta(w http.ResponseWriter, r *http.Request) {
 	if req.Project != nil && ch.ProjectID != *req.Project {
 		movedFrom = ch.ProjectID
 		ch.ProjectID = *req.Project
-		ch.ParentID, ch.Resolved, ch.Pinned = "", false, false // only a thread whose project chat is gone gets here with any
+		if ch.ParentID != "" { // only a thread whose project chat is gone gets here with one
+			c.chatMu.Lock() // chatRoomLocked reads it under this one
+			ch.ParentID, ch.Resolved, ch.Pinned = "", false, false
+			c.chatMu.Unlock()
+		}
 		if ch.ProjectID != "" {
 			ch.Archived = false // a project conversation is never archived
 		}
@@ -455,7 +458,7 @@ func (c *Controller) handleArchiveOlder(w http.ResponseWriter, r *http.Request) 
 	var req struct {
 		Days int `json:"days"`
 	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 4<<10)).Decode(&req); err != nil || req.Days < 1 || req.Days > 3650 {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&req); err != nil || req.Days < 1 || req.Days > 3650 {
 		writeJSON(w, 400, map[string]string{"error": "give a number of days from 1 to 3650"})
 		return
 	}

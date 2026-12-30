@@ -12,7 +12,7 @@ const maxProjectEvents = 60
 // the messages, so a change never happens silently. Old binaries ignore the field.
 type ProjectEvent struct {
 	At   time.Time `json:"at"`
-	Kind string    `json:"kind"` // instructions | planner | memory | upload
+	Kind string    `json:"kind"` // instructions | planner | memory | upload | git
 	Text string    `json:"text"`
 }
 

@@ -244,6 +244,7 @@ type Chat struct {
 	// opinionOutside: the answer being written has an opinion that saw text from outside. The marked answer it is about has
 	// left the conversation, so chatOutside asks this as well.
 	opinionOutside bool
+	delivering     bool   // somebody is waiting to deliver Queued
 	answerNode     string // the model choice of the answer being written, also one for this message only; memory only
 	deleted        bool   // set when the chat is removed: saveLocked then does nothing
 	sender         string // who last posted to this chat's routes (recall.go); memory only
@@ -1912,7 +1913,7 @@ func (c *Controller) chatRoomLocked(owner string, thread bool) error {
 	}
 	n := 0
 	for _, ch := range c.chats {
-		if ch.Owner != owner || ch.ParentID != "" { // both set once, when the chat is made
+		if ch.Owner != owner || ch.ParentID != "" { // ParentID changes only under chatMu (handleChatMeta), Owner never
 			continue
 		}
 		archived := false

@@ -14,7 +14,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log"
 	"net/http"
 	"os"
@@ -180,7 +179,7 @@ func (c *Controller) handleProjectChat(w http.ResponseWriter, r *http.Request) {
 		Text string `json:"text"`
 		Mode string `json:"mode"` // "" (ask) | task
 	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&req); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&req); err != nil {
 		writeJSON(w, 400, map[string]string{"error": msgBadRequest})
 		return
 	}
@@ -359,15 +358,21 @@ func (c *Controller) handleNewChatTask(w http.ResponseWriter, r *http.Request) {
 	} else {
 		ch.Node = "auto"
 	}
+	// A thread has its parent before anyone can see it: a chat of a project without one passes for the project chat.
+	if p != nil {
+		if main := p.mainChatFor(ch.Owner); main != "" && c.getChat(main) != nil {
+			ch.ParentID = main
+		}
+	}
 	c.chatMu.Lock()
-	if err := c.chatRoomLocked(ch.Owner, false); err != nil {
+	if err := c.chatRoomLocked(ch.Owner, ch.ParentID != ""); err != nil {
 		c.chatMu.Unlock()
 		writeJSON(w, 400, map[string]string{"error": err.Error()})
 		return
 	}
 	c.chats[ch.ID] = ch
 	c.chatMu.Unlock()
-	if p != nil { // the first conversation is the project chat, any other one is a thread of it
+	if p != nil && ch.ParentID == "" { // the first conversation is the project chat, unless another one just became it
 		c.claimProjectChat(p.ID, ch.ID)
 		if main := p.mainChatFor(ch.Owner); main != ch.ID && c.getChat(main) != nil {
 			ch.mu.Lock()

@@ -273,7 +273,8 @@ func (c *Controller) queueToThread(th *Chat, msg ChatMsg) {
 	}
 	th.Queued = append(th.Queued, queuedMsg{msg, msg.filesFrom})
 	th.saveLocked()
-	first := len(th.Queued) == 1 // otherwise the one before it is still waiting, and brings this one along
+	first := !th.delivering // otherwise whoever waits for the one before it brings this one along
+	th.delivering = true
 	th.mu.Unlock()
 	if first && !c.deliverQueued(th) {
 		go c.keepDelivering(th)
@@ -291,9 +292,14 @@ func (c *Controller) keepDelivering(th *Chat) {
 func (c *Controller) resumeWaiting() {
 	for _, ch := range c.allChats() {
 		ch.mu.Lock()
-		id, queued, kept := ch.ID, len(ch.Queued), slices.Clone(ch.Unreported)
+		id, kept := ch.ID, slices.Clone(ch.Unreported)
+		for i := range ch.Queued {
+			ch.Queued[i].At = time.Now() // the time the controller was down is no time the thread was busy
+		}
+		deliver := len(ch.Queued) > 0 && !ch.delivering
+		ch.delivering = ch.delivering || deliver
 		ch.mu.Unlock()
-		if queued > 0 {
+		if deliver {
 			go c.keepDelivering(ch)
 		}
 		for _, k := range kept {
@@ -332,6 +338,7 @@ func (c *Controller) deliverQueued(th *Chat) (done bool) {
 		th.Queued = nil
 	}
 	if len(th.Queued) == 0 {
+		th.delivering = false
 		th.mu.Unlock()
 		return true
 	}
@@ -340,6 +347,7 @@ func (c *Controller) deliverQueued(th *Chat) (done bool) {
 	if th.Busy == "" {
 		th.Queued = th.Queued[1:]
 		done = len(th.Queued) == 0
+		th.delivering = !done
 		msg.At = time.Now()
 		if (len(msg.Docs) > 0 || len(msg.Images) > 0) && !filesAllowed(msg.filesFrom, to) {
 			th.dropMsgFiles(msg)
@@ -356,6 +364,7 @@ func (c *Controller) deliverQueued(th *Chat) (done bool) {
 	}
 	th.Queued = th.Queued[1:]
 	done = len(th.Queued) == 0
+	th.delivering = !done
 	parent, title := th.ParentID, th.Title
 	th.dropMsgFiles(msg)
 	if len(msg.Docs) > 0 || len(msg.Images) > 0 {
@@ -520,7 +529,9 @@ func (c *Controller) keepReports(parent string) {
 				k.Task = it.id // a task's report goes by the task's id
 			}
 			if i, ok := at[it.id]; ok {
-				kept[i] = k
+				if !k.Needs || kept[i].Needs { // as in addReport: an answer says more than that something waits
+					kept[i] = k
+				}
 				continue
 			}
 			at[it.id] = len(kept)
@@ -537,8 +548,8 @@ func (c *Controller) keepReports(parent string) {
 		add(b)
 	}
 	threadReports.Unlock()
-	if len(kept) == 0 && len(ch.Unreported) == 0 {
-		return
+	if slices.Equal(kept, ch.Unreported) {
+		return // nothing to save
 	}
 	ch.Unreported = kept
 	ch.saveLocked()

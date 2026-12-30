@@ -196,8 +196,9 @@ func (c *Controller) catchUp(ch *Chat, since, now time.Time) bool {
 	if old.Post != nil {
 		fold, since, below = old.Fold, old.Since, old.Below
 		for _, si := range old.Post.Items {
+			was := seen[si.ID]
 			note(si)
-			if lines[si.ID] == "" && si.State == "done" {
+			if !was && lines[si.ID] == "" && si.State == "done" { // news since then keeps its own line
 				lines[si.ID] = si.Line
 			}
 		}

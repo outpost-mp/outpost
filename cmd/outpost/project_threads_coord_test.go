@@ -96,6 +96,16 @@ func projectWithThreads(t *testing.T, titles ...string) (*Controller, *Project, 
 		waitChatIdle(t, th, 2)
 		ths = append(ths, th)
 	}
+	// An answer is idle a moment before its report is noted in the project chat, which writes the chat file: wait for
+	// that, so a test may then set up the chat by hand.
+	for end := time.Now().Add(time.Second); time.Now().Before(end); time.Sleep(time.Millisecond) {
+		main.mu.Lock()
+		n := len(main.Unreported)
+		main.mu.Unlock()
+		if n == len(ths) {
+			break
+		}
+	}
 	return c, p, main, ths, specs
 }
 

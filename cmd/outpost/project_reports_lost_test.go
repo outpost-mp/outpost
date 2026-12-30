@@ -226,6 +226,25 @@ func TestNothingIsPostedForAnAccountThatIsOff(t *testing.T) {
 	}
 }
 
+func TestSecondCatchUpShowsTheNewAnswer(t *testing.T) {
+	c, _, main, ths, _ := awayRig(t, "Alpha", "Beta")
+	if !c.markSeen(main, time.Now()) {
+		t.Fatal("no catch-up")
+	}
+	later := time.Now().Add(time.Hour)
+	ths[1].SeenAt = later
+	ths[0].Messages[1] = ChatMsg{ID: "n", Role: "assistant", Text: "Now it leaks. More.", At: later}
+	if !c.markSeen(main, later.Add(time.Hour)) {
+		t.Fatal("no second catch-up")
+	}
+	_, cu := catchOf(main)
+	for _, si := range cu.Post.Items {
+		if si.ID == ths[0].ID && si.Line != "Now it leaks." {
+			t.Errorf("line %q", si.Line)
+		}
+	}
+}
+
 // Run with -race: the chat's project is read while another request may move it.
 func TestContinueProjectReadsTheProjectUnderTheLock(t *testing.T) {
 	setThreadReportTimes(t, time.Hour, 0)
@@ -247,4 +266,77 @@ func TestContinueProjectReadsTheProjectUnderTheLock(t *testing.T) {
 	main.deleted = true
 	main.mu.Unlock()
 	<-done
+}
+
+func TestOldWaitingMessagesAreAllDeliveredAfterARestart(t *testing.T) {
+	setThreadReportTimes(t, time.Hour, 0)
+	fastContinue(t, 2*time.Hour)
+	c, _, _, ths, _ := projectWithThreads(t, "Alpha")
+	th := ths[0]
+	busy(th, "answering")
+	c.queueToThread(th, ChatMsg{ID: "q1", Role: "user", From: threadFrom, Text: "first one"})
+	c.queueToThread(th, ChatMsg{ID: "q2", Role: "user", From: threadFrom, Text: "second one"})
+	th.mu.Lock()
+	for i := range th.Queued {
+		th.Queued[i].At = time.Now().Add(-3 * time.Hour) // the controller was off for long
+	}
+	th.saveLocked()
+	th.mu.Unlock()
+	restart(t, c)
+	th = c.getChat(th.ID)
+	waitUntil(t, "both messages", func() bool { return hasMsg(th, "first one") && hasMsg(th, "second one") })
+	waitChatIdle(t, th, 6)
+}
+
+// A chat brought back from its second copy has messages waiting and nobody delivering them.
+func TestWaitingMessagesWithoutADelivererAreTakenUp(t *testing.T) {
+	setThreadReportTimes(t, time.Hour, 0)
+	fastContinue(t, time.Hour)
+	c, _, _, ths, _ := projectWithThreads(t, "Alpha")
+	th := ths[0]
+	th.mu.Lock()
+	th.Queued = []queuedMsg{{ChatMsg: ChatMsg{ID: "q1", Role: "user", From: threadFrom, Text: "left over", At: time.Now()}}}
+	th.mu.Unlock()
+	c.queueToThread(th, ChatMsg{ID: "q2", Role: "user", From: threadFrom, Text: "new one"})
+	waitUntil(t, "both messages", func() bool { return hasMsg(th, "left over") && hasMsg(th, "new one") })
+	waitChatIdle(t, th, 6)
+}
+
+func TestKeptReportKeepsTheAnswerBesideAQuestion(t *testing.T) {
+	setThreadReportTimes(t, time.Hour, 0)
+	c, _, main, ths, _ := projectWithThreads(t, "Alpha")
+	freshReports(t, main)
+	id := ths[0].ID
+	answered := &threadBatch{c: c, items: []threadReport{{id: id, text: "the answer"}}}
+	threadReports.Lock()
+	threadReports.way[answered] = main.ID
+	threadReports.Unlock()
+	t.Cleanup(func() {
+		threadReports.Lock()
+		delete(threadReports.way, answered)
+		threadReports.Unlock()
+	})
+	c.addReport(main.ID, threadReport{id: id, needs: true})
+	main.mu.Lock()
+	defer main.mu.Unlock()
+	if len(main.Unreported) != 1 || main.Unreported[0].Text != "the answer" {
+		t.Errorf("kept %+v", main.Unreported)
+	}
+}
+
+// The new conversation of the Task choice is a thread from the start: it does not count as one more chat of the person.
+func TestANewTaskThreadDoesNotCountAsAChat(t *testing.T) {
+	setThreadReportTimes(t, time.Hour, 0)
+	c, _, main, _, _ := projectWithThreads(t, "Alpha")
+	c.chatMu.Lock()
+	for i := len(c.chats); i < maxChats+2; i++ {
+		id := newID("chat")
+		c.chats[id] = &Chat{ID: id, Owner: main.Owner, Messages: []ChatMsg{}}
+	}
+	c.chatMu.Unlock()
+	m := chatMux(c)
+	m.HandleFunc("POST /api/chats/task", c.handleNewChatTask)
+	if w := chatDo(m, "POST", "/api/chats/task", `{"project_id":"proj_c","text":"build it"}`); w.Code != 200 {
+		t.Errorf("%d %s", w.Code, w.Body)
+	}
 }
