@@ -89,7 +89,7 @@ async def main():
                 await pg.goto(U + "/#/models")
                 row = pg.locator("#models-list tr", has_text=MODEL).first
                 await row.wait_for()
-                assert await row.locator(".pill", has_text="Routing").count() == 1, "Models marks it as Routing"
+                assert await row.locator(".mtag", has_text="Routing").count() == 1, "Models marks it as Routing"
                 await pg.goto(U + "/#/projects/" + pid)
                 card = pg.locator(f"#chat-msgs [data-thread='{th}']")
                 await card.nth(1).wait_for()  # the first answer's card and the routed one's
