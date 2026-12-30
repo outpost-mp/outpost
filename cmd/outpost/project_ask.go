@@ -37,27 +37,37 @@ const (
 	askMinOptions = 2
 	askMaxOptions = 6
 	askMaxSteps   = 12
+	// of a paragraph after the choices
+	askClosingLines = 4
+	askClosingLen   = 400
 )
 
 var (
 	askOptionRe    = regexp.MustCompile(`^\s*(?:[-*•]\s+)?(?:\*\*|__)?\(?([A-Fa-f])(?:[.):]|\*\*[.):]?)(?:\*\*|__)?\s+(.+)$`)
 	askRecommendRe = regexp.MustCompile(`(?i)\s*[*_]*\((?:my )?recommended\)[*_]*`)
+	closingNotRe   = regexp.MustCompile("^\\s*(?:[-*•+]\\s|\\d+[.)]\\s|#|```|\\||>)") // a list, heading, code, table or quote
+	closingWaitsRe = regexp.MustCompile(`(?i)\b(?:(?:once|when|until|after|as soon as) you|let me know|tell me|your (?:call|choice|answer|pick)|(?:pick|choose) (?:one|either)|waiting (?:for|on) you)\b`)
 	askEmphRe      = regexp.MustCompile("\\*\\*|__|`")
 )
 
 // splitAsk reads a question with lettered choices off the end of an answer: rest is what stands before the question.
-// ok is false unless the choices run A, B, C in order after a question, or before a question that ends the answer.
+// ok is false unless the choices run A, B, C in order after a question, or before a question that ends the answer. A
+// short paragraph after the choices that waits for the owner ("I'll start once you've picked.") may follow; it goes into
+// rest, above the question.
 func splitAsk(text string) (rest string, q Question, ok bool) {
 	lines := strings.Split(strings.TrimRight(text, " \n\t"), "\n")
-	end, tail := len(lines), ""
+	end, tail, closing := len(lines), "", ""
 	for end > 0 && strings.TrimSpace(lines[end-1]) == "" {
 		end--
 	}
-	if end > 0 && !askOptionRe.MatchString(lines[end-1]) { // "A. .. B. .. Which one?"
-		if tail = strings.TrimSpace(lines[end-1]); !strings.HasSuffix(strings.Trim(tail, "*_ "), "?") {
+	if end > 0 && !askOptionRe.MatchString(lines[end-1]) {
+		if at, p := closingParagraph(lines[:end]); at > 0 {
+			end, closing = at, p // "Which one? A. .. B. .. I'll wait."
+		} else if tail = strings.TrimSpace(lines[end-1]); strings.HasSuffix(strings.Trim(tail, "*_ "), "?") {
+			end-- // "A. .. B. .. Which one?"
+		} else {
 			return text, q, false
 		}
-		end--
 	}
 	var opts []string
 	at := end
@@ -104,7 +114,32 @@ func splitAsk(text string) (rest string, q Question, ok bool) {
 	if i := strings.LastIndex(ask, q.Question); i > 0 && strings.Trim(ask[:i], "*_ ") != "" {
 		rest += "\n" + strings.Trim(ask[:i], "*_ ") // the sentences before the question on its line
 	}
+	if closing != "" {
+		rest = strings.TrimSpace(rest) + "\n\n" + closing
+	}
 	return strings.TrimSpace(rest), q, true
+}
+
+// closingParagraph is a short paragraph of plain text set off by an empty line after a list of choices, in which the
+// writer waits for the owner, and where the choices end. at is 0 when the lines do not end that way.
+func closingParagraph(lines []string) (at int, text string) {
+	i := len(lines)
+	for i > 0 && strings.TrimSpace(lines[i-1]) != "" {
+		if askOptionRe.MatchString(lines[i-1]) || closingNotRe.MatchString(lines[i-1]) {
+			return 0, ""
+		}
+		i--
+	}
+	text = strings.TrimSpace(strings.Join(lines[i:], "\n"))
+	if len(lines)-i > askClosingLines || utf8.RuneCountInString(text) > askClosingLen || !closingWaitsRe.MatchString(text) {
+		return 0, ""
+	}
+	for at = i; at > 0 && strings.TrimSpace(lines[at-1]) == ""; at-- {
+	}
+	if at == i || at == 0 || !askOptionRe.MatchString(lines[at-1]) {
+		return 0, ""
+	}
+	return at, text
 }
 
 // askOfAnswer is the card for a thread whose last answer ends with a question.
