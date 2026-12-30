@@ -110,15 +110,18 @@ func (c *Controller) acquireChatNode(ctx context.Context, chatID, pref string, w
 }
 
 // trySuited reserves a ready node that passes suits, the chat's last one first. While all of them are busy it waits
-// until by; with none ready, or only slow ones beside a much faster free node, it gives up at once, and any node may
-// answer.
+// until by; with none ready, or one giving way to a much faster free node and no other free, it gives up at once, and
+// any node may answer.
 func (c *Controller) trySuited(ctx context.Context, spot *lineSpot, pref string, aff chatAff, suits, keep func(string) bool, order func([]string) []string, by time.Time) (string, bool) {
 	if id, ok := c.tryAffinity(ctx, spot, pref, aff, suits, keep, by); ok {
 		return id, true
 	}
 	for {
 		woke := c.nodeWake.wait()
-		ids := slices.DeleteFunc(c.workerNodes(), func(id string) bool { return !suits(id) || !keep(id) })
+		ids := slices.DeleteFunc(c.workerNodes(), func(id string) bool { return !suits(id) })
+		n := len(ids)
+		ids = slices.DeleteFunc(ids, func(id string) bool { return !keep(id) })
+		gaveWay := len(ids) < n
 		if len(ids) == 0 {
 			return "", false
 		}
@@ -129,7 +132,8 @@ func (c *Controller) trySuited(ctx context.Context, spot *lineSpot, pref string,
 				return id, true
 			}
 		}
-		if !time.Now().Before(by) {
+		// A slow node here is free to answer only for a faster one outside this list: do not wait for a busy one instead.
+		if gaveWay || !time.Now().Before(by) {
 			return "", false
 		}
 		select {

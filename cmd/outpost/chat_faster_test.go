@@ -77,4 +77,42 @@ func TestSlowNodeGivesWay(t *testing.T) {
 	// The slow node has the bigger file, so it stands first among the nodes: speed still decides.
 	c.models[coderModel].BytesTotal, c.models[generalModel].BytesTotal = 40<<30, 20<<30
 	check("a first pick beside a bigger slow model", needGeneral, "auto", "", 0, "n")
+
+	// A third node with a tiny model: it must not get the message while the fast node is busy and the slow one free.
+	const tiny = "tiny-0.5b"
+	c.models[tiny] = &ModelRec{Name: tiny, BytesTotal: 1 << 29}
+	c.models[tiny].Tier = "small"
+	c.mu.Lock()
+	c.liveLocked("n3").hb = &Heartbeat{LoadedModel: tiny, InferenceRdy: true}
+	c.liveLocked("n3").conn = c.liveLocked("n").conn
+	c.nodes["n3"] = &NodeRec{ID: "n3", Name: "tiny-box"}
+	c.mu.Unlock()
+	if !c.tryReserve("n") {
+		t.Fatal("reserve")
+	}
+	check("three nodes, the fast one busy", needGeneral, "auto", "", 0, "n2")
+	c.releaseNode("n")
+
+	// Another coding model that is busy: no waiting for it while the fast general model is free.
+	c.mu.Lock()
+	c.liveLocked("n3").hb = &Heartbeat{LoadedModel: coderModel, InferenceRdy: true}
+	c.mu.Unlock()
+	if !c.tryReserve("n3") {
+		t.Fatal("reserve")
+	}
+	chatAffinityWait = time.Hour
+	check("the other coding node busy", needCoding, "auto", "", 0, "n")
+	c.releaseNode("n3")
+	chatAffinityWait = 300 * time.Millisecond
+
+	// A node that lost its graphics card does not give way to one that is slow itself.
+	c.mu.Lock()
+	delete(c.lives, "n3")
+	c.nodes["n2"].Hello = &Hello{GPUTrouble: "the driver is not working"}
+	c.liveLocked("n2").hb.RunsWithoutGPU = true
+	c.mu.Unlock()
+	speeds(2, 0)
+	check("a lost card beside a very slow node", needCoding, "auto", "", 0, "n2")
+	speeds(51, 0)
+	check("a lost card beside a fast node", needCoding, "auto", "", 0, "n")
 }

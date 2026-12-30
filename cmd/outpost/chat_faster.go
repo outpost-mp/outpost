@@ -36,7 +36,7 @@ func (c *Controller) fasterNodes(need, slow string, aff chatAff, ids []string) [
 	var out []string
 	for _, id := range ids {
 		m, fast := c.speedLocked(id)
-		if id == slow || fast <= 0 || c.lostGPULocked(id) || !lost && fast < chatMuchFaster*gen {
+		if id == slow || fast <= 0 || c.lostGPULocked(id) || !lost && fast < chatMuchFaster*gen || lost && fast < chatSlowGenTPS {
 			continue
 		}
 		if _, col, _ := c.healthOf(id); col == "red" {
@@ -75,25 +75,41 @@ func (c *Controller) readSpeedLocked(id, model string, gen float64) float64 {
 	return chatReadPerWrite * gen
 }
 
+// freeFaster lists the nodes of fasterNodes that have a free slot now.
+func (c *Controller) freeFaster(need, id string, aff chatAff, ids []string) []string {
+	return slices.DeleteFunc(c.fasterNodes(need, id, aff, ids), c.isReserved)
+}
+
 // givesWay says whether a much faster node than id is free now, among those that pass want.
 func (c *Controller) givesWay(need, id string, aff chatAff, want func(string) bool) bool {
 	ids := c.workerNodes()
 	if want != nil {
 		ids = slices.DeleteFunc(ids, func(o string) bool { return !want(o) })
 	}
-	return slices.ContainsFunc(c.fasterNodes(need, id, aff, ids), func(o string) bool { return !c.isReserved(o) })
+	return len(c.freeFaster(need, id, aff, ids)) > 0
 }
 
-// fastFirst moves the nodes that a much faster one in ids stands for to the end, and keeps the order otherwise. A call
-// tries them in that order, so a slow node answers only when the faster ones are taken.
+// fastFirst moves a slow node behind the much faster nodes that are free, and keeps the order otherwise: a call tries
+// them in that order. It goes right behind them, not to the end, so that it still comes before the nodes it came before
+// should they be taken meanwhile.
 func (c *Controller) fastFirst(need string, aff chatAff, ids []string) []string {
-	var first, last []string
-	for _, id := range ids {
-		if len(c.fasterNodes(need, id, aff, ids)) > 0 {
-			last = append(last, id)
-		} else {
-			first = append(first, id)
+	out := slices.Clone(ids)
+	for range ids { // a node moved behind one that moves later has to follow it; speeds cannot go in a circle
+		moved := false
+		for _, id := range ids {
+			faster := c.freeFaster(need, id, aff, ids)
+			at, last := slices.Index(out, id), -1
+			for _, f := range faster {
+				last = max(last, slices.Index(out, f))
+			}
+			if last > at {
+				out = slices.Insert(slices.Delete(out, at, at+1), last, id)
+				moved = true
+			}
+		}
+		if !moved {
+			break
 		}
 	}
-	return append(first, last...)
+	return out
 }
