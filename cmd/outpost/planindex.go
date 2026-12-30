@@ -314,26 +314,44 @@ func folderList(idx []indexEntry, score []float64, room int) string {
 	return b.String()
 }
 
-// moreFiles answers the planner's request for files or folders: what it asked for, within room bytes, to go behind the
-// prompt so far, which it does not repeat. left is how often it may ask again.
-func moreFiles(repo, sofar, request string, want []string, room, left int) string {
+// cleanWanted is what the planner asked for, as paths to look up: a model that rambles must not fill the prompt with them.
+func cleanWanted(want []string) []string {
+	var out []string
+	for _, rel := range want[:min(len(want), maxWantedFiles)] {
+		if rel = strings.TrimLeft(filepath.ToSlash(strings.TrimSpace(rel)), "/"); rel != "" {
+			out = appendUnique(out, clip(strings.ReplaceAll(path.Clean(rel), "\n", " "), 300))
+		}
+	}
+	return out
+}
+
+// moreFiles answers the planner's request for files or folders (cleanWanted): what it asked for, within most bytes, to go
+// behind the prompt so far, which it does not repeat. room is what the prompt can still take, and left how often it may
+// ask again; again says whether it still may.
+func moreFiles(repo, sofar, request string, want []string, most, room, left int) (text string, again bool) {
 	var b strings.Builder
-	fmt.Fprintf(&b, "\n\n---\nYou asked for more of the project (%s).\n", strings.Join(want[:min(len(want), maxWantedFiles)], ", "))
-	var files, unknown, again []string
+	fmt.Fprintf(&b, "\n\n---\nYou asked for more of the project (%s).\n", strings.Join(want, ", "))
+	var files, unknown, shown, noRoom, notText []string
 	var idx []indexEntry
 	known := map[string]bool{}
 	for _, f := range promptFiles(repo) {
 		known[f.Path] = true
 	}
-	for _, rel := range want[:min(len(want), maxWantedFiles)] {
-		rel = path.Clean(strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(rel)), "/"))
+	full := room
+	room = min(room, most)
+	for _, rel := range want {
 		if known[rel] {
-			if whole, err := os.ReadFile(filepath.Join(repo, filepath.FromSlash(rel))); err == nil &&
-				strings.Contains(sofar, "<<<FILE "+rel+">>>\n"+string(whole)+"<<<END>>>") {
-				again = appendUnique(again, rel)
-				continue
+			data, err := os.ReadFile(filepath.Join(repo, filepath.FromSlash(rel)))
+			switch {
+			case err != nil:
+				unknown = append(unknown, rel)
+			case !textFile(data):
+				notText = append(notText, rel)
+			case strings.Contains(sofar, "<<<FILE "+rel+">>>\n"+string(data)+"<<<END>>>"):
+				shown = append(shown, rel)
+			default:
+				files = append(files, rel)
 			}
-			files = appendUnique(files, rel)
 			continue
 		}
 		if idx == nil {
@@ -341,38 +359,44 @@ func moreFiles(repo, sofar, request string, want []string, room, left int) strin
 		}
 		var in []indexEntry
 		for _, e := range idx {
-			if rel == "." || strings.HasPrefix(e.Path, rel+"/") {
+			if strings.HasPrefix(e.Path, rel+"/") {
 				in = append(in, e)
 			}
 		}
 		if len(in) == 0 {
-			unknown = appendUnique(unknown, rel)
+			unknown = append(unknown, rel)
 			continue
 		}
-		if part := min(room/2, maxIndexBytes/2); part >= minParts {
-			text := plannerIndex(repo, rel+"/", request, in, part)
-			b.WriteString(text + "\n")
-			room -= len(text)
+		part := min(room/2, maxIndexBytes/2)
+		if part < minParts {
+			noRoom = append(noRoom, rel+"/")
+			continue
 		}
+		index := plannerIndex(repo, rel+"/", request, in, part)
+		b.WriteString(index + "\n")
+		room -= len(index)
 	}
 	if len(files) > 0 {
 		if room >= minParts {
 			b.WriteString("Files you asked for:\n" + wantedFiles(repo, files, room, request))
 		} else {
-			b.WriteString("There is no room left to show: " + strings.Join(files, ", ") + ".\n")
+			noRoom = append(noRoom, files...)
 		}
 	}
-	if len(again) > 0 {
-		b.WriteString("Already shown above: " + strings.Join(again, ", ") + ".\n")
-	}
-	if len(unknown) > 0 {
-		b.WriteString("Not in the project: " + strings.Join(unknown, ", ") + ".\n")
+	for _, x := range []struct {
+		what string
+		list []string
+	}{{"There is no room to show", noRoom}, {"Already shown above", shown}, {"Not a text file", notText}, {"Not in the project", unknown}} {
+		if len(x.list) > 0 {
+			b.WriteString(x.what + ": " + strings.Join(x.list, ", ") + ".\n")
+		}
 	}
 	b.WriteString("\nNow answer the request above with only the JSON object. ")
-	if left > 0 {
+	again = left > 0 && full-b.Len() >= minParts
+	if again {
 		fmt.Fprintf(&b, "Plan if you can; only if you cannot do without other files, ask for them with need_files (at most %s more).", countOf(left, "time"))
 	} else {
 		b.WriteString("You cannot ask for more files: plan with what you have seen. A worker is given the files its subtask changes.")
 	}
-	return b.String()
+	return b.String(), again
 }

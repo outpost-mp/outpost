@@ -114,14 +114,15 @@ func (c *Controller) planTask(ctx context.Context, t *Task) {
 	if indexed {
 		cacheAt = append(cacheAt, len(user))
 	}
-	reads, temp := 0, 0.2
+	reads, noMore, temp := 0, false, 0.2 // files it asked for, and whether it may no longer ask
 	crashes := 0
 	var crash error // the first call lost to a crash or a dropped node
 	var plan *Plan
 	var against *Plan // usable, but it goes against the owner's words: kept in case the planner has no better one
 	var lastErr error
 	planOut, planMin, raised := t.plannerOut(8000, cloudPlanOut), planNeed, false
-	var said error // the reason that is in the log already
+	var said error     // the reason that is in the log already
+	readSince := false // it was given files since its last answer that could not be used
 	for attempt := 0; attempt < maxPlanTries && plan == nil; attempt++ {
 		req := llmRequest{System: plannerSystem + c.toolsPrompt(), User: user, CacheAt: cacheAt, MaxTokens: planOut, MinTokens: planMin, Temperature: temp, Label: "Planning", WebSearch: webSearch, Images: t.roundImages()}
 		if indexed {
@@ -141,14 +142,18 @@ func (c *Controller) planTask(ctx context.Context, t *Task) {
 		if attempt > 0 {
 			if lastErr != said {
 				t.logf("warn", "Asking the planner again (try %d of %d): its answer could not be used: %v.", attempt+1, maxPlanTries, lastErr)
-				said = lastErr
+				said, readSince = lastErr, false
 			}
-			req.User += "\n\nYour previous answer could not be used: " + lastErr.Error() + ". Answer again with only the JSON object."
+			which := "Your previous answer"
+			if readSince {
+				which = "Before you asked for files, an answer of yours"
+			}
+			req.User += "\n\n" + which + " could not be used: " + lastErr.Error() + ". Answer again with only the JSON object."
 			if !t.cloudPlanner() {
 				// A local model's first answer failed (not JSON, asked again, a bad plan): this time
 				// llama-server holds it to the plan's shape, and only to the answers still allowed
 				// (no questions once it may not ask; files only while the index is in use).
-				req.JSONSchema = planSchemaFor(mayAsk, indexed && reads < maxPlannerReads)
+				req.JSONSchema = planSchemaFor(mayAsk, indexed && !noMore)
 				t.logf("info", "This time the answer is held to the plan's JSON shape.")
 			}
 		}
@@ -209,22 +214,26 @@ func (c *Controller) planTask(ctx context.Context, t *Task) {
 			NeedFiles []string          `json:"need_files"`
 			Subtasks  []json.RawMessage `json:"subtasks"`
 		}
-		if json.Unmarshal(raw, &need) == nil && len(need.NeedFiles) > 0 && (indexed && reads < maxPlannerReads || len(need.Subtasks) == 0) {
+		_ = json.Unmarshal(raw, &need) // what is not JSON at all is dealt with below
+		if asked := cleanWanted(need.NeedFiles); len(asked) > 0 && len(need.Subtasks) == 0 {
 			if !indexed {
 				lastErr = errors.New("you asked for files, but all files of the project are shown already; produce the plan")
 				continue
 			}
-			if reads >= maxPlannerReads {
+			if noMore {
 				lastErr = fmt.Errorf("you asked for files again after %s; produce the plan with what you have seen", countOf(reads, "time"))
 				continue
 			}
 			reads++
-			// As much as the index, and never so much that the prompt outgrows what the planner can read.
-			user += moreFiles(t.repoDir(), user, roundRequestText(t), need.NeedFiles, min(budget/3, budget*11/12-len(user)), maxPlannerReads-reads)
-			if reads < maxPlannerReads {
+			// Never so much that the prompt outgrows what the planner can read. Without room for more it has to plan.
+			more, again := moreFiles(t.repoDir(), user, roundRequestText(t), asked, budget/3, budget*11/12-len(user), maxPlannerReads-reads)
+			user += more
+			noMore = !again
+			readSince = true
+			if again {
 				cacheAt = append(cacheAt, len(user))
 			}
-			t.logf("info", "The planner asked for %s from the project index: %s.", countOf(len(need.NeedFiles), "file"), someOf(need.NeedFiles))
+			t.logf("info", "The planner asked for %s from the project index: %s.", countOf(len(asked), "file"), someOf(asked))
 			attempt-- // the file exchange is not a failed attempt
 			continue
 		}

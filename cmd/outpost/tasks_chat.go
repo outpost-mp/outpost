@@ -235,9 +235,9 @@ func plannerFiles(repo string, budget int, request string) string {
 	if !repoNeedsIndex(repo, budget) {
 		return "Current project files:\n" + repoSnapshotFirst(repo, budget/2, request)
 	}
-	s := plannerIndex(repo, "Project", request, buildIndex(repo), budget/3)
+	s := plannerIndex(repo, "Project", request, buildIndex(repo), budget/4) // it, the named files and the attachments leave room for files the planner asks for
 	if _, named := namedFiles(repo, request, 0); len(named) > 0 {
-		s += "\nFiles that the request names:\n" + wantedFiles(repo, named[:min(len(named), 3)], budget/3, request)
+		s += "\nFiles that the request names:\n" + wantedFiles(repo, named[:min(len(named), 3)], budget/4, request)
 	}
 	return s
 }

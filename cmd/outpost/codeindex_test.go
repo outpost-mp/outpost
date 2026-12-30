@@ -114,7 +114,8 @@ func TestPlannerPromptUsesIndexForLargeRepo(t *testing.T) {
 		t.Errorf("small budget should paste files whole:\n%.300s", small)
 	}
 	large := c.plannerPrompt(task, 20000)
-	large += moreFiles(repo, large, "", []string{"b.go", "../x", "missing.go"}, 5000, 1)
+	more, _ := moreFiles(repo, large, "", []string{"b.go", "../x", "missing.go"}, 5000, 5000, 1)
+	large += more
 	if !strings.Contains(large, "Project index") || !strings.Contains(large, "func A()") {
 		t.Errorf("index missing:\n%.400s", large)
 	}

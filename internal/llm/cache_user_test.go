@@ -23,3 +23,11 @@ func TestUserTextIsCutWhereTheCacheReachesTo(t *testing.T) {
 		t.Error(got)
 	}
 }
+
+// The cache is never counted for less than the most a known model of the line takes, also for a long prompt.
+func TestCachePriceOfAnUnknownModel(t *testing.T) {
+	known := UsageCost("claude-haiku-5-5", 0, 0, 200000, 300000)
+	if got := UsageCost("claude-haiku-9-9", 0, 0, 200000, 300000); got < known-1e-9 {
+		t.Errorf("$%f, but $%f for the known one", got, known)
+	}
+}

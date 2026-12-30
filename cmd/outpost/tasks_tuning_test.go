@@ -418,7 +418,7 @@ func TestFirstPlanOnALargeProjectUsesTheIndex(t *testing.T) {
 	if !strings.Contains(p, "Project index") || len(p) > budget {
 		t.Errorf("%d characters: %.200s", len(p), p)
 	}
-	if p := moreFiles(tk.repoDir(), p, "", []string{"want.go"}, budget/3, 1); !strings.Contains(p, "// wanted") {
+	if p, _ := moreFiles(tk.repoDir(), p, "", []string{"want.go"}, budget/3, budget/3, 1); !strings.Contains(p, "// wanted") {
 		t.Error("the file the planner asked for is missing")
 	}
 }

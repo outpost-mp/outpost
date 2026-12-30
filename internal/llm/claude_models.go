@@ -116,7 +116,11 @@ func PriceOf(id string) Price {
 			}
 			found = true
 			g.In, g.Out = max(g.In, p.In, p.LongIn), max(g.Out, p.Out, p.LongOut)
-			g.CacheWrite, g.CacheR = max(g.CacheWrite, p.CacheWrite), max(g.CacheR, p.CacheR)
+			long := 1.0
+			if p.LongIn > 0 {
+				long = p.LongIn / p.In // the cache prices follow the input price (UsageCost)
+			}
+			g.CacheWrite, g.CacheR = max(g.CacheWrite, p.CacheWrite*long), max(g.CacheR, p.CacheR*long)
 		}
 		return g, found
 	}

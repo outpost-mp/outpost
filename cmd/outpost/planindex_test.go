@@ -113,3 +113,26 @@ func TestPlannerCallsShareTheirCache(t *testing.T) {
 		t.Error(r.logs())
 	}
 }
+
+func TestAskingForFilesThatCannotBeShown(t *testing.T) {
+	repo := writeTree(t, map[string]string{"a.py": strings.Repeat("x = 1\n", 500), "pic.bin": "a\x00b", "d/b.py": "y = 1\n", ".outpostignore": "secret/\n", "secret/k.py": "KEY = 'hidden'\n"})
+	want := cleanWanted([]string{" ", "/", "a.py", "./a.py", "/d/", "pic.bin", "secret/k.py", "secret/", "../../etc/passwd", strings.Repeat("long", 5000)})
+	got, again := moreFiles(repo, "", "x", want, 5000, 20000, 2)
+	if !again || strings.Count(got, "<<<FILE a.py>>>") != 1 || !strings.Contains(got, "d/ index") || !strings.Contains(got, "Not a text file: pic.bin.") || !strings.Contains(got, "Not in the project: secret/k.py, secret, ../../etc/passwd, long") || strings.Contains(got, "hidden") || len(got) > 5500 {
+		t.Errorf("%v, %d bytes: %s", again, len(got), got)
+	}
+	got, again = moreFiles(repo, "", "x", want, 5000, 1000, 2)
+	if again || !strings.Contains(got, "There is no room to show: d/, a.py.") || !strings.Contains(got, "You cannot ask for more files") {
+		t.Errorf("without room: %v %s", again, got)
+	}
+}
+
+// An answer that has a plan is a plan, whatever else is in it, and costs no further call.
+func TestAPlanThatAlsoAsksForFilesIsAPlan(t *testing.T) {
+	r := newPlanRig(t, `{"need_files":["m1.py"],`+goodPlan[1:])
+	r.bigProject(t)
+	r.c.planTask(shortCtx(t), r.task)
+	if len(r.asks) != 1 || r.task.Plan == nil {
+		t.Error(len(r.asks), r.logs())
+	}
+}
