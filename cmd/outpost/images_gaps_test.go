@@ -690,6 +690,10 @@ func sdNode(t *testing.T, c *Controller, id string, ok func(kind string) string)
 				var mf ModelFetch
 				json.Unmarshal(env.Body, &mf)
 				op.Op, op.Target = "model.fetch", mf.Name
+			case "model.push":
+				var mp ModelPush
+				json.Unmarshal(env.Body, &mp)
+				op.Op, op.Target = "model.push", mp.Name
 			default:
 				continue
 			}

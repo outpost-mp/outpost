@@ -312,9 +312,9 @@ func isDecisionName(name string) bool {
 	return strings.Contains(strings.ToLower(name), "decision")
 }
 
-// isAuxName is true for models that are neither chat nor task models: embedding, speech, reranker and decision models.
+// isAuxName is true for models that are neither chat nor task models: embedding, speech, reranker, decision and picture models.
 func isAuxName(name string) bool {
-	return isEmbeddingName(name) || isSpeechName(name) || isRerankName(name) || isDecisionName(name)
+	return isEmbeddingName(name) || isSpeechName(name) || isRerankName(name) || isDecisionName(name) || isPictureName(name)
 }
 
 // The types a person can give a model that is not in the catalog. "" means: go by the name.
@@ -324,6 +324,7 @@ const (
 	kindRerank    = "rerank"
 	kindSpeech    = "speech"
 	kindDecision  = "decision"
+	kindPicture   = "picture" // never chosen by a person: only the models of imageCatalog (picture_models.go)
 )
 
 func validKind(k string) bool {
@@ -339,6 +340,8 @@ const msgBadKind = "the type must be chat, embedding, rerank, speech or decision
 // nameKind is the type the catalog or, failing that, the name gives a model.
 func nameKind(name string) string {
 	switch {
+	case isPictureName(name):
+		return kindPicture
 	case isEmbeddingName(name):
 		return kindEmbedding
 	case isSpeechName(name):
@@ -353,6 +356,9 @@ func nameKind(name string) string {
 
 // kind is the model's type: the one a person chose, else the guess. A catalog model is what the catalog says.
 func (m *ModelRec) kind() string {
+	if m.Source == sourcePicture { // also one that this version no longer lists
+		return kindPicture
+	}
 	if m.Kind != "" && catalogEntry(m.Name) == nil {
 		return m.Kind
 	}
@@ -362,7 +368,7 @@ func (m *ModelRec) kind() string {
 // setKindFlags fills in what the web UI and the saved record say about the type.
 func (m *ModelRec) setKindFlags() {
 	k := m.kind()
-	m.Embedding, m.Speech, m.Rerank, m.Decision = k == kindEmbedding, k == kindSpeech, k == kindRerank, k == kindDecision
+	m.Embedding, m.Speech, m.Rerank, m.Decision, m.Picture = k == kindEmbedding, k == kindSpeech, k == kindRerank, k == kindDecision, k == kindPicture
 }
 
 type ModelRec struct {
@@ -370,6 +376,7 @@ type ModelRec struct {
 	Label      string      `json:"label"`
 	Repo       string      `json:"repo"`
 	HFFiles    []string    `json:"hf_files"`
+	HFRepos    []string    `json:"hf_repos,omitempty"` // a picture model: the repository of each of HFFiles, in place of Repo
 	Files      []ModelFile `json:"files"`
 	Ctx        int         `json:"ctx"`
 	Storage    string      `json:"storage"` // "controller" (stored here, copied to nodes) or "direct" (nodes download from Hugging Face)
@@ -384,6 +391,7 @@ type ModelRec struct {
 	Rerank     bool        `json:"rerank,omitempty"`     // a reranker (rerank.go): kept out of chat and task model choices
 	Decision   bool        `json:"decision,omitempty"`   // a decision model (decide.go): kept out of chat and task model choices
 	Embedding  bool        `json:"embedding,omitempty"`  // an embedding model (embed.go): kept out of chat and task model choices
+	Picture    bool        `json:"picture,omitempty"`    // a picture or video model (picture_models.go): kept out of chat and task model choices
 	Added      time.Time   `json:"added"`
 	Tier       string      `json:"tier,omitempty"`       // small | medium | large; empty = guessed from the name
 	TierGuess  string      `json:"tier_guess,omitempty"` // filled in for the UI
@@ -743,7 +751,7 @@ func staleFiles(old, m *ModelRec) []string {
 			u, _, _ := strings.Cut(r.SourceURLs[i], "?")
 			return u
 		}
-		return r.Repo + " " + r.HFFiles[i]
+		return r.repoOf(i) + " " + r.HFFiles[i]
 	}
 	var out []string
 	for i, f := range m.HFFiles {
@@ -771,7 +779,10 @@ func (c *Controller) downloadModel(ctx context.Context, m *ModelRec, gen int) {
 	c.mu.Unlock()
 	c.mu.Lock()
 	urlSrc, urls, allowLocal, wantOne := m.Source == "url", append([]string{}, m.SourceURLs...), m.AllowLocal, m.WantSHA
-	repo, hfFiles := m.Repo, append([]string{}, m.HFFiles...)
+	hfFiles, repos := append([]string{}, m.HFFiles...), make([]string, len(m.HFFiles))
+	for i := range repos {
+		repos[i] = m.repoOf(i)
+	}
 	c.mu.Unlock()
 	fail := func(err error) {
 		wait := ctx.Err() == nil && c.worthWaiting(err, urlSrc)
@@ -847,7 +858,7 @@ func (c *Controller) downloadModel(ctx context.Context, m *ModelRec, gen int) {
 	base := c.modelBase()
 	token := c.hfTokenFor(base)
 	client := &http.Client{}
-	srcURL := func(i int) string { return hfURLAt(base, repo, hfFiles[i]) }
+	srcURL := func(i int) string { return hfURLAt(base, repos[i], hfFiles[i]) }
 	if urlSrc {
 		token, client = "", urlClient(allowLocal)
 		srcURL = func(i int) string { return urls[i] }
@@ -940,7 +951,7 @@ func (c *Controller) downloadModel(ctx context.Context, m *ModelRec, gen int) {
 			wants[0] = wantOne
 		}
 	} else {
-		wants = hfWantSums(ctx, base, repo, token, hfFiles)
+		wants = hfWantSumsOf(ctx, base, repos, token, hfFiles)
 	}
 	var files []ModelFile
 	var before int64
@@ -1494,6 +1505,24 @@ func modelFilesPresent(dir string, files []ModelFile) bool {
 		}
 	}
 	return true
+}
+
+// hfWantSumsOf is hfWantSums for files that each have a repository.
+func hfWantSumsOf(ctx context.Context, base string, repos []string, token string, files []string) []string {
+	out, of := make([]string, len(files)), map[string][]int{}
+	for i, r := range repos {
+		of[r] = append(of[r], i)
+	}
+	for r, at := range of {
+		names := make([]string, len(at))
+		for k, i := range at {
+			names[k] = files[i]
+		}
+		for k, sum := range hfWantSums(ctx, base, r, token, names) {
+			out[at[k]] = sum
+		}
+	}
+	return out
 }
 
 // hfWantSums returns the SHA-256 Hugging Face publishes for each of files (large LFS files carry it in the tree
