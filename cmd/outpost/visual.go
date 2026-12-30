@@ -493,7 +493,9 @@ func (c *Controller) visualCheck(ctx context.Context, t *Task) {
 	if len(targets) == 0 {
 		return
 	}
-	t.setStatus("testing")
+	if !t.statusUnlessStopped(ctx, "testing") {
+		return
+	}
 	t.logf("info", "Taking screenshots of %d page(s) at %d px and %d px wide.", len(targets), shotDesktopW, shotPhoneW)
 	shots, err := c.renderShots(ctx, t, targets)
 	if ctx.Err() != nil {

@@ -65,7 +65,7 @@ func (c *Controller) resumeCIWatches() {
 		}
 		var w ciWatch
 		p := c.getProject(t.ProjectID)
-		if json.Unmarshal(b, &w) != nil || w.SHA == "" || p == nil || time.Since(w.Since) > ciResumeMaxAge {
+		if json.Unmarshal(b, &w) != nil || w.SHA == "" || p == nil || time.Since(w.Since) > ciResumeMaxAge && !p.paused.Load() {
 			dropCIWatch(t)
 			continue
 		}

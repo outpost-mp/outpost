@@ -135,6 +135,7 @@ type threadWork struct {
 	needs   bool // one waits for the owner
 	ask     *AskCard
 	working bool // one is working
+	paused  bool // one waits for the project to be resumed
 	line    string
 	last    *StatusItem // how the newest one ended, when none is open
 	lastAt  time.Time
@@ -171,6 +172,11 @@ func (c *Controller) threadWorks(p *Project, uid string) map[string]threadWork {
 			if !w.needs {
 				w.needs, w.line, w.ask = true, si.Line, si.Ask
 			}
+		case si.State == "paused":
+			w.paused = true
+			if !w.needs && !w.working {
+				w.line = si.Line
+			}
 		case si.State == "working" || resuming:
 			if !w.needs {
 				w.line = si.Line
@@ -200,6 +206,8 @@ func threadLineLocked(th *Chat, w threadWork, now time.Time) (state, line string
 		state = "answered" // the question it goes by is older than the answer that failed
 	}
 	switch state {
+	case "paused":
+		return "paused", w.line
 	case "working":
 		if th.Busy == "" {
 			return "working", w.line

@@ -349,6 +349,11 @@ func taskStatusItem(t *Task) StatusItem {
 				si.Line = clip(oneLine(si.Ask.Questions[0].Question), statusLineLen)
 			}
 		}
+	case t.Status == "interrupted" && t.ProjectPaused:
+		si.State, si.Line = "paused", "Paused. It waits for the project to be resumed."
+		if s.Total > 0 && s.Done > 0 {
+			si.Line = fmt.Sprintf("Paused after %d of %d subtasks.", s.Done, s.Total)
+		}
 	case t.Status == "done":
 		si.State, si.Line = "done", statusLine(resultText(t))
 	case t.Status == "failed" || t.Status == "cancelled":

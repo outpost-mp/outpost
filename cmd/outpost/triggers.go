@@ -285,8 +285,12 @@ func (c *Controller) startTriggered(id string, p *trigPending, now time.Time) {
 	req, last, owner := t.Request, t.LastTask, t.Owner
 	paused := c.settings.SchedulesPaused
 	active := c.activeUserLocked(ownerID(owner)) != nil
+	held := c.projectPausedLocked(req.Project)
 	c.mu.Unlock()
 	switch {
+	case held:
+		note("skipped", "Not started after "+what+": the project is paused.")
+		return
 	case paused:
 		note("skipped", "Not started after "+what+": everything that starts on its own is paused.")
 		return

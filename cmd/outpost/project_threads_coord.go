@@ -842,6 +842,8 @@ func threadStateLocked(th *Chat, w threadWork) string {
 		return "waiting on the owner"
 	case w.working:
 		return "working"
+	case w.paused:
+		return "paused"
 	}
 	for i := len(th.Messages) - 1; i >= 0; i-- {
 		m := th.Messages[i]

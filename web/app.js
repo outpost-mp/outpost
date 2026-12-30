@@ -981,6 +981,7 @@ const STATUS_WORDS = {
 const resuming = (t) => t.status === 'interrupted' && !!t.auto_resume;
 function statusWord(t) {
   if (resuming(t)) return 'Resuming';
+  if (t.status === 'interrupted' && t.project_paused) return 'Paused';
   if (t.status === 'done' && (t.held || t.needs_you)) return 'Look at the result';
   if (t.status === 'done' && t.test_status === 'failing') return 'Done, tests fail';
   if (t.file_wait) return 'Waiting for another task';

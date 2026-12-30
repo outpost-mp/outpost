@@ -43,14 +43,24 @@ func splitResearchBlocks(text string) (string, string) {
 // background. ch.mu must be held and ch.Busy empty. The conversation counts as busy meanwhile
 // (Stop cancels the run); the project page shows it as a research run, not as thinking.
 func (c *Controller) beginProjectResearchLocked(ch *Chat, p *Project, question string) {
-	ctx, cancel := context.WithTimeout(forItem(asUser(context.Background(), ch.Owner), ch.ID), researchTimeout)
+	ctx, cancel := context.WithCancel(forItem(asUser(context.Background(), ch.Owner), ch.ID))
 	id := newID("m")
 	ch.Busy, ch.projRes, ch.cancel = "answering", true, cancel
+	stage := "planning"
+	if p.paused.Load() {
+		stage = "paused"
+	}
 	ch.Messages = append(ch.Messages, ChatMsg{ID: id, Role: "assistant", At: time.Now(), Node: "Research", Question: question,
-		Research: &ResearchRun{Stage: "planning"}})
+		Research: &ResearchRun{Stage: stage}})
 	ch.saveLocked()
 	go func() {
 		defer cancel()
+		// A paused project: the research starts on Resume. Stop ends the wait.
+		for c.projectPaused(p.ID) && ctx.Err() == nil {
+			time.Sleep(pauseResearchPoll)
+		}
+		ctx, done := context.WithTimeout(ctx, researchTimeout)
+		defer done()
 		msg := c.runProjectResearch(ctx, ch, p, id, question)
 		ch.mu.Lock()
 		for i := range ch.Messages {

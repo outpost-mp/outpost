@@ -720,6 +720,12 @@ func (c *Controller) runDue(now time.Time) {
 			t.lateFrom = time.Time{}
 			continue
 		}
+		if c.projectPausedLocked(t.Request.Project) {
+			t.addRunLocked(TplRun{At: now, Kind: "skipped", Note: "The project was paused."})
+			t.LastNote = "Skipped: the project was paused."
+			t.lateFrom = time.Time{}
+			continue
+		}
 		list = append(list, due{t.ID, t.Request, t.LastTask, t.lateFrom, t.Owner})
 		t.lateFrom = time.Time{}
 	}

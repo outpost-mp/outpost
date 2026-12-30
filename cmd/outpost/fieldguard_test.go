@@ -46,7 +46,7 @@ const (
 // controllerFieldGuard names the guard of every field of the Controller.
 var controllerFieldGuard = map[string]string{
 	// Locks.
-	"mu": gIsLock, "auditMu": gIsLock, "setupMu": gIsLock, "settingsTurn": gIsLock, "shareMu": gIsLock, "textMu": gIsLock, "chatMu": gIsLock, "filesMu": gIsLock,
+	"mu": gIsLock, "auditMu": gIsLock, "setupMu": gIsLock, "settingsTurn": gIsLock, "shareMu": gIsLock, "textMu": gIsLock, "pauseMu": gIsLock, "chatMu": gIsLock, "filesMu": gIsLock,
 	"kvMu": gIsLock, "groupMu": gIsLock, "spendOnce": gIsLock, "tryOnce": gIsLock, "cmpOnce": gIsLock,
 	"localOnce": gIsLock, "mcpMuxOnce": gIsLock, "healthOnce": gIsLock, "eventsOnce": gIsLock, "cardOnce": gIsLock,
 	"modelUseOnce": gIsLock,
