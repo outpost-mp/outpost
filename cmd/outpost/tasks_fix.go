@@ -31,6 +31,11 @@ Output only the files you change or add, each one complete.
 ` + editFormatHelp + `
 Use edit blocks, not a complete file, to change a file of more than about 150 lines and every file that is not shown in full.`
 
+// errFixUnfinished: a node's model ran out of length or time before it changed a file. That is not the planner
+// finding nothing to fix, so the rounds that are left still run. A paid planner's round ends the fixing as before:
+// another one costs money.
+var errFixUnfinished = errors.New("the fix round ran out of room before changing a file")
+
 func (c *Controller) testAndFix(ctx context.Context, t *Task) {
 	t.mu.Lock()
 	plan := t.Plan
@@ -244,6 +249,15 @@ func (c *Controller) testAndFix(ctx context.Context, t *Task) {
 				continue
 			case ctx.Err() != nil: // stopped while it waited for the planner's node
 				return
+			case errors.Is(err, errFixUnfinished) && round+1 < t.fixLimit():
+				t.mu.Lock()
+				t.FixRounds++
+				t.mu.Unlock()
+				history = append(history, fmt.Sprintf("round %d changed nothing: it ran out of room or time first, so think briefly and change the file early", round+1))
+				t.actEnd("warn", fmt.Sprintf("Fix round %d ran out of room before changing a file", round+1))
+				t.logf("warn", "Fix round %d ran out of room before changing a file; going on to the next round.", round+1)
+				continue
+			case errors.Is(err, errFixUnfinished): // the last round: nothing left to try
 			default:
 				c.failTask(t, err)
 				return
@@ -352,6 +366,9 @@ func (c *Controller) fixOnce(ctx context.Context, t *Task, plan *Plan, shownCmd,
 	}
 	changed = t.writeAnswer(resp, files, "a fix", t.askedPlan(), changed)
 	t.touch(changed...)
+	if len(changed) == 0 && resp.Cut && !t.cloudPlanner() {
+		return nil, errFixUnfinished
+	}
 	return changed, nil
 }
 

@@ -60,7 +60,7 @@ func cutReason(r *llmResponse) string {
 	case r.Limit > 0:
 		return fmt.Sprintf("it reached its limit of %s tokens, thinking included", fmtInt(r.Limit))
 	}
-	return "it reached the length limit, thinking included"
+	return "it reached the length limit"
 }
 
 // refused reports whether the provider says the model would not answer.
