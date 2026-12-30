@@ -184,11 +184,15 @@ class Runner:
         time.sleep(3)
         return {**self.ok(self.user, "GET", f"/api/tasks/{tid}"), "timed_out": True}
 
-    def grade(self, t, project_zip, state_nodes):
+    def fresh_nodes(self):
+        return nodes(self.ok(self.user, "GET", "/api/state"))
+
+    def grade(self, t, project_zip, state_nodes, check=""):
+        """Runs the task's hidden checks, or another check, on a project. Returns its cases: [name, passed, why not]."""
         nid = grading_node(state_nodes, t.needs)
         if not nid:
             raise Lost("no node that allows commands has " + ", ".join(["python", *t.needs]))
-        script = taskset.grade_script(project_zip, t.check)
+        script = taskset.grade_script(project_zip, check or t.check)
         for _ in range(3):  # a controller that restarted has forgotten the job: the checks cost nothing, so they start again
             for _ in range(20):  # the node may be at its job limit for a moment
                 code, res = self.call(self.admin, "POST", f"/api/nodes/{nid}/jobs", {"command": "python3 grade.py", "input_name": "grade.py",

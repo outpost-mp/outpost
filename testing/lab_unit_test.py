@@ -36,6 +36,7 @@ import lab_scrub
 import lab_soak
 import lab_update
 import model_library
+import request_check
 import runner
 import selftest
 import tasks as taskset
@@ -903,6 +904,84 @@ class TaskGrades(unittest.TestCase):
         self.assertTrue(body.rstrip().endswith(ctype.split("boundary=")[1].encode() + b"--"))
         z = body[body.index(b"PK\x03\x04"):]
         self.assertEqual(zipfile.ZipFile(io.BytesIO(z)).read("a/b.txt"), b"hi")
+
+
+class RequestCheck(unittest.TestCase):
+    """The measured check against the request, with a stand-in for the model; the examples really run."""
+    EX = "<<<EXAMPLE {}>>>\nSAYS: {}\nSO: it holds\nCODE:\n{}\n<<<END>>>\n"
+
+    def checked(self, files, writes, says, tid="py-wordcount"):
+        t = types.SimpleNamespace(id=tid, prompt="add(a, b) returns the sum. Below zero counts as zero.", followups=[], seed={}, needs=[],
+                                  check="@case('sum')\ndef _():\n    py('from m import add; assert add(1, 2) == 3 and add(-1, 2) == 2')\n",
+                                  reference=lambda: {"m.py": "def add(a, b):\n    return max(a, 0) + max(b, 0)\n"})
+        asked, answers = [], [writes, says]
+
+        def call(method, path, body=None, timeout=60):
+            if path == "/v1/models":
+                return 200, {"data": [{"id": "on-disk", "loaded": False}, {"id": "planner", "loaded": True}]}
+            asked.append(body)
+            return 200, {"choices": [{"message": {"content": answers.pop(0)}}]}
+        r = runner.Runner(types.SimpleNamespace(call=call), None, print)
+
+        def grade(t, z, ns, check=""):
+            with zipfile.ZipFile(io.BytesIO(z)) as a:
+                return selftest.grade({n: a.read(n).decode() for n in a.namelist()}, check or t.check)["cases"]
+        with unittest.mock.patch.object(r, "grade", grade), unittest.mock.patch.object(r, "fresh_nodes", lambda: {"n": {"model": "planner"}}):
+            return request_check.Checker(r).check(t, taskset.zip_files(files), "n"), asked
+
+    def test_catches_a_wrong_result_and_judges_the_examples(self):
+        ex = lambda says, code: self.EX.format("python", says, "from m import add\n" + code)
+        writes = "Let me see.\n" + ex("Below zero counts as zero.", "expect(add(-1, 2), 2)") + ex("returns the sum", "expect(add(1, 2), 3)") \
+            + ex("returns the sum", "expect(add(1, 2), 4)") + ex("It also subtracts numbers", "expect(add(1, 2), -1)") + ex("add(a, b)", "expect(add(1), 1)")
+        rec, asked = self.checked({"m.py": "def add(a, b):\n    return a + b\n"}, writes, "1: yes - stated\n**2**: Yes\n3: no - it is 3\n4: yes\n5: yes - x")
+        self.assertNotIn("error", rec)
+        self.assertFalse(rec["right"])
+        self.assertEqual([(e["quoted"], e["agreed"], e["result"], e["on_right"]) for e in rec["examples"]],
+                         [(True, True, "failed", "passed"), (True, True, "passed", "passed"), (True, False, "failed", "failed"), (False, True, "failed", "failed"), (True, True, "error", "error")])
+        self.assertEqual(rec["examples"][0]["said"], "EXPECTED 2 GOT 1")
+        self.assertIn("5 examples, 1 with a made-up quote, 1 dropped by the second call, 1 passed, 1 failed (1 of them right), 1 did not run", request_check.line(rec))
+        self.assertEqual([a["model"] for a in asked], ["planner", "planner"])
+        self.assertNotIn("return a + b", str(asked), "the model is never shown the result")
+        s = "\n".join(request_check.summary([rec, {**rec, "right": True}, {**rec, "task": request_check.APART[0]}, {"task": "b", "error": "gone"}]))
+        self.assertIn("the check: flags 1 of 1 right results; catches 1 of 1 wrong ones, 1 of them for a right reason", s)
+
+    def test_an_example_without_a_verdict_does_not_count(self):
+        rec, _ = self.checked({"m.py": "add = None\n"}, self.EX.format("python", "returns the sum", "expect(1, 2)"), "I am not sure.")
+        self.assertIn("no verdict", rec["error"])
+        rec, _ = self.checked({"m.py": "add = None\n"}, 2 * self.EX.format("python", "returns the sum", "expect(1, 2)"), "1. No error is raised here.\n- **2** - No.")
+        self.assertEqual((request_check.alarms(rec), len(request_check.alarms(rec, second=False))), ([], 2))
+
+    def test_a_check_that_goes_wrong_is_a_record_too(self):
+        rec, _ = self.checked({"m.py": ""}, "I cannot help with that.", "")
+        self.assertEqual((rec["examples"], rec["answer"]), ([], "I cannot help with that."))
+        self.assertIn("1 without a usable example", request_check.summary([rec])[0])
+        with unittest.mock.patch.object(request_check, "parse", side_effect=ValueError("x")):
+            self.assertIn("ValueError", self.checked({"m.py": ""}, "", "")[0]["error"])
+
+    def test_only_a_loaded_model_is_asked(self):
+        have = [{"id": "auto", "loaded": True}, {"id": "on-disk", "loaded": False}, {"id": "a", "loaded": True}, {"id": "b", "loaded": True}]
+        c = request_check.Checker(types.SimpleNamespace(user=None, call=lambda *a: (200, {"data": have})))
+        self.assertEqual(c.loaded(), "a")
+        c.first = "b"
+        self.assertEqual(c.loaded(), "b")
+        c.model = "on-disk"
+        self.assertRaises(RuntimeError, c.loaded)
+
+    def test_examples_in_go_and_node(self):
+        have = [x for x in ("go", "node") if shutil.which(x)]
+        files = {"go.mod": "module cache\n\ngo 1.21\n", "m.go": "package cache\n\nfunc Two() int { return 2 }\n", "m.mjs": "export const two = () => ({n: 2});\n"}
+        code = {"go": ("import \"time\"\nexpect(t, Two(), int(2*time.Nanosecond))", "expect(t, Two(), 3)", "expect(t, Three(), 3)"),
+                "node": ("const { two } = await load('./m.mjs');\nexpect(two(), {n: 2});\nawait expectError(() => two().x.y);", "expect([1], [2])", "await load('./none.mjs')")}
+        more = [("python", "expect({'a': [0.1 + 0.2]}, {'a': [0.3]})", "passed"), ("python", "assert 1 == 2, 'x'", "failed"), ("python", "assert 1 == 1", "passed"),
+                ("python", "def test_a():\n    expect(1, 2)", "error"), ("python", "try:\n    expect(1, 2)\nexcept BaseException:\n    pass", "failed"), ("python", "expect(", "error"),
+                ("python", "import sh\nfrom helpers import expect, sh\nexpect(sh('echo', 'hi').out, 'hi\\n')", "passed")]
+        if "node" in have:
+            more += [("node", "import assert from 'node:assert';\nassert.equal(1, 2)", "failed"), ("node", "const f = () => expect(1, 2)", "error")]
+        if "go" in have:
+            more += [("go", 'expect(t, []string{"a b"}, []string{"a", "b"})', "failed"), ("go", 'expect(t, 1, "1")', "failed"), ("go", "_ = Two()", "error")]
+        exs = [{"lang": x, "code": c + "\n"} for x in have for c in code[x]] + [{"lang": x, "code": c + "\n"} for x, c, _ in more]
+        got = [request_check.outcome(c)[0] for c in selftest.grade(files, request_check.check_text(exs))["cases"]]
+        self.assertEqual(got, ["passed", "failed", "error"] * len(have) + [w for _, _, w in more])
 
 
 class ProjectChatTask(unittest.TestCase):
