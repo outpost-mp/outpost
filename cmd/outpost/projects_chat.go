@@ -768,6 +768,7 @@ const taintedHold = "this answer read web pages or a document from a link, so th
 // answer is saved.
 func (c *Controller) projectBlocks(p *Project, chatID, text string, scope offerScope, tainted bool) ProjectChatMsg {
 	text, restore := maskQuoted(text) // a block inside a code fence or a quoted line is a quotation, not a request (AT-8)
+	text = plainBlockTags(text)
 	reply, asks := splitTaskBlocks(text)
 	reply, rq := splitResearchBlocks(reply)
 	reply, threads := splitThreadBlocks(reply)
@@ -785,6 +786,7 @@ func (c *Controller) projectBlocks(p *Project, chatID, text string, scope offerS
 		sends[i].message = restore(sends[i].message)
 	}
 	owner, _ := c.ownerAsk(chatID)
+	asks, saidStart := dropSaidStarts(asks)
 	asks, threads, sends, rq, copied := dropTemplates(owner, asks, threads, sends, rq)
 	asks, threads, routed := c.routeBlocks(chatID, asks, threads)
 	var pick *routePick
@@ -800,7 +802,7 @@ func (c *Controller) projectBlocks(p *Project, chatID, text string, scope offerS
 		}
 	}
 	reply, offer := c.takeOffer(reply, scope)
-	msg := ProjectChatMsg{Text: reply, Offer: offer, Note: routed}
+	msg := ProjectChatMsg{Text: reply, Offer: offer, Note: joinNotes(routed, saidStart)}
 	if rq != "" {
 		if c.projectWebOn() {
 			msg.research = rq
@@ -840,6 +842,7 @@ func (c *Controller) projectBlocks(p *Project, chatID, text string, scope offerS
 			msg.Text = regenText
 		}
 	}
+	waits := "" // what was started waits for an answer the owner owes
 	wantPlan := len(asks) > 0 && c.ownerAsksPlan(chatID)
 	for _, prompt := range asks {
 		title := ""
@@ -855,7 +858,10 @@ func (c *Controller) projectBlocks(p *Project, chatID, text string, scope offerS
 		} else {
 			req.Planner = c.plannerOfChoice(chatID)
 		}
-		opt := createOpts{FromChat: true, ChatID: chatID, Owner: taskOwner, HoldReason: hold, Written: true, Known: scope.known, PlanOnly: wantPlan || marked}
+		opt := createOpts{FromChat: true, ChatID: chatID, Owner: taskOwner, HoldReason: hold, Written: true, Known: scope.known, PlanOnly: wantPlan || marked, OpenAsk: c.openAsk(p, chatID, title, prompt)}
+		if opt.OpenAsk != "" {
+			waits = opt.OpenAsk
+		}
 		if main {
 			th, _, _, terr := c.startTaskThread(p, chatID, threadBlock{title: title, part: split}, "", tainted, req, nil, opt)
 			if terr != nil {
@@ -933,6 +939,9 @@ func (c *Controller) projectBlocks(p *Project, chatID, text string, scope offerS
 		said = joinParagraphs(said, unreadBlockNote)
 	} else if said == "" && owner != "" && nothing && claimsStart(msg.Text) {
 		said = startedNothingNote
+	}
+	if waits != "" && len(msg.Tasks)+len(msg.Threads) > 0 {
+		said = joinParagraphs(openAskNote(waits), said)
 	}
 	msg.Text = joinParagraphs(said, msg.Text)
 	if msg.Text == "" && msg.Offer == nil && msg.Error == "" && msg.Note != "" {

@@ -457,7 +457,7 @@ func (c *Controller) mcpTool(ctx context.Context, name string, a map[string]any)
 		}
 		if t := c.mcpTask(ctx, id); t != nil {
 			t.mu.Lock()
-			held, planner := t.HoldReason, t.Planner
+			held, planner := t.clickHoldLocked(), t.Planner
 			t.mu.Unlock()
 			if !allowPaid && isCloudPlanner(planner) {
 				// Approving starts the writing, review and fix rounds, which this task's planner is paid for.

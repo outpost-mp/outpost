@@ -458,7 +458,7 @@ func (s *msgSess) sendPlan(t *Task) error {
 		t.mu.Unlock()
 		return nil
 	}
-	title, held, fp := taskTitleLocked(t), t.HoldReason, planFingerprintLocked(t)
+	title, held, fp := taskTitleLocked(t), t.clickHoldLocked(), planFingerprintLocked(t)
 	text := msgPlanTextLocked(t)
 	t.mu.Unlock()
 	open := s.c.openBtn("tasks/" + t.ID)
