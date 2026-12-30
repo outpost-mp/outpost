@@ -649,6 +649,10 @@ func installNode(args []string) error {
 
 var askPassword = readPassword // tests replace it
 
+// ignoreSignals is signal.Ignore for a command that ends soon after. It cannot be undone (signal.Reset does not) and
+// every program started afterwards ignores the signals too, so the tests replace it.
+var ignoreSignals = signal.Ignore
+
 // killSignals end a command that a person started: Ctrl+C and Ctrl+\, a dropped SSH connection (SIGHUP, or SIGPIPE when
 // the output goes through another program), and kill.
 var killSignals = []os.Signal{os.Interrupt, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGPIPE, syscall.SIGQUIT}
@@ -680,8 +684,7 @@ func runResetPassword(args []string) error {
 	}
 	// Stopped first: a controller that is told to stop still answers for some seconds, and when it saved an account in
 	// them (somebody signed in), the old password was back.
-	signal.Ignore(killSignals...) // any of them now would leave the controller stopped
-	defer signal.Reset(killSignals...)
+	ignoreSignals(killSignals...) // any of them now would leave the controller stopped
 	fmt.Println("Restarting the controller if it runs; this can take some seconds...")
 	stopped := stopControllerService()
 	err = save()

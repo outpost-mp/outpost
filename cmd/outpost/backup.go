@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
-	"os/signal"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -66,7 +65,7 @@ func runRestore(file, dir string, force, noService, partial bool) (err error) {
 	if force {
 		// A dropped SSH connection between the stop and the start would leave the controller stopped. For the rest of
 		// the command: the install that this is part of starts the service at its end.
-		signal.Ignore(syscall.SIGHUP, syscall.SIGPIPE)
+		ignoreSignals(syscall.SIGHUP, syscall.SIGPIPE)
 	}
 	if force && stopControllerService() { // a running controller would write its old state back over the restore
 		defer func() {

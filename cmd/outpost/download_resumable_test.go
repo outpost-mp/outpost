@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -186,7 +187,8 @@ func TestNodeFetchFileGivesUpOnSilentController(t *testing.T) {
 			t.Fatalf("err = %v", err)
 		}
 	case <-time.After(30 * time.Second):
-		t.Fatal("fetch still hanging on the silent controller")
+		stacks := make([]byte, 1<<20) // says what it waits for: the network, the disk or a lock
+		t.Fatalf("fetch still hanging on the silent controller\n%s", stacks[:runtime.Stack(stacks, true)])
 	}
 	if b, _ := os.ReadFile(dst + ".part"); !bytes.Equal(b, data[:half]) {
 		t.Fatalf("partial file not kept for resuming (%d bytes)", len(b))

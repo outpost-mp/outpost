@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -163,6 +164,7 @@ func TestResetPasswordOutlivesADroppedConnection(t *testing.T) {
 		was := askPassword
 		t.Cleanup(func() { askPassword = was })
 		askPassword = func(string) string { return "the new password" }
+		ignoreSignals = signal.Ignore // this process is its own, and the real one is what is tested
 		if err := runResetPassword([]string{"--data", data}); err != nil {
 			t.Fatal(err)
 		}
