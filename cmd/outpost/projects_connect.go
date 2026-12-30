@@ -111,8 +111,8 @@ func (c *Controller) handleConnectGit(w http.ResponseWriter, r *http.Request) {
 // caller may remove src afterwards.
 func copyProjectFiles(src, dst string) error { return copyFilesIn(src, dst, false) }
 
-// copyFilesBeside is copyProjectFiles into a fresh clone: whatever git would take for the folder's .git stays behind,
-// because the clone's own must not be replaced (its settings name commands and the address the token goes to).
+// copyFilesBeside is copyProjectFiles into a fresh clone: whatever git would take for a .git folder stays behind, at any
+// depth, because the clone's own must not be replaced (its settings name commands and the address the token goes to).
 func copyFilesBeside(src, clone string) error { return copyFilesIn(src, clone, true) }
 
 func copyFilesIn(src, dst string, noGit bool) error {
@@ -120,7 +120,8 @@ func copyFilesIn(src, dst string, noGit bool) error {
 		if err != nil {
 			return err
 		}
-		if noGit && filepath.Dir(p) == src && inGitDir(d.Name()) {
+		if noGit && p != src && inGitDir(d.Name()) {
+			log.Printf("connecting to git: %s is git's own and was left out", p)
 			if d.IsDir() {
 				return filepath.SkipDir
 			}

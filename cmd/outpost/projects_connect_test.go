@@ -69,7 +69,7 @@ func TestConnectGitKeepsTheClonesOwnSettings(t *testing.T) {
 	c := testController(t)
 	bare, _ := devRemote(t)
 	p := testProjectIn(t, c, "proj_c", "Shed")
-	for _, f := range []string{"mine.txt", ".git/config", ".git/info/attributes", "sub/keep.txt"} {
+	for _, f := range []string{"mine.txt", ".git/config", ".git/info/attributes", "sub/keep.txt", "sub/.git/config"} {
 		writeAt(t, filepath.Join(p.repoDir(), f), "planted")
 	}
 	w := httptest.NewRecorder()
@@ -84,6 +84,9 @@ func TestConnectGitKeepsTheClonesOwnSettings(t *testing.T) {
 	}
 	if got := readAt(t, filepath.Join(p.repoDir(), ".git", "info", "attributes")); got != "missing" {
 		t.Errorf("attributes: %q", got)
+	}
+	if got := readAt(t, filepath.Join(p.repoDir(), "sub", ".git", "config")); got != "missing" {
+		t.Errorf("a repository in a subfolder: %q", got)
 	}
 	if readAt(t, filepath.Join(p.repoDir(), "mine.txt")) != "planted" || readAt(t, filepath.Join(p.repoDir(), "sub", "keep.txt")) != "planted" {
 		t.Error("the project's own files did not come along")

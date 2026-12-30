@@ -166,11 +166,11 @@ func (s workflowServer) Runs(ctx context.Context, branch, sha string) (runs []wo
 	if err != nil {
 		return nil, 0, err
 	}
-	if json.Unmarshal(b, &list) != nil {
+	if json.Unmarshal(b, &list) != nil || list.Runs == nil && list.Total == nil { // {} is no empty list
 		return nil, 0, fmt.Errorf("%s's list of runs could not be read (HTTP %d)", s.name, status)
 	}
 	// The count is the server's own, and tells a full page from the whole list where the server sends it.
-	if n := len(list.Runs); list.Total != nil && *list.Total > n || list.Total == nil && n >= runsPage {
+	if n := len(list.Runs); list.Total != nil && *list.Total > n || n >= runsPage && (list.Total == nil || *list.Total != n) {
 		cut = n
 	}
 	for _, r := range list.Runs {
