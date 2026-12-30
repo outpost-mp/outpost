@@ -82,7 +82,7 @@ func (c *Controller) nothingLeft(parent string, items []threadReport, post *Stat
 		th.mu.Lock()
 		last := lastAnswerLocked(th)
 		// The thread's own words on how the work ended, not an older answer beside a later task.
-		ok := th.Busy == "" && last.Text == it.text && last.At.After(w.lastAt)
+		ok := th.Busy == "" && last.Text == it.text && !last.At.Before(w.lastAt) // equal: a clock that ticks slowly, as on Windows
 		for _, m := range th.Messages {
 			for _, f := range m.Fwd {
 				ok = ok && oneStep(f.Text)
