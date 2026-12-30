@@ -43,7 +43,7 @@ The language is LANGUAGE for all of them. The code of every example calls expect
 
 # One language for all examples of a task, chosen here (language): left to itself a model loads a Go package from Python.
 HELP = {
-    "python": """Each is a script. These helpers are there already, without an import: expect(got, want) compares. expect_error(SomeError, function, arguments...) wants that error. sh(program, argument, argument, stdin="", env={}) runs the very command the request gives, in whatever language the program is written, each word a string of its own, and returns an object with .code, .out and .err. Import all else you use, such as datetime. Import what the project offers from its own modules.""",
+    "python": """Each is a script. These helpers are there already, without an import: expect(got, want) compares. expect_error(SomeError, function, arguments...) wants that error. sh(program, argument, argument, stdin="", env={}) runs the very command the request gives, in whatever language the program is written, each word a string of its own, and returns an object with .code, .out and .err. Import all else you use, such as datetime. Import a library from the project's own modules, but never a program: what the request runs as a command is run with sh.""",
     "node": """Each is an ES module. These helpers are there already, without an import: expect(got, want) compares deeply. await expectError(() => ...) wants an error. sh(program, argument, argument, {stdin: "", env: {}}) runs the very command the request gives, each word a string of its own, and returns an object with .code, .out and .err. Load the project's modules with: const { name } = await load("./file.js");""",
     "go": """Each is one function func TestExample(t *testing.T) in the package of the project's root folder, with the imports it needs above it. This helper is there already: expect(t, got, want) compares.""",
 }
@@ -56,6 +56,7 @@ For each example, first work out yourself, from the request alone, what must hap
 - the request does not settle it: a careful person could do it differently and still have done all that was asked,
 - it uses a name, a file, a command, an argument or a format that the request and its files do not give,
 - its code is wrong, so it could fail on correct work.
+An example may be in another language than the work it checks: a Python script that runs the work with sh is fine.
 
 Write one line for each example, in this form, and nothing after the last one:
 1: yes - why, in a few words
@@ -110,6 +111,7 @@ const _no = (got, want) => { console.error('EXPECTED ' + _show(want) + ' GOT ' +
 globalThis._ran = 0;
 process.on('exit', c => { if (!c && !_ran) { console.error('nothing was compared'); process.exitCode = 4; } });
 process.on('uncaughtException', e => { if (e?.code === 'ERR_ASSERTION') _no(e.actual, e.expected); console.error(e?.stack || String(e)); process.exit(1); });
+globalThis.ExampleError = class extends Error { code = 'ERR_ASSERTION'; actual = 'something else'; get expected() { return this.message; } };
 globalThis.expect = (got, want) => { _ran++; try { _assert.deepStrictEqual(got, want); } catch { _no(got, want); } };
 globalThis.expectError = async fn => { _ran++; let got; try { got = await fn(); } catch { return; } _no(got, 'an error'); };
 const { spawnSync: _spawn } = await import('node:child_process');
@@ -159,7 +161,8 @@ def example(lang, code):
     elif lang == "node":
         write("_helpers.mjs", JS)  # a module of its own, so that an example may use the same names
         code = re.sub(r"(?m)^import \{[^}]*\b(?:expect|expectError|sh|load)\b[^}]*\} from .*$", "", code)
-        write("_example.mjs", "import './_helpers.mjs';\n" + ("_ran = 1;\n" if re.search(r"\bassert\b", code) else "") + code)
+        code, own = re.subn(r"\bthrow new Error\(", "throw new ExampleError(", code)  # how some write a comparison
+        write("_example.mjs", "import './_helpers.mjs';\n" + ("_ran = 1;\n" if own or re.search(r"\bassert\b", code) else "") + code)
         out = run("node", "_example.mjs", ok=False)
     else:
         pkg = "main"
@@ -184,7 +187,7 @@ def example(lang, code):
         line = [l for l in said if l.startswith("assert ")][-1:] or ["the assert to hold"]
         raise AssertionError("EXPECTED " + line[0][:200] + " GOT " + said[-1][:90])
     if out[0] != 0:
-        raise RuntimeError(" / ".join([l for l in said if re.match(r"[\w.\[\] ]*(Error|Exception)\b.*:", l)][-1:] or said[-3:])[-300:])
+        raise RuntimeError(" / ".join([l for l in said if re.match(r"[\w.\[\] ]*(Error|Exception)\b.*:", l)][-1:] or said[-3:])[-300:] or f"ended with code {out[0]}")
 
 def _go():
     return {} if os.environ.get("HOME") and os.access(os.environ["HOME"], os.W_OK) else {"GOCACHE": os.path.join(tempfile.gettempdir(), "gocache")}
@@ -242,7 +245,7 @@ def parse(answer, words):
         parts = [plain(p) for p in re.split(r"\.\.\.|…", m[1]) if plain(p)]
         ex = {"lang": lang, "says": " ".join(m[1].split())[:300], "so": " ".join(m[2].split())[:300], "code": code + "\n"}
         ex["quoted"] = bool(parts) and all(len(p) >= 8 and p in plain(words) for p in parts)
-        if lang in ("python", "node", "go") and re.search(r"expect|assert|\bt\.(?:Error|Fatal)", code):
+        if lang in ("python", "node", "go") and re.search(r"expect|assert|throw new Error|\bt\.(?:Error|Fatal)", code):
             out.append(ex)
     return out
 

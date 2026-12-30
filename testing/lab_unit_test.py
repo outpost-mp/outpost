@@ -987,7 +987,7 @@ class RequestCheck(unittest.TestCase):
                 ("python", "def test_a():\n    expect(1, 2)", "error"), ("python", "try:\n    expect(1, 2)\nexcept BaseException:\n    pass", "failed"), ("python", "expect(", "error"),
                 ("python", "import sh\nfrom helpers import expect, sh\nexpect(sh('echo', 'hi').out, 'hi\\n')", "passed")]
         if "node" in have:
-            more += [("node", "import assert from 'node:assert';\nassert.equal(1, 2)", "failed"), ("node", "const f = () => expect(1, 2)", "error"),
+            more += [("node", "import assert from 'node:assert';\nassert.equal(1, 2)", "failed"), ("node", "const f = () => expect(1, 2)", "error"), ("node", "if (1 !== 2) throw new Error('not one')", "failed"), ("node", "if (1 !== 1) throw new Error('x')", "passed"),
                      ("node", "import { expect } from './helpers.js';\nconst { two } = await load('./m.mjs');\nconst sh = 1;\nexpect(two().n, sh)", "failed"),
                      ("node", "expect(sh('cat', {stdin: 'hi'}), {code: 0, out: 'hi', err: ''})", "passed")]
         if "go" in have:
