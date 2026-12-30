@@ -57,7 +57,7 @@ func mergedTask(t *testing.T) (c *Controller, p *Project, a *Task, st *mergedPul
 	os.MkdirAll(filepath.Join(a.repoDir(), "sub"), 0o755)
 	writeAt(t, filepath.Join(a.repoDir(), "sub", "red.txt"), "red\n")
 	c.exportRound(a, p)
-	a.Status = "done"
+	set(a, func() { a.Status = "done" }) // the watch on its checks is already looking at it
 	if a.PR == "" {
 		t.Fatalf("no pull request: %s", taskEvents(a))
 	}
@@ -66,6 +66,13 @@ func mergedTask(t *testing.T) (c *Controller, p *Project, a *Task, st *mergedPul
 	st.head, st.merge, st.merged = head, gitT(t, bare, "rev-parse", "dev"), true
 	writeAt(t, filepath.Join(a.dir, "result.zip"), "zip")
 	return c, p, a, st, seed
+}
+
+// set changes a task as the program does, under its lock.
+func set(t *Task, change func()) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	change()
 }
 
 // weekLater sweeps once to see the merge and again after the week.
@@ -138,7 +145,9 @@ func TestCopyIsKeptWhenAnythingIsUnclear(t *testing.T) {
 		}
 	}
 	status := func(s string) setup {
-		return func(t *testing.T, c *Controller, p *Project, a *Task, st *mergedPull) { a.Status = s }
+		return func(t *testing.T, c *Controller, p *Project, a *Task, st *mergedPull) {
+			set(a, func() { a.Status = s })
+		}
 	}
 	cases := map[string]setup{
 		"a changed file":  write("sub/red.txt"),
@@ -171,7 +180,7 @@ func TestCopyIsKeptWhenAnythingIsUnclear(t *testing.T) {
 		"the remote gone": func(t *testing.T, c *Controller, p *Project, a *Task, st *mergedPull) {
 			gitT(t, p.repoDir(), "remote", "set-url", "origin", filepath.Join(t.TempDir(), "nothing"))
 		},
-		"no pull request":        func(t *testing.T, c *Controller, p *Project, a *Task, st *mergedPull) { a.PR = "" },
+		"no pull request":        func(t *testing.T, c *Controller, p *Project, a *Task, st *mergedPull) { set(a, func() { a.PR = "" }) },
 		"still planning":         status("planning"),
 		"asking":                 status("awaiting_answers"),
 		"waiting to be approved": status("awaiting_approval"),
@@ -179,10 +188,12 @@ func TestCopyIsKeptWhenAnythingIsUnclear(t *testing.T) {
 		"cancelled":              status("cancelled"),
 		"interrupted":            status("interrupted"),
 		"paused":                 status("paused_cap"),
-		"a round not prepared":   func(t *testing.T, c *Controller, p *Project, a *Task, st *mergedPull) { a.Round = 2 },
-		"a run under way":        func(t *testing.T, c *Controller, p *Project, a *Task, st *mergedPull) { a.done = make(chan struct{}) },
-		"its files in use":       func(t *testing.T, c *Controller, p *Project, a *Task, st *mergedPull) { c.taskSlot(a) <- struct{}{} },
-		"a request at work":      func(t *testing.T, c *Controller, p *Project, a *Task, st *mergedPull) { a.actMu.Lock() },
+		"a round not prepared":   func(t *testing.T, c *Controller, p *Project, a *Task, st *mergedPull) { a.nextRound(2) },
+		"a run under way": func(t *testing.T, c *Controller, p *Project, a *Task, st *mergedPull) {
+			set(a, func() { a.done = make(chan struct{}) })
+		},
+		"its files in use":  func(t *testing.T, c *Controller, p *Project, a *Task, st *mergedPull) { c.taskSlot(a) <- struct{}{} },
+		"a request at work": func(t *testing.T, c *Controller, p *Project, a *Task, st *mergedPull) { a.actMu.Lock() },
 	}
 	for name, spoil := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -210,7 +221,7 @@ func TestRemovedCopyWithoutItsMarkAndBeforeARollback(t *testing.T) {
 	t.Cleanup(func() { noTreeTidy.Store(false) })
 	c, _, a, _, _ := mergedTask(t)
 	weekLater(c)
-	a.TreeGone = false
+	set(a, func() { a.TreeGone = false })
 	if err := c.restoreTree(context.Background(), a); err != nil || readAt(t, filepath.Join(a.repoDir(), "sub", "red.txt")) != "red\n" {
 		t.Fatal("without the mark:", err)
 	}
