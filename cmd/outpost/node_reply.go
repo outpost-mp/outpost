@@ -144,7 +144,7 @@ func streamError(raw json.RawMessage) string {
 	// "Invalid diff: ..." goes on with the tool call and the text that the model wrote: not for logs or a person's eyes.
 	if i := strings.Index(s, invalidDiff); i >= 0 {
 		s = strings.TrimSpace(s[:i]) + " " + invalidDiff + ": what the model wrote changed while the server read it"
-		if strings.Contains(o.Message, "less tool calls") {
+		if strings.Contains(o.Message, "less tool calls") || strings.Contains(o.Message, "tool call mismatch") {
 			s = lessCalls
 		}
 	}
@@ -197,7 +197,16 @@ func refusedErr(who, status string, code int, body []byte) *ErrInfo {
 		return errf("inference_unavailable", true, "%s", serverRefusal(who, status, body))
 	}
 	e := errf("inference_failed", code >= 500, "%s", serverRefusal(who, status, body))
-	e.fault = code >= 500
+	if code == 500 { // not 501: what this model cannot do, it cannot do after a restart either
+		var o struct {
+			Error json.RawMessage `json:"error"`
+		}
+		_ = json.Unmarshal(body, &o)
+		e.fault = "error 500"
+		if len(o.Error) > 0 {
+			e.fault = firstNonEmpty(streamError(o.Error), e.fault)
+		}
+	}
 	return e
 }
 

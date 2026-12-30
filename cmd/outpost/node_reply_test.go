@@ -179,6 +179,14 @@ func TestRefusalsAreShort(t *testing.T) {
 	if got := serverRefusal("x", "500", []byte(strings.Repeat("é", 5000))); len(got) > 700 {
 		t.Errorf("%d characters", len(got))
 	}
+	if e := refusedErr("x", "501", 501, []byte(`{"error":{"message":"this server does not support chat/completions"}}`)); e.fault != "" {
+		t.Errorf("a restart does not teach a model to chat: %+v", e)
+	}
+	const why = `{"code":500,"message":"failed to get logits","type":"server_error"}`
+	_, inStream, _, _ := readReply(chatStreamOpts{}, strings.NewReader("data: {\"error\":"+why+"}\n\n"))
+	if e := refusedErr("x", "500", 500, []byte(`{"error":`+why+`}`)); inStream == nil || e.fault == "" || e.fault != inStream.fault {
+		t.Errorf("the same fault in two ways: %+v, %+v", e, inStream)
+	}
 	if e := refusedErr("x", "503", 503, nil); !isNodeProblem(e) {
 		t.Error("a server that is still loading must send the work to another node")
 	}

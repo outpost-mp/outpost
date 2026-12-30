@@ -247,11 +247,11 @@ func (l *llamaMgr) failsAgain(out *InferenceOutput, e *ErrInfo) bool {
 	defer l.mu.Unlock()
 	before := l.failed
 	l.failed = ""
-	if e == nil || !e.fault || requestFailed(e.Message) {
+	if e == nil || e.fault == "" || requestFailed(e.Message) {
 		return false
 	}
-	l.failed = e.Message
-	return before == e.Message
+	l.failed = e.fault
+	return before == e.fault
 }
 
 // afterServerError looks at the server after an error that may be its own and not the request's. A card that was lost (a
@@ -283,7 +283,7 @@ func (l *llamaMgr) afterServerError(out *InferenceOutput, e *ErrInfo, st *kvStat
 	}
 	_, test := l.chatSlot(ctx, spec, func(bool, string) {}, nil, nil, st, slot)
 	// A test question that is turned away or takes too long says nothing about the server. One that ends at it does.
-	broken := computeFailed(test) || test != nil && test.fault && test.Message == e.Message
+	broken := computeFailed(test) || test != nil && test.fault != "" && test.fault == e.fault
 	if !broken && (test == nil || !endsSoon(srv)) {
 		l.mu.Lock()
 		l.failed = "" // it is asked again after two more failures, not after each one

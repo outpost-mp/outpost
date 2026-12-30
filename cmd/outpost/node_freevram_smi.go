@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"runtime"
 	"strconv"
+	"time"
 )
 
 // listsOthersAsFree: this system has that trouble (a variable for tests).
@@ -58,15 +59,23 @@ func (n *Node) leaveOthersMemory(ml *ModelLoad, rt *runtimeRecord) {
 	if !listsOthersAsFree.get() || rt == nil || !fitsItself(ml) || !n.hasServerFlag(rt.ServerPath, "--fit-target") {
 		return
 	}
-	var total uint64
-	for _, r := range nvidiaSMI() {
-		total += r.TotalB
+	var over uint64
+	cards := 0
+	read := func() (uint64, bool) {
+		list := serverText(rt.ServerPath, "--list-devices")
+		free, ok := parseFreeVRAM(list)
+		over, cards = othersMemory(list)
+		return free - min(over, free), ok
 	}
-	if total == 0 {
-		return // no NVIDIA card, or no figures
+	if stop := n.gpuStop.Load(); stop == nil || time.Since(*stop) >= freeSettleRecent {
+		read()
+	} else { // the memory of a model that has just ended is not another program's
+		var total uint64
+		for _, r := range nvidiaSMI() {
+			total += r.TotalB
+		}
+		settleFree(read, total, *stop, time.Now, time.Sleep)
 	}
-	n.freeVRAMSettled(rt, total) // the memory of a model that has just ended is not another program's
-	over, cards := othersMemory(serverText(rt.ServerPath, "--list-devices"))
 	if cards != 1 || over < othersLeast {
 		return
 	}

@@ -104,8 +104,13 @@ func TestServerThatFailsEveryRequestIsStartedAgain(t *testing.T) {
 			if err != nil {
 				t.Fatalf("no answer after that: %v", err)
 			}
-			if now := fakeAlive(t, pids); len(now) != 1 || len(first) != 1 || now[0] == first[0] {
+			now := fakeAlive(t, pids)
+			if len(now) != 1 || len(first) != 1 || now[0] == first[0] {
 				t.Errorf("the server was not started again: %v, before %v", now, first)
+			}
+			// The new one starts with a clean sheet.
+			if _, err := ask("break with failed to get logits."); err == nil || isNodeProblem(err) {
+				t.Errorf("one failure of the new server is no proof: %+v", err)
 			}
 		})
 	}

@@ -1197,7 +1197,7 @@ func (l *llamaMgr) start(rt *runtimeRecord, ml ModelLoad, modelPath string, rest
 		}
 		return errSuperseded
 	}
-	l.collapses = 0
+	l.collapses, l.failed = 0, ""
 	l.hung, l.nonsense, l.readyAt, l.again, l.againErr = false, false, time.Time{}, false, nil
 	l.srv, l.port, l.model, l.opts, l.ready, l.lastErr, l.ended, l.logTail = srv, port, ml.Name, ml, false, "", "", tail
 	l.locked = locked
@@ -1940,7 +1940,9 @@ func readChatStream(outer, ctx context.Context, cancelReq context.CancelFunc, bo
 			// The model's own refusal (context full, bad request): not a node
 			// problem, so it is not retried elsewhere; the error carries its words.
 			e := errf("inference_failed", false, "model server: %s", firstNonEmpty(said, "error in the answer stream"))
-			e.fault = streamFault(chunk.Error)
+			if streamFault(chunk.Error) {
+				e.fault = firstNonEmpty(said, "error 500")
+			}
 			return nil, e
 		}
 		if chunk.Progress != nil {

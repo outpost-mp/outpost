@@ -86,7 +86,7 @@ type ErrInfo struct {
 	Message   string `json:"message"`
 	Retryable bool   `json:"retryable"`
 
-	fault bool // a 500 of llama-server, on the node only (failsAgain)
+	fault string // llama-server's own words for a 500, on the node only (failsAgain); "" for any other error
 }
 
 func (e *ErrInfo) Error() string { return e.Code + ": " + e.Message }
