@@ -280,16 +280,28 @@ func unpackAttachedZip(data []byte, dest string) (int, error) {
 		if err != nil {
 			return n, err
 		}
-		b, err := io.ReadAll(io.LimitReader(rc, maxZipUnpacked-unpacked+1))
-		rc.Close()
-		unpacked += int64(len(b))
-		if err != nil || unpacked > maxZipUnpacked {
-			return n, fmt.Errorf("the archive unpacks to more than %d MB", maxZipUnpacked>>20)
-		}
+		// Copied to the file as it is unpacked: one entry may be as large as the whole limit.
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			rc.Close()
 			return n, err
 		}
-		if err := os.WriteFile(p, b, 0o600); err != nil {
+		out, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+		if err != nil {
+			rc.Close()
+			return n, err
+		}
+		got, err := io.Copy(out, io.LimitReader(rc, maxZipUnpacked-unpacked+1))
+		rc.Close()
+		if cerr := out.Close(); err == nil {
+			err = cerr
+		}
+		unpacked += got
+		if unpacked > maxZipUnpacked {
+			os.Remove(p)
+			return n, fmt.Errorf("the archive unpacks to more than %d MB", maxZipUnpacked>>20)
+		}
+		if err != nil {
+			os.Remove(p)
 			return n, err
 		}
 		if f.Mode()&0o111 != 0 { // a script such as gradlew: the tests run it

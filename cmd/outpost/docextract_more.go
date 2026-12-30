@@ -821,7 +821,7 @@ func odsText(data []byte) (string, int, error) {
 	var b strings.Builder
 	var row []string
 	var cell strings.Builder
-	sheets, rowRep, cellRep, inCell, paras, col := 0, 1, 1, false, 0, 0
+	sheets, rowRep, cellRep, inCell, paras, col, rowBytes := 0, 1, 1, false, 0, 0, 0
 	for b.Len() < maxDocText && sheets <= maxXLSXSheets {
 		tok, err := dec.Token()
 		if err != nil {
@@ -838,6 +838,7 @@ func odsText(data []byte) (string, int, error) {
 				fmt.Fprintf(&b, "\n[sheet %s]\n", firstNonEmpty(attr(t, "name"), fmt.Sprint("Sheet", sheets)))
 			case "table-row":
 				row, col, rowRep = row[:0], 0, repeat(t, "number-rows-repeated")
+				rowBytes = 0
 			case "table-cell", "covered-table-cell":
 				inCell, paras, cellRep = true, 0, repeat(t, "number-columns-repeated")
 				cell.Reset()
@@ -861,8 +862,13 @@ func odsText(data []byte) (string, int, error) {
 					for len(row) < col {
 						row = append(row, "")
 					}
+					// One long text repeated over a row costs nothing in the file: the row is held to the text of a document.
 					for range min(cellRep, odsMaxRepeat, maxXLSXRowCells-col) {
+						if rowBytes > maxDocText {
+							break
+						}
 						row = append(row, v)
+						rowBytes += len(v) + 1
 					}
 				}
 				col += min(cellRep, maxXLSXRowCells)
@@ -876,7 +882,7 @@ func odsText(data []byte) (string, int, error) {
 				}
 			}
 		case xml.CharData:
-			if inCell && paras > 0 {
+			if inCell && paras > 0 && cell.Len() < maxDocText { // capped at the write: no cell is kept longer than a document
 				cell.Write(t)
 			}
 		}
