@@ -475,7 +475,6 @@ func runController(args []string) error {
 	go c.backupLoop()
 	go c.heartbeatLoop()
 	go c.netRetryLoop()
-	go c.noticeAtStart()
 	c.startMessaging()
 	for _, h := range c.sealed {
 		go h.loop()
@@ -498,6 +497,7 @@ func runController(args []string) error {
 	c.mu.Lock()
 	c.began = time.Now()
 	c.mu.Unlock()
+	go c.noticeAtStart()   // here: what it delivers waits for the nodes, which takes c.began
 	c.lostLoads()          // before a node can connect (load_due.go)
 	c.holdOwnTrialFailed() // before anything can install that version again
 	c.mu.Lock()

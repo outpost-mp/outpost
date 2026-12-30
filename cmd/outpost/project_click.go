@@ -279,7 +279,7 @@ func (pp *projectPulls) do(a AskAct, note func(string)) string {
 	}
 	h, ok := pp.c.hostFor(pp.ctx, pp.p)
 	if !ok {
-		return "error: the project has no repository with a token (Project settings, Git)"
+		return "error: the project has no repository with a token (Project settings, Repository)"
 	}
 	return pp.merge(h, a.Number, note)
 }

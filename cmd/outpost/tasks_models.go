@@ -524,18 +524,20 @@ func (c *Controller) unloadUndone(ev *PlaceEvent) error {
 		c.mu.Unlock()
 		return err
 	}
-	nc := c.peekLiveLocked(id).conn
-	c.nodes[id].LoadPrefs = nil
+	n, lv := c.nodes[id], c.liveLocked(id)
+	if lv.unloading != nil {
+		c.mu.Unlock()
+		return errNodeSettingUp
+	}
+	was := &unloadedNode{hand: lv.hand, prefs: n.LoadPrefs, due: n.LoadDue, noted: []string{ev.Model}} // (no pool: undoRefusedLocked)
+	lv.unloading = was
+	n.LoadPrefs = nil
 	c.saveNodesLocked()
 	c.noteUndoneLocked(id, ev.Model) // before the node hears of it: the lineup may look at any moment
 	c.mu.Unlock()
-	if err := nc.send("model.unload", struct{}{}); err != nil {
-		c.mu.Lock()
-		c.liftUndoLocked(id, ev.Model)
-		c.mu.Unlock()
-		return err
-	}
-	return nil
+	err := c.tellNode(id, "model.unload", struct{}{})
+	c.endUnload(id, was, err == nil)
+	return err
 }
 
 // ensureInLibrary adds a catalog model to the library (direct storage) and

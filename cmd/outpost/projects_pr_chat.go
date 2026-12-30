@@ -129,7 +129,7 @@ func (pp *projectPulls) run(call toolCall, resCap int, note func(string)) string
 	}
 	h, ok := pp.c.hostFor(pp.ctx, pp.p)
 	if !ok {
-		return "error: the project has no repository with a token (Project settings, Git)"
+		return "error: the project has no repository with a token (Project settings, Repository)"
 	}
 	n := pullNumber(call.Args)
 	ctx, cancel := context.WithTimeout(pp.ctx, 2*time.Minute)

@@ -291,32 +291,41 @@ func (c *Controller) keepDelivering(th *Chat) {
 // that had not reached their project chat.
 func (c *Controller) resumeWaiting() {
 	for _, ch := range c.allChats() {
-		ch.mu.Lock()
-		id, kept := ch.ID, slices.Clone(ch.Unreported)
-		for i := range ch.Queued {
-			ch.Queued[i].At = time.Now() // the time the controller was down is no time the thread was busy
-		}
-		deliver := len(ch.Queued) > 0 && !ch.delivering
-		ch.delivering = ch.delivering || deliver
-		ch.mu.Unlock()
-		if deliver {
-			go c.keepDelivering(ch)
-		}
-		for _, k := range kept {
-			r := threadReport{id: k.ID, title: k.Title, text: k.Text, errText: k.ErrText, outside: k.Outside, needs: k.Needs, worked: k.Worked}
-			if k.Task != "" {
-				if r.task = c.getTask(k.Task); r.task == nil {
-					continue // deleted means gone
-				}
-			} else if c.getChat(k.ID) == nil {
-				continue
-			}
-			c.addReport(id, r)
-		}
-		if len(kept) > 0 {
-			c.keepReports(id) // without what was deleted
-		}
+		c.takeUpWaiting(ch)
 	}
+}
+
+// takeUpWaiting does it for one chat that was just read from disk.
+func (c *Controller) takeUpWaiting(ch *Chat) {
+	ch.mu.Lock()
+	id, kept := ch.ID, ch.untaken
+	for i := range ch.Queued {
+		ch.Queued[i].At = time.Now() // the time the controller was down is no time the thread was busy
+	}
+	deliver := len(ch.Queued) > 0 && !ch.delivering
+	ch.delivering = ch.delivering || deliver
+	ch.mu.Unlock()
+	if deliver {
+		go c.keepDelivering(ch)
+	}
+	if len(kept) == 0 {
+		return
+	}
+	for _, k := range kept {
+		r := threadReport{id: k.ID, title: k.Title, text: k.Text, errText: k.ErrText, outside: k.Outside, needs: k.Needs, worked: k.Worked}
+		if k.Task != "" {
+			if r.task = c.getTask(k.Task); r.task == nil {
+				continue // deleted means gone
+			}
+		} else if c.getChat(k.ID) == nil {
+			continue
+		}
+		c.putReport(id, r, true)
+	}
+	ch.mu.Lock()
+	ch.untaken = nil
+	ch.mu.Unlock()
+	c.keepReports(id) // without what was deleted
 }
 
 // deliverQueued gives a thread that is free its next waiting message. It reports whether none is left to wait for.
@@ -522,21 +531,25 @@ func (c *Controller) keepReports(parent string) {
 	defer ch.mu.Unlock()
 	var kept []keptReport
 	at := map[string]int{}
+	put := func(k keptReport) {
+		if i, ok := at[k.ID]; !ok {
+			at[k.ID] = len(kept)
+			kept = append(kept, k)
+		} else if !k.Needs || kept[i].Needs { // as in addReport: an answer says more than that something waits
+			kept[i] = k
+		}
+	}
 	add := func(b *threadBatch) {
 		for _, it := range b.items {
 			k := keptReport{ID: it.id, Title: it.title, Text: it.text, ErrText: it.errText, Outside: it.outside, Needs: it.needs, Worked: it.worked}
 			if it.task != nil {
 				k.Task = it.id // a task's report goes by the task's id
 			}
-			if i, ok := at[it.id]; ok {
-				if !k.Needs || kept[i].Needs { // as in addReport: an answer says more than that something waits
-					kept[i] = k
-				}
-				continue
-			}
-			at[it.id] = len(kept)
-			kept = append(kept, k)
+			put(k)
 		}
+	}
+	for _, k := range ch.untaken { // the oldest: from before a start, and not taken up yet
+		put(k)
 	}
 	threadReports.Lock()
 	for b, to := range threadReports.way {
@@ -556,7 +569,10 @@ func (c *Controller) keepReports(parent string) {
 }
 
 // addReport puts one finished thread or task into its project chat's batch, starting the batch's timer.
-func (c *Controller) addReport(parent string, r threadReport) {
+func (c *Controller) addReport(parent string, r threadReport) { c.putReport(parent, r, false) }
+
+// putReport is addReport; old: r is from before a start, so what the thread has said since stays.
+func (c *Controller) putReport(parent string, r threadReport, old bool) {
 	threadReports.Lock()
 	b := threadReports.m[parent]
 	if b == nil {
@@ -567,7 +583,7 @@ func (c *Controller) addReport(parent string, r threadReport) {
 	replaced := false
 	for i := range b.items {
 		if b.items[i].id == r.id {
-			if !r.needs || b.items[i].needs { // an answer already says more than that something waits
+			if has := b.items[i]; !r.needs && (!old || has.needs) || r.needs && has.needs && !old { // an answer already says more than that something waits
 				b.items[i] = r
 			}
 			replaced = true

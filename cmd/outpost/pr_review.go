@@ -284,7 +284,7 @@ func (c *Controller) handlePRReviewPost(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if token == "" {
-		writeJSON(w, 400, map[string]string{"error": "posting a comment needs an HTTPS token with write access: add one under the project's settings, Git"})
+		writeJSON(w, 400, map[string]string{"error": "posting a comment needs an HTTPS token with write access: add one under the project's settings, Repository"})
 		return
 	}
 	payload, _ := json.Marshal(map[string]string{"body": text + prCommentFooter})

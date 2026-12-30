@@ -97,7 +97,7 @@ var (
 	cmdSplitRe = regexp.MustCompile(`[;&|(){}\n]+`) // of a command without its quoted text (quotesOut)
 	shellRunRe = regexp.MustCompile(`(^|[\s;&|(){}/])(sh|bash|dash|zsh)(\s+-[a-z]+)*\s+-[a-z]*c\s+$`)
 	shellDocRe = regexp.MustCompile(`(^|[\s;&|(){}/])(sh|bash|dash|zsh)(\s+-[a-z]+)*\s*$`)
-	hereDocRe  = regexp.MustCompile(`^<<-?[ \t]*\\?['"]?([A-Za-z_][A-Za-z0-9_]*)['"]?`)
+	hereDocRe  = regexp.MustCompile(`^<<-?[ \t]*(?:'([^'\n]+)'|"([^"\n]+)"|\\?([A-Za-z_][A-Za-z0-9_.+-]*))`) // see hereDocWord
 	envAssign  = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
 	versionRe  = regexp.MustCompile(`\d+(\.\d+)+`)
 )
@@ -126,7 +126,7 @@ func blankQuotes(b []byte, deep int) []byte {
 			}
 		case q == '<' && !unclosed['<']:
 			if m := hereDocRe.FindSubmatch(b[i:min(len(b), i+100)]); m != nil {
-				docs = append(docs, hereDoc{string(m[1]), shellDocRe.Match(b[max(0, i-80):i])})
+				docs = append(docs, hereDoc{hereDocWord(string(m[0])), shellDocRe.Match(b[max(0, i-80):i])})
 				i += len(m[0]) - 1
 			} else if bytes.HasPrefix(b[i:], []byte("<<<")) {
 				i += 2
@@ -346,6 +346,12 @@ func shSteps(parts []string) string {
 	return strings.Join(parts, stopIfFailed)
 }
 
+// hereDocWord is the word that ends a here-document, from what hereDocRe matched.
+func hereDocWord(start string) string {
+	m := hereDocRe.FindStringSubmatch(start)
+	return m[1] + m[2] + m[3]
+}
+
 // closeHereDocs adds the closing lines that a step's here-documents lack: sh ends them with the script, the step's
 // author meant them to end with the step.
 func closeHereDocs(step string) string {
@@ -373,7 +379,7 @@ func closeHereDocs(step string) string {
 			comment := strings.HasPrefix(before, "#") || strings.Contains(before, " #") || strings.Contains(before, "\t#")
 			arithmetic := strings.Count(before, "((") > strings.Count(before, "))")
 			if m := hereDocRe.FindStringSubmatch(line[i:]); m != nil && !comment && !arithmetic {
-				open = append(open, m[1])
+				open = append(open, hereDocWord(m[0]))
 			}
 			i += 2
 		}

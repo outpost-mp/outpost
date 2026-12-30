@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 )
@@ -409,6 +410,7 @@ func (c *Controller) handleLoadModel(w http.ResponseWriter, r *http.Request) {
 		before = nil // the pool has been taken apart for this load: there is nothing to give back
 	}
 	written := &ml
+	p.before = before // should an Unload end this load and then not reach the node (unloadNotSentLocked)
 	n.LoadPrefs, n.LoadDue = written, ""
 	if len(req.Pool) == 0 {
 		n.LoadDue = ml.Name
@@ -776,20 +778,28 @@ func totalBytes(fs []ModelFile) int64 {
 	return t
 }
 
-func (c *Controller) sendToNode(w http.ResponseWriter, id, typ string, body any) (sent bool) {
-	c.mu.Lock()
-	nc := c.peekLiveLocked(id).conn
-	c.mu.Unlock()
-	if nc == nil {
+func (c *Controller) sendToNode(w http.ResponseWriter, id, typ string, body any) {
+	answerSent(w, c.tellNode(id, typ, body))
+}
+
+// tellNode sends a message to a node, or says why it could not.
+func (c *Controller) tellNode(id, typ string, body any) error {
+	if nc := c.connOf(id); nc != nil {
+		return nc.send(typ, body)
+	}
+	return errors.New(msgNodeOffline)
+}
+
+// answerSent is the answer to a request that only sends a message to a node.
+func answerSent(w http.ResponseWriter, err error) {
+	switch {
+	case err == nil:
+		writeJSON(w, 200, map[string]bool{"ok": true})
+	case err.Error() == msgNodeOffline:
 		writeJSON(w, 409, map[string]string{"error": msgNodeOffline})
-		return false
-	}
-	if err := nc.send(typ, body); err != nil {
+	default:
 		writeJSON(w, 502, map[string]string{"error": err.Error()})
-		return false
 	}
-	writeJSON(w, 200, map[string]bool{"ok": true})
-	return true
 }
 
 func (c *Controller) handleUnloadModel(w http.ResponseWriter, r *http.Request) {
@@ -798,8 +808,21 @@ func (c *Controller) handleUnloadModel(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 409, map[string]string{"error": attachedNodeMsg})
 		return
 	}
-	var pool, noted []string
+	was := &unloadedNode{}
 	c.mu.Lock()
+	n := c.nodes[id]
+	if n == nil || c.peekLiveLocked(id).conn == nil {
+		// Before anything changes: the node keeps its model, so its saved settings, a task's loan in them and its pool must
+		// stay too. Without the loan it would run the task's model for good once it is back.
+		c.mu.Unlock()
+		writeJSON(w, 409, map[string]string{"error": msgNodeOffline})
+		return
+	}
+	if c.peekLiveLocked(id).unloading != nil { // a second click while the first hangs on a dead link
+		c.mu.Unlock()
+		writeJSON(w, 409, map[string]string{"error": "this node is already being told to unload its model: wait a moment, then try again if the model is still there"})
+		return
+	}
 	p := c.pipelines[id]
 	if p != nil && p.release {
 		p = nil // a copy to this node that has nothing to do with the model it runs
@@ -807,41 +830,118 @@ func (c *Controller) handleUnloadModel(w http.ResponseWriter, r *http.Request) {
 	if p != nil {
 		p.cancel() // stop a setup still in progress
 	}
-	if n := c.nodes[id]; n != nil {
-		c.handLocked(id)
-		// What runs there and what is on its way: an "Always ready" role would load it again at its next look.
-		lv := c.liveLocked(id)
-		var off []string
-		if lv.hb != nil {
-			off = append(off, lv.hb.LoadedModel)
-		}
-		if lv.placing != nil {
-			off = append(off, lv.placing.model)
-		}
-		if p != nil && n.LoadPrefs != nil {
-			off = append(off, n.LoadPrefs.Name)
-		}
-		for _, m := range off {
-			if m != "" && !c.peekLiveLocked(id).turnedDown[m].undone {
-				c.noteUndoneLocked(id, m)
-				noted = append(noted, m)
-			}
-		}
-		n.LoadPrefs, n.LoadDue = nil, ""
-		pool = c.poolEndsLocked(id)
-		c.saveNodesLocked()
+	c.handLocked(id)
+	// What runs there and what is on its way: an "Always ready" role would load it again at its next look.
+	lv := c.liveLocked(id)
+	var off []string
+	if lv.hb != nil {
+		off = append(off, lv.hb.LoadedModel)
 	}
+	if lv.placing != nil {
+		off = append(off, lv.placing.model)
+	}
+	if p != nil && n.LoadPrefs != nil {
+		off = append(off, n.LoadPrefs.Name)
+	}
+	for _, m := range off {
+		if m != "" && !lv.turnedDown[m].undone {
+			c.noteUndoneLocked(id, m)
+			was.noted = append(was.noted, m)
+		}
+	}
+	was.hand, was.setup, was.prefs, was.due = lv.hand, p, n.LoadPrefs, n.LoadDue
+	was.poolDue, was.poolGave = n.PoolDue, n.PoolGave
+	n.LoadPrefs, n.LoadDue = nil, ""
+	was.pool = c.poolEndsLocked(id)
+	lv.unloading = was
+	c.saveNodesLocked()
 	c.mu.Unlock()
 	waitPipeline(p, 5*time.Second) // the setup may be mid-send: our stop must come after its last message
-	c.releaseHelpers(pool, nil)
 	c.nodesSavedNow()
-	if !c.sendToNode(w, id, "model.unload", struct{}{}) { // the model stays where it is, so nothing was taken off
-		c.mu.Lock()
-		for _, m := range noted {
-			c.liftUndoLocked(id, m)
-		}
-		c.mu.Unlock()
+	err := c.tellNode(id, "model.unload", struct{}{})
+	c.endUnload(id, was, err == nil)
+	answerSent(w, err)
+}
+
+// unloadedNode is what an Unload changed in a node's record, to put back when the node could not be told.
+type unloadedNode struct {
+	hand     int       // the count of a person's changes, this one included
+	setup    *pipeline // the setup it ended, or nil
+	prefs    *ModelLoad
+	due      string
+	pool     []string
+	poolDue  bool
+	poolGave *poolGave
+	noted    []string // the models noted as taken off by a person
+}
+
+func (u *unloadedNode) helpers() []string {
+	if u == nil {
+		return nil
 	}
+	return u.pool
+}
+
+// endUnload ends what an Unload began: the pool's helpers are free, or, when the node was not told, all is as it was.
+func (c *Controller) endUnload(id string, was *unloadedNode, told bool) {
+	c.mu.Lock()
+	if lv := c.lives[id]; lv != nil { // not of a node that was removed meanwhile
+		lv.unloading = nil
+	}
+	var ln *TaskLoan
+	if !told {
+		ln = c.unloadNotSentLocked(id, was)
+		c.saveNodesLocked()
+	}
+	var keep []string // in the pool that stands again, or in one that was begun since
+	for _, h := range was.pool {
+		if c.lendingToLocked(h) != "" {
+			keep = append(keep, h)
+		}
+	}
+	c.mu.Unlock()
+	c.releaseHelpers(was.pool, keep)
+	if !told {
+		c.nodesSavedNow()
+	}
+	if ln != nil {
+		c.loanStandsAgain(id, ln)
+	}
+}
+
+// unloadNotSentLocked puts back what an Unload changed, because the connection to the node ended before the node was
+// told: the model stays where it is, so nothing was taken off. Whoever has changed the node since wins. It returns the
+// task's loan that stands again, if there was one. c.mu must be held.
+func (c *Controller) unloadNotSentLocked(id string, was *unloadedNode) *TaskLoan {
+	for _, m := range was.noted {
+		c.liftUndoLocked(id, m)
+	}
+	n, p := c.nodes[id], c.pipelines[id]
+	if p != nil && p.release {
+		p = nil // only a copy to the node, as in handleUnloadModel
+	}
+	if n == nil || c.peekLiveLocked(id).hand != was.hand || n.LoadPrefs != nil || len(n.Pool) > 0 || p != nil && p != was.setup {
+		return nil
+	}
+	switch s := was.setup; {
+	case s != nil && !s.told && s.before != nil: // the node never heard of that load: it runs what it ran before
+		n.LoadPrefs = s.before
+	case slices.ContainsFunc(was.pool, func(h string) bool {
+		hn := c.nodes[h]
+		return hn == nil || hn.LoadPrefs != nil || c.lendingToLocked(h) != ""
+	}):
+		return nil // a helper has been given something else to do
+	default:
+		n.LoadPrefs, n.Pool, n.PoolDue, n.PoolGave = was.prefs, was.pool, was.poolDue, was.poolGave
+		if was.setup == nil {
+			n.LoadDue = was.due
+		}
+	}
+	if n.LoadPrefs == nil || n.LoadPrefs.Loan == nil {
+		return nil
+	}
+	ln := *n.LoadPrefs.Loan
+	return &ln
 }
 
 // handlePauseNodeDownload stops the model download a node is doing for a load: the setup on the controller
@@ -853,6 +953,11 @@ func (c *Controller) handlePauseNodeDownload(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	c.mu.Lock()
+	if c.peekLiveLocked(id).conn == nil { // it goes on with the download when it is back: the setup that waits for it must too
+		c.mu.Unlock()
+		writeJSON(w, 409, map[string]string{"error": msgNodeOffline})
+		return
+	}
 	op := c.peekLiveLocked(id).op
 	var target string
 	if op != nil && op.Op == "model.fetch" && op.State == "downloading" {

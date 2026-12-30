@@ -244,10 +244,11 @@ type Chat struct {
 	// opinionOutside: the answer being written has an opinion that saw text from outside. The marked answer it is about has
 	// left the conversation, so chatOutside asks this as well.
 	opinionOutside bool
-	delivering     bool   // somebody is waiting to deliver Queued
-	answerNode     string // the model choice of the answer being written, also one for this message only; memory only
-	deleted        bool   // set when the chat is removed: saveLocked then does nothing
-	sender         string // who last posted to this chat's routes (recall.go); memory only
+	delivering     bool         // somebody is waiting to deliver Queued
+	untaken        []keptReport // Unreported as it was read from disk, until takeUpWaiting has taken it up; memory only
+	answerNode     string       // the model choice of the answer being written, also one for this message only; memory only
+	deleted        bool         // set when the chat is removed: saveLocked then does nothing
+	sender         string       // who last posted to this chat's routes (recall.go); memory only
 	mu             sync.Mutex
 }
 
@@ -334,6 +335,7 @@ func (c *Controller) readyLoadedChat(ch *Chat) {
 		// so the old answer can still be picked.
 		ch.Messages = append(ch.Messages, ChatMsg{ID: newID("m"), Role: "assistant", Error: chatRestartNote, At: time.Now(), Alts: ch.PendingAlts, Ver: ch.PendingVer})
 	}
+	ch.untaken = ch.Unreported
 	ch.PendingAlts, ch.PendingVer = nil, 0
 	stopCutOffResearch(ch.Messages, "stopped: the controller restarted while this research was running")
 	opinionCutOff(ch.Messages)
