@@ -887,6 +887,7 @@ func (c *Controller) projectBlocks(p *Project, chatID, text string, scope offerS
 	}
 	waits := "" // what was started waits for an answer the owner owes
 	wantPlan := len(asks) > 0 && c.ownerAsksPlan(chatID)
+	markStands := !wantPlan && len(asks) > 0 && c.markCounts(chatID)
 	for _, prompt := range asks {
 		title := ""
 		prompt, marked := planOnly(prompt)
@@ -901,7 +902,7 @@ func (c *Controller) projectBlocks(p *Project, chatID, text string, scope offerS
 		} else {
 			req.Planner = c.plannerOfChoice(chatID)
 		}
-		opt := createOpts{FromChat: true, ChatID: chatID, Owner: taskOwner, HoldReason: hold, Written: true, Known: scope.known, PlanOnly: wantPlan || marked, OpenAsk: c.openHoldOf(p, chatID, title, prompt)}
+		opt := createOpts{FromChat: true, ChatID: chatID, Owner: taskOwner, HoldReason: hold, Written: true, Known: scope.known, PlanOnly: wantPlan || marked && markStands, PlanMarked: !wantPlan && marked && markStands, OpenAsk: c.openHoldOf(p, chatID, title, prompt)}
 		if opt.OpenAsk.why != "" {
 			waits = opt.OpenAsk.why
 		}

@@ -212,7 +212,7 @@ func askOfTaskLocked(t *Task) *AskCard {
 				a.Text = strings.TrimSpace(a.Text + "\n\n" + upperFirst(why) + ".")
 			}
 			if t.PlanOnly && t.Round == 1 {
-				a.Text = strings.TrimSpace(a.Text + "\n\n" + upperFirst(planOnlyHold) + ".")
+				a.Text = strings.TrimSpace(a.Text + "\n\n" + upperFirst(t.planOnlyWhy()) + ".")
 			}
 			for _, s := range m.Plan.Subtasks {
 				if len(a.Steps) < askMaxSteps {

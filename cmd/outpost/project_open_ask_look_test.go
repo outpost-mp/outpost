@@ -20,7 +20,7 @@ func heldRig(t *testing.T) (c *Controller, p *Project, main *Chat, plan, held *T
 	held.Prompt, held.FromChat = "Add mean() to stats.py", true
 	plan.Created, held.Created = time.Now().Add(-2*time.Minute), time.Now().Add(-time.Minute)
 	h := c.openHoldOf(p, main.ID, "stats mean", held.Prompt)
-	if len(h.plans) != 1 || h.plans[0] != plan.ID || h.why != planWaits("stats") {
+	if len(h.plans) != 1 || h.plans[0] != plan.ID || h.why != planWaits("stats", false) {
 		t.Fatalf("not held by the plan: %+v", h)
 	}
 	held.OpenAsk, held.OpenAskPlans = h.why, h.plans
@@ -50,7 +50,7 @@ func TestHeldTaskStartsOnceThePlanIsApproved(t *testing.T) {
 			held.OpenAskPlans = nil
 		}
 		c.lookAtHolds()
-		if st, why, _ := holdNow(held); st != "awaiting_approval" || why != planWaits("stats") {
+		if st, why, _ := holdNow(held); st != "awaiting_approval" || why != planWaits("stats", false) {
 			t.Fatalf("started before the plan was approved: %s %q", st, why)
 		}
 		woke := c.askKick.wait()
@@ -75,7 +75,7 @@ func TestHeldTaskAfterAPlanThatWasNotApproved(t *testing.T) {
 		do   func(c *Controller, p *Project, plan, held *Task)
 		says string
 	}{
-		"stopped": {func(c *Controller, _ *Project, plan, _ *Task) { plan.setStatus("cancelled") }, `the plan "stats", which you asked to see first, was stopped`},
+		"stopped": {func(c *Controller, _ *Project, plan, _ *Task) { plan.setStatus("cancelled") }, `the plan "stats", which this waited for, was stopped`},
 		"failed":  {func(c *Controller, _ *Project, plan, _ *Task) { plan.setStatus("failed") }, "could not be made"},
 		"deleted": {func(c *Controller, _ *Project, plan, _ *Task) { c.deleteTaskNow(plan) }, "is not there any more"},
 		"deleted, only the words saved": {func(c *Controller, _ *Project, plan, held *Task) {
@@ -87,11 +87,11 @@ func TestHeldTaskAfterAPlanThatWasNotApproved(t *testing.T) {
 			plan.setStatus("cancelled")
 			n := planThatWaits(t, c, p, "k3", "stats with tests", plan.ChatID)
 			n.PlanOnly, plan.ReplacedBy = true, n.ID
-		}, planWaits("stats with tests")},
+		}, planWaits("stats with tests", false)},
 		"stopped, and another plan in its thread": {func(c *Controller, p *Project, plan, _ *Task) {
 			plan.setStatus("cancelled")
 			planThatWaits(t, c, p, "k3", "colors", plan.ChatID).PlanOnly = true
-		}, `the plan "stats", which you asked to see first, was stopped`},
+		}, `the plan "stats", which this waited for, was stopped`},
 		"approved, then stopped": {func(c *Controller, _ *Project, plan, _ *Task) {
 			now := time.Now()
 			plan.Approved = &now
@@ -113,7 +113,7 @@ func TestHeldTaskAfterAPlanThatWasNotApproved(t *testing.T) {
 			plan.Approved = &now
 			planThatWaits(t, c, p, "k3", "stats page", "")
 			held.OpenAskPlans = append(held.OpenAskPlans, "k3")
-		}, planWaits("stats page")},
+		}, planWaits("stats page", false)},
 	} {
 		t.Run(name, func(t *testing.T) {
 			c, p, _, plan, held := heldRig(t)
@@ -181,7 +181,7 @@ func TestHeldTaskLooksWhenItsPlanIsReady(t *testing.T) {
 				first.Approved = new(time.Time)
 			}
 			c.tasks[first.ID] = first
-			tk.OpenAsk, tk.OpenAskPlans = planWaits("stats"), []string{first.ID}
+			tk.OpenAsk, tk.OpenAskPlans = planWaits("stats", false), []string{first.ID}
 		})
 		tk.mu.Lock()
 		if (tk.Approved != nil) != starts || (tk.OpenAsk == "") != starts {

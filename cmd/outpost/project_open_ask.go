@@ -162,7 +162,7 @@ func (c *Controller) openHoldOf(p *Project, chatID, title, request string) (hold
 	for _, t := range c.projectTasks(p, uid) {
 		out := c.taskOutside(t)
 		t.mu.Lock()
-		in, name, about, planOnly := t.ChatID, t.Title, clip(t.Prompt, 1500), t.PlanOnly && t.Round == 1
+		in, name, about, planOnly, marked := t.ChatID, t.Title, clip(t.Prompt, 1500), t.PlanOnly && t.Round == 1, t.PlanMarked
 		card := askOfTaskLocked(t)
 		asked := taskAsksLocked(t, card)
 		t.mu.Unlock()
@@ -174,7 +174,7 @@ func (c *Controller) openHoldOf(p *Project, chatID, title, request string) (hold
 		case card.Kind == "plan" && (!planOnly || !related(in, name, about)), card.Kind != "plan" && !related(in, name, about+"\n"+q):
 		case card.Kind == "plan": // a question goes before it: only that one has an answer to wait for
 			if hold.plans = append(hold.plans, t.ID); hold.why == "" {
-				if hold.why = planWaits(firstNonEmpty(name, about)); out {
+				if hold.why = planWaits(firstNonEmpty(name, about), marked); out {
 					hold.why = planWaitsOut
 				}
 			}

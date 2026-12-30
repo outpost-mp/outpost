@@ -23,12 +23,16 @@ const (
 	planWaitsOut   = "a question or a plan of another task still waits for you" // its words may come from outside: not quoted
 	planGoneHold   = "the plan that this waited for is not there any more, so you decide whether this one starts"
 	planPassedHold = "the plan %q that this waited for was approved, so this one can start when you say so"
-	planEndedHold  = "the plan %s, which you asked to see first, %s, so you decide whether this one starts"
+	planEndedHold  = "the plan %s, which this waited for, %s, so you decide whether this one starts"
 )
 
-// planWaits is the reason that names a plan the owner asked to see first.
-func planWaits(name string) string {
-	return fmt.Sprintf("the plan %q", clip(oneLine(name), 80)) + planWaitsEnd
+// planWaits is the reason that names a plan the owner asked to see first, or that only a model says they did.
+func planWaits(name string, marked bool) string {
+	if s := fmt.Sprintf("the plan %q", clip(oneLine(name), 80)); !marked {
+		return s + planWaitsEnd
+	} else {
+		return s + " for the same work still waits for you"
+	}
 }
 
 // askLook is what openAsk's reason has become.
@@ -56,7 +60,7 @@ func (c *Controller) lookAgain(t *Task) (l askLook, ok bool) {
 		// Saved by a version that kept only the words: the plan with that name.
 		for _, o := range c.projectTasksOf(pid) {
 			o.mu.Lock()
-			if o != t && o.PlanOnly && o.Owner == owner && !o.Created.After(created) && planWaits(o.planNameLocked()) == why {
+			if o != t && o.PlanOnly && o.Owner == owner && !o.Created.After(created) && planWaits(o.planNameLocked(), false) == why {
 				plans = append(plans, o.ID)
 			}
 			o.mu.Unlock()
@@ -77,7 +81,7 @@ func (c *Controller) lookAgain(t *Task) (l askLook, ok bool) {
 		o = c.newerPlan(o)
 		out := c.taskOutside(o)
 		o.mu.Lock()
-		oid, name, status, approved := o.ID, o.planNameLocked(), o.Status, o.Approved != nil
+		oid, name, status, approved, marked := o.ID, o.planNameLocked(), o.Status, o.Approved != nil, o.PlanMarked
 		o.mu.Unlock()
 		switch {
 		case approved && status != "cancelled":
@@ -96,7 +100,7 @@ func (c *Controller) lookAgain(t *Task) (l askLook, ok bool) {
 		default:
 			l.plans = append(l.plans, oid)
 			if l.why == "" {
-				if l.why = planWaits(name); out {
+				if l.why = planWaits(name, marked); out {
 					l.why = planWaitsOut
 				}
 			}

@@ -516,7 +516,7 @@ func autoApproveHold(t *Task, p *Plan) string {
 	case t.OpenAsk != "":
 		return t.OpenAsk
 	case t.PlanOnly:
-		return planOnlyHold
+		return t.planOnlyWhy()
 	case t.LinkAnswered:
 		return "the planner's questions were answered from a notification link, so you approve the plan yourself"
 	case t.MCPSteered:
