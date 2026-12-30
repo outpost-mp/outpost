@@ -57,7 +57,10 @@ Otherwise answer with only a JSON object, no other text:
 // too large to paste in, so it sees an index instead.
 const plannerIndexHelp = `
 
-This project is large, so you see an index (each file's path, size and top-level declarations) instead of the file contents. If you need to read some files before planning, answer once with only {"need_files": ["path/one", "path/two"]} (at most 12 paths) and they will be added. Otherwise plan from the index; a worker is given the current content of every file its subtask changes and the declarations of the files it depends on.`
+This project is large, so you see an index instead of the file contents: the files that seem to matter for the request (path, size, summary, some of their top-level declarations) and the project's folders with their files. If you need to read some files before planning, answer with only {"need_files": ["path/one", "path/two"]} and they will be added: ask for all you need at once, at most 12 paths. A path that ends in "/" gives the index of that folder. Otherwise plan from the index; a worker is given the current content of every file its subtask changes and the declarations of the files it depends on.`
+
+// maxPlanTries is how often the planner is asked for one plan when its answers cannot be used.
+const maxPlanTries = 3
 
 // maxPlannerCrashes is how often planning waits for a planner's node that crashed or dropped out, as fix rounds do.
 const maxPlannerCrashes = 2
@@ -93,7 +96,7 @@ func (c *Controller) planTask(ctx context.Context, t *Task) {
 	extra += c.taskMemory(t)
 	told := c.ownerToldFor(t, time.Now())
 	extra += told.plannerText(t.repoDir(), roundRequestText(t), budget)
-	user := c.plannerPrompt(t, budget, nil) + extra
+	user := c.plannerPrompt(t, budget) + extra
 	c.mu.Lock()
 	webSearch := c.settings.WebSearch
 	c.mu.Unlock()
@@ -105,15 +108,22 @@ func (c *Controller) planTask(ctx context.Context, t *Task) {
 	mockup := t.Mockup
 	testFirst := t.TestFirst && t.firstRequestLocked() && !t.Seeded
 	t.mu.Unlock()
-	fetched, temp := false, 0.2
+	// What later calls of this pass send again, a paid model reads from its cache. Writing it there costs a quarter more,
+	// so only what is likely to be sent again is marked: a large project's index, and files after which it may ask for others.
+	var cacheAt []int
+	if indexed {
+		cacheAt = append(cacheAt, len(user))
+	}
+	reads, temp := 0, 0.2
 	crashes := 0
 	var crash error // the first call lost to a crash or a dropped node
 	var plan *Plan
 	var against *Plan // usable, but it goes against the owner's words: kept in case the planner has no better one
 	var lastErr error
 	planOut, planMin, raised := t.plannerOut(8000, cloudPlanOut), planNeed, false
-	for attempt := 0; attempt < 3 && plan == nil; attempt++ {
-		req := llmRequest{System: plannerSystem + c.toolsPrompt(), User: user, MaxTokens: planOut, MinTokens: planMin, Temperature: temp, Label: "Planning", WebSearch: webSearch, Images: t.roundImages()}
+	var said error // the reason that is in the log already
+	for attempt := 0; attempt < maxPlanTries && plan == nil; attempt++ {
+		req := llmRequest{System: plannerSystem + c.toolsPrompt(), User: user, CacheAt: cacheAt, MaxTokens: planOut, MinTokens: planMin, Temperature: temp, Label: "Planning", WebSearch: webSearch, Images: t.roundImages()}
 		if indexed {
 			req.System += plannerIndexHelp
 		}
@@ -129,13 +139,17 @@ func (c *Controller) planTask(ctx context.Context, t *Task) {
 			req.User += "\n\nYou have already asked your questions for this request. Do not ask again; produce the plan, using sensible defaults for anything still open."
 		}
 		if attempt > 0 {
+			if lastErr != said {
+				t.logf("warn", "Asking the planner again (try %d of %d): its answer could not be used: %v.", attempt+1, maxPlanTries, lastErr)
+				said = lastErr
+			}
 			req.User += "\n\nYour previous answer could not be used: " + lastErr.Error() + ". Answer again with only the JSON object."
 			if !t.cloudPlanner() {
 				// A local model's first answer failed (not JSON, asked again, a bad plan): this time
 				// llama-server holds it to the plan's shape, and only to the answers still allowed
 				// (no questions once it may not ask; files only while the index is in use).
-				req.JSONSchema = planSchemaFor(mayAsk, indexed && !fetched)
-				t.logf("info", "Asking the planner again with the answer held to the plan's JSON shape (%v).", lastErr)
+				req.JSONSchema = planSchemaFor(mayAsk, indexed && reads < maxPlannerReads)
+				t.logf("info", "This time the answer is held to the plan's JSON shape.")
 			}
 		}
 		resp, err := c.plannerCall(ctx, t, req)
@@ -192,12 +206,25 @@ func (c *Controller) planTask(ctx context.Context, t *Task) {
 		}
 		raw := []byte(extractJSON(resp.Text))
 		var need struct {
-			NeedFiles []string `json:"need_files"`
+			NeedFiles []string          `json:"need_files"`
+			Subtasks  []json.RawMessage `json:"subtasks"`
 		}
-		if indexed && !fetched && json.Unmarshal(raw, &need) == nil && len(need.NeedFiles) > 0 {
-			fetched = true
-			user = c.plannerPrompt(t, budget, need.NeedFiles) + extra
-			t.logf("info", "The planner asked for %s from the project index.", countOf(len(need.NeedFiles), "file"))
+		if json.Unmarshal(raw, &need) == nil && len(need.NeedFiles) > 0 && (indexed && reads < maxPlannerReads || len(need.Subtasks) == 0) {
+			if !indexed {
+				lastErr = errors.New("you asked for files, but all files of the project are shown already; produce the plan")
+				continue
+			}
+			if reads >= maxPlannerReads {
+				lastErr = fmt.Errorf("you asked for files again after %s; produce the plan with what you have seen", countOf(reads, "time"))
+				continue
+			}
+			reads++
+			// As much as the index, and never so much that the prompt outgrows what the planner can read.
+			user += moreFiles(t.repoDir(), user, roundRequestText(t), need.NeedFiles, min(budget/3, budget*11/12-len(user)), maxPlannerReads-reads)
+			if reads < maxPlannerReads {
+				cacheAt = append(cacheAt, len(user))
+			}
+			t.logf("info", "The planner asked for %s from the project index: %s.", countOf(len(need.NeedFiles), "file"), someOf(need.NeedFiles))
 			attempt-- // the file exchange is not a failed attempt
 			continue
 		}
@@ -321,6 +348,7 @@ func (c *Controller) planTask(ctx context.Context, t *Task) {
 		}
 		if again := told.planAgain(t.repoDir(), p); again != "" && against == nil && attempt < 2 {
 			against, lastErr = p, errors.New(again)
+			said = lastErr
 			t.logf("info", "Asking the planner again: %s.", again)
 			continue
 		}

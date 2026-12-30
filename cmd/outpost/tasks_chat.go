@@ -229,22 +229,15 @@ func foldNotesPrompt(answer string, notes []string) string {
 }
 
 // plannerFiles shows the planner an existing project: all of it when it fits, else the index that
-// plannerIndexHelp tells it about, with the files it asked for. Of a file that is too big it sees the places that have to
-// do with the request.
-func plannerFiles(repo string, budget int, want []string, request string) string {
+// plannerIndexHelp tells it about, with the files that the request names. Of a file that is too big it sees the places
+// that have to do with the request.
+func plannerFiles(repo string, budget int, request string) string {
 	if !repoNeedsIndex(repo, budget) {
 		return "Current project files:\n" + repoSnapshotFirst(repo, budget/2, request)
 	}
-	s := "Project index (path, size, summary, top-level declarations):\n" + renderIndex(buildIndex(repo), budget/3)
-	asked := "Files you asked for"
+	s := plannerIndex(repo, "Project", request, buildIndex(repo), budget/3)
 	if _, named := namedFiles(repo, request, 0); len(named) > 0 {
-		asked += ", or that the request names"
-		for _, f := range named[:min(len(named), 3)] {
-			want = appendUnique(slices.Clone(want), f)
-		}
-	}
-	if len(want) > 0 {
-		s += "\n" + asked + ":\n" + wantedFiles(repo, want, budget/3, request)
+		s += "\nFiles that the request names:\n" + wantedFiles(repo, named[:min(len(named), 3)], budget/3, request)
 	}
 	return s
 }
@@ -267,7 +260,7 @@ func (t *Task) firstRequestLocked() bool {
 
 // plannerPrompt is the user turn for planning the current round: the project
 // so far (for follow-ups), earlier requests, and this round's conversation.
-func (c *Controller) plannerPrompt(t *Task, budget int, want []string) string {
+func (c *Controller) plannerPrompt(t *Task, budget int) string {
 	t.mu.Lock()
 	round, seeded, first := t.Round, t.Seeded, t.firstRequestLocked()
 	fixNote := t.FixNote
@@ -298,7 +291,7 @@ func (c *Controller) plannerPrompt(t *Task, budget int, want []string) string {
 		if tc := c.projectTestCommand(t); tc != "" {
 			fmt.Fprintf(&b, "The project's test command is: %s\nIt always runs after the work, whatever test_command says, so give it as test_command and plan for it to pass.\n\n", tc)
 		}
-		b.WriteString(plannerFiles(t.repoDir(), budget, want, roundRequestText(t)) + "\n")
+		b.WriteString(plannerFiles(t.repoDir(), budget, roundRequestText(t)) + "\n")
 	} else if !first && len(files) > 0 {
 		b.WriteString("This is a follow-up request on an existing project. Plan only the files to add or change.\n\n")
 		if prevPlan != nil {
@@ -314,7 +307,7 @@ func (c *Controller) plannerPrompt(t *Task, budget int, want []string) string {
 		if fixNote != "" {
 			fmt.Fprintf(&b, "The tests still failed when the last fix round ended. It reported (check it against the files, it may be wrong):\n%s\n\n", clip(oneLine(fixNote), maxFixSaid))
 		}
-		b.WriteString(plannerFiles(t.repoDir(), budget, want, roundRequestText(t)) + "\n")
+		b.WriteString(plannerFiles(t.repoDir(), budget, roundRequestText(t)) + "\n")
 	}
 	b.WriteString(attachmentContext(t, budget/4))
 	b.WriteString("Conversation about this request:\n")

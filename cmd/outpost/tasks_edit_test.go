@@ -52,7 +52,7 @@ func TestSupersededLeavesPrompt(t *testing.T) {
 		{Role: "assistant", Kind: "plan", Plan: &Plan{Title: "OldPlan"}, Round: 1, Superseded: true},
 		{Role: "user", Kind: "text", Text: "new wording", Round: 1, Edited: true},
 	}
-	p := (&Controller{}).plannerPrompt(task, 100000, nil)
+	p := (&Controller{}).plannerPrompt(task, 100000)
 	if strings.Contains(p, "old wording") || strings.Contains(p, "OldPlan") || !strings.Contains(p, "User: new wording") {
 		t.Fatalf("prompt should only carry the edited branch:\n%s", p)
 	}

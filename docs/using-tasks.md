@@ -408,7 +408,10 @@ continues with whatever it changed. Investigations a plan would run side by side
 **Large projects.** When a project's files are too big to paste into the planner's window, the
 planner gets an index instead: each file's path, size, first comment line and top-level
 functions and types (read with Go's own parser for `.go`, simple patterns for JS, Python and CSS).
-It can ask once for the files it wants by name. Workers get the full content of the files they
+When even that is long, the files that share words with your request come first and in detail, then every folder with
+as many file names as fit, so naming the page, feature or file you mean helps. The planner can ask up to three times for files
+it wants to read, or for one folder's own index. With Claude, also through OpenRouter, what it was sent before is then read from
+Claude's cache at a small part of the price; the task's log shows how much. Workers get the full content of the files they
 change and only the declarations of files they depend on. Put a `.outpostignore` in the project
 (like `.gitignore`: `#` comments, `!` to re-include, `dir/`, `*.log`, `**/` for any number of folders, as in `**/secrets/*.env`; one difference: `docs/**` hides every folder named `docs`, not only the top one) to keep folders such as
 `vendor/` or `dist/` out of prompts; they stay in the project for builds and tests. `.git/` and

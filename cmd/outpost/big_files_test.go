@@ -204,7 +204,7 @@ func TestTheProjectsFilesShowThePlaceInABigOne(t *testing.T) {
 	writeAt(t, filepath.Join(repo, "main.go"), "package main\n")
 	const place = "A finished task can be downloaded as a zip."
 	for name, got := range map[string]string{
-		"planner":            plannerFiles(repo, 24000, []string{"main.go"}, bigDocAsk),
+		"planner":            plannerFiles(repo, 24000, bigDocAsk) + moreFiles(repo, "", bigDocAsk, []string{"main.go"}, 4000, 0),
 		"asked for the file": wantedFiles(repo, []string{"docs/using-tasks.md", "main.go"}, 8000, bigDocAsk),
 		"fixer":              repoSnapshotFirst(repo, 12000, "docs/using-tasks.md:501: "+place),
 	} {
