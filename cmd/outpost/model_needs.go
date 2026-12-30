@@ -12,6 +12,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
@@ -203,13 +204,17 @@ func (c *Controller) noteBuildsLocked(fits []NodeFit, name string) {
 	}
 }
 
-// buildRefusal is why a load of this model on this node is not started at all, or nil.
-func (c *Controller) buildRefusal(ctx context.Context, id, model string) error {
+// buildRefusal is why a load of this model on this node is not started at all, or nil. helpers are the other nodes of
+// its pool: every node of a pool runs one build, so each of them must be able to get one that is new enough.
+func (c *Controller) buildRefusal(ctx context.Context, id, model string, helpers ...string) error {
+	members := append([]string{id}, helpers...)
 	c.mu.Lock()
 	compat := false
-	if n := c.nodes[id]; n != nil && n.Hello != nil && c.llamaNeedLocked(model).load > 0 {
-		v, _ := nodeVariant(n.Hello)
-		compat = isCompatVariant(v)
+	for _, m := range members {
+		if n := c.nodes[m]; n != nil && n.Hello != nil && c.llamaNeedLocked(model).load > 0 {
+			v, _ := nodeVariant(n.Hello)
+			compat = compat || isCompatVariant(v)
+		}
 	}
 	c.mu.Unlock()
 	if compat && c.rtCache != nil {
@@ -217,10 +222,91 @@ func (c *Controller) buildRefusal(ctx context.Context, id, model string) error {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if why := cannotLoadText(c.llamaNeedLocked(model), c.llamaCeilingLocked(c.nodes[id])); why != "" {
-		return fmt.Errorf("%s was not copied or loaded: it %s. Choose another node or another model", model, why)
+	need := c.llamaNeedLocked(model)
+	for _, m := range members {
+		n := c.nodes[m]
+		top := c.llamaCeilingLocked(n)
+		why := cannotLoadText(need, top)
+		if why == "" {
+			continue
+		}
+		if len(helpers) == 0 {
+			return fmt.Errorf("%s was not copied or loaded: it %s. Choose another node or another model", model, why)
+		}
+		held := ""
+		if c.settings.LlamaBuild == top.tag {
+			held = " (the build held under Settings → Updates)"
+		}
+		return fmt.Errorf("%s was not copied or loaded: it needs llama.cpp b%d or newer, and %s, one of the machines in this pool, can get only %s%s. Choose other machines or another model",
+			model, need.load, displayName(n), top.tag, held)
 	}
 	return nil
+}
+
+// poolBuildFor is build, the one a pool would load on, or a newer one when the model needs it: the settled build of a
+// pool is usually a week old. Every member installs the answer before the model loads.
+func (c *Controller) poolBuildFor(ctx context.Context, members []string, model, build string, need llamaNeed) (string, error) {
+	have, known := llamaNumber(build)
+	if !known || have >= need.top() {
+		return build, nil
+	}
+	var variants, names []string
+	noCUDA := map[string]bool{}
+	for _, m := range members {
+		noCUDA[m] = c.cudaBlocked(m)
+	}
+	c.mu.Lock()
+	for _, m := range members {
+		if n := c.nodes[m]; n != nil && n.Hello != nil {
+			h := *n.Hello
+			h.CUDABlocked = noCUDA[m]
+			names = append(names, displayName(n))
+			if v, _ := nodeVariant(&h); v != "" && !slices.Contains(variants, v) {
+				variants = append(variants, v)
+			}
+		}
+	}
+	c.mu.Unlock()
+	refuse := func(why string) (string, error) {
+		if have >= need.load {
+			return build, nil // only its pictures need more: it loads without them
+		}
+		return "", fmt.Errorf("%s was not copied or loaded: it needs llama.cpp b%d or newer, and %s (%s)", model, need.load, why, strings.Join(names, ", "))
+	}
+	if c.llamaPin() == build {
+		return refuse("Settings → Updates holds this pool's machines to " + build + ": clear that, or choose another model")
+	}
+	rels, err := c.latestReleases(ctx, false)
+	if err != nil {
+		return refuse(fmt.Sprintf("the llama.cpp releases could not be looked up for this pool (%v): check the controller's internet connection, then try again", err))
+	}
+	var usable []ghRelease // without the builds that already failed a trial on one of these variants
+	for _, r := range rels {
+		if !slices.ContainsFunc(variants, func(v string) bool { return c.settledFailed(v, r.TagName) }) {
+			usable = append(usable, r)
+		}
+	}
+	b := commonBuild(usable, variants)
+	n, ok := llamaNumber(b)
+	switch {
+	case b == "":
+	case !ok || n >= need.top():
+		return b, nil
+	case have < need.load && n >= need.load:
+		return b, nil
+	}
+	return refuse("no build that new, and not known to fail, is there for all the machines of this pool: load it on one node, or choose another model")
+}
+
+// poolNeed is what a pooled load of model asks of its build; nothing for builds from another repository, which may
+// number them their own way.
+func (c *Controller) poolNeed(model string) llamaNeed {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.settings.LlamaRepo != "" && c.settings.LlamaRepo != llamaDefaultRepo {
+		return llamaNeed{}
+	}
+	return c.llamaNeedLocked(model)
 }
 
 // noPicturesLocked says that the node runs this model without its picture part, or did so before on the llama.cpp it has
