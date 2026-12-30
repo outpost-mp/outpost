@@ -37,6 +37,7 @@ type ProjectChatMsg struct {
 	OwnURLs    []string `json:"own_urls,omitempty"`
 	NotOwnURLs []string `json:"not_own_urls,omitempty"` // ChatMsg.NotOwnURLs
 	Edited     bool     `json:"edited_sent,omitempty"`  // ChatMsg.Edited
+	Picked     bool     `json:"picked,omitempty"`       // ChatMsg.Picked
 	Tasks      []string `json:"tasks,omitempty"`        // tasks this message started
 	Who        string   `json:"who,omitempty"`          // assistant: the model or node that answered
 	Error      string   `json:"error,omitempty"`
@@ -749,13 +750,7 @@ func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *proj
 		}
 		pc.mu.Unlock()
 		if ask {
-			var owner []string
-			for _, m := range hist {
-				if m.Role == "user" && m.Auto == "" { // a report Outpost wrote for the owner is not the owner's words
-					owner = append(owner, m.Text)
-				}
-			}
-			msg.Suggest = suggestMemory(ctx, memInfer, owner, c.mem().forScope(uid, p.ID))
+			msg.Suggest = suggestMemory(ctx, memInfer, typedProjectTexts(hist), c.mem().forScope(uid, p.ID))
 		}
 	}
 	return msg

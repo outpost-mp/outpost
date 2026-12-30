@@ -206,6 +206,27 @@ func (r *memRide) note(node, model string, chatPrompt, cached int) {
 
 var memoryNoneRe = regexp.MustCompile(`(?i)^\W*none\W*$`)
 
+// typedTexts are what the person typed in a conversation, for the memory question: nothing that a model or Outpost wrote,
+// also when the person clicked or edited it.
+func typedTexts(hist []ChatMessage) (own []string) {
+	for _, m := range hist {
+		if m.Role == "user" && !m.auto && !m.reported {
+			own = append(own, firstNonEmpty(m.typed, m.Content))
+		}
+	}
+	return own
+}
+
+// typedProjectTexts is typedTexts for a project's conversation.
+func typedProjectTexts(hist []ProjectChatMsg) (own []string) {
+	for _, m := range hist {
+		if m.Role == "user" && m.Auto == "" && !m.Edited && !m.Picked {
+			own = append(own, m.Text)
+		}
+	}
+	return own
+}
+
 // suggestMemory asks the model for one fact from the owner's messages; "" when none.
 func suggestMemory(ctx context.Context, infer inferFn, ownerTexts []string, known []string) string {
 	if len(ownerTexts) == 0 {
