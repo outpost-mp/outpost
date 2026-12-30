@@ -45,7 +45,7 @@ type taskSummary struct {
 	Pinned      bool       `json:"pinned,omitempty"`
 	GroupID     string     `json:"group_id,omitempty"`
 	AutoResume  bool       `json:"auto_resume,omitempty"` // interrupted, resuming on its own once its node is back
-	CapKind     string     `json:"cap_kind,omitempty"`    // paused_cap: "monthly" or "project" when that monthly cap stopped it
+	CapKind     string     `json:"cap_kind,omitempty"`    // paused_cap: "monthly", "project", "credit" or "down" (tasks.go)
 	// Resolved: marked resolved and nothing happened since (no new message,
 	// no later end, not running and not waiting on the person).
 	Resolved bool `json:"resolved,omitempty"`
@@ -562,6 +562,7 @@ func (c *Controller) handleGetTask(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 404, map[string]string{"error": gone("task")})
 		return
 	}
+	_ = c.restoreTree(r.Context(), t) // logged; the task stays readable without its files
 	workers, execs := c.workerCounts()
 	t.mu.Lock()
 	b, _ := json.Marshal(t)

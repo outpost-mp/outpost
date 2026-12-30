@@ -144,6 +144,7 @@ func (c *Controller) handleRedoSubtask(w http.ResponseWriter, r *http.Request) {
 	t.CIFixRun = 0 // as in handleRerunPlan
 	t.Ended, t.Error, t.PausedFrom = nil, "", ""
 	t.TestStatus, t.TestOutput, t.FixRounds = "", "", 0
+	t.Looked = false
 	t.BuildStatus, t.BuildOutput = "", ""
 	t.Status = "running"
 	who := map[string]string{"strongest": "the strongest free node", "planner": "the planner"}[req.Node]

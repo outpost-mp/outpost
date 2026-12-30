@@ -806,6 +806,12 @@ function statusCard(t) {
         <p>This project's cloud spend for the month has reached its cap. The project's owner can raise it in the <a href="#/projects/${esc(t.project_id)}">project's settings</a> to keep going with the cloud model. You can also finish with a local planner, or leave it: it continues on its own when the next month starts.</p>
         ${locals ? `<div class="card-actions"><select id="ta-local" class="chip-select">${locals}</select><button data-act="task-local">Finish with this local planner</button></div>` : ''}</div>` };
       }
+      if (t.cap_kind === 'credit' || t.cap_kind === 'down') {
+        return { key: 'tail-away', cls: 'card-row', html: `<div class="card-msg warn"><div class="card-head">${t.cap_kind === 'credit' ? 'Paused: no credit' : 'Paused: the cloud model is unavailable'}</div>
+        <p>${esc(t.paused_why || '')} Finished work is kept.</p>
+        <div class="card-actions"><button class="primary" data-act="task-resume">Resume</button></div>
+        ${locals ? `<div class="card-actions"><select id="ta-local" class="chip-select">${locals}</select><button data-act="task-local">Finish with this local planner</button></div>` : ''}</div>` };
+      }
       return { key: 'tail-cap', cls: 'card-row', html: `<div class="card-msg warn"><div class="card-head">Paused at the spending cap</div>
         <p>Spent ${usd(t.cost_usd)} of ${usd(t.cap_usd)}. Raise the cap to keep going with the cloud model, or finish with a local planner.</p>
         <div class="card-actions"><label class="chip-input">new cap $<input id="ta-newcap" type="number" min="0.10" step="0.10" value="${(Math.ceil(t.cap_usd * 2 * 10) / 10).toFixed(2)}"></label><button class="primary" data-act="task-raise">Raise cap and continue</button></div>

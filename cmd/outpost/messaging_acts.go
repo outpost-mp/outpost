@@ -923,7 +923,11 @@ func (s *msgSess) zip(taskID string) {
 	}
 	go func() {
 		defer m.end(k, run)
-		path, name, err := taskResultZip(t)
+		var path, name string
+		err := s.c.restoreTree(context.Background(), t)
+		if err == nil {
+			path, name, err = taskResultZip(t)
+		}
 		if err == nil {
 			err = s.file(path, name+".zip")
 		}
@@ -1156,7 +1160,7 @@ func (s *msgSess) answer(r msgRef, text string) {
 // ---- tasks ----
 
 var msgStatusWords = map[string]string{"planning": "planning", "awaiting_answers": "has questions for you", "awaiting_approval": "plan waits for you",
-	"running": "running", "testing": "testing", "building": "building", "fixing": "fixing", "paused_cap": "paused at the spending cap", "done": "done",
+	"running": "running", "testing": "testing", "building": "building", "fixing": "fixing", "paused_cap": "paused", "done": "done",
 	"failed": "failed", "cancelled": "stopped", "interrupted": "interrupted"}
 
 func msgTaskWorks(status string) bool {

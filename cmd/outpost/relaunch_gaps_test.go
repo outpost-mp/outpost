@@ -46,6 +46,7 @@ func catchStarts(t *testing.T) *starts {
 	t.Cleanup(func() {
 		execProgram = old
 		noChatCopies.Store(false) // a rollback sets it for the rest of the process, which would have been replaced
+		noTreeTidy.Store(false)
 	})
 	return s
 }

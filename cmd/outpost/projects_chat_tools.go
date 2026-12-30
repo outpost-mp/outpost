@@ -243,7 +243,7 @@ func projectToolLoop(ctx context.Context, step projectStep, system, user string,
 		resp, err := step(ctx, llmRequest{System: system, Msgs: msgs, Tools: pr.tools(), MaxTokens: maxOut, Temperature: 0.2, Label: "Project chat"})
 		if err != nil {
 			switch {
-			case round == 0 && (toolsUnsupported(err) || toolCallParseError(err)):
+			case round == parseFails && (toolsUnsupported(err) || toolCallParseError(err)) && !(round == 0 && droppedToolCall(err)): // nothing but dropped calls so far
 				return nil, errAgentUnsupported
 			case toolCallParseError(err) && parseFails < maxToolParseRetries:
 				parseFails++

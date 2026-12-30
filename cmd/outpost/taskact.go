@@ -32,6 +32,10 @@ func (c *Controller) taskAct(h http.HandlerFunc) http.HandlerFunc {
 		r.Body = io.NopCloser(bytes.NewReader(b))
 		t.actMu.Lock()
 		defer t.actMu.Unlock()
+		if err := c.restoreTree(r.Context(), t); err != nil { // it may read or change the files
+			writeJSON(w, 500, map[string]string{"error": err.Error()})
+			return
+		}
 		h(w, r)
 	}
 }

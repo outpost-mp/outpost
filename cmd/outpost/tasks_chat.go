@@ -461,6 +461,7 @@ func (c *Controller) startFollowUp(t *Task, text string, imgNames []string, mixe
 	t.Plan, t.Approved, t.Ended = nil, nil, nil
 	t.Subtasks = []*SubtaskState{}
 	t.TestStatus, t.TestOutput, t.FixRounds, t.Error, t.PausedFrom = "", "", 0, "", ""
+	t.Looked = false
 	t.BuildStatus, t.BuildOutput = "", ""
 	t.Declined = false
 	t.addMsgLocked(TaskMessage{Role: "user", Kind: "text", Text: text, Images: imgNames, Mixed: mixed})

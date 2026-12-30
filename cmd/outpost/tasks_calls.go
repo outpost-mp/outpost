@@ -10,6 +10,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"outpost/internal/llm"
 )
 
 // errCancelled marks work stopped by the user.
@@ -131,8 +133,23 @@ func (c *Controller) plannerCall(ctx context.Context, t *Task, req llmRequest) (
 				t.logf("info", "%s: call cancelled; its partial answer is discarded.", req.Label)
 				return nil, errCancelled
 			}
+			// Claude is down or the account cannot pay: the task waits and sends this call again. Nothing that is done
+			// is asked for again.
+			if why := llm.Away(err); why != "" {
+				release() // a call that waits holds nothing under the caps
+				if err := c.pauseForAway(ctx, t, who, why, err, resp == nil); err != nil {
+					return nil, err
+				}
+				if t.switchedWhilePlanning(planner) {
+					return nil, errPlannerSwitched
+				}
+				continue
+			}
 			return nil, err
 		}
+		t.mu.Lock()
+		t.awaySaid, t.awayTries = "", 0
+		t.mu.Unlock()
 		resp.Limit = send.MaxTokens
 		if resp.ModelMax > 0 {
 			resp.Limit = resp.ModelMax
@@ -183,13 +200,8 @@ func fmtInt(n int) string {
 // (spend.go) and "project" for the project's (project_cap.go); the monthly ones
 // also lift on their own when the next month starts.
 func (c *Controller) pauseForCap(ctx context.Context, t *Task, est float64, kind string) error {
-	defer countCapWait(ctx, time.Now())
 	t.mu.Lock()
-	from := t.Status
-	if from == "paused_cap" { // already paused (woken but still over a cap): keep where it came from
-		from = t.PausedFrom
-	}
-	if from == "done" || from == "failed" || from == "cancelled" {
+	if from := t.Status; from == "done" || from == "failed" || from == "cancelled" {
 		// A call made after the run ended (a project rule suggestion): nothing
 		// is running that a Resume could continue, so the call is refused
 		// instead of turning a finished task into a paused one for good.
@@ -205,6 +217,43 @@ func (c *Controller) pauseForCap(ctx context.Context, t *Task, est float64, kind
 		}
 		return errors.New("this task's spending cap is reached: raise it on the task, or use a planner on your nodes")
 	}
+	cost, cap := t.CostUSD, t.CapUSD
+	t.mu.Unlock()
+	return c.pauseAndWait(ctx, t, kind, 0, awayNote{}, func() { c.sayCapPause(t, est, kind, cost, cap) })
+}
+
+// sayCapPause tells the person which cap a task has paused at.
+func (c *Controller) sayCapPause(t *Task, est float64, kind string, cost, cap float64) {
+	switch kind {
+	case "monthly":
+		limit, spent := c.monthlyCap()
+		c.notifyTask(t, "cap", fmt.Sprintf("Paused at the monthly cap: %s of %s spent this month. Raise it on the Usage page or switch to a local planner.", fmtUSD(spent), fmtUSD(limit)))
+		t.logf("warn", "Paused: the next cloud model call (about %s) would pass the %s monthly cap (spent %s this month). Raise it on the Usage page, switch to a local planner, or wait for next month.", fmtUSD(est), fmtUSD(limit), fmtUSD(spent))
+	case "project":
+		// No amounts: the task may belong to a member of a shared project, and the cap is the owner's to see.
+		c.notifyTask(t, "cap", "Paused at the project's monthly cap. The project's owner can raise it in the project's settings; or switch to a local planner.")
+		t.logf("warn", "Paused: the next cloud model call (about %s) would pass the project's monthly cap. The project's owner can raise it in the project's settings; or switch to a local planner, or wait for next month.", fmtUSD(est))
+	default:
+		c.notifyTask(t, "cap", fmt.Sprintf("Paused at %s of the %s cap. Raise the cap or switch planner to continue.", fmtUSD(cost), fmtUSD(cap)))
+		t.logf("warn", "Paused: the next cloud model call (about %s) would pass the %s cap (spent %s). Raise the cap or switch to a local planner to continue.", fmtUSD(est), fmtUSD(cap), fmtUSD(cost))
+	}
+}
+
+// pauseAndWait holds one call of a task shown as paused until a Resume wakes it. A monthly cap also lifts when the next
+// month starts, and again (when it is not 0) ends the wait after that long. note is why, for a call that does not wait
+// at a cap; announce says so once the task shows as paused.
+func (c *Controller) pauseAndWait(ctx context.Context, t *Task, kind string, again time.Duration, note awayNote, announce func()) error {
+	defer countCapWait(ctx, time.Now())
+	t.mu.Lock()
+	from := t.Status
+	if from == "paused_cap" { // already paused (woken but still over a cap): keep where it came from
+		from = t.PausedFrom
+	}
+	// Looked at again under this lock: a Stop that ended the run meanwhile must not be written over with "paused".
+	if ctx.Err() != nil || from == "done" || from == "failed" || from == "cancelled" {
+		t.mu.Unlock()
+		return errCancelled
+	}
 	ch := t.resume
 	t.capSeq++
 	mine := t.capSeq
@@ -212,34 +261,34 @@ func (c *Controller) pauseForCap(ctx context.Context, t *Task, est float64, kind
 		t.capWaiting = map[int]string{}
 	}
 	t.capWaiting[mine] = kind
-	t.PausedFrom, t.Status, t.CapKind = from, "paused_cap", t.capKindLocked()
-	cost, cap := t.CostUSD, t.CapUSD
+	if note.why != "" {
+		if t.awayNotes == nil {
+			t.awayNotes = map[int]awayNote{}
+		}
+		t.awayNotes[mine] = note
+	}
+	t.PausedFrom, t.Status = from, "paused_cap"
+	t.showPauseLocked()
 	t.saveLocked()
 	t.mu.Unlock()
-	var nextMonth <-chan time.Time
-	if kind == "monthly" {
-		limit, spent := c.monthlyCap()
-		c.notifyTask(t, "cap", fmt.Sprintf("Paused at the monthly cap: %s of %s spent this month. Raise it on the Usage page or switch to a local planner.", fmtUSD(spent), fmtUSD(limit)))
-		t.logf("warn", "Paused: the next cloud model call (about %s) would pass the %s monthly cap (spent %s this month). Raise it on the Usage page, switch to a local planner, or wait for next month.", fmtUSD(est), fmtUSD(limit), fmtUSD(spent))
+	announce()
+	var nextMonth, tryAgain <-chan time.Time
+	if kind == "monthly" || kind == "project" {
 		tm := time.NewTicker(time.Minute) // by the clock on the wall: one long timer stands still while the machine sleeps
 		defer tm.Stop()
 		nextMonth = tm.C
-	} else if kind == "project" {
-		// No amounts: the task may belong to a member of a shared project, and the cap is the owner's to see.
-		c.notifyTask(t, "cap", "Paused at the project's monthly cap. The project's owner can raise it in the project's settings; or switch to a local planner.")
-		t.logf("warn", "Paused: the next cloud model call (about %s) would pass the project's monthly cap. The project's owner can raise it in the project's settings; or switch to a local planner, or wait for next month.", fmtUSD(est))
-		tm := time.NewTicker(time.Minute)
+	}
+	if again > 0 {
+		tm := time.NewTimer(again)
 		defer tm.Stop()
-		nextMonth = tm.C
-	} else {
-		c.notifyTask(t, "cap", fmt.Sprintf("Paused at %s of the %s cap. Raise the cap or switch planner to continue.", fmtUSD(cost), fmtUSD(cap)))
-		t.logf("warn", "Paused: the next cloud model call (about %s) would pass the %s cap (spent %s). Raise the cap or switch to a local planner to continue.", fmtUSD(est), fmtUSD(cap), fmtUSD(cost))
+		tryAgain = tm.C
 	}
 	for month, waiting := monthKey(time.Now()), true; waiting; {
 		select {
 		case <-ctx.Done():
 			t.mu.Lock()
 			delete(t.capWaiting, mine)
+			delete(t.awayNotes, mine)
 			t.mu.Unlock()
 			return errCancelled
 		case <-ch:
@@ -250,38 +299,103 @@ func (c *Controller) pauseForCap(ctx context.Context, t *Task, est float64, kind
 			}
 		case <-nextMonth:
 			waiting = monthKey(time.Now()) == month
+		case <-tryAgain:
+			waiting = false
 		}
 	}
 	t.mu.Lock()
 	delete(t.capWaiting, mine)
+	delete(t.awayNotes, mine)
 	if len(t.capWaiting) == 0 {
-		t.Status, t.PausedFrom, t.CapKind = from, "", ""
+		t.Status, t.PausedFrom, t.CapKind, t.PausedWhy = from, "", "", ""
 	} else {
 		// Another call of this task still waits (it paused again, or waits at the other cap): the task stays paused, so
 		// that Resume is not refused as "not paused" and that call is not left asleep behind a task shown as running.
-		t.CapKind = t.capKindLocked()
+		t.showPauseLocked()
 	}
 	t.runStarted = time.Now() // the wait at the cap does not count towards the unattended limit
-	cap = t.CapUSD
+	cap := t.CapUSD
 	t.saveLocked()
 	t.mu.Unlock()
-	t.logf("info", "Continuing with a %s cap.", fmtUSD(cap))
+	if kind != llm.AwayCredit && kind != llm.AwayDown {
+		t.logf("info", "Continuing with a %s cap.", fmtUSD(cap))
+	}
 	return nil
 }
 
-// capKindLocked is the cap a paused task shows: the monthly one while any of its calls waits there, then the
-// project's, because raising one of those only wakes tasks that show it (wakeCapPaused). t.mu must be held.
-func (t *Task) capKindLocked() string {
-	shown := ""
-	for _, k := range t.capWaiting {
-		if k == "monthly" {
-			return k
+// awayWait is how long a task waits before it asks a service that was down again by itself: longer each time, and half
+// an hour at most. A variable, so that tests need not wait.
+var awayWait = func(tries int) time.Duration { return min(2*time.Minute<<min(tries, 4), 30*time.Minute) }
+
+// pauseForAway holds a paid call that failed because the service is down or the account cannot pay (llm.Away), as
+// pauseForCap holds one that would pass a cap. It returns nil when the call is to be sent again: on Resume or a change of
+// planner, and for a service that was down also after a while by itself, but only when the failed try used nothing
+// (free), so that nothing is paid for over and over with nobody looking. A task whose run has ended does not wait:
+// failed comes back.
+func (c *Controller) pauseForAway(ctx context.Context, t *Task, who, why string, failed error, free bool) error {
+	t.mu.Lock()
+	status := t.Status
+	if status == "done" || status == "failed" || status == "cancelled" {
+		t.mu.Unlock()
+		return failed
+	}
+	said := withoutErrCode(failed.Error())
+	var again time.Duration
+	if why == llm.AwayDown && free {
+		again = awayWait(t.awayTries)
+		t.awayTries++
+	}
+	var note awayNote
+	switch {
+	case why == llm.AwayCredit:
+		note.why = fmt.Sprintf("The %s account has no credit left or has reached its spending limit. Add credit or raise the limit in your %s account and press Resume, or finish with a local planner.", who, who)
+	case again > 0:
+		note = awayNote{why: fmt.Sprintf("%s is not answering. The task tries again by itself; Resume tries now, or finish with a local planner.", who), self: true}
+	default:
+		note.why = fmt.Sprintf("%s broke off in the middle of an answer. Press Resume to ask again, which is paid again, or finish with a local planner.", who)
+	}
+	first := t.awaySaid != note.why // trying again by itself says nothing new
+	t.awaySaid = note.why
+	t.mu.Unlock()
+	return c.pauseAndWait(ctx, t, why, again, note, func() {
+		if first {
+			c.notifyTask(t, "cap", "Paused. "+note.why)
+			t.logf("warn", "Paused: %s (%s)", note.why, said)
 		}
-		if k == "project" {
-			shown = k
+	})
+}
+
+// awayNote is why one call waits for a service that cannot be used. self: it tries again by itself.
+type awayNote struct {
+	why  string
+	self bool
+}
+
+// showPauseLocked sets what a paused task shows from the calls that wait: the kind, and for a service that cannot be
+// used the reason that goes with it, one that needs the person before one that does not. t.mu must be held.
+func (t *Task) showPauseLocked() {
+	t.CapKind, t.PausedWhy = t.capKindLocked(), ""
+	best := awayNote{}
+	for k, n := range t.awayNotes {
+		if t.capWaiting[k] == t.CapKind && (best.why == "" || best.self && !n.self) {
+			best = n
 		}
 	}
-	return shown
+	t.PausedWhy = best.why
+}
+
+// capKindLocked is the cap a paused task shows: the monthly one while any of its calls waits there, then the
+// project's, because raising one of those only wakes tasks that show it (wakeCapPaused), then no credit, then a
+// service that is down. t.mu must be held.
+func (t *Task) capKindLocked() string {
+	for _, want := range []string{"monthly", "project", llm.AwayCredit, llm.AwayDown} {
+		for _, k := range t.capWaiting {
+			if k == want {
+				return k
+			}
+		}
+	}
+	return ""
 }
 
 // waitsAtLocked: one of the task's calls waits at a cap of this kind, also when another one is what it shows. t.mu

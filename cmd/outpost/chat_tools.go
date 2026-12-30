@@ -736,14 +736,12 @@ func (c *Controller) chatWithToolset(ctx context.Context, infer inferFn, hist []
 		out, err := infer(ctx, spec)
 		if err != nil {
 			switch {
-			case round == 0 && (toolsUnsupported(err) || toolCallParseError(err)):
+			case round == parseFails && (toolsUnsupported(err) || toolCallParseError(err)) && !(round == 0 && droppedToolCall(err)): // nothing but dropped calls so far
 				return nil, st, errAgentUnsupported
 			case toolCallParseError(err) && parseFails < maxToolParseRetries:
 				parseFails++
 				msgs = append(msgs, ChatMessage{Role: "user", Content: "Your last tool call could not be read. Keep tool calls short and valid, or answer now."})
 				continue
-			case toolCallParseError(err) && round == 0:
-				return nil, st, errAgentUnsupported
 			}
 			return nil, st, err
 		}

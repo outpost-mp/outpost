@@ -118,6 +118,13 @@ func argPiece(raw json.RawMessage) string {
 	return string(raw)
 }
 
+// llama-server's words when it has streamed the start of a tool call and then no longer reads one in what the model wrote
+// (llama.cpp issue 36078). The controller knows them too (droppedToolCall).
+const (
+	invalidDiff = "Invalid diff"
+	lessCalls   = invalidDiff + ": now finding less tool calls!"
+)
+
 // streamError is the text of an "error" field: an object with a message, or the message alone.
 func streamError(raw json.RawMessage) string {
 	var o struct {
@@ -134,7 +141,24 @@ func streamError(raw json.RawMessage) string {
 	default:
 		s = string(raw)
 	}
+	// "Invalid diff: ..." goes on with the tool call and the text that the model wrote: not for logs or a person's eyes.
+	if i := strings.Index(s, invalidDiff); i >= 0 {
+		s = strings.TrimSpace(s[:i]) + " " + invalidDiff + ": what the model wrote changed while the server read it"
+		if strings.Contains(o.Message, "less tool calls") || strings.Contains(o.Message, "tool call mismatch") {
+			s = lessCalls
+		}
+	}
 	return clipText(strings.TrimSpace(strings.ToValidUTF8(s, "")), 600)
+}
+
+// streamFault says whether an "error" field is a 500 and not a refusal of the request.
+func streamFault(raw json.RawMessage) bool {
+	var o struct {
+		Code json.Number `json:"code"`
+		Type string      `json:"type"`
+	}
+	_ = json.Unmarshal(raw, &o)
+	return o.Code == "500" || o.Type == "server_error"
 }
 
 // serverRefusal is what a model server's error reply says, for a person: its message without the JSON around it, and
@@ -172,7 +196,18 @@ func refusedErr(who, status string, code int, body []byte) *ErrInfo {
 	if code == 502 || code == 503 || code == 504 {
 		return errf("inference_unavailable", true, "%s", serverRefusal(who, status, body))
 	}
-	return errf("inference_failed", code >= 500, "%s", serverRefusal(who, status, body))
+	e := errf("inference_failed", code >= 500, "%s", serverRefusal(who, status, body))
+	if code == 500 { // not 501: what this model cannot do, it cannot do after a restart either
+		var o struct {
+			Error json.RawMessage `json:"error"`
+		}
+		_ = json.Unmarshal(body, &o)
+		e.fault = "error 500"
+		if len(o.Error) > 0 {
+			e.fault = firstNonEmpty(streamError(o.Error), e.fault)
+		}
+	}
+	return e
 }
 
 // tidyOutput corrects what a server cannot have meant: counts below zero or beyond any context, impossible speeds, tool

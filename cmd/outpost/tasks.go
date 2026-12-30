@@ -109,19 +109,24 @@ type TaskEvent struct {
 }
 
 type Task struct {
-	actMu      sync.Mutex // one action of a person at a time (taskact.go); taken before every other lock
-	ID         string     `json:"id"`
-	Owner      string     `json:"owner,omitempty"` // user id; empty (saved before 1.0.0) is the admin (users.go)
-	Prompt     string     `json:"prompt"`
-	Title      string     `json:"title"`
-	Pinned     bool       `json:"pinned,omitempty"`      // kept above the other groups in the sidebar
-	GroupID    string     `json:"group_id,omitempty"`    // sidebar group (groups.go)
-	ResolvedAt *time.Time `json:"resolved_at,omitempty"` // marked resolved on the project page; see resolvedLocked
-	KeepOpen   bool       `json:"keep_open,omitempty"`   // reopened by hand: the 24 h auto-resolve of successful tasks leaves it alone
-	Status     string     `json:"status"`
-	PausedFrom string     `json:"paused_from,omitempty"`
-	CapKind    string     `json:"cap_kind,omitempty"` // while paused_cap: "" = this task's cap, "monthly" = the monthly cap (spend.go), "project" = the project's (project_cap.go)
-	Planner    string     `json:"planner"`            // "claude", "openrouter" or "node:<id>"
+	actMu      sync.Mutex       // one action of a person at a time (taskact.go); taken before every other lock
+	ID         string           `json:"id"`
+	Owner      string           `json:"owner,omitempty"` // user id; empty (saved before 1.0.0) is the admin (users.go)
+	Prompt     string           `json:"prompt"`
+	Title      string           `json:"title"`
+	Pinned     bool             `json:"pinned,omitempty"`      // kept above the other groups in the sidebar
+	GroupID    string           `json:"group_id,omitempty"`    // sidebar group (groups.go)
+	ResolvedAt *time.Time       `json:"resolved_at,omitempty"` // marked resolved on the project page; see resolvedLocked
+	KeepOpen   bool             `json:"keep_open,omitempty"`   // reopened by hand: the 24 h auto-resolve of successful tasks leaves it alone
+	Status     string           `json:"status"`
+	PausedFrom string           `json:"paused_from,omitempty"`
+	CapKind    string           `json:"cap_kind,omitempty"`   // while paused_cap: "" = this task's cap, "monthly" = the monthly cap (spend.go), "project" = the project's (project_cap.go); "credit" or "down" = no cap: the paid service cannot be used (llm.Away)
+	PausedWhy  string           `json:"paused_why,omitempty"` // then: why it waits and what to do, for the person
+	Looked     bool             `json:"looked,omitempty"`     // the screenshots of the files as they are have been reviewed (visual.go)
+	awaySaid   string           // the last such sentence notified, until a call works again
+	awayNotes  map[int]awayNote // why each call waiting for such a service does (by its number in capWaiting)
+	awayTries  int              // how often in a row the task has asked a service that was down
+	Planner    string           `json:"planner"` // "claude", "openrouter" or "node:<id>"
 	// AfterPlan: a paid planner makes only the plan; "auto" or "node:<id>" takes over once it is approved
 	// (planner_handover.go). PlannedBy is who made the plan, after that.
 	AfterPlan    string          `json:"after_plan,omitempty"`
@@ -257,6 +262,11 @@ type Task struct {
 	GitBase   string `json:"git_base,omitempty"`
 	GitRound  int    `json:"git_round,omitempty"`
 	PR        string `json:"pr,omitempty"`
+	// Removing the copy after the merge (projects_trees_tidy.go). TreeMerged is the pull request that was seen merged,
+	// TreeSince when that was or when the files were last used since, TreeGone that they are removed.
+	TreeMerged string    `json:"tree_merged,omitempty"`
+	TreeSince  time.Time `json:"tree_since,omitzero"`
+	TreeGone   bool      `json:"tree_gone,omitempty"`
 
 	slot         chan struct{} // held while a run or a person changes the files of its own; made by taskSlot under mu
 	holdsProject bool          // its run has the project's slot (execTask); mu
@@ -264,7 +274,11 @@ type Task struct {
 	placeMu      sync.Mutex    // held while the attached files go into the project; taken with no other lock held
 
 	saveTimer *time.Timer // pending delayed save (saveSoonLocked)
-	zipMu     sync.Mutex  // one result.zip at a time (taskResultZip); taken before mu
+	treeMu    sync.Mutex  // the copy is being removed or made again; taken before gitMu and mu
+	// Why the copy was last kept and when, and why it last did not come back; mu, memory only.
+	treeKept, treeErr string
+	treeKeptAt        time.Time
+	zipMu             sync.Mutex // one result.zip at a time (taskResultZip); taken before mu
 	// shared is sharedNames of the plan sharedOf; under mu, never changed.
 	shared   map[string]bool
 	sharedOf *Plan
@@ -303,23 +317,26 @@ func (t *Task) repoDir() string {
 
 // saveLocked writes task.json now (safely, keeping the previous save as
 // task.json.bak); t.mu must be held.
-func (t *Task) saveLocked() {
+func (t *Task) saveLocked() { _ = t.saveErrLocked() }
+
+// saveErrLocked is saveLocked for a caller that must not go on unless the save is on disk.
+func (t *Task) saveErrLocked() error {
 	defer taskLive.changed(t.ID)
 	if t.saveTimer != nil {
 		t.saveTimer.Stop()
 		t.saveTimer = nil
 	}
 	if t.deleted {
-		return
+		return nil
 	}
 	b, err := json.MarshalIndent(t, "", "  ")
 	if err != nil {
 		log.Printf("task %s: save failed, keeping the last saved copy: %v", t.ID, explainErr(err))
-		return
+		return err
 	}
 	// Its own folder is made again when it is missing (a project task made before #665 never got one). A deleted task
 	// never gets here (t.deleted, under t.mu, which the delete takes before it removes the folder), so that is safe.
-	_ = keepFile("task "+t.ID, filepath.Join(t.dir, "task.json"), b, 0o600, keepInFolder)
+	return keepFile("task "+t.ID, filepath.Join(t.dir, "task.json"), b, 0o600, keepInFolder)
 }
 
 // retire marks the task deleted, stops it and waits a few seconds for its goroutine to end, so
@@ -490,6 +507,10 @@ func (c *Controller) loadTasks() {
 			t.AutoResume = autoResumeEligible(t) && !c.settings.AutoResumeOff
 			if t.AutoResume {
 				msg = "The controller restarted while this task was active. It resumes on its own once a node with a loaded model is back."
+			}
+			if t.PausedWhy != "" { // the card is gone with the run; the thread keeps why it waited
+				msg += " Before that it was paused: " + t.PausedWhy
+				t.PausedWhy = ""
 			}
 			t.Events = append(t.Events, TaskEvent{Time: time.Now(), Level: "warn", Text: msg})
 			t.saveLocked()
