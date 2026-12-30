@@ -169,14 +169,16 @@ func TestDownloadPiecesPauseAndGoOn(t *testing.T) {
 	var slow atomic.Bool
 	slow.Store(true)
 	s := newRangeSource(t, data, func(n int, w http.ResponseWriter, r *http.Request) bool {
-		if n > 3 && slow.Load() { // so the pause comes in the middle
+		from := 0
+		fmt.Sscanf(r.Header.Get("Range"), "bytes=%d-", &from)
+		if from >= 3*rangeChunk && slow.Load() { // so the pause comes in the middle, in whatever order the requests arrive
 			<-r.Context().Done()
 			return true
 		}
 		return false
 	})
 	dst := filepath.Join(t.TempDir(), "m.gguf")
-	ctx, pause := context.WithCancel(context.Background())
+	ctx, pause := context.WithTimeout(context.Background(), time.Minute)
 	defer pause()
 	go func() {
 		for ctx.Err() == nil {
