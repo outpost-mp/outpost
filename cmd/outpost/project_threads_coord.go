@@ -827,7 +827,7 @@ func threadStateLocked(th *Chat, w threadWork) string {
 		if m.Role != "assistant" || m.Error != "" || m.Text == "" {
 			continue
 		}
-		if asksBack(m.Text) {
+		if asksBack(m.Text) && !w.settles(m) {
 			return "waiting on the owner"
 		}
 		break
