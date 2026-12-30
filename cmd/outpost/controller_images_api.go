@@ -99,9 +99,19 @@ func (c *Controller) handleImageInstall(w http.ResponseWriter, r *http.Request) 
 	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req)
 	c.mu.Lock()
 	online := c.peekLiveLocked(req.Node).conn != nil
+	replaces := false // the picture program: that would end what it is making
+	if rec := c.nodes[req.Node]; rec != nil && rec.Hello != nil && rec.Hello.SDRuntime != nil && sdTooOld(rec.Hello.SDRuntime.Build, d) {
+		c.gens.mu.Lock()
+		replaces = c.gens.busy[req.Node]
+		c.gens.mu.Unlock()
+	}
 	c.mu.Unlock()
 	if !online {
 		writeJSON(w, 409, map[string]string{"error": msgNodeOffline})
+		return
+	}
+	if replaces {
+		writeJSON(w, 409, map[string]string{"error": d.Label + " needs a newer picture program, and that node is making a picture with the one it has. Try again when it is done."})
 		return
 	}
 	go func() {

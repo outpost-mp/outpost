@@ -147,6 +147,7 @@ func TestOldPictureProgramIsReplacedForANewModel(t *testing.T) {
 	dir := c.runtimeDir() + "/sd-" + v
 	os.MkdirAll(dir, 0o755)
 	os.WriteFile(dir+"/old.zip", []byte("x"), 0o644)
+	os.WriteFile(dir+"/older.zip", []byte("x"), 0o644)
 	c.runtimes["sd-"+v] = &RuntimeRec{Build: "master-12-old", Variant: "sd-" + v, Archive: "old.zip"}
 	seen := sdNode(t, c, "n", func(string) string { return "" })
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -166,8 +167,32 @@ func TestOldPictureProgramIsReplacedForANewModel(t *testing.T) {
 	mu.Lock()
 	n := hits["download"]
 	mu.Unlock()
-	if _, err := os.Stat(dir + "/old.zip"); n != 1 || err == nil || c.runtimes["sd-"+v].Build != "master-abc" {
-		t.Errorf("%d downloads, the old archive is still there: %v, build %s", n, err == nil, c.runtimes["sd-"+v].Build)
+	if n != 1 || c.runtimes["sd-"+v].Build != "master-abc" {
+		t.Errorf("%d downloads, build %s", n, c.runtimes["sd-"+v].Build)
+	}
+	if _, err := os.Stat(dir + "/old.zip"); err != nil {
+		t.Error("another node may still be downloading the build before this one")
+	}
+	if _, err := os.Stat(dir + "/older.zip"); err == nil {
+		t.Error("builds pile up")
+	}
+	if a := c.serveFor("n", "sd-"+v); a == "" || a != c.runtimes["sd-"+v].Archive {
+		t.Errorf("the node is served %q", a)
+	}
+
+	// Replacing the program ends the picture it is making, so a download by hand waits. A node that is not updated is refused.
+	h.SDRuntime = &RuntimeInfo{Build: "master-12-old", Variant: v}
+	c.gens.busy["n"] = true
+	req := httptest.NewRequest("POST", "/", strings.NewReader(`{"node":"n"}`))
+	req.SetPathValue("id", d.ID)
+	w := httptest.NewRecorder()
+	c.handleImageInstall(w, req)
+	if w.Code != 409 || !strings.Contains(w.Body.String(), "making a picture") {
+		t.Errorf("%d %s", w.Code, w.Body)
+	}
+	h.Features = []string{"node.gen"}
+	if err := c.ensureSDOnNode(ctx, "n", &d); err == nil || !strings.Contains(err.Error(), "older Outpost") {
+		t.Errorf("a node that is not updated: %v", err)
 	}
 }
 

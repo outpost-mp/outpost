@@ -123,6 +123,7 @@ func TestWhatEndsTheMarkOfANode(t *testing.T) {
 		"a new build":             func(c *Controller, _ *Hello) { c.runtimes["sd-"+v] = &RuntimeRec{Build: "b2"} },
 		"a restart of the node":   func(_ *Controller, h *Hello) { h.RunID = "r2" },
 		"another Outpost version": func(_ *Controller, h *Hello) { h.AgentVersion = "9.9.9" },
+		"an old program is there": func(_ *Controller, h *Hello) { h.SDRuntime = &RuntimeInfo{Build: "master-5-a", Variant: v} },
 		"the program is there":    func(_ *Controller, h *Hello) { h.SDRuntime = &RuntimeInfo{Build: "b1", Variant: v} },
 		"an install that worked":  func(c *Controller, h *Hello) { c.noteSDRuns("n", v, "b1", h, nil) },
 		"a day later": func(c *Controller, _ *Hello) {
@@ -136,7 +137,7 @@ func TestWhatEndsTheMarkOfANode(t *testing.T) {
 		h := &Hello{RunID: "r1", AgentVersion: "1.0.0"}
 		c.noteSDRuns("n", v, "b1", h, errors.New(notHereMsg))
 		change(c, h)
-		if got := c.sdNoRunLocked("n", v, h, &imageCatalog[0]); got != (name == "") {
+		if got := c.sdNoRunLocked("n", v, h, &ImageModelDef{MinBuild: 900}); got != (name == "" || name == "an old program is there") {
 			t.Errorf("%q: marked %v", name, got)
 		}
 	}

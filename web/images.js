@@ -29,12 +29,14 @@ async function imgPoll() {
 }
 
 let imgFor = ''; // the model the size and length lists were last set for
+const imgSizeList = (k) => imgSizes[k].map(([v, l]) => `<option value="${v}">${l}</option>`).join('');
 const imgPickOr = (id, v, text) => { const l = $(id); if (![...l.options].some((o) => o.value === v)) l.add(new Option(text, v)); l.value = v; };
 // A model draws well only near the size it was trained at, and clips differ in frames a second: start from its own numbers.
 function imgDefaults(m) {
   const h = m.height || m.size;
   imgFor = m.id;
   if (!m.size) return;
+  $('img-size').innerHTML = imgSizeList(m.kind); $('img-size')._h = undefined; // without the last model's own size
   imgPickOr('img-size', m.size + 'x' + h, `${m.size} × ${h}`);
   if (m.kind !== 'video') return;
   const l = $('img-len'), sec = l.selectedIndex < 0 ? 2 : [1, 2, 4, 5][l.selectedIndex] || 2;
@@ -247,7 +249,7 @@ function imgSetKind(k) {
   imgKind = k;
   $('img-k-image').classList.toggle('on', k === 'image'); $('img-k-image').setAttribute('aria-pressed', k === 'image' ? 'true' : 'false');
   $('img-k-video').classList.toggle('on', k === 'video'); $('img-k-video').setAttribute('aria-pressed', k === 'video' ? 'true' : 'false');
-  $('img-size').innerHTML = imgSizes[k].map(([v, l]) => `<option value="${v}">${l}</option>`).join('');
+  $('img-size').innerHTML = imgSizeList(k);
   $('img-size').value = k === 'video' ? '832x480' : '1024x1024';
   $('img-count').innerHTML = imgCounts[k].map(([v, l]) => `<option value="${v}">${l}</option>`).join('');
   $('img-count')._h = $('img-size')._h = undefined;

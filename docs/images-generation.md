@@ -35,10 +35,10 @@ the model's own page and stable-diffusion.cpp's, and the page marks the model **
 | Z-Image Turbo (Q4) | `z-image-turbo-q4` | Picture | 7.1 GB | 1024 × 1024 | Apache-2.0 | not noted |
 | Wan 2.1 text-to-video 1.3B | `wan21-t2v-1.3b` | Video | 9.8 GB | 832 × 480 | Apache-2.0 | no |
 | Stable Diffusion 1.5 (Q8) | `sd15-q8` | Picture | 1.9 GB | 512 × 512 | CreativeML OpenRAIL-M | real program |
-| Stable Diffusion XL base (Q8) | `sdxl-base-q8` | Picture | 5.0 GB | 1024 × 1024 | CreativeML OpenRAIL++-M | no |
+| Stable Diffusion XL base (Q8) | `sdxl-base-q8` | Picture | 5.0 GB | 1024 × 1024 | CreativeML OpenRAIL++-M | real program |
 | Stable Diffusion 3.5 Medium (Q8) | `sd35-medium-q8` | Picture | 10.0 GB | 1024 × 1024 | Stability AI Community license (**accept**) | no |
 | Stable Diffusion 3.5 Large Turbo (Q4) | `sd35-large-turbo-q4` | Picture | 11.9 GB | 1024 × 1024 | Stability AI Community license (**accept**) | no |
-| FLUX.2 klein 4B (Q8) | `flux2-klein-4b-q8` | Picture | 7.1 GB | 1024 × 1024 | Apache-2.0 | no |
+| FLUX.2 klein 4B (Q8) | `flux2-klein-4b-q8` | Picture | 7.1 GB | 1024 × 1024 | Apache-2.0 | real program |
 | FLUX.2 klein 9B (Q4) | `flux2-klein-9b-q4` | Picture | 11.0 GB | 1024 × 1024 | FLUX non-commercial license (**accept**) | no |
 | FLUX.2 dev (Q4) | `flux2-dev-q4` | Picture | 34.8 GB | 1024 × 1024 | FLUX non-commercial license (**accept**) | no |
 | FLUX.3 Image klein (Q8) | `flux3-klein-q8` | Picture | 9.0 GB | 1024 × 1024 | FLUX Kommunity License (**accept**) | no |

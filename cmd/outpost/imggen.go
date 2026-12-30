@@ -179,7 +179,7 @@ var imageCatalog = []ImageModelDef{
 		Size:  512, Steps: 20, CFG: 7, Sampler: "euler_a", Negative: true, ComputeMB: 2400,
 	},
 	{
-		ID: "sdxl-base-q8", Label: "Stable Diffusion XL base (Q8)", Kind: genImage, Untried: true, MinBuild: 563,
+		ID: "sdxl-base-q8", Label: "Stable Diffusion XL base (Q8)", Kind: genImage, MinBuild: 563,
 		About:   "The full SDXL, slower and better than Turbo, at 1024 by 1024. Fits an 8 GB card.",
 		License: "CreativeML OpenRAIL++-M", LicenseURL: "https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0/blob/main/LICENSE.md",
 		Files: []ImageFileDef{{Flag: "-m", Repo: "gpustack/stable-diffusion-xl-base-1.0-GGUF", Match: "stable-diffusion-xl-base-1.0-Q8_0.gguf", Bytes: 4_807 << 20}},
@@ -200,7 +200,7 @@ var imageCatalog = []ImageModelDef{
 		Size:  1024, Steps: 4, CFG: 1, Sampler: "euler", ComputeMB: 1500,
 	},
 	{
-		ID: "flux2-klein-4b-q8", Label: "FLUX.2 klein 4B (Q8)", Kind: genImage, Untried: true, MinBuild: 563,
+		ID: "flux2-klein-4b-q8", Label: "FLUX.2 klein 4B (Q8)", Kind: genImage, MinBuild: 563,
 		About:   "Fast and good: 4 steps, open license. Fits an 8 GB card with the text encoder in system RAM.",
 		License: "Apache-2.0", LicenseURL: "https://huggingface.co/black-forest-labs/FLUX.2-klein-4B",
 		Files: []ImageFileDef{
@@ -321,7 +321,7 @@ var imageCatalog = []ImageModelDef{
 		Tune: GenTune{VAETiling: true, Sigmas: []float64{1, 0.9675236940383911, 0.8875485062599182, 0.75, 0.5327739119529724, 0.23200887441635132, 0}},
 	},
 	{
-		ID: "wan22-ti2v-5b-q8", Label: "Wan 2.2 5B (Q8)", Kind: genVideo, Untried: true, MinBuild: 563,
+		ID: "wan22-ti2v-5b-q8", Label: "Wan 2.2 5B (Q8)", Kind: genVideo, Untried: true, MinBuild: 578,
 		About:   "Clips at 24 frames a second from a prompt. Better than Wan 2.1 1.3B and fits a 12 GB card. Expect many minutes per clip.",
 		License: "Apache-2.0", LicenseURL: "https://huggingface.co/Wan-AI/Wan2.2-TI2V-5B",
 		Files: []ImageFileDef{
@@ -332,7 +332,7 @@ var imageCatalog = []ImageModelDef{
 		Size: 832, Height: 480, Frames: 49, FPS: 24, Steps: 20, CFG: 5, Sampler: "euler", Negative: true, ComputeMB: 150, Tune: GenTune{FlowShift: 5, VAETiling: true},
 	},
 	{
-		ID: "wan22-t2v-a14b-q4", Label: "Wan 2.2 text-to-video A14B (Q4)", Kind: genVideo, Untried: true, MinBuild: 563,
+		ID: "wan22-t2v-a14b-q4", Label: "Wan 2.2 text-to-video A14B (Q4)", Kind: genVideo, Untried: true, MinBuild: 578,
 		About:   "The large Wan 2.2: two 14B models that take turns. Best clips of the Wan family. Needs a 16 GB card and about 24 GB of system RAM.",
 		License: "Apache-2.0", LicenseURL: "https://huggingface.co/Wan-AI/Wan2.2-T2V-A14B",
 		Files: []ImageFileDef{

@@ -212,7 +212,11 @@ func (c *Controller) sdReleases(ctx context.Context, force bool) ([]ghRelease, e
 	rc := &c.gens.sdRel
 	rc.mu.Lock()
 	defer rc.mu.Unlock()
-	if !force && rc.releases != nil && time.Since(rc.checked) < time.Hour {
+	fresh := time.Hour
+	if force {
+		fresh = 10 * time.Minute // GitHub answers 60 questions an hour, and each picture in a queue could ask
+	}
+	if rc.releases != nil && time.Since(rc.checked) < fresh {
 		return rc.releases, nil
 	}
 	base := "https://api.github.com"
@@ -302,8 +306,8 @@ func (c *Controller) ensureSDRuntime(ctx context.Context, variant string, d *Ima
 	c.mu.Lock()
 	c.runtimes[key] = rec
 	c.mu.Unlock()
-	if have != nil && have.Archive != name {
-		os.Remove(filepath.Join(dir, have.Archive))
+	if have != nil {
+		dropOldArchives(dir, name, have.Archive)
 	}
 	return rec, nil
 }
@@ -433,6 +437,7 @@ func (c *Controller) ensureSDOnNode(ctx context.Context, id string, d *ImageMode
 				return err
 			}
 			c.setNodeOp(id, OpStatus{Op: "runtime.sd", Target: variant, State: "preparing"})
+			c.setServe(id, rt)
 			if err := nc.send("runtime.install", RuntimeInstall{Runtime: "sd", Build: rt.Build, Variant: variant, Archive: rt.Archive, SHA256: rt.SHA256, Bytes: rt.Bytes}); err != nil {
 				return err
 			}
@@ -464,6 +469,16 @@ func (c *Controller) ensureSDOnNode(ctx context.Context, id string, d *ImageMode
 		}
 	}
 	return nil
+}
+
+// dropOldArchives leaves only the named files and runtime.json in dir. The build before the newest stays: a node may be downloading it.
+func dropOldArchives(dir string, keep ...string) {
+	ents, _ := os.ReadDir(dir)
+	for _, e := range ents {
+		if n := e.Name(); !e.IsDir() && n != "runtime.json" && !slices.Contains(keep, n) {
+			os.Remove(filepath.Join(dir, n))
+		}
+	}
 }
 
 func totalFetch(fs []ModelFetchFile) int64 {
