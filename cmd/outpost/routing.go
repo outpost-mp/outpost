@@ -714,6 +714,37 @@ func (c *Controller) handleSetModelTier(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 
+// handleSetModelKind sets the type of a model that is not in the catalog ("chat", "embedding", "rerank", "speech",
+// "decision") or clears it (""), which goes by the name again.
+func (c *Controller) handleSetModelKind(w http.ResponseWriter, r *http.Request) {
+	defer c.modelSavedNow(r.PathValue("name")) // before the answer leaves, once c.mu is free (asyncwrite.go)
+	var req struct {
+		Kind string `json:"kind"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSONBody)).Decode(&req); err != nil {
+		writeJSON(w, 400, map[string]string{"error": msgBadRequest})
+		return
+	}
+	if !validKind(req.Kind) {
+		writeJSON(w, 400, map[string]string{"error": msgBadKind})
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	m, ok := c.models[r.PathValue("name")]
+	switch {
+	case !ok:
+		writeJSON(w, 404, map[string]string{"error": gone("model")})
+		return
+	case catalogEntry(m.Name) != nil || m.Format != "":
+		writeJSON(w, 409, map[string]string{"error": "the type of this model is fixed: only a GGUF model that is not in the catalog can be given one"})
+		return
+	}
+	m.Kind = req.Kind
+	c.saveModelLocked(m)
+	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
 // handleSetDifficulty changes a subtask's difficulty while the plan awaits approval.
 func (c *Controller) handleSetDifficulty(w http.ResponseWriter, r *http.Request) {
 	t := c.getTask(r.PathValue("id"))

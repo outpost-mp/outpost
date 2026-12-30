@@ -82,6 +82,8 @@ func checkCatalog(cf *catalogFile) error {
 			return errors.New(where + ": bad context or RAM figure")
 		case e.ResidentBytes < 0 || e.ResidentBytes > e.Bytes || len(e.NeedsBuild) > 120:
 			return errors.New(where + ": bad resident size or build note")
+		case len(e.License) > 80:
+			return errors.New(where + ": license text too long")
 		case len(e.Notes) > 600 || len(e.For) > 200:
 			return errors.New(where + ": text too long")
 		}
@@ -108,6 +110,9 @@ func mergeCatalog(base, upd []CatalogEntry) []CatalogEntry {
 	used := map[string]bool{}
 	for _, e := range base {
 		if u, ok := byID[e.ID]; ok {
+			if u.License == "" {
+				u.License = e.License // a release from before licenses were listed
+			}
 			e = u
 		}
 		used[e.ID] = true

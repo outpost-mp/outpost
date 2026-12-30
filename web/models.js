@@ -108,6 +108,10 @@ function checkBadge(m) {
 function rowActs(main, rest, key) {
   return main.join('') + `<details class="menu" data-keep="${key}"><summary class="small" aria-label="More actions">⋯</summary><div class="menu-list">${rest.join('')}</div></details>`;
 }
+// The type of a model that is not in the catalog. "" leaves it to the name, which is right for most.
+const KINDS = [['chat', 'Chat'], ['embedding', 'Embedding'], ['rerank', 'Reranker'], ['speech', 'Speech to text'], ['decision', 'Routing']];
+const kindOptions = (chosen, auto) => [['', auto], ...KINDS].map(([v, l]) => `<option value="${v}" ${(chosen || '') === v ? 'selected' : ''}>${l}</option>`).join('');
+const kindPick = (id) => `<label class="muted">Type <select id="${id}">${kindOptions('', 'Auto (from the name)')}</select></label>`;
 function renderModels() {
   if (!models) return;
   if (typeof loadPlacement === 'function') loadPlacement();
@@ -130,7 +134,7 @@ function renderModels() {
         : m.offline ? `<span class="st-warn" title="The network folder that holds it is not responding. Nodes that already have a copy keep running it.">folder not responding</span>` : pill('ready');
       const h = holders(m.name), nm = esc(m.name);
       const main = [], rest = [], hf = !!m.format; // hf: a Hugging Face folder model, run by vLLM and loaded from a node's Change… dialog
-      const chat = !(m.embedding || m.rerank || m.decision);
+      const chat = !(m.embedding || m.rerank || m.decision || m.speech);
       if (m.status === 'downloading') main.push(`<button class="small" data-act="model-pause" data-name="${nm}" title="Stop downloading and keep what has arrived; Resume continues from there">Pause</button>`);
       if (m.status === 'paused') main.push(`<button class="small primary" data-act="model-resume" data-name="${nm}">Resume</button>`);
       if (m.status === 'failed' && m.source === 'share') main.push(`<button class="small primary" data-act="model-retry" data-name="${nm}" title="Read the files in the network folder again and check them">Check again</button>`);
@@ -143,17 +147,21 @@ function renderModels() {
       const held = (models.transfers || {})[m.name], relTo = (models.releasing || {})[m.name], heldDis = held ? ` disabled title="${esc(held.charAt(0).toUpperCase() + held.slice(1))}"` : '';
       if (!isDirect(m) && !m.source && !m.share && m.status === 'ready') rest.push(`<button class="small" data-act="model-release" data-name="${nm}"${heldDis || ` title="Copy it to the node with the most free disk, then free ${bytes(m.bytes_total)} on the controller. Other nodes copy it from that node."`}>Release to a node</button>`);
       if (!isDirect(m) && !m.source && !m.share && m.status !== 'failed') rest.push(`<button class="small" data-act="model-unstore" data-name="${nm}"${heldDis || ` title="Free ${bytes(m.bytes_total)} on the controller; nodes download it from Hugging Face instead"`}>Free controller space</button>`);
+      const ce = models.catalog.find((c) => c.id === m.name);
+      if (!ce && !hf) rest.push(`<label class="menu-field" title="What the model does. Only chat models can be picked for chats and tasks">Type <select class="small" data-kind="${nm}" aria-label="Model type">${kindOptions(m.kind, 'Auto (' + ((KINDS.find((k) => k[0] === m.kind_guess) || KINDS[0])[1]) + ')')}</select></label>`);
       if ((chat || m.sampling) && !hf) rest.push(`<button class="small" data-act="model-sampling" data-name="${nm}" title="Temperature, top-p, top-k and min-p used when a request sends none">Sampler settings…</button>`);
       if (!m.embedding) rest.push(`<label class="menu-field" title="Used to route hard subtasks to the strongest model">Strength <select class="small" data-tier="${nm}" aria-label="Model strength">${[['', 'auto (' + (m.tier_guess || 'medium') + ')'], ['small', 'Small'], ['medium', 'Medium'], ['large', 'Large']].map(([v, l]) => `<option value="${v}" ${(m.tier || '') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>`);
       rest.push(`<button class="small" data-act="model-pin" data-name="${nm}" data-pinned="${m.pinned ? '' : '1'}" title="${m.pinned ? 'Unpin: a node may remove it to make room when its disk is full' : 'Pin: never removed from a node to make room'}">${m.pinned ? 'Unpin' : 'Pin'}</button>`);
       rest.push(`<button class="small danger" data-act="model-delete" data-name="${nm}">${['downloading', 'paused', 'uploading'].includes(m.status) ? 'Cancel' : 'Remove'}</button>`);
       if (m.repo) rest.push(`<div class="menu-note">${esc(m.repo)}</div>`);
+      if (ce && ce.license) rest.push(`<div class="menu-note">License: ${esc(ce.license)}</div>`);
       const tag = (text, title) => ` <span class="mtag" title="${title}">${text}</span>`;
       const tags = (m.vision ? tag('Vision', 'Reads images: loaded with its vision projector') : '')
         + (hf ? tag('vLLM', 'A Hugging Face folder model. vLLM runs it, on nodes where vLLM is installed. Load it from such a node\'s Change… dialog on the Nodes page.') : '')
         + (m.embedding ? tag('Embedding', 'Turns text into vectors for search; not a chat model. Used by /v1/embeddings and knowledge bases') : '')
         + (m.rerank ? tag('Reranker', 'Re-orders search results by how well they answer the question; not a chat model. Used automatically once a node has it') : '')
         + (m.decision ? tag('Routing', 'Checks which thread a project chat message belongs to; not a chat model. Used automatically once a node has it') : '')
+        + (m.speech ? tag('Speech', 'Turns speech into text; not a chat model. Used by the microphone button and for audio files') : '')
         + (m.pinned ? tag('Pinned', 'Never removed from a node to make room. Unpin it from the ⋯ menu.') : '')
         + (m.source === 'url' ? tag('From URL', 'Downloaded from a web address') : m.source === 'upload' ? tag('Uploaded', 'Uploaded from your computer') : '')
         + (m.sampling ? tag('Custom sampling', 'Custom sampler settings are set for this model') : '')
@@ -205,8 +213,9 @@ function renderModels() {
       : `<div class="btns"><div class="split-btn"><button class="small${pc}" data-act="pick-model" data-name="${esc(c.id)}" data-catalog="1" title="${noFit ? 'Fits none of the online nodes now. ' : ''}Adds it to the library (nodes download it) and loads it on the node you pick">Add and load…</button><details class="split-more" data-keep="split:${esc(c.id)}"><summary class="small${pc}" aria-label="More ways to add">▾</summary><div class="split-menu">
           <button data-act="catalog-add" data-id="${esc(c.id)}" data-storage="direct"><b>Add · nodes download</b><span class="sub">Each node fetches it from Hugging Face when you load it. Uses no controller space.</span></button>
           <button data-act="catalog-add" data-id="${esc(c.id)}" data-storage="controller"><b>Store on controller</b><span class="sub">Download once (${bytes(c.bytes)}), then copy to nodes over your network.</span></button></div></details></div></div>`;
+    const about = [c.for, c.license && 'License: ' + c.license, c.notes].filter(Boolean).join(' · ');
     return `<div class="cat-row"><div class="nv-min"><b>${esc(c.label)}</b>${c.needs_build ? ` <span class="pill st-failed" title="A stock llama.cpp may not load this model. It needs: ${esc(c.needs_build)}">Special build</span>` : ''}${c.mmproj ? ' <span class="pill st-ready" title="Reads images">Vision</span>' : ''}${c.embedding ? ' <span class="pill st-pending" title="Turns text into vectors for search; not a chat model">Embedding</span>' : ''}${c.rerank ? ' <span class="pill st-pending" title="Re-orders search results; not a chat model. Used automatically once a node has it">Reranker</span>' : ''}${c.decision ? ' <span class="pill st-pending" title="Checks which thread a project chat message belongs to; not a chat model. Used automatically once a node has it">Routing</span>' : ''}${m ? ' <span class="mtag">In library</span>' : ''}
-      <div class="sub nv-wrap clamp1" title="${esc(c.for)} · ${esc(c.notes)}">${esc(c.for)} · ${esc(c.notes)}</div></div>
+      <div class="sub nv-wrap clamp1" title="${esc(about)}">${esc(about)}</div></div>
       <div class="cat-rate">${(c.embedding || c.rerank || c.decision) ? '' : !onlineN ? '<span class="muted">no nodes online</span>' : rateCell(fits, { key: 'rate:cat:' + c.id, model: c.id, catalog: !m, load: !m || m.status === 'ready', title: c.label })}</div><span class="sub" title="needs about ${c.min_ram_gb} GB RAM+VRAM">${bytes(c.bytes)}</span><div class="cat-act">${act}</div></div>`;
   };
   // A long catalog (40 models) made this page over 4,000 px tall: the best ten show, the rest are one click away.
@@ -275,7 +284,7 @@ $('hf-list').onclick = async () => {
     if (seq !== hfSeq) return;
     hfRepo = r.repo; hfGroups = r.groups;
     setHTML('hf-files', !r.groups.length && r.folder ? hfFolderRow(r) : !r.groups.length ? '<span class="muted">No .gguf files in that repo.</span>' :
-      `<div class="table-wrap"><table><tbody>${r.mmproj && r.mmproj.length ? `<tr><td colspan="3"><label class="muted">Vision projector (optional, makes the model read images) <select id="hf-mmproj"><option value="">none</option>${r.mmproj.map((f) => `<option value="${esc(f)}">${esc(f)}</option>`).join('')}</select></label></td></tr>` : ''}${r.groups.map((g, i) => `<tr><td class="mono">${esc(g.name)}${g.files.length > 1 ? ` <span class="muted">(${g.files.length} parts)</span>` : ''}<div class="rate-inline">${rateCell(g.fits, { key: 'rate:hf:' + i, title: g.name })}</div></td><td>${bytes(g.bytes)}</td><td class="r"><div class="btns u24"><button class="small primary" data-act="hf-add" data-i="${i}" data-storage="direct">Add · nodes download</button><button class="small" data-act="hf-add" data-i="${i}" data-storage="controller">Store on controller</button></div></td></tr>`).join('')}</tbody></table></div>`);
+      `<p>${kindPick('hf-kind')}</p><div class="table-wrap"><table><tbody>${r.mmproj && r.mmproj.length ? `<tr><td colspan="3"><label class="muted">Vision projector (optional, makes the model read images) <select id="hf-mmproj"><option value="">none</option>${r.mmproj.map((f) => `<option value="${esc(f)}">${esc(f)}</option>`).join('')}</select></label></td></tr>` : ''}${r.groups.map((g, i) => `<tr><td class="mono">${esc(g.name)}${g.files.length > 1 ? ` <span class="muted">(${g.files.length} parts)</span>` : ''}<div class="rate-inline">${rateCell(g.fits, { key: 'rate:hf:' + i, title: g.name })}</div></td><td>${bytes(g.bytes)}</td><td class="r"><div class="btns u24"><button class="small primary" data-act="hf-add" data-i="${i}" data-storage="direct">Add · nodes download</button><button class="small" data-act="hf-add" data-i="${i}" data-storage="controller">Store on controller</button></div></td></tr>`).join('')}</tbody></table></div>`);
   } catch (e) { if (seq === hfSeq) setHTML('hf-files', `<span class="error-msg">${esc(e.message)}</span>`); }
 };
 $('hf-repo').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('hf-list').click(); });
@@ -319,12 +328,12 @@ $('url-check').onclick = async () => {
     const fits = r.fits && r.fits.length ? `<div class="rate-inline">${rateCell(r.fits, { key: 'rate:url', title: r.file })}</div>` : '';
     setHTML('url-result', `<div class="table-wrap"><table><tbody>
       <tr><td class="mono">${esc(r.file)}${r.parts.length > 1 ? ` <span class="muted">(${r.parts.length} parts)</span>` : ''}<div class="sub u22">from ${esc(r.host)}</div>${fits}</td><td>${bytes(r.bytes)}</td><td class="muted">${bytes(r.disk_free)} free</td></tr>
-      <tr><td colspan="3"><div class="btns u3"><input id="url-name" aria-label="Name in the library" value="${esc(r.name)}" autocomplete="off" spellcheck="false">${r.parts.length === 1 ? '<input id="url-sha" aria-label="SHA-256 (optional)" placeholder="SHA-256 (optional): the download is checked against it" autocomplete="off" spellcheck="false">' : ''}<button class="primary" id="url-go">Download to controller</button></div></td></tr>
+      <tr><td colspan="3"><div class="btns u3"><input id="url-name" aria-label="Name in the library" value="${esc(r.name)}" autocomplete="off" spellcheck="false">${r.parts.length === 1 ? '<input id="url-sha" aria-label="SHA-256 (optional)" placeholder="SHA-256 (optional): the download is checked against it" autocomplete="off" spellcheck="false">' : ''}${kindPick('url-kind')}<button class="primary" id="url-go">Download to controller</button></div></td></tr>
       </tbody></table></div>`);
     $('url-go').onclick = async (ev) => {
       const b = ev.currentTarget; b.disabled = true; // the controller asks the website again first, which takes a moment
       try {
-        await post('/api/models', { url: link, name: $('url-name').value.trim(), sha256: ($('url-sha') || {}).value || '', allow_local: $('url-local').checked });
+        await post('/api/models', { url: link, kind: $('url-kind').value, name: $('url-name').value.trim(), sha256: ($('url-sha') || {}).value || '', allow_local: $('url-local').checked });
         toast('Downloading to the controller'); refresh();
         if (seq === urlSeq) setHTML('url-result', '');
         if ($('url-link').value.trim() === link) $('url-link').value = ''; // else the next one is typed there already
@@ -344,7 +353,7 @@ async function uploadModel() {
   uploadAbort = new AbortController();
   $('up-start').disabled = true; $('up-cancel').classList.remove('hidden');
   try {
-    const start = await post('/api/models/upload', { name: typed.trim(), files: files.map((f) => ({ name: f.name, size: f.size })) });
+    const start = await post('/api/models/upload', { name: typed.trim(), kind: $('up-kind').value, files: files.map((f) => ({ name: f.name, size: f.size })) });
     uploadRunning = start.name;
     const byName = Object.fromEntries(files.map((f) => [f.name, f]));
     const total = files.reduce((a, f) => a + f.size, 0);

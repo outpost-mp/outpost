@@ -123,10 +123,15 @@ func (c *Controller) uploadHave(m *ModelRec) []int64 {
 func (c *Controller) handleUploadStart(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Name  string       `json:"name"`
+		Kind  string       `json:"kind"`
 		Files []uploadFile `json:"files"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSONBody)).Decode(&req); err != nil {
 		writeJSON(w, 400, map[string]string{"error": msgBadRequest})
+		return
+	}
+	if !validKind(req.Kind) {
+		writeJSON(w, 400, map[string]string{"error": msgBadKind})
 		return
 	}
 	files, msg := checkUploadFiles(req.Files)
@@ -164,7 +169,7 @@ func (c *Controller) handleUploadStart(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	} else {
-		m = &ModelRec{Name: name, Label: name + " (uploaded)", Ctx: 8192, Storage: "controller", Source: "upload", Status: "uploading",
+		m = &ModelRec{Name: name, Label: name + " (uploaded)", Ctx: 8192, Storage: "controller", Source: "upload", Status: "uploading", Kind: req.Kind,
 			Added: time.Now(), BytesTotal: total, CheckCopies: true}
 		for _, f := range files {
 			m.HFFiles = append(m.HFFiles, f.Name)

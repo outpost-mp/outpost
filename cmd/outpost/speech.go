@@ -84,7 +84,7 @@ func (c *Controller) speechModelLocked() *ModelRec {
 	}
 	var names []string
 	for _, m := range c.models {
-		if m.Status == "ready" && isSpeechName(m.Name) {
+		if m.Status == "ready" && m.kind() == kindSpeech {
 			names = append(names, m.Name)
 		}
 	}

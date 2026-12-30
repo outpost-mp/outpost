@@ -146,7 +146,7 @@ func (c *Controller) decideModelLocked() *ModelRec {
 	}
 	var names []string
 	for _, m := range c.models {
-		if m.Status == "ready" && m.Format == "" && isDecisionName(m.Name) {
+		if m.Status == "ready" && m.Format == "" && m.kind() == kindDecision {
 			names = append(names, m.Name)
 		}
 	}

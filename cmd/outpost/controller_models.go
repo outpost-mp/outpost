@@ -40,8 +40,9 @@ type CatalogEntry struct {
 	Notes    string   `json:"notes"`
 	Ctx      int      `json:"ctx"` // suggested context size
 	MinRAMGB int      `json:"min_ram_gb"`
-	Coding   bool     `json:"coding"`           // a good local coding model; ranked in Suggested
-	MMProj   string   `json:"mmproj,omitempty"` // vision projector file in the same repo; its size is included in Bytes
+	Coding   bool     `json:"coding"`            // a good local coding model; ranked in Suggested
+	License  string   `json:"license,omitempty"` // the model's license in a few words, shown on the Models page
+	MMProj   string   `json:"mmproj,omitempty"`  // vision projector file in the same repo; its size is included in Bytes
 	// Embedding marks a model that turns text into vectors (embed.go). It is never offered as a chat or task model.
 	Embedding bool `json:"embedding,omitempty"`
 	// Speech marks a speech-to-text model (speech.go): an audio projector rides along, but it is never a chat, vision or task model.
@@ -83,75 +84,75 @@ func isMMProj(file string) bool { return strings.Contains(strings.ToLower(path.B
 
 // File names and sizes checked against Hugging Face on 2026-10-24 (the Qwen3.6 and Gemma 4 sizes are rounded from the web listing, not exact).
 var modelCatalog = []CatalogEntry{
-	{ID: "qwen3.5-0.8b-q4km", MinBuild: 7990, Label: "Qwen3.5 0.8B (Q4_K_M)", Repo: "unsloth/Qwen3.5-0.8B-GGUF",
+	{ID: "qwen3.5-0.8b-q4km", License: "Apache 2.0", MinBuild: 7990, Label: "Qwen3.5 0.8B (Q4_K_M)", Repo: "unsloth/Qwen3.5-0.8B-GGUF",
 		Files: []string{"Qwen3.5-0.8B-Q4_K_M.gguf"}, MMProj: "mmproj-F16.gguf", Bytes: 738000000, For: "2 GB machines, old laptops, Raspberry Pi class boards",
 		Notes: "The smallest chat model that reads images (Vision), Apache 2.0. Short answers and simple questions only; it loops easily with thinking on, so use it without. Context is limited to 4096 so it fits 2 GB. Needs a current llama.cpp build. File names and sizes read from Hugging Face on 2026-12-02.", Ctx: 4096, MinRAMGB: 2},
-	{ID: "qwen2.5-coder-0.5b-q4km", Coding: true, Label: "Qwen2.5-Coder 0.5B Instruct (Q4_K_M)", Repo: "Qwen/Qwen2.5-Coder-0.5B-Instruct-GGUF",
+	{ID: "qwen2.5-coder-0.5b-q4km", License: "Apache 2.0", Coding: true, Label: "Qwen2.5-Coder 0.5B Instruct (Q4_K_M)", Repo: "Qwen/Qwen2.5-Coder-0.5B-Instruct-GGUF",
 		Files: []string{"qwen2.5-coder-0.5b-instruct-q4_k_m.gguf"}, Bytes: 491000000, For: "2 GB machines",
 		Notes: "The smallest coding model that is still useful: single functions, shell one-liners, explaining a snippet. Apache 2.0. Weak at anything bigger. Context is limited to 4096 so it fits 2 GB.", Ctx: 4096, MinRAMGB: 2},
-	{ID: "qwen2.5-coder-3b-q4km", Coding: true, Hidden: true, Label: "Qwen2.5-Coder 3B Instruct (Q4_K_M)", Repo: "Qwen/Qwen2.5-Coder-3B-Instruct-GGUF",
+	{ID: "qwen2.5-coder-3b-q4km", License: "Qwen Research (non-commercial)", Coding: true, Hidden: true, Label: "Qwen2.5-Coder 3B Instruct (Q4_K_M)", Repo: "Qwen/Qwen2.5-Coder-3B-Instruct-GGUF",
 		Files: []string{"qwen2.5-coder-3b-instruct-q4_k_m.gguf"}, Bytes: 2104932800, For: "Test VMs, 4 GB RAM CPU nodes",
 		Notes: "Small and quick on CPU. Good for testing the pipeline; weak at multi-file code.", Ctx: 8192, MinRAMGB: 4},
-	{ID: "qwen2.5-coder-7b-q4km", Coding: true, Hidden: true, Label: "Qwen2.5-Coder 7B Instruct (Q4_K_M)", Repo: "bartowski/Qwen2.5-Coder-7B-Instruct-GGUF",
+	{ID: "qwen2.5-coder-7b-q4km", License: "Apache 2.0", Coding: true, Hidden: true, Label: "Qwen2.5-Coder 7B Instruct (Q4_K_M)", Repo: "bartowski/Qwen2.5-Coder-7B-Instruct-GGUF",
 		Files: []string{"Qwen2.5-Coder-7B-Instruct-Q4_K_M.gguf"}, Bytes: 4683074336, For: "CPU nodes with 8 GB+ RAM",
 		Notes: "Solid for narrow tasks like one function and its tests.", Ctx: 8192, MinRAMGB: 8},
-	{ID: "qwen2.5-coder-14b-q4km", Coding: true, Hidden: true, Label: "Qwen2.5-Coder 14B Instruct (Q4_K_M)", Repo: "bartowski/Qwen2.5-Coder-14B-Instruct-GGUF",
+	{ID: "qwen2.5-coder-14b-q4km", License: "Apache 2.0", Coding: true, Hidden: true, Label: "Qwen2.5-Coder 14B Instruct (Q4_K_M)", Repo: "bartowski/Qwen2.5-Coder-14B-Instruct-GGUF",
 		Files: []string{"Qwen2.5-Coder-14B-Instruct-Q4_K_M.gguf"}, Bytes: 8988111072, For: "a 16 GB GPU, smaller model",
 		Notes: "Fits fully in 16 GB VRAM with room for context.", Ctx: 16384, MinRAMGB: 12},
-	{ID: "qwen3-coder-30b-a3b-q4km", MinBuild: 5092, Coding: true, Label: "Qwen3-Coder 30B-A3B Instruct (Q4_K_M)", Repo: "unsloth/Qwen3-Coder-30B-A3B-Instruct-GGUF",
+	{ID: "qwen3-coder-30b-a3b-q4km", License: "Apache 2.0", MinBuild: 5092, Coding: true, Label: "Qwen3-Coder 30B-A3B Instruct (Q4_K_M)", Repo: "unsloth/Qwen3-Coder-30B-A3B-Instruct-GGUF",
 		Files: []string{"Qwen3-Coder-30B-A3B-Instruct-Q4_K_M.gguf"}, Bytes: 18556689568, For: "a 16 GB GPU — default worker",
 		Notes: "Mixture of experts, ~3B active per token, so it is fast. llama.cpp keeps what does not fit in VRAM in system RAM.", Ctx: 16384, MinRAMGB: 24},
-	{ID: "devstral-small-2-24b-q4km", MinBuild: 7216, Coding: true, Label: "Devstral Small 2 24B (Q4_K_M)", Repo: "unsloth/Devstral-Small-2-24B-Instruct-2512-GGUF",
+	{ID: "devstral-small-2-24b-q4km", License: "Apache 2.0", MinBuild: 7216, Coding: true, Label: "Devstral Small 2 24B (Q4_K_M)", Repo: "unsloth/Devstral-Small-2-24B-Instruct-2512-GGUF",
 		Files: []string{"Devstral-Small-2-24B-Instruct-2512-Q4_K_M.gguf"}, Bytes: 14334446752, For: "a 16 GB GPU — alternative",
 		Notes: "Built for agentic coding; fits a 16 GB card. Compare it with Qwen3-Coder on your tasks.", Ctx: 16384, MinRAMGB: 16},
-	{ID: "qwen3-coder-next-q4km", MinBuild: 7186, Coding: true, Label: "Qwen3-Coder-Next 80B-A3B (Q4_K_M)", Repo: "unsloth/Qwen3-Coder-Next-GGUF",
+	{ID: "qwen3-coder-next-q4km", License: "Apache 2.0", MinBuild: 7186, Coding: true, Label: "Qwen3-Coder-Next 80B-A3B (Q4_K_M)", Repo: "unsloth/Qwen3-Coder-Next-GGUF",
 		Files: []string{"Qwen3-Coder-Next-Q4_K_M.gguf"}, Bytes: 48528320544, For: "a large-RAM CPU node (64 GB+)",
 		Notes: "~3B active per token, so reasonable on many CPU cores. Planner-quality local model.", Ctx: 32768, MinRAMGB: 64},
-	{ID: "qwen3.6-35b-a3b-q4km", MinBuild: 7990, Coding: true, Label: "Qwen3.6 35B-A3B (Q4_K_M)", Repo: "unsloth/Qwen3.6-35B-A3B-GGUF",
+	{ID: "qwen3.6-35b-a3b-q4km", License: "Apache 2.0", MinBuild: 7990, Coding: true, Label: "Qwen3.6 35B-A3B (Q4_K_M)", Repo: "unsloth/Qwen3.6-35B-A3B-GGUF",
 		Files: []string{"Qwen3.6-35B-A3B-UD-Q4_K_M.gguf"}, MMProj: "mmproj-F16.gguf", Bytes: 23000000000, For: "a large-RAM CPU node, or a 16 GB GPU with RAM offload",
 		Notes: "Newer than Qwen3-Coder 30B-A3B; ~3B active per token. Reads images (Vision). Needs a current llama.cpp build. Compare it with Qwen3-Coder on your tasks.", Ctx: 16384, MinRAMGB: 32},
-	{ID: "qwen3.6-27b-q4km", MinBuild: 7990, Coding: true, Hidden: true, Label: "Qwen3.6 27B (Q4_K_M)", Repo: "unsloth/Qwen3.6-27B-GGUF",
+	{ID: "qwen3.6-27b-q4km", License: "Apache 2.0", MinBuild: 7990, Coding: true, Hidden: true, Label: "Qwen3.6 27B (Q4_K_M)", Repo: "unsloth/Qwen3.6-27B-GGUF",
 		Files: []string{"Qwen3.6-27B-Q4_K_M.gguf"}, MMProj: "mmproj-F16.gguf", Bytes: 17700000000, For: "16 GB GPUs with RAM offload",
 		Notes: "Dense, so slower per token than the A3B models and a tight fit in 16 GB VRAM. Reads images (Vision). Needs a current llama.cpp build.", Ctx: 8192, MinRAMGB: 24},
-	{ID: "gemma-4-26b-a4b-q4km", MinBuild: 8637, Label: "Gemma 4 26B-A4B (Q4_K_M)", Repo: "unsloth/gemma-4-26B-A4B-it-GGUF",
+	{ID: "gemma-4-26b-a4b-q4km", License: "Apache 2.0", MinBuild: 8637, Label: "Gemma 4 26B-A4B (Q4_K_M)", Repo: "unsloth/gemma-4-26B-A4B-it-GGUF",
 		Files: []string{"gemma-4-26B-A4B-it-UD-Q4_K_M.gguf"}, MMProj: "mmproj-F16.gguf", Bytes: 18100000000, For: "a large-RAM CPU node, or 16 GB GPUs with RAM offload",
 		Notes: "Google MoE, ~4B active per token, Apache 2.0. Strong general model; worth a second opinion in review. Reads images (Vision): the projector file is downloaded with it. Needs a current llama.cpp build.", Ctx: 16384, MinRAMGB: 24},
 	// Added 2026-11-27 to cover more hardware, from 4 GB machines to 128 GB servers. File names and sizes were read
 	// from the Hugging Face file listings (rounded to what the page shows, so Bytes is approximate).
-	{ID: "qwen3.5-2b-q4km", MinBuild: 7990, Coding: true, Label: "Qwen3.5 2B (Q4_K_M)", Repo: "unsloth/Qwen3.5-2B-GGUF",
+	{ID: "qwen3.5-2b-q4km", License: "Apache 2.0", MinBuild: 7990, Coding: true, Label: "Qwen3.5 2B (Q4_K_M)", Repo: "unsloth/Qwen3.5-2B-GGUF",
 		Files: []string{"Qwen3.5-2B-Q4_K_M.gguf"}, MMProj: "mmproj-F16.gguf", Bytes: 1948000000, For: "4 GB machines, Raspberry Pi class boards",
 		Notes: "Tiny chat model that reads images (Vision). Fine for quick questions, summaries and small scripts; too small for real multi-file code. The suggested pick on a 4 GB machine. Needs a current llama.cpp build.", Ctx: 8192, MinRAMGB: 3},
-	{ID: "qwen3.5-4b-q4km", MinBuild: 7990, Coding: true, Label: "Qwen3.5 4B (Q4_K_M)", Repo: "unsloth/Qwen3.5-4B-GGUF",
+	{ID: "qwen3.5-4b-q4km", License: "Apache 2.0", MinBuild: 7990, Coding: true, Label: "Qwen3.5 4B (Q4_K_M)", Repo: "unsloth/Qwen3.5-4B-GGUF",
 		Files: []string{"Qwen3.5-4B-Q4_K_M.gguf"}, MMProj: "mmproj-F16.gguf", Bytes: 3412000000, For: "CPU nodes with 6 GB+ RAM, 4 GB GPUs",
 		Notes: "Newer than Qwen2.5-Coder 3B and better at following instructions; reads images (Vision). Needs a current llama.cpp build.", Ctx: 8192, MinRAMGB: 6},
-	{ID: "gemma-4-e2b-q4km", MinBuild: 8637, Label: "Gemma 4 E2B (Q4_K_M)", Repo: "unsloth/gemma-4-E2B-it-GGUF",
+	{ID: "gemma-4-e2b-q4km", License: "Apache 2.0", MinBuild: 8637, Label: "Gemma 4 E2B (Q4_K_M)", Repo: "unsloth/gemma-4-E2B-it-GGUF",
 		Files: []string{"gemma-4-E2B-it-Q4_K_M.gguf"}, MMProj: "mmproj-F16.gguf", Bytes: 4096000000, For: "laptops and small CPU nodes, 6 GB+",
 		Notes: "Google's small on-device model, quick on CPU, Apache 2.0. Reads images (Vision). Needs a current llama.cpp build.", Ctx: 8192, MinRAMGB: 6},
-	{ID: "gemma-4-e4b-q4km", MinBuild: 8637, Label: "Gemma 4 E4B (Q4_K_M)", Repo: "unsloth/gemma-4-E4B-it-GGUF",
+	{ID: "gemma-4-e4b-q4km", License: "Apache 2.0", MinBuild: 8637, Label: "Gemma 4 E4B (Q4_K_M)", Repo: "unsloth/gemma-4-E4B-it-GGUF",
 		Files: []string{"gemma-4-E4B-it-Q4_K_M.gguf"}, MMProj: "mmproj-F16.gguf", Bytes: 5970000000, For: "8 GB GPUs and 8 GB+ CPU nodes or Macs",
 		Notes: "Bigger sibling of E2B: a good general chat model for 8 GB. Reads images (Vision). Needs a current llama.cpp build.", Ctx: 8192, MinRAMGB: 8},
-	{ID: "qwen3.5-9b-q4km", MinBuild: 7990, Coding: true, Label: "Qwen3.5 9B (Q4_K_M)", Repo: "unsloth/Qwen3.5-9B-GGUF",
+	{ID: "qwen3.5-9b-q4km", License: "Apache 2.0", MinBuild: 7990, Coding: true, Label: "Qwen3.5 9B (Q4_K_M)", Repo: "unsloth/Qwen3.5-9B-GGUF",
 		Files: []string{"Qwen3.5-9B-Q4_K_M.gguf"}, MMProj: "mmproj-F16.gguf", Bytes: 6598000000, For: "8 GB GPUs, 16 GB Macs — default small worker",
 		Notes: "Fits fully in an 8 GB card. The strongest coder of this size; replaces Qwen2.5-Coder 7B. Reads images (Vision). Needs a current llama.cpp build.", Ctx: 16384, MinRAMGB: 10},
-	{ID: "gemma-4-12b-q4km", MinBuild: 8637, PicturesBuild: 9493, Label: "Gemma 4 12B (Q4_K_M)", Repo: "unsloth/gemma-4-12b-it-GGUF",
+	{ID: "gemma-4-12b-q4km", License: "Apache 2.0", MinBuild: 8637, PicturesBuild: 9493, Label: "Gemma 4 12B (Q4_K_M)", Repo: "unsloth/gemma-4-12b-it-GGUF",
 		Files: []string{"gemma-4-12b-it-Q4_K_M.gguf"}, MMProj: "mmproj-F16.gguf", Bytes: 7295000000, For: "12 GB GPUs, 16 GB Macs",
 		Notes: "Dense Google model, Apache 2.0. A different family from Qwen, so a useful second opinion in review. Reads images (Vision). Needs a current llama.cpp build.", Ctx: 16384, MinRAMGB: 10},
-	{ID: "qwen3.5-9b-q8", MinBuild: 7990, Coding: true, Label: "Qwen3.5 9B (Q8_0)", Repo: "unsloth/Qwen3.5-9B-GGUF",
+	{ID: "qwen3.5-9b-q8", License: "Apache 2.0", MinBuild: 7990, Coding: true, Label: "Qwen3.5 9B (Q8_0)", Repo: "unsloth/Qwen3.5-9B-GGUF",
 		Files: []string{"Qwen3.5-9B-Q8_0.gguf"}, MMProj: "mmproj-F16.gguf", Bytes: 10448000000, For: "12–16 GB GPUs, higher quality",
 		Notes: "The same model as Qwen3.5 9B at near full quality; for a card that has room to spare. Reads images (Vision). Needs a current llama.cpp build.", Ctx: 16384, MinRAMGB: 14},
-	{ID: "gpt-oss-20b-mxfp4", MinBuild: 6096, Coding: true, Label: "gpt-oss 20B (MXFP4)", Repo: "ggml-org/gpt-oss-20b-GGUF",
+	{ID: "gpt-oss-20b-mxfp4", License: "Apache 2.0", MinBuild: 6096, Coding: true, Label: "gpt-oss 20B (MXFP4)", Repo: "ggml-org/gpt-oss-20b-GGUF",
 		Files: []string{"gpt-oss-20b-MXFP4.gguf"}, Bytes: 12100000000, For: "a 16 GB GPU, or 16 GB+ CPU nodes and Macs",
 		Notes: "OpenAI's open model, Apache 2.0. Mixture of experts (~4B active per token), so it is fast even on CPU; fits fully in 16 GB VRAM. Thinks before it answers: a good local planner. Text only.", Ctx: 32768, MinRAMGB: 16},
-	{ID: "qwen3.8-27b-q4km", MinBuild: 7990, Coding: true, Label: "Qwen3.8 27B (UD-Q4_K_M)", Repo: "unsloth/Qwen3.8-27B-GGUF",
+	{ID: "qwen3.8-27b-q4km", License: "Apache 2.0", MinBuild: 7990, Coding: true, Label: "Qwen3.8 27B (UD-Q4_K_M)", Repo: "unsloth/Qwen3.8-27B-GGUF",
 		Files: []string{"Qwen3.8-27B-UD-Q4_K_M.gguf"}, MMProj: "mmproj-F16.gguf", Bytes: 17528000000, For: "24 GB GPUs, or 16 GB GPUs with RAM offload",
 		Notes: "Newest dense Qwen (August 2026), the successor to Qwen3.6 27B. Reads images (Vision). New: if your llama.cpp build cannot load it, use Qwen3.6 27B.", Ctx: 16384, MinRAMGB: 24},
-	{ID: "gemma-4-31b-q4km", MinBuild: 8637, Label: "Gemma 4 31B (Q4_K_M)", Repo: "unsloth/gemma-4-31B-it-GGUF",
+	{ID: "gemma-4-31b-q4km", License: "Apache 2.0", MinBuild: 8637, Label: "Gemma 4 31B (Q4_K_M)", Repo: "unsloth/gemma-4-31B-it-GGUF",
 		Files: []string{"gemma-4-31B-it-Q4_K_M.gguf"}, MMProj: "mmproj-F16.gguf", Bytes: 19500000000, For: "24 GB GPUs, 32 GB Macs",
 		Notes: "Google's largest dense Gemma 4, Apache 2.0. Strong reviewer and writer; slower per token than the MoE models. Reads images (Vision). Needs a current llama.cpp build.", Ctx: 16384, MinRAMGB: 26},
-	{ID: "gpt-oss-120b-mxfp4", MinBuild: 6096, Coding: true, Label: "gpt-oss 120B (MXFP4)", Repo: "ggml-org/gpt-oss-120b-GGUF",
+	{ID: "gpt-oss-120b-mxfp4", License: "Apache 2.0", MinBuild: 6096, Coding: true, Label: "gpt-oss 120B (MXFP4)", Repo: "ggml-org/gpt-oss-120b-GGUF",
 		Files: []string{"gpt-oss-120b-MXFP4.gguf"}, Bytes: 63400000000, For: "a large-RAM CPU node (80 GB+), or a GPU with lots of RAM",
 		Notes: "Mixture of experts (~5B active per token), so usable on many CPU cores. Planner-quality local model, Apache 2.0. Text only.", Ctx: 32768, MinRAMGB: 80},
-	{ID: "qwen3.5-122b-a10b-q4km", MinBuild: 7990, Coding: true, Label: "Qwen3.5 122B-A10B (Q4_K_M)", Repo: "unsloth/Qwen3.5-122B-A10B-GGUF",
+	{ID: "qwen3.5-122b-a10b-q4km", License: "Apache 2.0", MinBuild: 7990, Coding: true, Label: "Qwen3.5 122B-A10B (Q4_K_M)", Repo: "unsloth/Qwen3.5-122B-A10B-GGUF",
 		Files:  []string{"Q4_K_M/Qwen3.5-122B-A10B-Q4_K_M-00001-of-00003.gguf", "Q4_K_M/Qwen3.5-122B-A10B-Q4_K_M-00002-of-00003.gguf", "Q4_K_M/Qwen3.5-122B-A10B-Q4_K_M-00003-of-00003.gguf"},
 		MMProj: "mmproj-F16.gguf", Bytes: 77520000000, For: "a CPU server with 96 GB+ RAM",
 		Notes: "The biggest model here: ~10B active per token, so slower than the A3B models but stronger. Three files, downloaded together. Reads images (Vision). Needs a current llama.cpp build.", Ctx: 32768, MinRAMGB: 96},
@@ -159,119 +160,119 @@ var modelCatalog = []CatalogEntry{
 	// build with DeepSeek V4.1 support: Unsloth's guide uses pull request #30817 and extra load arguments (see Notes).
 	// Not coding-flagged, so it is never suggested or placed on its own. File names and sizes are from the Hugging Face
 	// listing and the guide of that date, not checked against a stock llama.cpp build or on real hardware.
-	{ID: "deepseek-v4.1-flash-1017-ud-iq1s", MinBuild: 11870, Hidden: true, Label: "DeepSeek V4.1 Flash 1017 (UD-IQ1_S, 1-bit)", Repo: "unsloth/DeepSeek-V4.1-Flash-1017-GGUF",
+	{ID: "deepseek-v4.1-flash-1017-ud-iq1s", License: "MIT", MinBuild: 11870, Hidden: true, Label: "DeepSeek V4.1 Flash 1017 (UD-IQ1_S, 1-bit)", Repo: "unsloth/DeepSeek-V4.1-Flash-1017-GGUF",
 		Files: []string{"UD-IQ1_S/DeepSeek-V4.1-Flash-1017-UD-IQ1_S-00001-of-00005.gguf", "UD-IQ1_S/DeepSeek-V4.1-Flash-1017-UD-IQ1_S-00002-of-00005.gguf", "UD-IQ1_S/DeepSeek-V4.1-Flash-1017-UD-IQ1_S-00003-of-00005.gguf", "UD-IQ1_S/DeepSeek-V4.1-Flash-1017-UD-IQ1_S-00004-of-00005.gguf", "UD-IQ1_S/DeepSeek-V4.1-Flash-1017-UD-IQ1_S-00005-of-00005.gguf"},
 		Bytes: 233000000000, ResidentBytes: 122400000000, NeedsBuild: "llama.cpp PR #30817 (DeepSeek V4.1)", For: "a machine with 128 GB+ RAM and a fast SSD",
 		Notes: "552B mixture of experts, MIT, 1M context. 233 GB download; about 122 GB stays in memory, the rest (a lookup table) is read from disk. Needs a llama.cpp build with DeepSeek V4.1 support (Unsloth's guide uses PR #30817) and, in Load, the extra arguments --load-mode mmap --lazy-mode on. Smallest quality (about 83% agreement with the original).", Ctx: 16384, MinRAMGB: 128},
-	{ID: "deepseek-v4.1-flash-1017-ud-q2kxl", MinBuild: 11870, Hidden: true, Label: "DeepSeek V4.1 Flash 1017 (UD-Q2_K_XL, 2-bit)", Repo: "unsloth/DeepSeek-V4.1-Flash-1017-GGUF",
+	{ID: "deepseek-v4.1-flash-1017-ud-q2kxl", License: "MIT", MinBuild: 11870, Hidden: true, Label: "DeepSeek V4.1 Flash 1017 (UD-Q2_K_XL, 2-bit)", Repo: "unsloth/DeepSeek-V4.1-Flash-1017-GGUF",
 		Files: []string{"UD-Q2_K_XL/DeepSeek-V4.1-Flash-1017-UD-Q2_K_XL-00001-of-00007.gguf", "UD-Q2_K_XL/DeepSeek-V4.1-Flash-1017-UD-Q2_K_XL-00002-of-00007.gguf", "UD-Q2_K_XL/DeepSeek-V4.1-Flash-1017-UD-Q2_K_XL-00003-of-00007.gguf", "UD-Q2_K_XL/DeepSeek-V4.1-Flash-1017-UD-Q2_K_XL-00004-of-00007.gguf", "UD-Q2_K_XL/DeepSeek-V4.1-Flash-1017-UD-Q2_K_XL-00005-of-00007.gguf", "UD-Q2_K_XL/DeepSeek-V4.1-Flash-1017-UD-Q2_K_XL-00006-of-00007.gguf", "UD-Q2_K_XL/DeepSeek-V4.1-Flash-1017-UD-Q2_K_XL-00007-of-00007.gguf"},
 		Bytes: 334800000000, ResidentBytes: 199600000000, NeedsBuild: "llama.cpp PR #30817 (DeepSeek V4.1)", For: "a machine with 256 GB RAM (or RAM plus VRAM) and a fast SSD",
 		Notes: "552B mixture of experts, MIT, 1M context. The balanced pick: about 91% agreement with the original. 335 GB download; about 200 GB stays in memory, the rest is read from disk. Needs a llama.cpp build with DeepSeek V4.1 support (Unsloth's guide uses PR #30817) and, in Load, the extra arguments --load-mode mmap --lazy-mode on.", Ctx: 16384, MinRAMGB: 208},
-	{ID: "deepseek-v4.1-flash-1017-ud-iq3xxs", MinBuild: 11870, Hidden: true, Label: "DeepSeek V4.1 Flash 1017 (UD-IQ3_XXS, 3-bit)", Repo: "unsloth/DeepSeek-V4.1-Flash-1017-GGUF",
+	{ID: "deepseek-v4.1-flash-1017-ud-iq3xxs", License: "MIT", MinBuild: 11870, Hidden: true, Label: "DeepSeek V4.1 Flash 1017 (UD-IQ3_XXS, 3-bit)", Repo: "unsloth/DeepSeek-V4.1-Flash-1017-GGUF",
 		Files: []string{"UD-IQ3_XXS/DeepSeek-V4.1-Flash-1017-UD-IQ3_XXS-00001-of-00007.gguf", "UD-IQ3_XXS/DeepSeek-V4.1-Flash-1017-UD-IQ3_XXS-00002-of-00007.gguf", "UD-IQ3_XXS/DeepSeek-V4.1-Flash-1017-UD-IQ3_XXS-00003-of-00007.gguf", "UD-IQ3_XXS/DeepSeek-V4.1-Flash-1017-UD-IQ3_XXS-00004-of-00007.gguf", "UD-IQ3_XXS/DeepSeek-V4.1-Flash-1017-UD-IQ3_XXS-00005-of-00007.gguf", "UD-IQ3_XXS/DeepSeek-V4.1-Flash-1017-UD-IQ3_XXS-00006-of-00007.gguf", "UD-IQ3_XXS/DeepSeek-V4.1-Flash-1017-UD-IQ3_XXS-00007-of-00007.gguf"},
 		Bytes: 394700000000, ResidentBytes: 233500000000, NeedsBuild: "llama.cpp PR #30817 (DeepSeek V4.1)", For: "a machine with 256 GB+ RAM (a 256 GB Mac Studio, for example) and a fast SSD",
 		Notes: "552B mixture of experts, MIT, 1M context. Better quality (about 95% agreement with the original). 395 GB download; about 234 GB stays in memory, the rest is read from disk. Needs a llama.cpp build with DeepSeek V4.1 support (Unsloth's guide uses PR #30817) and, in Load, the extra arguments --load-mode mmap --lazy-mode on.", Ctx: 16384, MinRAMGB: 244},
 	// December 2026 additions. Repositories, file names and sizes checked against the Hugging Face API on 2026-12-21; sizes are the files added up (plus the vision projector).
-	{ID: "qwen4-35b-a3b-iq2m", MinBuild: 10660, Coding: true, Label: "Qwen4 35B-A3B (UD-IQ2_M)", Repo: "unsloth/Qwen4-35B-A3B-GGUF",
+	{ID: "qwen4-35b-a3b-iq2m", License: "Apache 2.0", MinBuild: 10660, Coding: true, Label: "Qwen4 35B-A3B (UD-IQ2_M)", Repo: "unsloth/Qwen4-35B-A3B-GGUF",
 		Files: []string{"UD-IQ2_M/Qwen4-35B-A3B-UD-IQ2_M-00001-of-00002.gguf", "UD-IQ2_M/Qwen4-35B-A3B-UD-IQ2_M-00002-of-00002.gguf"}, MMProj: "mmproj-F16.gguf", Bytes: 27512277536, For: "a 32 GB machine, or a 24 GB GPU with RAM offload",
 		Notes: "Qwen's December 2026 mixture of experts (35B total, ~3B active per token), Apache 2.0, 1M context. The small 2-bit build: fast on CPU, some quality loss. Two files, downloaded together. Reads images (Vision). Needs a current llama.cpp build.", Ctx: 32768, MinRAMGB: 32},
-	{ID: "qwen4-35b-a3b-q4km", MinBuild: 10660, Coding: true, Label: "Qwen4 35B-A3B (UD-Q4_K_M)", Repo: "unsloth/Qwen4-35B-A3B-GGUF",
+	{ID: "qwen4-35b-a3b-q4km", License: "Apache 2.0", MinBuild: 10660, Coding: true, Label: "Qwen4 35B-A3B (UD-Q4_K_M)", Repo: "unsloth/Qwen4-35B-A3B-GGUF",
 		Files: []string{"UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf", "UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf"}, MMProj: "mmproj-F16.gguf", Bytes: 36083870240, For: "a 48 GB machine, or a 24 GB GPU with 32 GB+ RAM",
 		Notes: "Qwen's December 2026 mixture of experts (35B total, ~3B active per token), Apache 2.0, 1M context. The balanced pick, and a fast coder on CPU or a partly offloaded GPU. Two files, downloaded together. Reads images (Vision). Needs a current llama.cpp build.", Ctx: 32768, MinRAMGB: 40},
-	{ID: "nemotron-cascade-3-30b-a3b-q4km", MinBuild: 7418, Coding: true, Label: "Nemotron Cascade-3 30B-A3B (Q4_K_M)", Repo: "mradermacher/Nemotron-Labs-Cascade-3-30B-A3B-GGUF",
+	{ID: "nemotron-cascade-3-30b-a3b-q4km", License: "OpenMDW 1.1", MinBuild: 7418, Coding: true, Label: "Nemotron Cascade-3 30B-A3B (Q4_K_M)", Repo: "mradermacher/Nemotron-Labs-Cascade-3-30B-A3B-GGUF",
 		Files: []string{"Nemotron-Labs-Cascade-3-30B-A3B.Q4_K_M.gguf"}, Bytes: 24515138016, For: "a 32 GB machine, or a 24 GB GPU",
 		Notes: "NVIDIA's December 2026 reasoning model tuned for agentic coding and tool use (30B total, ~3B active), OpenMDW 1.1 license. NVIDIA publishes no GGUF, so this is mradermacher's community quantization of the original weights. Text only. Needs a llama.cpp build with Nemotron-H support.", Ctx: 32768, MinRAMGB: 32},
-	{ID: "nemochonk-nano-95b-a7b-iq3xxs", MinBuild: 13445, Label: "NemoChonk Nano 95B-A7B Preview (UD-IQ3_XXS)", Repo: "unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF",
+	{ID: "nemochonk-nano-95b-a7b-iq3xxs", License: "Mistral 5 Ecosystem Open-Weight", MinBuild: 13445, Label: "NemoChonk Nano 95B-A7B Preview (UD-IQ3_XXS)", Repo: "unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF",
 		Files: []string{"NemoChonk-Nano-95B-A7B-Preview-UD-IQ3_XXS.gguf"}, MMProj: "mmproj-F16.gguf", Bytes: 44739665920, For: "a machine with 64 GB RAM",
 		Notes: "Mistral's NemoChonk Nano preview (95B total, ~7B active per token) under the Mistral 5 ecosystem open-weight license (read it before commercial use). Preview release. The 3-bit build. Reads images (Vision). Needs a current llama.cpp build.", Ctx: 32768, MinRAMGB: 56},
-	{ID: "nemochonk-nano-95b-a7b-q4kxl", MinBuild: 13445, Label: "NemoChonk Nano 95B-A7B Preview (UD-Q4_K_XL)", Repo: "unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF",
+	{ID: "nemochonk-nano-95b-a7b-q4kxl", License: "Mistral 5 Ecosystem Open-Weight", MinBuild: 13445, Label: "NemoChonk Nano 95B-A7B Preview (UD-Q4_K_XL)", Repo: "unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF",
 		Files: []string{"UD-Q4_K_XL/NemoChonk-Nano-95B-A7B-Preview-UD-Q4_K_XL-00001-of-00002.gguf", "UD-Q4_K_XL/NemoChonk-Nano-95B-A7B-Preview-UD-Q4_K_XL-00002-of-00002.gguf"}, MMProj: "mmproj-F16.gguf", Bytes: 56722361248, For: "a machine with 80 GB RAM",
 		Notes: "Mistral's NemoChonk Nano preview (95B total, ~7B active per token) under the Mistral 5 ecosystem open-weight license (read it before commercial use). Preview release. The 4-bit build; two files, downloaded together. Reads images (Vision). Needs a current llama.cpp build.", Ctx: 32768, MinRAMGB: 70},
-	{ID: "inkling-2-mini-q4km", MinBuild: 12600, Label: "Inkling 2 Mini (UD-Q4_K_M)", Repo: "unsloth/Inkling-2-Mini-GGUF",
+	{ID: "inkling-2-mini-q4km", License: "Apache 2.0", MinBuild: 12600, Label: "Inkling 2 Mini (UD-Q4_K_M)", Repo: "unsloth/Inkling-2-Mini-GGUF",
 		Files: []string{"Inkling-2-Mini-UD-Q4_K_M.gguf"}, MMProj: "mmproj-F16.gguf", Bytes: 17249892768, For: "a 24 GB GPU, or a 24 GB+ CPU node or Mac",
 		Notes: "Thinking Machines' Inkling 2 Mini, Apache 2.0, a mixture of experts. Reads images (Vision). New architecture: needs a current llama.cpp build.", Ctx: 16384, MinRAMGB: 22},
-	{ID: "inkling-2-mini-q8kxl", MinBuild: 12600, Label: "Inkling 2 Mini (UD-Q8_K_XL)", Repo: "unsloth/Inkling-2-Mini-GGUF",
+	{ID: "inkling-2-mini-q8kxl", License: "Apache 2.0", MinBuild: 12600, Label: "Inkling 2 Mini (UD-Q8_K_XL)", Repo: "unsloth/Inkling-2-Mini-GGUF",
 		Files: []string{"Inkling-2-Mini-UD-Q8_K_XL.gguf"}, MMProj: "mmproj-F16.gguf", Bytes: 23506801056, For: "a 32 GB machine",
 		Notes: "Inkling 2 Mini near full quality, Apache 2.0. Reads images (Vision). New architecture: needs a current llama.cpp build.", Ctx: 16384, MinRAMGB: 30},
-	{ID: "glm-5.3-flash-iq1s", MinBuild: 11279, Coding: true, Label: "GLM 5.3 Flash (UD-IQ1_S, 1-bit)", Repo: "unsloth/GLM-5.3-Flash-GGUF",
+	{ID: "glm-5.3-flash-iq1s", License: "MIT", MinBuild: 11279, Coding: true, Label: "GLM 5.3 Flash (UD-IQ1_S, 1-bit)", Repo: "unsloth/GLM-5.3-Flash-GGUF",
 		Files: []string{"UD-IQ1_S/GLM-5.3-Flash-UD-IQ1_S-00001-of-00003.gguf", "UD-IQ1_S/GLM-5.3-Flash-UD-IQ1_S-00002-of-00003.gguf", "UD-IQ1_S/GLM-5.3-Flash-UD-IQ1_S-00003-of-00003.gguf"}, MMProj: "mmproj-F16.gguf", Bytes: 94215292384, For: "a machine with 128 GB RAM",
 		Notes: "Z.ai's GLM 5.3 Flash (320B total, ~18B active per token), MIT, 1M context. The smallest build: quality is reduced. Three files, downloaded together. Reads images (Vision). New architecture: needs a current llama.cpp build.", Ctx: 16384, MinRAMGB: 100},
-	{ID: "glm-5.3-flash-iq4xs", MinBuild: 11279, Coding: true, Label: "GLM 5.3 Flash (UD-IQ4_XS)", Repo: "unsloth/GLM-5.3-Flash-GGUF",
+	{ID: "glm-5.3-flash-iq4xs", License: "MIT", MinBuild: 11279, Coding: true, Label: "GLM 5.3 Flash (UD-IQ4_XS)", Repo: "unsloth/GLM-5.3-Flash-GGUF",
 		Files: []string{"UD-IQ4_XS/GLM-5.3-Flash-UD-IQ4_XS-00001-of-00005.gguf", "UD-IQ4_XS/GLM-5.3-Flash-UD-IQ4_XS-00002-of-00005.gguf", "UD-IQ4_XS/GLM-5.3-Flash-UD-IQ4_XS-00003-of-00005.gguf", "UD-IQ4_XS/GLM-5.3-Flash-UD-IQ4_XS-00004-of-00005.gguf", "UD-IQ4_XS/GLM-5.3-Flash-UD-IQ4_XS-00005-of-00005.gguf"}, MMProj: "mmproj-F16.gguf", Bytes: 157950158496, For: "a machine with 192 GB RAM",
 		Notes: "Z.ai's GLM 5.3 Flash (320B total, ~18B active per token), MIT, 1M context. A good quality 4-bit build. Five files, downloaded together. Reads images (Vision). New architecture: needs a current llama.cpp build.", Ctx: 16384, MinRAMGB: 168},
-	{ID: "glm-5.3-iq1s", MinBuild: 8036, Coding: true, Label: "GLM 5.3 (UD-IQ1_S, 1-bit)", Repo: "unsloth/GLM-5.3-GGUF",
+	{ID: "glm-5.3-iq1s", License: "GLM-5.3", MinBuild: 8036, Coding: true, Label: "GLM 5.3 (UD-IQ1_S, 1-bit)", Repo: "unsloth/GLM-5.3-GGUF",
 		Files: []string{"UD-IQ1_S/GLM-5.3-UD-IQ1_S-00001-of-00006.gguf", "UD-IQ1_S/GLM-5.3-UD-IQ1_S-00002-of-00006.gguf", "UD-IQ1_S/GLM-5.3-UD-IQ1_S-00003-of-00006.gguf", "UD-IQ1_S/GLM-5.3-UD-IQ1_S-00004-of-00006.gguf", "UD-IQ1_S/GLM-5.3-UD-IQ1_S-00005-of-00006.gguf", "UD-IQ1_S/GLM-5.3-UD-IQ1_S-00006-of-00006.gguf"}, Bytes: 216715365893, For: "a machine with 256 GB RAM",
 		Notes: "Z.ai's flagship GLM 5.3 under the GLM-5.3 license (read it before commercial use). The smallest build: quality is reduced. Six files, downloaded together. Text only. New architecture: needs a current llama.cpp build.", Ctx: 16384, MinRAMGB: 216},
 	// Muse Glimmer 1.5 and other December 2026 releases. Repositories, file names and sizes read from the Hugging Face API on 2026-12-30.
-	{ID: "muse-glimmer-1.5-30b-ud-iq3xxs", MinBuild: 10353, PicturesBuild: 13489, Coding: true, Label: "Muse Glimmer 1.5 30B (UD-IQ3_XXS, 3-bit)", Repo: "unsloth/Muse-Glimmer-1.5-30B-GGUF",
+	{ID: "muse-glimmer-1.5-30b-ud-iq3xxs", License: "Apache 2.0", MinBuild: 10353, PicturesBuild: 13489, Coding: true, Label: "Muse Glimmer 1.5 30B (UD-IQ3_XXS, 3-bit)", Repo: "unsloth/Muse-Glimmer-1.5-30B-GGUF",
 		Files: []string{"Muse-Glimmer-1.5-30B-UD-IQ3_XXS.gguf"}, MMProj: "mmproj-Muse-Glimmer-1.5-30B-Q8_0.gguf", Bytes: 15179717952, For: "a 16 GB GPU, or a 24 GB machine",
 		Notes: "Meta's Muse Glimmer 1.5 (30B, December 2026), Apache 2.0, 1M context. Reads images (Vision). Needs a current llama.cpp build. The small build, for a 16 GB card: some quality loss.", Ctx: 16384, MinRAMGB: 20},
-	{ID: "muse-glimmer-1.5-30b-q4km", MinBuild: 10353, PicturesBuild: 13489, Coding: true, Label: "Muse Glimmer 1.5 30B (INT4, Q4_K)", Repo: "meta-models/Muse-Glimmer-1.5-30B-GGUF",
+	{ID: "muse-glimmer-1.5-30b-q4km", License: "Apache 2.0", MinBuild: 10353, PicturesBuild: 13489, Coding: true, Label: "Muse Glimmer 1.5 30B (INT4, Q4_K)", Repo: "meta-models/Muse-Glimmer-1.5-30B-GGUF",
 		Files: []string{"Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf"}, MMProj: "mmproj-Muse-Glimmer-1.5-30B-INT4.gguf", Bytes: 17350567200, For: "a 24 GB GPU, a 32 GB Mac, or 16 GB GPUs with RAM offload",
 		Notes: "Meta's Muse Glimmer 1.5 (30B, December 2026), Apache 2.0, 1M context. Reads images (Vision). Needs a current llama.cpp build. Meta's own 4-bit build and the one to start with. Dense, so slower per token than the A3B models.", Ctx: 16384, MinRAMGB: 24},
-	{ID: "muse-glimmer-1.5-30b-q8", MinBuild: 10353, PicturesBuild: 13489, Label: "Muse Glimmer 1.5 30B (Q8_0)", Repo: "unsloth/Muse-Glimmer-1.5-30B-GGUF",
+	{ID: "muse-glimmer-1.5-30b-q8", License: "Apache 2.0", MinBuild: 10353, PicturesBuild: 13489, Label: "Muse Glimmer 1.5 30B (Q8_0)", Repo: "unsloth/Muse-Glimmer-1.5-30B-GGUF",
 		Files: []string{"Muse-Glimmer-1.5-30B-Q8_0.gguf"}, MMProj: "mmproj-Muse-Glimmer-1.5-30B-Q8_0.gguf", Bytes: 31668280416, For: "a 48 GB machine or GPU",
 		Notes: "Meta's Muse Glimmer 1.5 (30B, December 2026), Apache 2.0, 1M context. Reads images (Vision). Needs a current llama.cpp build. Near full quality.", Ctx: 32768, MinRAMGB: 40},
-	{ID: "flint-1.1-q4km", MinBuild: 11803, Coding: true, Label: "Flint 1.1 40B-A2.5B (Q4_K_M)", Repo: "ggml-org/Flint-v1.1-GGUF",
+	{ID: "flint-1.1-q4km", License: "Apache 2.0", MinBuild: 11803, Coding: true, Label: "Flint 1.1 40B-A2.5B (Q4_K_M)", Repo: "ggml-org/Flint-v1.1-GGUF",
 		Files: []string{"Flint-v1.1-Q4_K_M.gguf"}, Bytes: 23387911136, For: "a 32 GB machine, or a 24 GB GPU",
 		Notes: "Recursive's mixture of experts for coding agents (40B total, ~2.5B active per token), Apache 2.0. Text only. New architecture: needs a current llama.cpp build.", Ctx: 32768, MinRAMGB: 32},
-	{ID: "flint-1.1-q8", MinBuild: 11803, Label: "Flint 1.1 40B-A2.5B (Q8_0)", Repo: "ggml-org/Flint-v1.1-GGUF",
+	{ID: "flint-1.1-q8", License: "Apache 2.0", MinBuild: 11803, Label: "Flint 1.1 40B-A2.5B (Q8_0)", Repo: "ggml-org/Flint-v1.1-GGUF",
 		Files: []string{"Flint-v1.1-Q8_0.gguf"}, Bytes: 42350359520, For: "a 64 GB machine",
 		Notes: "Flint 1.1 near full quality, Apache 2.0. Text only. New architecture: needs a current llama.cpp build.", Ctx: 32768, MinRAMGB: 56},
-	{ID: "hy4.1-flash-iq2m", MinBuild: 12755, Label: "Hy4.1 Flash (IQ2_M, 2-bit)", Repo: "bartowski/Hy4.1-flash-GGUF",
+	{ID: "hy4.1-flash-iq2m", License: "Tencent Hy", MinBuild: 12755, Label: "Hy4.1 Flash (IQ2_M, 2-bit)", Repo: "bartowski/Hy4.1-flash-GGUF",
 		Files: []string{"Hy4.1-flash-IQ2_M/Hy4.1-flash-IQ2_M-00001-of-00003.gguf", "Hy4.1-flash-IQ2_M/Hy4.1-flash-IQ2_M-00002-of-00003.gguf", "Hy4.1-flash-IQ2_M/Hy4.1-flash-IQ2_M-00003-of-00003.gguf"}, Bytes: 92132435104, For: "a machine with 128 GB RAM",
 		Notes: "Tencent's Hy4.1 Flash mixture of experts under the Tencent Hy license (read it before use). The 2-bit build: quality is reduced. Three files, downloaded together. Text only. New architecture: needs a current llama.cpp build.", Ctx: 16384, MinRAMGB: 112},
-	{ID: "hy4.1-flash-iq4nl", MinBuild: 12755, Label: "Hy4.1 Flash (IQ4_NL, 4-bit)", Repo: "bartowski/Hy4.1-flash-GGUF",
+	{ID: "hy4.1-flash-iq4nl", License: "Tencent Hy", MinBuild: 12755, Label: "Hy4.1 Flash (IQ4_NL, 4-bit)", Repo: "bartowski/Hy4.1-flash-GGUF",
 		Files: []string{"Hy4.1-flash-IQ4_NL/Hy4.1-flash-IQ4_NL-00001-of-00004.gguf", "Hy4.1-flash-IQ4_NL/Hy4.1-flash-IQ4_NL-00002-of-00004.gguf", "Hy4.1-flash-IQ4_NL/Hy4.1-flash-IQ4_NL-00003-of-00004.gguf", "Hy4.1-flash-IQ4_NL/Hy4.1-flash-IQ4_NL-00004-of-00004.gguf"}, Bytes: 133868356896, For: "a machine with 192 GB RAM",
 		Notes: "Tencent's Hy4.1 Flash mixture of experts under the Tencent Hy license (read it before use). A 4-bit build in four files, downloaded together. Text only. New architecture: needs a current llama.cpp build.", Ctx: 16384, MinRAMGB: 160},
-	{ID: "nemochonk-flash-422b-a24b-q2k", MinBuild: 13445, Label: "NemoChonk Flash 422B-A24B Preview (Q2_K)", Repo: "ggml-org/NemoChonk-Flash-422B-A24B-Preview-GGUF",
+	{ID: "nemochonk-flash-422b-a24b-q2k", License: "Mistral 5 Ecosystem Open-Weight", MinBuild: 13445, Label: "NemoChonk Flash 422B-A24B Preview (Q2_K)", Repo: "ggml-org/NemoChonk-Flash-422B-A24B-Preview-GGUF",
 		Files: []string{"NemoChonk-Flash-422B-A24B-Preview-Q2_K-00001-of-00003.gguf", "NemoChonk-Flash-422B-A24B-Preview-Q2_K-00002-of-00003.gguf", "NemoChonk-Flash-422B-A24B-Preview-Q2_K-00003-of-00003.gguf"}, MMProj: "mmproj-NemoChonk-Flash-422B-A24B-Preview-Q8_0.gguf", Bytes: 193979513920, For: "a machine with 256 GB RAM",
 		Notes: "Mistral's NemoChonk Flash preview (422B total, ~24B active per token) under the Mistral 5 ecosystem open-weight license (read it before commercial use). The 2-bit build; three files, downloaded together. Reads images (Vision). Needs a current llama.cpp build.", Ctx: 16384, MinRAMGB: 216},
-	{ID: "deepseek-v4.1-flash-1214-ud-iq1s", MinBuild: 11870, Label: "DeepSeek V4.1 Flash 1214 (UD-IQ1_S, 1-bit)", Repo: "unsloth/DeepSeek-V4.1-Flash-1214-GGUF",
+	{ID: "deepseek-v4.1-flash-1214-ud-iq1s", License: "MIT", MinBuild: 11870, Label: "DeepSeek V4.1 Flash 1214 (UD-IQ1_S, 1-bit)", Repo: "unsloth/DeepSeek-V4.1-Flash-1214-GGUF",
 		Files: []string{"UD-IQ1_S/DeepSeek-V4.1-Flash-1214-UD-IQ1_S-00001-of-00005.gguf", "UD-IQ1_S/DeepSeek-V4.1-Flash-1214-UD-IQ1_S-00002-of-00005.gguf", "UD-IQ1_S/DeepSeek-V4.1-Flash-1214-UD-IQ1_S-00003-of-00005.gguf", "UD-IQ1_S/DeepSeek-V4.1-Flash-1214-UD-IQ1_S-00004-of-00005.gguf", "UD-IQ1_S/DeepSeek-V4.1-Flash-1214-UD-IQ1_S-00005-of-00005.gguf"}, Bytes: 232979612925, ResidentBytes: 122400000000, For: "a machine with 128 GB+ RAM and a fast SSD",
 		Notes: "552B mixture of experts, MIT, 1M context. The December 14 weights, newer than 1017. 233 GB download; about 122 GB stays in memory, the rest (a lookup table) is read from disk. Smallest quality. In Load, add the extra arguments --load-mode mmap --lazy-mode on.", Ctx: 16384, MinRAMGB: 128},
-	{ID: "deepseek-v4.1-flash-1214-ud-q2kxl", MinBuild: 11870, Label: "DeepSeek V4.1 Flash 1214 (UD-Q2_K_XL, 2-bit)", Repo: "unsloth/DeepSeek-V4.1-Flash-1214-GGUF",
+	{ID: "deepseek-v4.1-flash-1214-ud-q2kxl", License: "MIT", MinBuild: 11870, Label: "DeepSeek V4.1 Flash 1214 (UD-Q2_K_XL, 2-bit)", Repo: "unsloth/DeepSeek-V4.1-Flash-1214-GGUF",
 		Files: []string{"UD-Q2_K_XL/DeepSeek-V4.1-Flash-1214-UD-Q2_K_XL-00001-of-00007.gguf", "UD-Q2_K_XL/DeepSeek-V4.1-Flash-1214-UD-Q2_K_XL-00002-of-00007.gguf", "UD-Q2_K_XL/DeepSeek-V4.1-Flash-1214-UD-Q2_K_XL-00003-of-00007.gguf", "UD-Q2_K_XL/DeepSeek-V4.1-Flash-1214-UD-Q2_K_XL-00004-of-00007.gguf", "UD-Q2_K_XL/DeepSeek-V4.1-Flash-1214-UD-Q2_K_XL-00005-of-00007.gguf", "UD-Q2_K_XL/DeepSeek-V4.1-Flash-1214-UD-Q2_K_XL-00006-of-00007.gguf", "UD-Q2_K_XL/DeepSeek-V4.1-Flash-1214-UD-Q2_K_XL-00007-of-00007.gguf"}, Bytes: 334793555357, ResidentBytes: 199600000000, For: "a machine with 256 GB RAM (or RAM plus VRAM) and a fast SSD",
 		Notes: "552B mixture of experts, MIT, 1M context. The December 14 weights, newer than 1017. The balanced pick. 335 GB download; about 200 GB stays in memory, the rest is read from disk. In Load, add the extra arguments --load-mode mmap --lazy-mode on.", Ctx: 16384, MinRAMGB: 208},
-	{ID: "deepseek-v4.1-flash-1214-ud-iq3xxs", MinBuild: 11870, Label: "DeepSeek V4.1 Flash 1214 (UD-IQ3_XXS, 3-bit)", Repo: "unsloth/DeepSeek-V4.1-Flash-1214-GGUF",
+	{ID: "deepseek-v4.1-flash-1214-ud-iq3xxs", License: "MIT", MinBuild: 11870, Label: "DeepSeek V4.1 Flash 1214 (UD-IQ3_XXS, 3-bit)", Repo: "unsloth/DeepSeek-V4.1-Flash-1214-GGUF",
 		Files: []string{"UD-IQ3_XXS/DeepSeek-V4.1-Flash-1214-UD-IQ3_XXS-00001-of-00007.gguf", "UD-IQ3_XXS/DeepSeek-V4.1-Flash-1214-UD-IQ3_XXS-00002-of-00007.gguf", "UD-IQ3_XXS/DeepSeek-V4.1-Flash-1214-UD-IQ3_XXS-00003-of-00007.gguf", "UD-IQ3_XXS/DeepSeek-V4.1-Flash-1214-UD-IQ3_XXS-00004-of-00007.gguf", "UD-IQ3_XXS/DeepSeek-V4.1-Flash-1214-UD-IQ3_XXS-00005-of-00007.gguf", "UD-IQ3_XXS/DeepSeek-V4.1-Flash-1214-UD-IQ3_XXS-00006-of-00007.gguf", "UD-IQ3_XXS/DeepSeek-V4.1-Flash-1214-UD-IQ3_XXS-00007-of-00007.gguf"}, Bytes: 394736610849, ResidentBytes: 233500000000, For: "a machine with 256 GB+ RAM (a 256 GB Mac Studio, for example) and a fast SSD",
 		Notes: "552B mixture of experts, MIT, 1M context. The December 14 weights, newer than 1017. Better quality. 395 GB download; about 234 GB stays in memory, the rest is read from disk. In Load, add the extra arguments --load-mode mmap --lazy-mode on.", Ctx: 16384, MinRAMGB: 244},
 	// Speech to text (dictation and audio files, speech.go): a small model with an audio projector, run on a node's CPU
 	// beside the chat model. File names are from the Hugging Face listing (ggml-org/Qwen3-ASR-0.6B-GGUF); sizes are the two files added up.
-	{ID: "qwen3-asr-0.6b-q8", MinBuild: 8769, Speech: true, Label: "Qwen3-ASR 0.6B (Q8_0)", Repo: "ggml-org/Qwen3-ASR-0.6B-GGUF",
+	{ID: "qwen3-asr-0.6b-q8", License: "Apache 2.0", MinBuild: 8769, Speech: true, Label: "Qwen3-ASR 0.6B (Q8_0)", Repo: "ggml-org/Qwen3-ASR-0.6B-GGUF",
 		Files: []string{"Qwen3-ASR-0.6B-Q8_0.gguf"}, MMProj: "mmproj-Qwen3-ASR-0.6B-Q8_0.gguf", Bytes: 1019000000, For: "speech to text: dictation and audio files",
 		Notes: "Turns speech into text for the microphone button and for audio files attached to a chat. Small, runs on any node's CPU, many languages. Not a chat model.", Ctx: 4096, MinRAMGB: 2},
 	// Reranker (search, rerank.go): a small model that re-scores the best search results against the question, on a node's CPU.
 	// The repository and file name are from the Hugging Face listing for ggml-org but not checked from the build box.
-	{ID: "qwen3-reranker-0.6b-q8", Rerank: true, Label: "Qwen3-Reranker 0.6B (Q8_0)", Repo: "ggml-org/Qwen3-Reranker-0.6B-Q8_0-GGUF",
+	{ID: "qwen3-reranker-0.6b-q8", License: "Apache 2.0", Rerank: true, Label: "Qwen3-Reranker 0.6B (Q8_0)", Repo: "ggml-org/Qwen3-Reranker-0.6B-Q8_0-GGUF",
 		Files: []string{"qwen3-reranker-0.6b-q8_0.gguf"}, Bytes: 640000000, For: "better search results in documents, Artifacts and research",
 		Notes: "Re-orders the best search results by how well they answer the question, before the chat model reads them. Small, runs on any node's CPU. Used by itself once it is in the library and a node has it; not a chat model.", Ctx: 4096, MinRAMGB: 2},
 	// Decision model (project chat routing, decide.go): scores a short list of answers instead of writing text, on a
 	// node's CPU. Served by llama-server's /v1/systemone, which needs llama.cpp b13209 or newer. File name and size
 	// checked against the Hugging Face listing on 2026-12-21.
-	{ID: "nemotron-3.5-decision-8b-q4", MinBuild: 7216, Decision: true, Label: "Nemotron 3.5 Decision 8B (Q4_K_M)", Repo: "ggml-org/NVIDIA-Nemotron-3.5-Decision-8B-GGUF",
+	{ID: "nemotron-3.5-decision-8b-q4", License: "Apache 2.0", MinBuild: 7216, Decision: true, Label: "Nemotron 3.5 Decision 8B (Q4_K_M)", Repo: "ggml-org/NVIDIA-Nemotron-3.5-Decision-8B-GGUF",
 		Files: []string{"NVIDIA-Nemotron-3.5-Decision-8B-Q4_K_M.gguf"}, Bytes: 5765711136, For: "routing project chat messages to the right thread",
 		Notes: "Checks where each message in a project chat belongs (an existing thread, a new thread, a new task or a plain answer) while the chat model writes, and corrects the chat model when it is sure. Runs on a node's CPU; needs llama.cpp b13209 or newer. Used by itself once it is in the library; not a chat model.", Ctx: 4096, MinRAMGB: 10},
 	// Embedding models: small, run on the CPU of any node with llama.cpp, used by /v1/embeddings and knowledge bases.
 	// File names and sizes are from the Hugging Face listings but not checked from the build box (it cannot reach Hugging Face).
-	{ID: "nomic-embed-text-v1.5-q8", Embedding: true, Label: "Nomic Embed Text v1.5 (Q8_0)", Repo: "nomic-ai/nomic-embed-text-v1.5-GGUF",
+	{ID: "nomic-embed-text-v1.5-q8", License: "Apache 2.0", Embedding: true, Label: "Nomic Embed Text v1.5 (Q8_0)", Repo: "nomic-ai/nomic-embed-text-v1.5-GGUF",
 		Files: []string{"nomic-embed-text-v1.5.Q8_0.gguf"}, Bytes: 146146432, For: "embeddings and search (default)",
 		Notes: "Small and fast on any CPU, English, 768 dimensions. The default for /v1/embeddings and knowledge bases.", Ctx: 2048, MinRAMGB: 2},
-	{ID: "qwen3-embedding-0.6b-q8", Embedding: true, Label: "Qwen3 Embedding 0.6B (Q8_0)", Repo: "Qwen/Qwen3-Embedding-0.6B-GGUF",
+	{ID: "qwen3-embedding-0.6b-q8", License: "Apache 2.0", Embedding: true, Label: "Qwen3 Embedding 0.6B (Q8_0)", Repo: "Qwen/Qwen3-Embedding-0.6B-GGUF",
 		Files: []string{"Qwen3-Embedding-0.6B-Q8_0.gguf"}, Bytes: 639153152, For: "embeddings and search, many languages",
 		Notes: "Better on other languages and code than Nomic, about four times the size. 1024 dimensions.", Ctx: 2048, MinRAMGB: 4},
-	{ID: "qwen3-embedding-4b-q8", Embedding: true, Label: "Qwen3 Embedding 4B (Q8_0)", Repo: "Qwen/Qwen3-Embedding-4B-GGUF",
+	{ID: "qwen3-embedding-4b-q8", License: "Apache 2.0", Embedding: true, Label: "Qwen3 Embedding 4B (Q8_0)", Repo: "Qwen/Qwen3-Embedding-4B-GGUF",
 		Files: []string{"Qwen3-Embedding-4B-Q8_0.gguf"}, Bytes: 4280000000, For: "embeddings and search, best quality",
 		Notes: "Larger Qwen3 embedding model for nodes with RAM to spare: better search results, slower to index. 2560 dimensions.", Ctx: 2048, MinRAMGB: 8},
-	{ID: "qwen3-embedding-8b-q8", Embedding: true, Label: "Qwen3 Embedding 8B (Q8_0)", Repo: "Qwen/Qwen3-Embedding-8B-GGUF",
+	{ID: "qwen3-embedding-8b-q8", License: "Apache 2.0", Embedding: true, Label: "Qwen3 Embedding 8B (Q8_0)", Repo: "Qwen/Qwen3-Embedding-8B-GGUF",
 		Files: []string{"Qwen3-Embedding-8B-Q8_0.gguf"}, Bytes: 8050000000, For: "embeddings and search, top quality",
 		Notes: "The largest Qwen3 embedding model, Apache 2.0: the best search results of the set, slowest to index. Up to 4096 dimensions, 32k context.", Ctx: 2048, MinRAMGB: 16},
 	// Nemotron 3.5 Super VL: sizes and shard names read from the Hugging Face file tree on 2026-12-02.
-	{ID: "nemotron-3.5-super-vl-ud-q3kxl", MinBuild: 7418, PicturesBuild: 11669, Label: "NVIDIA Nemotron 3.5 Super VL 120B-A12B (UD-Q3_K_XL)", Repo: "unsloth/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-GGUF",
+	{ID: "nemotron-3.5-super-vl-ud-q3kxl", License: "OpenMDW 1.1", MinBuild: 7418, PicturesBuild: 11669, Label: "NVIDIA Nemotron 3.5 Super VL 120B-A12B (UD-Q3_K_XL)", Repo: "unsloth/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-GGUF",
 		Files: []string{"UD-Q3_K_XL/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-UD-Q3_K_XL-00001-of-00003.gguf", "UD-Q3_K_XL/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-UD-Q3_K_XL-00002-of-00003.gguf", "UD-Q3_K_XL/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-UD-Q3_K_XL-00003-of-00003.gguf"}, MMProj: "mmproj-BF16.gguf",
 		Bytes: 67530000000, NeedsBuild: "recent llama.cpp main (Nemotron 3.5 Super VL)", For: "a machine with 96 GB+ RAM (or RAM plus VRAM)",
 		Notes: "120B mixture of experts with 12B active, reads images and video, 1M context, OpenMDW license. 68 GB download including the vision projector. Unsloth's guide builds llama.cpp from main without naming a pull request, so check that the llama.cpp build on the node knows the model before loading. Video needs ffmpeg on the node.", Ctx: 16384, MinRAMGB: 96},
-	{ID: "nemotron-3.5-super-vl-ud-q4kxl", MinBuild: 7418, PicturesBuild: 11669, Label: "NVIDIA Nemotron 3.5 Super VL 120B-A12B (UD-Q4_K_XL)", Repo: "unsloth/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-GGUF",
+	{ID: "nemotron-3.5-super-vl-ud-q4kxl", License: "OpenMDW 1.1", MinBuild: 7418, PicturesBuild: 11669, Label: "NVIDIA Nemotron 3.5 Super VL 120B-A12B (UD-Q4_K_XL)", Repo: "unsloth/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-GGUF",
 		Files: []string{"UD-Q4_K_XL/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-UD-Q4_K_XL-00001-of-00003.gguf", "UD-Q4_K_XL/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-UD-Q4_K_XL-00002-of-00003.gguf", "UD-Q4_K_XL/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-UD-Q4_K_XL-00003-of-00003.gguf"}, MMProj: "mmproj-BF16.gguf",
 		Bytes: 88630000000, NeedsBuild: "recent llama.cpp main (Nemotron 3.5 Super VL)", For: "a machine with 128 GB RAM (or RAM plus VRAM)",
 		Notes: "The better-quality pick of the same model. 89 GB download including the vision projector. Same llama.cpp requirement as the 3-bit one.", Ctx: 16384, MinRAMGB: 128},
@@ -316,6 +317,54 @@ func isAuxName(name string) bool {
 	return isEmbeddingName(name) || isSpeechName(name) || isRerankName(name) || isDecisionName(name)
 }
 
+// The types a person can give a model that is not in the catalog. "" means: go by the name.
+const (
+	kindChat      = "chat"
+	kindEmbedding = "embedding"
+	kindRerank    = "rerank"
+	kindSpeech    = "speech"
+	kindDecision  = "decision"
+)
+
+func validKind(k string) bool {
+	switch k {
+	case "", kindChat, kindEmbedding, kindRerank, kindSpeech, kindDecision:
+		return true
+	}
+	return false
+}
+
+const msgBadKind = "the type must be chat, embedding, rerank, speech or decision"
+
+// nameKind is the type the catalog or, failing that, the name gives a model.
+func nameKind(name string) string {
+	switch {
+	case isEmbeddingName(name):
+		return kindEmbedding
+	case isSpeechName(name):
+		return kindSpeech
+	case isRerankName(name):
+		return kindRerank
+	case isDecisionName(name):
+		return kindDecision
+	}
+	return kindChat
+}
+
+// kind is the model's type: the one a person chose, else the guess. A catalog model is what the catalog says.
+func (m *ModelRec) kind() string {
+	if m.Kind != "" && catalogEntry(m.Name) == nil {
+		return m.Kind
+	}
+	return nameKind(m.Name)
+}
+
+// setKindFlags fills in what the web UI and the saved record say about the type.
+func (m *ModelRec) setKindFlags() {
+	k := m.kind()
+	m.Embedding, m.Speech, m.Rerank, m.Decision = k == kindEmbedding, k == kindSpeech, k == kindRerank, k == kindDecision
+}
+
 type ModelRec struct {
 	Name       string      `json:"name"`
 	Label      string      `json:"label"`
@@ -328,11 +377,13 @@ type ModelRec struct {
 	BytesDone  int64       `json:"bytes_done"`
 	BytesTotal int64       `json:"bytes_total"`
 	Error      string      `json:"error,omitempty"`
-	Vision     bool        `json:"vision"`              // has a vision projector (mmproj) file, so it can read images
-	Speech     bool        `json:"speech,omitempty"`    // a speech-to-text model (speech.go): kept out of chat and task model choices
-	Rerank     bool        `json:"rerank,omitempty"`    // a reranker (rerank.go): kept out of chat and task model choices
-	Decision   bool        `json:"decision,omitempty"`  // a decision model (decide.go): kept out of chat and task model choices
-	Embedding  bool        `json:"embedding,omitempty"` // an embedding model (embed.go): kept out of chat and task model choices
+	Kind       string      `json:"kind,omitempty"`       // the type a person chose (kind*); empty = guessed from the name
+	KindGuess  string      `json:"kind_guess,omitempty"` // filled in for the UI
+	Vision     bool        `json:"vision"`               // has a vision projector (mmproj) file, so it can read images
+	Speech     bool        `json:"speech,omitempty"`     // a speech-to-text model (speech.go): kept out of chat and task model choices
+	Rerank     bool        `json:"rerank,omitempty"`     // a reranker (rerank.go): kept out of chat and task model choices
+	Decision   bool        `json:"decision,omitempty"`   // a decision model (decide.go): kept out of chat and task model choices
+	Embedding  bool        `json:"embedding,omitempty"`  // an embedding model (embed.go): kept out of chat and task model choices
 	Added      time.Time   `json:"added"`
 	Tier       string      `json:"tier,omitempty"`       // small | medium | large; empty = guessed from the name
 	TierGuess  string      `json:"tier_guess,omitempty"` // filled in for the UI
@@ -390,7 +441,7 @@ type ModelRec struct {
 
 // hasVision reports whether the model comes with a vision projector file.
 func (m *ModelRec) hasVision() bool {
-	if isSpeechName(m.Name) {
+	if m.kind() == kindSpeech {
 		return false // its projector is an audio one
 	}
 	for _, f := range m.HFFiles {
@@ -470,10 +521,7 @@ func (c *Controller) loadModels() {
 		}
 		m.Hashing = false
 		m.Vision = m.hasVision()
-		m.Embedding = isEmbeddingName(m.Name)
-		m.Speech = isSpeechName(m.Name)
-		m.Rerank = isRerankName(m.Name)
-		m.Decision = isDecisionName(m.Name)
+		m.setKindFlags()
 		c.models[m.Name] = &m
 		// Started once the loop is done (defer): they read c.models, which this loop writes without c.mu.
 		if mp := c.models[m.Name]; m.Status == "ready" && m.Shape.NeedsHeaderRefresh() {
@@ -502,10 +550,7 @@ func (c *Controller) modelRecordPath(name string) string {
 // that answers a person, or deletes files that the record named, waits with modelSavedNow. c.mu must be held.
 func (c *Controller) saveModelLocked(m *ModelRec) {
 	m.Vision = m.hasVision()
-	m.Embedding = isEmbeddingName(m.Name)
-	m.Speech = isSpeechName(m.Name)
-	m.Rerank = isRerankName(m.Name)
-	m.Decision = isDecisionName(m.Name)
+	m.setKindFlags()
 	p, how := c.modelRecordPath(m.Name), keepBackup
 	if os.MkdirAll(filepath.Dir(p), 0o755) != nil {
 		how = keepInFolder // tried again with the file. Not otherwise: a late write must not bring a removed model's folder back
@@ -553,6 +598,7 @@ func (c *Controller) handleAddModel(w http.ResponseWriter, r *http.Request) {
 		Files     []string `json:"files"`
 		MMProj    string   `json:"mmproj"` // optional vision projector file of a custom repo
 		Name      string   `json:"name"`
+		Kind      string   `json:"kind"`    // the type of a model that is not in the catalog (kind*); empty: by its name
 		Storage   string   `json:"storage"` // "direct" (default) or "controller"
 		// Download from URL (model_url.go): a direct link to a .gguf file, stored on the controller.
 		URL        string `json:"url"`
@@ -561,6 +607,10 @@ func (c *Controller) handleAddModel(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSONBody)).Decode(&req); err != nil {
 		writeJSON(w, 400, map[string]string{"error": msgBadRequest})
+		return
+	}
+	if !validKind(req.Kind) {
+		writeJSON(w, 400, map[string]string{"error": msgBadKind})
 		return
 	}
 	m := &ModelRec{Added: time.Now(), Ctx: 8192, Storage: "direct"}
@@ -637,6 +687,10 @@ func (c *Controller) handleAddModel(w http.ResponseWriter, r *http.Request) {
 	if !validName(m.Name) {
 		writeJSON(w, 400, map[string]string{"error": "that model name cannot be used: use letters, digits, dots, dashes and underscores"})
 		return
+	}
+	if req.CatalogID == "" && m.Format == "" {
+		m.Kind = req.Kind
+		m.setKindFlags() // before the download starts: a speech model's projector is no picture reader
 	}
 	c.mu.Lock()
 	if twin := c.modelTwinLocked(m.Name); twin != "" {
