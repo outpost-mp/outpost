@@ -91,11 +91,11 @@ func TestTrialWaitsForNoAnswerThatHasBegun(t *testing.T) {
 	s.llama.pause = once("load:started", func() {
 		taken := make(chan struct{})
 		go func() {
-			defer close(answered)
 			waitFor(t, func() bool { _, _, busy, _ := s.llama.status(); return busy == 1 })
 			close(taken)
 		}()
 		go func() {
+			defer close(answered)
 			if text, e := askPerson(s.llama); e != nil || text != "hello" {
 				t.Errorf("the answer was %q, %v", text, e)
 			}

@@ -34,7 +34,7 @@ func (n *Node) end(forgetLending bool, limit time.Duration, exit func()) {
 	go func() { n.stopEverything(forgetLending); close(done) }()
 	select {
 	case <-done:
-	case <-time.After(limit):
+	case <-time.After(max(limit-endSweepWait, limit/2)): // the last look at the work folder comes out of the same time
 		log.Printf("the node could not stop everything within %s; killing what is left", limit)
 	}
 	swept := make(chan struct{})

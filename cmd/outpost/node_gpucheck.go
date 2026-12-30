@@ -105,7 +105,11 @@ type gpuBench struct {
 	turn sync.Mutex // one check at a time: two would slow each other down, and the result is kept
 	mu   sync.Mutex
 	srv  *child
+	cut  bool // stop ended srv
 }
+
+// benchStop: a program that is stuck in a broken driver must not hold up the node's restart, or every later load.
+var benchStop = childStop{giveUp: 10 * time.Second}
 
 // errBenchOver says that a run was ended because its load was replaced or the node leaves. It says nothing about the card.
 var errBenchOver = errors.New("the speed check was ended")
@@ -114,6 +118,7 @@ var errBenchOver = errors.New("the speed check was ended")
 func (b *gpuBench) stop() {
 	b.mu.Lock()
 	c := b.srv
+	b.cut = c != nil
 	b.mu.Unlock()
 	c.stop()
 }
@@ -328,7 +333,7 @@ func (b *gpuBench) run(n *Node, bench, model, ngl string, over func() bool) (flo
 	var out bytes.Buffer
 	var errBuf strings.Builder
 	cmd.Stdout, cmd.Stderr = &out, &errBuf
-	c, err := n.startChild(cmd, childStop{})
+	c, err := n.startChild(cmd, benchStop)
 	if errors.Is(err, errLeaving) {
 		return 0, errBenchOver
 	}
@@ -338,7 +343,7 @@ func (b *gpuBench) run(n *Node, bench, model, ngl string, over func() bool) (flo
 	b.mu.Lock()
 	leaving := c.keep()
 	if leaving == nil {
-		b.srv = c
+		b.srv, b.cut = c, false
 	}
 	b.mu.Unlock()
 	if leaving != nil {
@@ -353,7 +358,10 @@ func (b *gpuBench) run(n *Node, bench, model, ngl string, over func() bool) (flo
 	for {
 		select {
 		case <-c.exited:
-			if n.leavingErr() != nil { // most likely ended by stop
+			b.mu.Lock()
+			cut := b.cut
+			b.mu.Unlock()
+			if cut {
 				return 0, errBenchOver
 			}
 			if c.err != nil {

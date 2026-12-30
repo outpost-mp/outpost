@@ -85,6 +85,7 @@ var programStartsDecided = map[string]string{
 	"node_llama.go:start":                          "llama-server: supervised by llamaMgr (watch, stop)",
 	"node_embed.go:ensureOnce":                     "the embedding server: supervised by embedMgr, stopped when idle",
 	"node_rpc.go:launchOnce":                       "rpc-server: supervised by rpcMgr",
+	"node_gpucheck.go:run":                         "llama-bench: a child with a timer of its own, ended when its load is replaced and by stopServers",
 	"node_sd.go:newSDCmd":                          "the picture server: supervised by sdMgr",
 	"node_vllm.go:runOnce":                         "vLLM: supervised by vllmMgr",
 	"node_mcp.go:mcpRuntime":                       "a connector program: supervised by internal/mcprun, stopped when idle",

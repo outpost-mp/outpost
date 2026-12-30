@@ -21,11 +21,14 @@ func TestTemporaryFilesWithoutTheSandboxGoWithTheJob(t *testing.T) {
 	n.workRoot = filepath.Join(t.TempDir(), "a folder whose path is long", "work") // as "Application Support" on a Mac
 	machine := t.TempDir()
 	t.Setenv("TMPDIR", machine)
-	links := func() int {
-		l, _ := filepath.Glob("/tmp/" + jobTmpLinks + "*")
-		return len(l)
+	dead, others := filepath.Join("/tmp", jobTmpLinks+randHex(8)), filepath.Join("/tmp", jobTmpLinks+randHex(8))
+	for link, to := range map[string]string{dead: n.wsDir("ws_gone.tmp"), others: filepath.Join(machine, "gone")} {
+		if err := os.Symlink(to, link); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { os.Remove(link) })
 	}
-	before := links()
+	there := func(link string) bool { _, err := os.Lstat(link); return err == nil }
 	run := func(id, ws, script string, env map[string]string) string {
 		t.Helper()
 		n.mail.welcomed(true)
@@ -52,8 +55,11 @@ func TestTemporaryFilesWithoutTheSandboxGoWithTheJob(t *testing.T) {
 	if got := run("j3", "ws_1", `echo "$TMPDIR"`, map[string]string{"TMPDIR": "/of/the/job"}); got != "/of/the/job" {
 		t.Errorf("the job's own setting is not used: %q", got)
 	}
-	if got := links(); got != before {
-		t.Errorf("%d links are left in /tmp, before there were %d", got, before)
+	if there(at) || there(dead) {
+		t.Errorf("links are left in /tmp: of the command %v, of a job from before a crash %v", there(at), there(dead))
+	}
+	if !there(others) {
+		t.Error("somebody else's link was removed")
 	}
 	n.closeWorkspace("ws_1", "closed")
 	run("j4", "", `echo x > "$TMPDIR/t"`, nil)

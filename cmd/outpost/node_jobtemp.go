@@ -37,7 +37,7 @@ func jobTempEnv(dir string) (env []string, done func()) {
 		return []string{"TEMP=" + tmp, "TMP=" + tmp}, done
 	}
 	if len(tmp) > jobTmpEnough || strings.ContainsAny(tmp, " \t") {
-		dropDeadTmpLinks("/tmp")
+		dropDeadTmpLinks("/tmp", filepath.Dir(tmp))
 		link := filepath.Join("/tmp", jobTmpLinks+randHex(8))
 		if os.Symlink(tmp, link) == nil { // without it the long name still works for most programs
 			tmp, done = link, func() { _ = os.Remove(link) }
@@ -50,15 +50,16 @@ func jobTempEnv(dir string) (env []string, done func()) {
 	return env, done
 }
 
-// dropDeadTmpLinks removes the links of jobs whose folder is gone: a node that was killed could not do it.
-func dropDeadTmpLinks(in string) {
+// dropDeadTmpLinks removes the links to folders of work, this node's work folder, that are gone: a node that was killed
+// could not do it. Others' links stay, also when the node runs as root and could remove them.
+func dropDeadTmpLinks(in, work string) {
 	links, _ := filepath.Glob(filepath.Join(in, jobTmpLinks+"*"))
 	for _, l := range links {
-		if st, err := os.Lstat(l); err != nil || st.Mode()&os.ModeSymlink == 0 {
+		if to, err := os.Readlink(l); err != nil || filepath.Dir(to) != work {
 			continue
 		}
 		if _, err := os.Stat(l); errors.Is(err, os.ErrNotExist) {
-			_ = os.Remove(l) // in /tmp only that of this account can be removed
+			_ = os.Remove(l)
 		}
 	}
 }
