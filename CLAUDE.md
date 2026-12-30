@@ -34,7 +34,7 @@ Nothing here can be reached from a cloud build box; test on these machines by ha
 ## Commands
 ```sh
 sh testing/run_all.sh                    # gofmt check, vet, unit tests, JS syntax, five-platform build (also: race, e2e, all)
-go vet ./... && go test ./...            # unit tests only
+sh testing/run_all.sh test               # unit tests only, about 3 min; plain `go test ./...` takes about 25
 sh build.sh                              # all 5 platforms into ../dist/outpost-<version>/bin
 sh winres/gen.sh                         # regenerate rsrc_windows_amd64.syso after bumping Version
 sh testing/e2e/run.sh up                 # full local rig with stub Claude + fake llama-server
@@ -71,7 +71,7 @@ although it is imported directly; harmless.
 ## Release routine
 1. Change code; add or update tests.
 2. Only for a minor/major release: set the new base in `Version` in `cmd/outpost/proto.go` and run `sh winres/gen.sh`. Otherwise leave it.
-3. `go vet ./... && go test ./...`; run the e2e rig for anything touching tasks, the UI or updates.
+3. `go vet ./... && sh testing/run_all.sh test`; run the e2e rig for anything touching tasks, the UI or updates.
 4. `sh build.sh`; copy README and source next to `bin/`; zip as `outpost-<version>.zip`.
    GitHub Actions (`.github/workflows/build.yml`) does this on every push to `main`: it runs vet and
    tests, builds the five binaries (unsigned) and creates release
