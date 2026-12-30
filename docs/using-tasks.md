@@ -848,6 +848,10 @@ pushing), every new task in the project gets its own copy of the repository's fi
 - The project's own file list, download and chat show the base branch as of the last fetch. **Save to project** is refused there: ask for the change as a task.
 - Undoing an earlier request puts its files back as they were before it, also where the base branch changed them since.
 - Deleting a task removes its copy and its local branch. A pushed branch and its pull request stay on the server.
+- A week after a task's pull request has merged, its copy of the files is removed to save space on the controller, when nothing
+  would be lost. Opening the task, downloading its files or asking a follow-up brings the copy back from the controller's own
+  repository, and the week starts again. The copy is kept when the task is not done, a file in it is not committed (ignored
+  files count too), a commit is not in the merged pull request, the merge is not in the base branch, or the server cannot be asked.
 
 If others push to the branch while a task works (GitHub's *Update branch* button does), their commits are merged in before the task's work is pushed; they are never overwritten. If both changed
 the same lines nothing is pushed, and the thread says so. A push that failed is made up for by the next request, also when that one changes no files. This holds without a branch for each task too.

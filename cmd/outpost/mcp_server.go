@@ -481,6 +481,9 @@ func (c *Controller) mcpTool(ctx context.Context, name string, a map[string]any)
 		if c.mcpProjectLost(ctx, t) { // the task's files are the project's (projectlost.go)
 			return msgProjectLost, true
 		}
+		if err := c.restoreTree(ctx, t); err != nil {
+			return err.Error(), true
+		}
 		if path == "" {
 			files := listRepo(t.repoDir())
 			if len(files) == 0 {
