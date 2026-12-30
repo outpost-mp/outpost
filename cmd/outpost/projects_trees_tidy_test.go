@@ -204,3 +204,24 @@ func TestCopyIsKeptWhenAnythingIsUnclear(t *testing.T) {
 }
 
 func copyThere(p string) bool { _, err := os.Stat(p); return err == nil }
+
+// An older version knows nothing of the mark: it saves the task without it, or it is rolled back to.
+func TestRemovedCopyWithoutItsMarkAndBeforeARollback(t *testing.T) {
+	t.Cleanup(func() { noTreeTidy.Store(false) })
+	c, _, a, _, _ := mergedTask(t)
+	weekLater(c)
+	a.TreeGone = false
+	if err := c.restoreTree(context.Background(), a); err != nil || readAt(t, filepath.Join(a.repoDir(), "sub", "red.txt")) != "red\n" {
+		t.Fatal("without the mark:", err)
+	}
+
+	c, _, a, _, _ = mergedTask(t)
+	weekLater(c)
+	if err := c.restoreAllTrees(context.Background()); err != nil || a.TreeGone || !copyThere(a.repoDir()) {
+		t.Fatal("before a rollback:", err)
+	}
+	c.tidyTrees(context.Background(), time.Now().Add(2*treeKeep))
+	if a.TreeGone {
+		t.Fatal("removed again while the controller goes back")
+	}
+}

@@ -17,14 +17,18 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
 const (
 	treeKeep       = 7 * 24 * time.Hour // after the merge was seen, and after the files were last used
-	treeSweepFirst = 10 * time.Minute
+	treeSweepFirst = 30 * time.Minute   // after a new version has had its trial (update_trial.go)
 	treeSweepEvery = 6 * time.Hour
 )
+
+// noTreeTidy: nothing is removed, from restoreAllTrees until this process is replaced.
+var noTreeTidy atomic.Bool
 
 func (c *Controller) treeLoop() {
 	for wait := treeSweepFirst; ; wait = treeSweepEvery {
@@ -65,9 +69,9 @@ func (c *Controller) tidyTree(ctx context.Context, t *Task, now time.Time) {
 		return
 	}
 	t.mu.Lock()
-	seen, since := t.TreeMerged == pr, t.TreeSince
+	seen, since, keptAt := t.TreeMerged == pr, t.TreeSince, t.treeKeptAt
 	t.mu.Unlock()
-	if seen && now.Sub(since) < treeKeep {
+	if seen && (now.Sub(since) < treeKeep || now.Sub(keptAt) < 24*time.Hour) {
 		return
 	}
 	st, err := c.askPull(ctx, p, pr)
@@ -95,7 +99,11 @@ func (c *Controller) tidyTree(ctx context.Context, t *Task, now time.Time) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
-	p.gitMu.Lock()
+	// Never a wait for gitMu: treeMu below is what every look at the task takes, and another task's checkout holds gitMu
+	// for minutes. The next sweep tries again.
+	if !p.gitMu.TryLock() {
+		return
+	}
 	err = c.fetchBranch(ctx, p, t.GitBase)
 	p.gitMu.Unlock()
 	if err != nil {
@@ -103,7 +111,9 @@ func (c *Controller) tidyTree(ctx context.Context, t *Task, now time.Time) {
 	}
 	t.treeMu.Lock()
 	defer t.treeMu.Unlock()
-	p.gitMu.Lock()
+	if noTreeTidy.Load() || !p.gitMu.TryLock() {
+		return
+	}
 	defer p.gitMu.Unlock()
 	if again, ok := finishedTree(t); !ok || again != pr {
 		return
@@ -115,7 +125,13 @@ func (c *Controller) tidyTree(ctx context.Context, t *Task, now time.Time) {
 		return
 	}
 	if err := c.treeIsPushed(ctx, p, t, st); err != nil {
-		t.logf("info", "Git: this task's copy of the files is kept: %v.", err)
+		t.mu.Lock()
+		said := t.treeKept
+		t.treeKept, t.treeKeptAt = err.Error(), now
+		t.mu.Unlock()
+		if said != err.Error() { // not at every sweep: the task's own log keeps only its newest lines
+			log.Printf("task %s: its copy of the files is kept: %v", t.ID, err)
+		}
 		return
 	}
 	// Saved before anything is removed: a controller that stops in the middle puts the files back when they are used.
@@ -200,6 +216,11 @@ func (c *Controller) restoreTree(ctx context.Context, t *Task) error {
 	defer t.treeMu.Unlock()
 	t.mu.Lock()
 	gone, deleted := t.TreeGone, t.deleted
+	// Also without the mark: an older version saves a task without it, and it would take the missing files for deleted.
+	if !gone && t.GitRound > 0 {
+		_, err := os.Stat(t.repoDir())
+		gone = errors.Is(err, fs.ErrNotExist)
+	}
 	if !gone && t.TreeMerged != "" && time.Since(t.TreeSince) > time.Hour {
 		t.TreeSince = time.Now()
 		t.saveLocked()
@@ -228,15 +249,48 @@ func (c *Controller) restoreTree(ctx context.Context, t *Task) error {
 	if err == nil {
 		_, err = c.taskGit(ctx, p, t, "reset", "--quiet", "--hard")
 	}
+	if err == nil {
+		flattenRepoLinks(t.repoDir())
+		t.mu.Lock()
+		t.TreeGone, t.TreeSince = false, time.Now()
+		// On disk before anything works in the files: a mark that stayed would check them out again over that work.
+		if err = t.saveErrLocked(); err != nil {
+			t.TreeGone = true
+		}
+		t.mu.Unlock()
+	}
 	if err != nil {
-		log.Printf("task %s: its copy of the files did not come back: %v", t.ID, explainErr(err))
+		t.mu.Lock()
+		said := t.treeErr
+		t.treeErr = err.Error()
+		t.mu.Unlock()
+		if said != err.Error() { // once on the task's page, not at every look
+			t.logf("warn", "Git: this task's copy of the files could not be made again: %v", explainErr(err))
+		}
 		return fmt.Errorf("this task's copy of the files could not be made again: %w", err)
 	}
-	flattenRepoLinks(t.repoDir())
-	t.mu.Lock()
-	t.TreeGone, t.TreeSince = false, time.Now()
-	t.saveLocked()
-	t.mu.Unlock()
+	return nil
+}
+
+// restoreAllTrees puts back every removed copy before the controller goes back to an older version, which would take
+// the missing files for deleted ones. It fails when a copy that git can still make did not come back.
+func (c *Controller) restoreAllTrees(ctx context.Context) error {
+	noTreeTidy.Store(true)
+	c.mu.Lock()
+	var tasks []*Task
+	for _, t := range c.tasks {
+		tasks = append(tasks, t)
+	}
+	c.mu.Unlock()
+	for _, t := range tasks {
+		err := c.restoreTree(ctx, t)
+		if p := c.getProject(t.ProjectID); err != nil && p != nil {
+			if _, serr := os.Stat(treeRecord(p, t)); serr == nil { // without git's record no version commits from it
+				noTreeTidy.Store(false)
+				return fmt.Errorf("task %s: %w", t.ID, err)
+			}
+		}
+	}
 	return nil
 }
 

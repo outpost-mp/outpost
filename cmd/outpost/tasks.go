@@ -268,7 +268,10 @@ type Task struct {
 
 	saveTimer *time.Timer // pending delayed save (saveSoonLocked)
 	treeMu    sync.Mutex  // the copy is being removed or made again; taken before gitMu and mu
-	zipMu     sync.Mutex  // one result.zip at a time (taskResultZip); taken before mu
+	// Why the copy was last kept and when, and why it last did not come back; mu, memory only.
+	treeKept, treeErr string
+	treeKeptAt        time.Time
+	zipMu             sync.Mutex // one result.zip at a time (taskResultZip); taken before mu
 	// shared is sharedNames of the plan sharedOf; under mu, never changed.
 	shared   map[string]bool
 	sharedOf *Plan
