@@ -235,7 +235,7 @@ $('thread').addEventListener('input', (e) => {
 
 function renderTask(t) {
   setHTML('tv-title', esc(t.title || firstWords(t.prompt)));
-  setHTML('tv-status', `${statusIcon(taskIconKey({ ...t, needs_you: (['awaiting_answers', 'awaiting_approval', 'paused_cap', 'interrupted'].includes(t.status) && !resuming(t)) || (t.status === 'done' && t.held) || (t.messages || []).some((m) => m.pending) }))}${esc(statusWord(t))}`);
+  setHTML('tv-status', `${statusIcon(taskIconKey({ ...t, needs_you: (['awaiting_answers', 'awaiting_approval', 'paused_cap', 'interrupted'].includes(t.status) && !resuming(t) && !t.project_paused) || (t.status === 'done' && t.held) || (t.messages || []).some((m) => m.pending) }))}${esc(statusWord(t))}`);
   $('tv-status').className = 'status-chip';
   setHTML('tv-git', t.pr ? prChip(t.pr, `Pull request from ${t.git_branch} to ${t.git_base}`) : '');
   setHTML('tv-spend', t.planner === 'claude' || t.planner === 'openrouter' || t.cost_usd > 0 ? spendMeter(t) : '');
@@ -827,6 +827,10 @@ function statusCard(t) {
         <div class="card-actions">${w.pr && /^https:\/\//.test(w.pr) ? `<a class="btn small primary" href="${esc(w.pr)}" target="_blank" rel="noopener">Open the pull request</a>` : ''}<button class="small" data-act="task-start-now" title="The two pull requests may then need a merge by hand">Start now</button></div></div>` };
     }
     case 'interrupted':
+      if (t.project_paused) {
+        return { key: 'tail-pjpause', cls: 'card-row', html: `<div class="card-msg"><div class="card-head">Paused with the project</div>
+        <p>Finished work is kept. It goes on when you resume <a href="#/projects/${esc(t.project_id)}">the project</a>.</p></div>` };
+      }
       if (resuming(t)) {
         const node = state && state.nodes.find((n) => 'node:' + n.id === t.planner);
         return { key: 'tail-resuming', cls: 'from-planner', html: `<div class="said thinking">The controller restarted. Picking up where it stopped as soon as ${node ? esc(nodeName(node)) : 'its node'} is back with its model loaded; finished subtasks are kept<span class="dots" aria-hidden="true"><i></i><i></i><i></i></span></div>` };

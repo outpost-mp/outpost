@@ -1260,7 +1260,8 @@ function chatToTask() {
 
 function chatPlaceholder() {
   const what = !chatProject ? 'Ask anything…' : chatIsThread() ? 'Reply in this thread…' : 'Ask, or say what you want done…';
-  $('chat-text').placeholder = what; // the key badge by Send says which key sends
+  const paused = chatProject && typeof projectById === 'function' && (projectById(chatProject) || {}).paused_at;
+  $('chat-text').placeholder = paused ? 'Paused: work waits for Resume' : what; // the key badge by Send says which key sends
   $('chat-key').textContent = chatCtrlSend() ? 'Ctrl+Enter' : 'Enter';
   $('chat-key').title = chatCtrlSend() ? 'Ctrl+Enter sends, Enter adds a line. Click to make Enter send instead.' : 'Enter sends, Shift+Enter adds a line. Click to require Ctrl+Enter instead.';
 }
