@@ -309,7 +309,8 @@ func (c *Controller) settledTarget(ctx context.Context, id, variant, cur string)
 		}
 	}
 	// A model that needs more than the settled build has takes the newest, unless that one has failed here.
-	if need, _ := ctx.Value(ctxMinBuildKey{}).(int); need > 0 && newest != "" && st.Failed[newest] == "" {
+	onIt, onKnown := llamaNumber(cur)
+	if need, _ := ctx.Value(ctxMinBuildKey{}).(int); need > 0 && newest != "" && st.Failed[newest] == "" && !(onKnown && onIt >= need && st.Failed[cur] == "") {
 		have, known := llamaNumber(target)
 		if can, ok := llamaNumber(newest); known && have < need && (!ok || can >= need) {
 			target = newest
@@ -456,6 +457,9 @@ func (c *Controller) proveTrialOnce(id string, silent *int) (done bool) {
 		}
 		if hb != nil && hb.Engine != "" {
 			return true // an attached server answers there, not this llama.cpp build: nothing to prove
+		}
+		if hb != nil && hb.NoPictures {
+			return true // a build that cannot read a projector is not proven by an answer to words
 		}
 		if hb != nil && hb.InferenceRdy && hb.LoadedModel != "" {
 			model, crashes = hb.LoadedModel, hb.ServerCrashes

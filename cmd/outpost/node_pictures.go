@@ -54,3 +54,20 @@ func pictureFailure(log string) string {
 func noPicturesNote(build, why string) string {
 	return fmt.Sprintf("This model runs without pictures: its picture part did not load on this node's llama.cpp %s (%s). A newer llama.cpp may read it.", build, strings.TrimSuffix(why, "."))
 }
+
+// notePictures and picturesKnownBad remember, until this program restarts, which llama.cpp could not read a model's
+// projector.
+func (l *llamaMgr) notePictures(model, build, why string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.noPics == nil {
+		l.noPics = map[string]string{}
+	}
+	l.noPics[model+"\x00"+build] = why
+}
+
+func (l *llamaMgr) picturesKnownBad(model, build string) string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.noPics[model+"\x00"+build]
+}

@@ -277,6 +277,7 @@ func (n *Node) fetchRest(ctx context.Context, urlPath, part string, h hash.Hash,
 // ---------- llama-server supervision ----------
 
 type llamaMgr struct {
+	noPics  map[string]string // model and llama.cpp build -> why its projector did not load there (node_pictures.go)
 	n       *Node
 	mu      sync.Mutex
 	newest  string    // model named by the newest ticket when it was a load ("" for any other request)
@@ -678,6 +679,11 @@ func (l *llamaMgr) loadWith(ml ModelLoad, want int, waiting bool) bool {
 		fail("model %s has no model file on this node: remove it in the node's details, then load it again", ml.Name)
 		return true
 	}
+	// A model that wakes for a waiting request does not try again a projector that this llama.cpp could not read.
+	if why := l.picturesKnownBad(ml.Name, rt.Build); waiting && ml.MMProj != "" && why != "" {
+		ml.MMProj, ml.noPictures = "", true
+		note = joinNotes(note, noPicturesNote(rt.Build, why))
+	}
 	sort.Strings(files) // split models: llama.cpp is given the first part
 	modelPath := filepath.Join(l.n.modelsDir(), ml.Name, files[0])
 	ml.DraftPath = ""
@@ -814,6 +820,28 @@ func (l *llamaMgr) loadWith(ml ModelLoad, want int, waiting bool) bool {
 		log.Printf("load %s: replaced by a newer request", ml.Name)
 		return false
 	}
+	// Only the picture part did not load: go on without it, and say so. Anything else that then fails is reported as itself.
+	if why := l.picturesFailed(ml, err); why != "" {
+		if epoch, ok = l.stopOwn(epoch); !ok { // first: its watch must not start it again while the files are checked
+			return false
+		}
+		if verr := l.n.verifyAfterFailure(ml.Name); verr != nil { // a damaged file is not a model without pictures
+			l.forgetProof(rt, ml)
+			fail("model %s did not start because its file on this node is damaged: %v. Load it again to copy a good one", ml.Name, verr)
+			return true
+		}
+		log.Printf("load %s: the picture part did not load (%s); loading without pictures", ml.Name, why)
+		l.notePictures(ml.Name, rt.Build, why)
+		note = joinNotes(note, noPicturesNote(rt.Build, why))
+		ml.MMProj, ml.noPictures, plain.MMProj, plain.noPictures = "", true, "", true
+		if beforeSplit != nil {
+			beforeSplit.MMProj, beforeSplit.noPictures = "", true
+		}
+		err = l.startAndWait(rt, ml, modelPath, op, epoch)
+		if errors.Is(err, errSuperseded) {
+			return false
+		}
+	}
 	if err != nil && ml.BigBatch && !errors.Is(err, errReadySlow) {
 		// First only the bigger batch: it is what needs more GPU memory.
 		log.Printf("load %s: did not start with prompt batches of %d (%v); trying again with llama.cpp's own", ml.Name, bigBatch, explainErr(err))
@@ -876,27 +904,6 @@ func (l *llamaMgr) loadWith(ml ModelLoad, want int, waiting bool) bool {
 			return false
 		}
 		err = terr
-	}
-	// Only the picture part did not load: the model runs without it, and the person is told.
-	if why := l.picturesFailed(ml, err); why != "" {
-		if verr := l.n.verifyAfterFailure(ml.Name); verr != nil { // a damaged file is not a model without pictures
-			l.forgetProof(rt, ml)
-			if _, ok := l.stopOwn(epoch); !ok {
-				return false
-			}
-			fail("model %s did not start because its file on this node is damaged: %v. Load it again to copy a good one", ml.Name, verr)
-			return true
-		}
-		log.Printf("load %s: the picture part did not load (%s); loading without pictures", ml.Name, why)
-		if epoch, ok = l.stopOwn(epoch); !ok {
-			return false
-		}
-		ml.MMProj, ml.noPictures = "", true
-		err = l.startAndWait(rt, ml, modelPath, op, epoch)
-		if errors.Is(err, errSuperseded) {
-			return false
-		}
-		note = joinNotes(note, noPicturesNote(rt.Build, why))
 	}
 	if err == nil && ml.pooled() {
 		done := l.beginCheck()

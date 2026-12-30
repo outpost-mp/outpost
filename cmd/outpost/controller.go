@@ -180,16 +180,17 @@ type JobRec struct {
 }
 
 type Controller struct {
-	pauseMu       sync.Mutex       // pausing and resuming a project, and holding its tasks (project_pause.go); taken before mu
-	holds         capHolds         // what paid calls under way may still cost (cap_hold.go)
-	began         time.Time        // when this run of the controller started (nodesBackWait); set once, before anything reads it
-	vllmUp        vllmUpdates      // newest vLLM version known (controller_vllm.go)
-	nodeGone      [2]time.Duration // tests only: grace and check interval for watchNodeGone (zero: the defaults)
-	conn          connStore        // outside MCP servers for chat (connectors.go)
-	mcp           ctlMCP           // connectors that are a program on a node (controller_mcp.go)
-	sshs          sshStore         // saved SSH servers (ssh_servers.go)
-	apis          apiStore         // saved web APIs for chat (http_apis.go)
-	v1State       v1StateStore     // stateful /v1/chat/completions (openai_state.go)
+	picFail       map[string]map[string]bool // model and llama.cpp build -> nodes where its pictures did not load (model_needs.go); guarded by mu
+	pauseMu       sync.Mutex                 // pausing and resuming a project, and holding its tasks (project_pause.go); taken before mu
+	holds         capHolds                   // what paid calls under way may still cost (cap_hold.go)
+	began         time.Time                  // when this run of the controller started (nodesBackWait); set once, before anything reads it
+	vllmUp        vllmUpdates                // newest vLLM version known (controller_vllm.go)
+	nodeGone      [2]time.Duration           // tests only: grace and check interval for watchNodeGone (zero: the defaults)
+	conn          connStore                  // outside MCP servers for chat (connectors.go)
+	mcp           ctlMCP                     // connectors that are a program on a node (controller_mcp.go)
+	sshs          sshStore                   // saved SSH servers (ssh_servers.go)
+	apis          apiStore                   // saved web APIs for chat (http_apis.go)
+	v1State       v1StateStore               // stateful /v1/chat/completions (openai_state.go)
 	mu            sync.Mutex
 	opWake        wakeup                                                                                           // fired when a node reports an operation's state (waitNodeOpState)
 	line          fairLine                                                                                         // everything that waits for a model slot, in turn (fairline.go)

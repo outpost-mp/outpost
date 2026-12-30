@@ -373,7 +373,7 @@ var nodeFieldGuards = []fieldGuardSet{
 			gOwn:      "rechecking last",
 			"yieldMu": "yield",
 			gMu: "newest srv port model opts asked ready readyAt hung busy served lastErr ended logTail gen oomAt noRoom epoch seq acted blind " +
-				"key fwds idleAfter lastUsed cold kv locked loading checking testing poolProofs failed collapses collapsing reloadedAt nonsense again againErr portTries telling",
+				"key fwds idleAfter lastUsed cold kv locked loading checking testing poolProofs failed collapses collapsing reloadedAt nonsense again againErr portTries telling noPics",
 		}),
 	},
 	{

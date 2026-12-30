@@ -490,6 +490,7 @@ func (c *Controller) handleNodeMessageLocked(nodeID string, env *Envelope, res *
 			hb.recv = time.Now()
 			c.noteRestLocked(nodeID, c.peekLiveLocked(nodeID).hb, &hb)
 			c.liveLocked(nodeID).hb = &hb
+			c.notePicturesLocked(nodeID, &hb)
 			if hb.InferenceRdy && hb.LoadedModel == c.peekLiveLocked(nodeID).loading {
 				c.loadingEndedLocked(nodeID)
 			}

@@ -21,6 +21,7 @@ import (
 
 func (c *Controller) handleListModels(w http.ResponseWriter, r *http.Request) {
 	admin := c.me(r).isAdmin()
+	c.lookUpCompat()
 	c.mu.Lock()
 	models := make([]*ModelRec, 0, len(c.models))
 	for _, m := range c.models {
@@ -496,7 +497,7 @@ func (c *Controller) handleReleaseModel(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if push {
-		if err := c.buildRefusal(id, name); err != nil {
+		if err := c.buildRefusal(r.Context(), id, name); err != nil {
 			writeJSON(w, 409, map[string]string{"error": err.Error()})
 			return
 		}

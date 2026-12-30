@@ -495,7 +495,7 @@ func (c *Controller) loadPipelineOn(ctx context.Context, id string, ml ModelLoad
 	if m.Format == modelFormatHF { // a Hugging Face folder model: vLLM, not llama.cpp (controller_vllm.go)
 		return c.loadVLLMPipeline(ctx, id, m, ml)
 	}
-	if err := c.buildRefusal(id, ml.Name); err != nil {
+	if err := c.buildRefusal(ctx, id, ml.Name); err != nil {
 		return err // before anything is downloaded
 	}
 	// 1. llama.cpp (one build across a pool, so the RPC protocol matches)

@@ -10,8 +10,10 @@ package main
 // pictures when only they fail (picturesFailed, node_llama.go).
 
 import (
+	"context"
 	"fmt"
 	"strings"
+	"time"
 )
 
 // archBuilds is the first llama.cpp build that loads a model of an architecture (general.architecture in the file). An
@@ -89,6 +91,34 @@ type llamaCeiling struct {
 
 func (l llamaCeiling) lacks(need int) bool { return l.n > 0 && need > l.n }
 
+// releaseListGood is how long a look at the llama.cpp releases is taken to still hold.
+const releaseListGood = 24 * time.Hour
+
+// lookUpCompat fetches the release list, when it is old and some node is on a compatible build, so that llamaCeiling has
+// something to go by. It does not wait. c.mu must not be held.
+func (c *Controller) lookUpCompat() {
+	c.mu.Lock()
+	any := false
+	for _, n := range c.nodes {
+		if n.Hello != nil {
+			v, _ := nodeVariant(n.Hello)
+			any = any || isCompatVariant(v)
+		}
+	}
+	c.mu.Unlock()
+	if !any || c.rtCache == nil {
+		return
+	}
+	go func() {
+		defer func() {
+			if p := recover(); p != nil { // running after a fault (crash.go)
+				defer crashAfterCleanup("lookUpCompat", p)()
+			}
+		}()
+		_, _ = c.latestReleases(context.Background(), false)
+	}()
+}
+
 // llamaCeilingLocked says how new a llama.cpp the node can get. A build held in Settings is that build. A node on one of
 // Outpost's compatible builds, which come out about once a week, can get the newest of those. Every other node gets the
 // newest release when a model needs it, so it has no limit; neither does one with builds from another repository, which
@@ -97,19 +127,31 @@ func (c *Controller) llamaCeilingLocked(n *NodeRec) llamaCeiling {
 	if n == nil || n.Hello == nil || (c.settings.LlamaRepo != "" && c.settings.LlamaRepo != llamaDefaultRepo) {
 		return llamaCeiling{}
 	}
-	if pin := c.settings.LlamaBuild; pin != "" {
+	variant, _ := nodeVariant(n.Hello)
+	pin := c.settings.LlamaBuild
+	// A compatible build is never published under a b number, so a node on one stays on its own build while such a
+	// number is held in Settings (compatPin).
+	if pin != "" && (!isCompatVariant(variant) || versionTagRe.MatchString(pin)) {
 		num, _ := llamaNumber(pin)
 		return llamaCeiling{num, pin}
 	}
-	variant, _ := nodeVariant(n.Hello)
 	if !isCompatVariant(variant) {
 		return llamaCeiling{}
 	}
 	tags := []string{n.Hello.Runtime.buildOn(variant)}
-	if rc := c.rtCache; rc != nil {
-		rc.mu.Lock()
-		newest, _, _, _ := newestAsset(rc.releases, variant)
-		rc.mu.Unlock()
+	if pin == "" {
+		// Without a list of the releases that is up to date, a newer one may be out: no limit is known.
+		newest := ""
+		if rc := c.rtCache; rc != nil {
+			rc.mu.Lock()
+			if time.Since(rc.checked) < releaseListGood {
+				newest, _, _, _ = newestAsset(rc.releases, variant)
+			}
+			rc.mu.Unlock()
+		}
+		if newest == "" {
+			return llamaCeiling{}
+		}
 		tags = append(tags, newest)
 	}
 	var top llamaCeiling
@@ -155,14 +197,24 @@ func (c *Controller) noteBuildsLocked(fits []NodeFit, name string) {
 		top := c.llamaCeilingLocked(c.nodes[f.NodeID])
 		if why := cannotLoadText(need, top); why != "" {
 			f.Fit, f.CanLoad, f.BuildNote = fitNo, false, why
-		} else {
+		} else if f.Fit != fitNo {
 			f.BuildNote = noPicturesText(need, top)
 		}
 	}
 }
 
 // buildRefusal is why a load of this model on this node is not started at all, or nil.
-func (c *Controller) buildRefusal(id, model string) error {
+func (c *Controller) buildRefusal(ctx context.Context, id, model string) error {
+	c.mu.Lock()
+	compat := false
+	if n := c.nodes[id]; n != nil && n.Hello != nil && c.llamaNeedLocked(model).load > 0 {
+		v, _ := nodeVariant(n.Hello)
+		compat = isCompatVariant(v)
+	}
+	c.mu.Unlock()
+	if compat && c.rtCache != nil {
+		_, _ = c.latestReleases(ctx, false) // a refusal is never made from an old list
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if why := cannotLoadText(c.llamaNeedLocked(model), c.llamaCeilingLocked(c.nodes[id])); why != "" {
@@ -171,8 +223,40 @@ func (c *Controller) buildRefusal(id, model string) error {
 	return nil
 }
 
-// noPicturesLocked says that the node runs this model without its picture part: it did not load there. c.mu must be held.
+// noPicturesLocked says that the node runs this model without its picture part, or did so before on the llama.cpp it has
+// now, or that two nodes on that llama.cpp did: asked again it would only fail again. c.mu must be held.
 func (c *Controller) noPicturesLocked(id, model string) bool {
-	hb := c.peekLiveLocked(id).hb
-	return hb != nil && hb.NoPictures && hb.LoadedModel == model
+	if hb := c.peekLiveLocked(id).hb; hb != nil && hb.NoPictures && hb.LoadedModel == model {
+		return true
+	}
+	seen := c.picFail[model+"\x00"+c.buildOfLocked(id)]
+	return seen[id] || len(seen) >= 2
+}
+
+// notePicturesLocked remembers a report of a model that runs without its pictures, until the controller restarts.
+func (c *Controller) notePicturesLocked(id string, hb *Heartbeat) {
+	if !hb.NoPictures || hb.LoadedModel == "" {
+		return
+	}
+	key := hb.LoadedModel + "\x00" + c.buildOfLocked(id)
+	if c.picFail == nil {
+		c.picFail = map[string]map[string]bool{}
+	}
+	if c.picFail[key] == nil {
+		c.picFail[key] = map[string]bool{}
+	}
+	c.picFail[key][id] = true
+}
+
+func (c *Controller) buildOfLocked(id string) string {
+	if n := c.nodes[id]; n != nil && n.Hello != nil && n.Hello.Runtime != nil {
+		return n.Hello.Runtime.Build
+	}
+	return ""
+}
+
+func (c *Controller) cameUpWithoutPictures(plan *chatLoadPlan) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.noPicturesLocked(plan.Node, plan.Model)
 }

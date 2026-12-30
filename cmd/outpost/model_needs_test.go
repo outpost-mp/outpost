@@ -48,7 +48,10 @@ func TestCatalogSaysWhichBuildItNeeds(t *testing.T) {
 }
 
 func TestLlamaCeilingAndNotes(t *testing.T) {
-	c := &Controller{}
+	c := &Controller{rtCache: &runtimeCache{checked: time.Now()}}
+	if err := json.Unmarshal([]byte(`[{"tag_name":"v1.2.0","assets":[{"name":"llama-v1.2.0-bin-ubuntu22-arm64.tar.gz"}]}]`), &c.rtCache.releases); err != nil {
+		t.Fatal(err)
+	}
 	h := &Hello{OS: "linux", Arch: "arm64", Glibc: "2.35", Runtime: &RuntimeInfo{Build: "v1.2.0"}}
 	variant, _ := nodeVariant(h)
 	if !isCompatVariant(variant) {
@@ -68,9 +71,13 @@ func TestLlamaCeilingAndNotes(t *testing.T) {
 	if cannotLoadText(big, top) == "" {
 		t.Error("v1.2.0 cannot load NemoChonk")
 	}
+	h.Runtime = nil // nothing installed yet: what it can get is the newest compatible build
+	if top := c.llamaCeilingLocked(n); top.n != 13368 {
+		t.Errorf("no llama.cpp yet: ceiling %+v", top)
+	}
+	h.Runtime = &RuntimeInfo{Build: "v1.2.0", Variant: variant}
 	for name, set := range map[string]func(){
 		"a version not known here": func() { h.Runtime.Build = "v1.9.0" },
-		"no llama.cpp yet":         func() { h.Runtime = nil },
 		"builds of another repository": func() {
 			c.settings.LlamaRepo = "example/llama.cpp"
 		},
@@ -81,8 +88,19 @@ func TestLlamaCeilingAndNotes(t *testing.T) {
 		}
 	}
 	c.settings.LlamaRepo, c.settings.LlamaBuild = "", "b10000"
-	if cannotLoadText(muse, c.llamaCeilingLocked(n)) == "" {
+	h.Runtime = &RuntimeInfo{Build: "v1.2.0", Variant: variant}
+	if top := c.llamaCeilingLocked(n); top.n != 13368 {
+		t.Errorf("a b number held in Settings leaves a compatible node on its build: %+v", top)
+	}
+	held := &NodeRec{Hello: &Hello{OS: "linux", Arch: "amd64", Glibc: "2.39"}}
+	if cannotLoadText(muse, c.llamaCeilingLocked(held)) == "" {
 		t.Error("a build held before the architecture cannot load it")
+	}
+	c.settings.LlamaBuild = ""
+	c.rtCache.checked = time.Time{}
+	h.Runtime = &RuntimeInfo{Build: "v1.0.0", Variant: variant}
+	if top := c.llamaCeilingLocked(n); top.n != 0 {
+		t.Errorf("without an up to date release list nothing is refused: %+v", top)
 	}
 	// An upstream node gets the newest release when a model needs it, however old its build is now.
 	c.settings.LlamaBuild = ""
@@ -103,6 +121,11 @@ func TestSettledTargetForAModelThatNeedsNewer(t *testing.T) {
 		ctx := context.Background()
 		if need > 0 {
 			ctx = wantAtLeastBuild(ctx, need)
+		}
+		if need == 13489 {
+			if got := c.settledTarget(ctx, "n1", "linux-x64-cpu", "b13500"); got != "b13500" {
+				t.Errorf("a node whose build is new enough keeps it: %s", got)
+			}
 		}
 		if got := c.settledTarget(ctx, "n1", "linux-x64-cpu", ""); got != want {
 			t.Errorf("a model that needs b%d: %s, want %s", need, got, want)

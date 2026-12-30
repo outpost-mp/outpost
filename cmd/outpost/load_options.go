@@ -103,8 +103,10 @@ func (c *Controller) loadOptionsTarget(id string, maxRecommended int, target flo
 		needs := c.llamaNeedLocked(o.Name)
 		if o.BuildNote = cannotLoadText(needs, top); o.BuildNote != "" {
 			o.Fit = fitNo
-		} else if o.BuildNote = noPicturesText(needs, top); o.BuildNote != "" {
-			o.Vision = false
+		} else if o.Fit != fitNo {
+			if o.BuildNote = noPicturesText(needs, top); o.BuildNote != "" {
+				o.Vision = false
+			}
 		}
 		opts = append(opts, o)
 	}
@@ -172,6 +174,7 @@ func loadGroupOrder(g string) int {
 // handleLoadOptions answers GET /api/nodes/{id}/load-options for the Load model dialog.
 func (c *Controller) handleLoadOptions(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	c.lookUpCompat()
 	var target float64
 	if v := r.URL.Query().Get("target_tps"); v != "" {
 		t, err := strconv.ParseFloat(v, 64)
