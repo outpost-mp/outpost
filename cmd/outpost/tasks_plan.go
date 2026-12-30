@@ -495,6 +495,15 @@ func autoApproveHold(t *Task, p *Plan) string {
 
 const fileOpsHold = "this plan deletes or renames files in the project: it "
 
+// clickHoldLocked is why only a person's click may start the plan, "" when there is no such reason: outside text was read
+// (HoldReason), or the owner owes an answer to the work (OpenAsk, for the first request). t.mu is held.
+func (t *Task) clickHoldLocked() string {
+	if t.HoldReason == "" && t.Round <= 1 {
+		return t.OpenAsk
+	}
+	return t.HoldReason
+}
+
 // joinHolds puts the reason that names the owner's words first. The general one about deleting files goes when that one
 // names every file already.
 func joinHolds(hold, owner string, p *Plan) string {

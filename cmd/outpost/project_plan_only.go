@@ -77,14 +77,31 @@ func (c *Controller) ownerAsksPlan(chatID string) bool {
 	}
 	ch.mu.Lock()
 	defer ch.mu.Unlock()
-	return asksForPlanIn(ch.Messages)
+	return asksForPlanIn(ch.Messages, c.planApproved)
 }
 
-func asksForPlanIn(msgs []ChatMsg) bool {
-	found := false
+// planApproved reports whether a person approved the plan of one of these tasks.
+func (c *Controller) planApproved(ids []string) bool {
+	return slices.ContainsFunc(ids, func(id string) bool {
+		t := c.getTask(id)
+		if t == nil {
+			return false
+		}
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		return t.Approved != nil && t.SelfStarted == 0
+	})
+}
+
+// asksForPlanIn: approved says whether a person approved the plan of one of the tasks.
+func asksForPlanIn(msgs []ChatMsg, approved func(tasks []string) bool) bool {
+	found, own := false, false // own: the project chat wrote by itself after this
 	for i := len(msgs) - 1; i >= 0; i-- {
 		m := msgs[i]
 		if m.Role != "user" {
+			if own && len(m.Tasks) > 0 && approved(m.Tasks) {
+				return false // they saw the plan they asked for and had it built
+			}
 			if found && m.Known == nil && m.Heard == nil && !asksBack(m.Text) {
 				return false // answered: what is before it is another request
 			}
@@ -94,21 +111,26 @@ func asksForPlanIn(msgs []ChatMsg) bool {
 			continue // a report is no new request: the one before it still stands
 		}
 		if m.From != "" && len(m.Fwd) == 0 && i > 0 {
+			own = true
 			continue // nor is what the project chat says by itself
 		}
 		found = true
-		texts := []string{m.Text}
+		type said struct {
+			text string
+			goes bool // it may say to go ahead
+		}
+		texts := []said{{m.Text, true}}
 		if m.From != "" {
 			texts = nil
 			for _, f := range m.Fwd {
-				texts = append(texts, f.Text)
+				texts = append(texts, said{f.Text, f.Typed})
 			}
 		}
 		for _, s := range slices.Backward(texts) { // the newest decides: "Go ahead" after "don't build it yet"
-			if asksForPlan(s) {
+			if asksForPlan(s.text) {
 				return true
 			}
-			if goAheadRe.MatchString(s) {
+			if s.goes && goAheadRe.MatchString(s.text) {
 				return false
 			}
 		}

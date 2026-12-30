@@ -301,7 +301,7 @@ func (told ownerSays) unaskedDeletes(repo string, p *Plan) (files []string, any 
 		del = p.Delete
 	}
 	for _, f := range del {
-		if !slices.ContainsFunc(told.all, func(l ownerLine) bool { return l.typed && asksToDelete(l.text, f) }) {
+		if !slices.ContainsFunc(told.all, func(l ownerLine) bool { return l.typed && asksToDelete(l.text, shortRel(f)) }) {
 			files = append(files, shortRel(f))
 		}
 	}

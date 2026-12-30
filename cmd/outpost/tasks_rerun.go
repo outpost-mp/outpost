@@ -321,7 +321,7 @@ func (c *Controller) handleEditPlan(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 409, map[string]string{"error": "the task changed; try again"})
 		return
 	}
-	if pending && req.Run && t.HoldReason != "" && heldBlocked {
+	if pending && req.Run && t.clickHoldLocked() != "" && heldBlocked {
 		// "Edit plan and run" approves the plan, so the hold counts here as it does in approvePlan.
 		// Refused before anything changes.
 		t.mu.Unlock()

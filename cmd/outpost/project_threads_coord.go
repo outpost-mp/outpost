@@ -249,7 +249,7 @@ func (c *Controller) sendToThreads(p *Project, parentID, uid string, sends []toT
 		}
 		if len(msg.Fwd) == 0 {
 			th.mu.Lock()
-			open := openQuestion(th.Messages, threadWork{}) != ""
+			open := openQuestion(nil, convo{msgs: th.Messages}, threadWork{}) != ""
 			th.mu.Unlock()
 			if open {
 				msg.addNote(notAnsweredNote)

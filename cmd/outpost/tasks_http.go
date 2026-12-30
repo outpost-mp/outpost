@@ -875,7 +875,7 @@ func (c *Controller) approvePlan(t *Task, o approveOpts) (int, string) {
 		t.mu.Unlock()
 		return 409, "this task is not waiting for approval"
 	}
-	if t.HoldReason != "" && o.HeldBlocked {
+	if t.clickHoldLocked() != "" && o.HeldBlocked {
 		// The hold asks for a person: a script with an ordinary token must not click it away.
 		t.mu.Unlock()
 		return 403, heldPlanRefusal
