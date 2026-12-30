@@ -221,9 +221,12 @@ document.addEventListener('click', (e) => {
 document.addEventListener('keydown', (e) => {
   if (!fv.el || loginFor !== null) return; // under the sign-in page it takes no keys
   if (e.altKey || e.ctrlKey || e.metaKey) return; // the browser's own: Alt+← is Back
+  if (composing(e)) return; // the Esc or arrow of an input method
   const out = fv.side && !fv.el.contains(e.target) && e.target !== document.body; // beside a thread the rest of the page keeps its keys
   if (out && e.key !== 'Escape' || e.target.classList.contains('fv-find') && e.key !== 'Escape' && e.key !== 'Tab') return;
-  if (out && document.querySelector('.overlay:not(.hidden), .menu[open], .ctx-menu:not(.hidden)')) return;
+  // Beside a thread, whatever is open over the page takes Esc first: a dialog, a menu, the / list, the help card.
+  if (fv.side && !fv.el.contains(e.target) && (document.querySelector('.overlay:not(.hidden), .menu[open], .ctx-menu:not(.hidden), #chat-cmd-menu:not(.hidden), #chat-plus-menu:not(.hidden), #chat-ctx, #cn-pop')
+    || e.target.id === 'chat-text' && $('chat-cmd').firstChild)) return;
   if (e.key === 'Escape') { e.preventDefault(); fvClose(); }
   else if (e.key === 'ArrowLeft' && !/^(VIDEO|AUDIO)$/.test(document.activeElement && document.activeElement.tagName)) fvStep(-1);
   else if (e.key === 'ArrowRight' && !/^(VIDEO|AUDIO)$/.test(document.activeElement && document.activeElement.tagName)) fvStep(1);

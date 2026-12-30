@@ -1183,11 +1183,24 @@ function renderPoolPreview() {
   }).join('');
   el.innerHTML = `<table class="mini"><thead><tr><th>Node</th><th>Holds</th><th>Link to ${esc(nodeName(n))}</th></tr></thead><tbody>${rows}</tbody></table>
     ${slow ? `<div class="note warn u6">Pooling adds memory, not speed. The link to ${esc(nodeName(slow.x))} is ${linkSpeed(slow.l.mbps)} with ${slow.l.rtt_ms.toFixed(1)} ms delay, so loading will be slow and every word waits on the network. Leave it out, or use a faster connection.</div>` : ''}
-    <div class="u6"><button type="button" class="small" id="pool-test-links">${missing ? 'Test links' : 'Test again'}</button> <span class="sub">Measured over the file-sharing port, 32 MB per link.</span></div>`;
-  $('pool-test-links').onclick = async () => {
-    try { await post('/api/links/test', { pairs: helpers.map((x) => ({ from: n.id, to: x.id })) }); toast('Testing links…'); } catch (e) { toast(e.message); return; }
-    const t = setInterval(async () => { await fetchPoolLinks(); try { if (!(await api('/api/links')).running) clearInterval(t); } catch (e) { clearInterval(t); } }, 1500);
-  };
+    <div class="u6"><button type="button" class="small" id="pool-test-links"${linkTesting ? ' disabled' : ''}>${missing ? 'Test links' : 'Test again'}</button> <span class="sub">Measured over the file-sharing port, 32 MB per link.</span></div>`;
+  $('pool-test-links').onclick = () => testLinks(helpers.map((x) => ({ from: n.id, to: x.id })));
+}
+// One test and one poller at a time, for as long as the dialog is open. The preview is drawn again by each answer, so
+// the button reads linkTesting.
+let linkTesting = false;
+async function testLinks(pairs) {
+  if (linkTesting) return;
+  linkTesting = true; renderPoolPreview();
+  try {
+    await post('/api/links/test', { pairs });
+    toast('Testing links…');
+    do {
+      await new Promise((r) => setTimeout(r, 1500));
+      if ($('modal-load').classList.contains('hidden')) break;
+      await fetchPoolLinks();
+    } while ((await api('/api/links')).running);
+  } catch (e) { toast(e.message); } finally { linkTesting = false; renderPoolPreview(); }
 }
 // Memory available to a load on node n, including ticked pool helpers.
 function loadMem(n) {
