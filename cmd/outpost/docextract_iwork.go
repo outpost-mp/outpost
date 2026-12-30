@@ -401,9 +401,9 @@ func (d *iwaDoc) tableText(o iwaObj) (name string, text string) {
 		}
 		d.seen[id] = true
 		rows := map[int]string{}
-		last := -1
+		last, kept := -1, 0
 		pbEach(t.msg, func(num int, v uint64, f []byte) {
-			if num != 5 {
+			if num != 5 || kept > 2*maxDocText { // rows are kept until the tile ends: no more of them than can be written
 				return
 			}
 			var idx int
@@ -430,7 +430,8 @@ func (d *iwaDoc) tableText(o iwaObj) (name string, text string) {
 				return
 			}
 			var cells []string
-			for c := 0; c < len(offs)/2 && c < iwaMaxCols; c++ {
+			rowBytes := 0 // every cell of a row can point at one long text
+			for c := 0; c < len(offs)/2 && c < iwaMaxCols && rowBytes <= maxDocText; c++ {
 				off := int(binary.LittleEndian.Uint16(offs[2*c:]))
 				if off == 0xFFFF {
 					continue
@@ -446,8 +447,10 @@ func (d *iwaDoc) tableText(o iwaObj) (name string, text string) {
 					cells = append(cells, "")
 				}
 				cells = append(cells, s)
+				rowBytes += len(s) + 1
 			}
 			if len(cells) > 0 {
+				kept += rowBytes // also for a row number given twice: each costs its join
 				rows[idx] = strings.Join(cells, "\t")
 				last = max(last, idx)
 			}

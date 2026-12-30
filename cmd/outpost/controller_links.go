@@ -9,8 +9,10 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -124,6 +126,7 @@ func (c *Controller) testLink(from, to string) *LinkRec {
 	if c.links.recs == nil {
 		c.links.recs = map[string]*LinkRec{}
 	}
+	maps.DeleteFunc(c.links.recs, func(_ string, old *LinkRec) bool { return time.Since(old.At) >= linkFreshFor }) // no longer shown
 	c.links.recs[from+"|"+to] = rec
 	c.links.mu.Unlock()
 	return rec
@@ -166,6 +169,13 @@ func (c *Controller) handleLinkTest(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(req.Pairs) == 0 {
 		writeJSON(w, 409, map[string]string{"error": "Need at least two online nodes that share files."})
+		return
+	}
+	c.mu.Lock()
+	unknown := slices.ContainsFunc(req.Pairs, func(p linkPair) bool { return c.nodes[p.From] == nil || c.nodes[p.To] == nil })
+	c.mu.Unlock()
+	if unknown {
+		writeJSON(w, 404, map[string]string{"error": gone("node")})
 		return
 	}
 	c.links.mu.Lock()

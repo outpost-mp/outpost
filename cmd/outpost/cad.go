@@ -716,7 +716,26 @@ func cadApplyOverrides(code string, defs map[string]string) string {
 	return strings.Join(lines, "\n")
 }
 
+// cadDropIfDeleted removes what was just written for a model that was deleted meanwhile. Writing needs no lock then:
+// a delete that comes after this look removes the folder itself.
+func (c *Controller) cadDropIfDeleted(rec *CadRec) {
+	if p := recover(); p != nil { // running after a fault (crash.go)
+		defer crashAfterCleanup("cadDropIfDeleted", p)()
+	}
+	dir := filepath.Join(c.cadDir(), rec.ID)
+	c.cad.mu.Lock()
+	deleted := c.cad.recs[rec.ID] != rec
+	if deleted {
+		forgetUnsaved(dir)
+	}
+	c.cad.mu.Unlock()
+	if deleted {
+		removeForGood(dir)
+	}
+}
+
 func (c *Controller) cadSaveCode(rec *CadRec, code string, params []CadParam, defs map[string]string) error {
+	defer c.cadDropIfDeleted(rec)
 	dir := filepath.Join(c.cadDir(), rec.ID)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
@@ -734,6 +753,7 @@ func (c *Controller) cadSaveResult(rec *CadRec, code string, stl []byte, newCode
 	if err != nil {
 		return err
 	}
+	defer c.cadDropIfDeleted(rec)
 	dir := filepath.Join(c.cadDir(), rec.ID)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err

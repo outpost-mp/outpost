@@ -109,7 +109,9 @@ func (a *agentRun) browse(ctx context.Context, target string, actions any) strin
 	}
 	argv := []string{}
 	if strings.Contains(target, "://") {
+		t.mu.Lock()
 		plan := t.Plan
+		t.mu.Unlock()
 		if plan == nil || plan.PreviewCommand == "" || !localURL(plan.PreviewURL) {
 			return "error: this task has no preview command, so only project files can be opened. Use a file target such as index.html."
 		}

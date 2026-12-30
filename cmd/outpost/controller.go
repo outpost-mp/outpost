@@ -25,10 +25,11 @@ import (
 var webFS = outpost.WebFS
 
 const (
-	maxJobOutputBytes = 1 << 20 // per job, kept on the controller for the UI
-	maxJobsKept       = 200
-	joinTokenTTL      = time.Hour
-	heartbeatSeconds  = 10
+	maxJobOutputBytes  = 1 << 20 // per job, kept on the controller for the UI
+	maxJobOutputChunks = 1 << 16 // and in how many pieces: each costs memory of its own
+	maxJobsKept        = 200
+	joinTokenTTL       = time.Hour
+	heartbeatSeconds   = 10
 )
 
 type NodeRec struct {

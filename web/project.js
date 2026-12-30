@@ -1091,12 +1091,56 @@ function pjModelOptions(own) {
 }
 
 let pjSetWas = null; // what the settings dialog showed when it was opened
+// The sections of the dialog, and which section each field sits in (for the dot that marks unsaved changes).
+const PJ_SECS = [['general', 'General'], ['repo', 'Repository'], ['models', 'Models &amp; spending'], ['checks', 'Checks'], ['nodes', 'Nodes &amp; permissions']];
+const PJ_SEC_OF = { name: 'general', instructions: 'general', git_push: 'repo', git_pr: 'repo', git_tasks: 'repo', git_base: 'repo', git_token: 'repo', git_ssh_key: 'repo', ci_api: 'repo', ci_repo: 'repo', planner: 'models', claude_model: 'models', monthly_cap_usd: 'models', setup_command: 'checks', format_command: 'checks', test_command: 'checks', fix_rounds: 'checks', test_minutes: 'checks', review: 'checks', node_label: 'nodes', agent_commands: 'nodes' };
 function pjSetFields(id) {
   const f = (k) => $('pj-set-body').querySelector(`[data-pf=${k}]`);
   const o = { instructions: $('pj-edit-instr').value, review: f('review').checked, fix_rounds: +f('fix_rounds').value, test_minutes: +f('test_minutes').value, node_label: f('node_label').value };
   if (f('git_push')) { o.git_push = f('git_push').checked; o.git_pr = f('git_pr').checked; o.git_tasks = f('git_tasks').checked; o.git_base = f('git_base').value.trim(); o.git_token = f('git_token').value.trim(); }
+  if (f('git_ssh_key')) o.git_ssh_key = f('git_ssh_key').value.trim();
+  if (f('ci_api')) { o.ci_api = f('ci_api').value; o.ci_repo = f('ci_repo').value.trim(); } // drawn once the controller has answered (ciserver.js)
   if (pjIsOwner(projectById(id) || {})) Object.assign(o, { name: $('pj-edit-name').value.trim(), planner: f('planner').value, claude_model: f('claude_model').value, monthly_cap_usd: +f('monthly_cap_usd').value || 0, setup_command: f('setup_command').value, test_command: f('test_command').value, format_command: f('format_command').value, agent_commands: f('agent_commands').value });
   return o;
+}
+// Marks the sections that hold something not saved yet, and names them beside Save.
+function pjSetMarks(id) {
+  if (!pjSetWas || pjSetWas.id !== id || !$('pj-set-note')) return;
+  const changed = new Set(Object.entries(pjSetFields(id)).filter(([k, v]) => v !== pjSetWas[k]).map(([k]) => PJ_SEC_OF[k]));
+  $('pj-set-body').querySelectorAll('[data-psec]').forEach((b) => b.classList.toggle('chg', changed.has(b.dataset.psec)));
+  const names = PJ_SECS.filter(([k]) => changed.has(k)).map(([, t]) => t);
+  setHTML('pj-set-note', names.length ? 'Unsaved changes in ' + names.join(', ') : '');
+}
+function pjSetSection(sec) {
+  const body = $('pj-set-body');
+  if (!body.querySelector(`[data-psec=${sec}]`)) sec = 'general';
+  body.querySelectorAll('[data-psec]').forEach((b) => { if (b.dataset.psec === sec) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
+  body.querySelectorAll('[data-sec]').forEach((d) => d.classList.toggle('hidden', d.dataset.sec !== sec));
+  body.querySelector('.pset-body').scrollTop = 0;
+}
+// A saved token or key is never shown: its row says that there is one, and Replace opens an empty box.
+// Remove puts "-" in the box, which the controller takes as "forget it" when the dialog is saved.
+function pjSecret(k, id, label, saved, box) {
+  return `<label>${label}</label>${saved ? `<div class="pset-saved" data-secret="${k}"><span class="pset-said">One is saved, encrypted. It is never shown again.</span><button type="button" data-sdo="replace">Replace…</button><button type="button" class="danger" data-sdo="remove">Remove</button><button type="button" class="hidden" data-sdo="undo">Keep it</button></div>` : ''}<div class="${saved ? 'hidden' : ''}" data-secret-box="${k}">${box}</div>`;
+}
+function pjWireSecrets(id) {
+  $('pj-set-body').querySelectorAll('[data-secret]').forEach((row) => {
+    const k = row.dataset.secret, wrap = $('pj-set-body').querySelector(`[data-secret-box=${k}]`), input = wrap.querySelector('[data-pf]');
+    const q = (w) => row.querySelector(`[data-sdo=${w}]`), said = row.querySelector('.pset-said'), was = said.textContent;
+    const set = (mode) => {
+      input.value = mode === 'remove' ? '-' : '';
+      wrap.classList.toggle('hidden', mode !== 'replace');
+      q('replace').classList.toggle('hidden', mode !== '');
+      q('remove').classList.toggle('hidden', mode !== '');
+      q('undo').classList.toggle('hidden', mode === '');
+      said.textContent = mode === 'remove' ? 'It will be removed when you save. Whatever needs it stops working.' : mode === 'replace' ? 'The saved one is replaced when you save.' : was;
+      if (mode === 'replace') input.focus(); else q(mode ? 'undo' : 'replace').focus();
+      pjSetMarks(id);
+    };
+    q('replace').onclick = () => set('replace');
+    q('remove').onclick = () => set('remove');
+    q('undo').onclick = () => set('');
+  });
 }
 const pjSetDirty = (id) => !!pjSetWas && pjSetWas.id === id && Object.entries(pjSetFields(id)).some(([k, v]) => v !== pjSetWas[k]);
 const PJ_RULES_MAX = 8000; // the controller cuts the rest off (maxInstructions)
@@ -1113,71 +1157,77 @@ async function pjSuggestCommands(id, setup, test, line) {
   line.classList.remove('hidden');
 }
 
-function openPjSettings(id = pageArg, focus) {
+function openPjSettings(id = pageArg, focus, section) {
   const p = projectById(id); if (!p) return;
   if (!pjCanEdit(p)) { toast('You can use this project but not change it. Ask its owner for edit access.', 4000); return; }
-  const sel = (k, opts, cur, word, dflt) => `<select data-pf="${k}" data-id="${esc(p.id)}">${opts.map((v) => `<option value="${v}" ${(cur || 0) === v ? 'selected' : ''}>${v ? word(v) : 'Default (' + word(dflt) + ')'}</option>`).join('')}</select>`;
-  const ownerOnly = pjIsOwner(p) ? '' : 'readonly title="Only the owner can change the commands that run on the nodes"';
-  $('pj-set-body')._h = null; // the same HTML as last time would be skipped, and what was typed before a Cancel would still be there
-  setHTML('pj-set-body', `<label for="pj-edit-name">Name</label><input id="pj-edit-name" maxlength="120" value="${esc(p.name)}" ${pjIsOwner(p) ? '' : 'readonly title="Only the owner can rename the project"'}>
-    <label for="pj-edit-instr">Project instructions</label>
-    <p class="hint">Standing rules for every task in this project, added after the ones in Settings (and before an <code>OUTPOST.md</code>, <code>AGENTS.md</code> or <code>CLAUDE.md</code> in the files).</p>
-    <textarea id="pj-edit-instr" rows="6" spellcheck="false" placeholder="For example: Tests use pytest. Keep Python 3.9 compatible.">${esc(p.instructions || '')}</textarea>
+  const own = pjIsOwner(p), pid = esc(p.id);
+  const sel = (k, opts, cur, word, dflt) => `<select id="pj-set-${k}" data-pf="${k}" data-id="${pid}">${opts.map((v) => `<option value="${v}" ${(cur || 0) === v ? 'selected' : ''}>${v ? word(v) : 'Default (' + word(dflt) + ')'}</option>`).join('')}</select>`;
+  const ownerOnly = own ? '' : 'readonly title="Only the owner can change the commands that run on the nodes"';
+  const tick = (k, on, title, hint) => `<label class="toggle pset-tick"><input type="checkbox" data-pf="${k}" data-id="${pid}" ${on ? 'checked' : ''}><span><b>${title}</b>${hint}</span></label>`;
+  const cmd = (k, label, cur, ph, hint) => `<label for="pj-set-${k}">${label}</label><input id="pj-set-${k}" data-pf="${k}" data-id="${pid}" value="${esc(cur || '')}" ${ownerOnly} placeholder="${ph}" autocomplete="off" spellcheck="false">${hint}`;
+  const ssh = !!p.git_url && !/^https?:/i.test(p.git_url);
+  const general = `<label for="pj-edit-name">Name</label><input id="pj-edit-name" maxlength="120" value="${esc(p.name)}" ${own ? '' : 'readonly title="Only the owner can rename the project"'}>
+    <label for="pj-edit-instr">Instructions</label>
+    <p class="hint">Standing rules for every task and chat in this project, added after the ones in Settings and before an <code>OUTPOST.md</code>, <code>AGENTS.md</code> or <code>CLAUDE.md</code> in the files.</p>
+    <textarea id="pj-edit-instr" rows="12" spellcheck="false" placeholder="For example: Tests use pytest. Keep Python 3.9 compatible.">${esc(p.instructions || '')}</textarea>
     <div class="draft-row"><button type="button" class="small" id="pj-edit-draft" title="The project's planner reads the files and writes a first draft here. Nothing is saved until you press Save.">Draft from the files</button><span class="hint" id="pj-edit-draft-note"></span></div>
-    ${(p.suggestions || []).map((s) => `<div class="note u6 nv-note"><span class="nv-grow"><b>Suggested after a failed task:</b> ${esc(s.text)} <span class="muted">(${esc(s.task_title || '')})</span></span><button class="small primary" data-act="project-suggest" data-id="${esc(p.id)}" data-sid="${esc(s.id)}" data-do="add">Add to instructions</button><button class="small" data-act="project-suggest" data-id="${esc(p.id)}" data-sid="${esc(s.id)}" data-do="dismiss">Dismiss</button></div>`).join('')}
-    ${p.git_url && pjIsOwner(p) ? `<h4 class="pj-h4">Git</h4><p class="hint"><code>${esc(p.git_url)}</code> → ${p.git_tasks ? 'a branch for each task' : `branch <code>${esc(p.git_branch)}</code>`}${p.last_push ? ' · last push ' + ago(p.last_push) : ''}${p.last_pr ? ` · <a href="${esc(p.last_pr)}" target="_blank" rel="noopener">last pull request</a>` : ''}</p>
-    <label for="pj-set-token">Access token <span class="hint">(${p.git_token_set ? 'one is saved, encrypted; paste another to replace it' : 'none saved; needed to push and to open pull requests, stored encrypted'})</span></label><input id="pj-set-token" type="password" data-pf="git_token" data-id="${esc(p.id)}" placeholder="${p.git_token_set ? 'leave empty to keep the saved token' : ''}" autocomplete="off">
-    <p class="hint tok-help" id="pj-set-token-help"></p>
-    <label for="pj-set-base">Base branch <span class="hint">(work starts from it and pull requests go to it; empty = the repository's default branch)</span></label><input id="pj-set-base" data-pf="git_base" data-id="${esc(p.id)}" value="${esc(p.git_base || '')}" placeholder="the repository's default branch" autocomplete="off" spellcheck="false">
-    <label class="toggle"><input type="checkbox" data-pf="git_push" data-id="${esc(p.id)}" ${p.git_push ? 'checked' : ''}> push each finished round to the branch</label>
-    <label class="toggle"><input type="checkbox" data-pf="git_pr" data-id="${esc(p.id)}" ${p.git_pr ? 'checked' : ''}> also open a pull request (GitHub, GitLab, Gitea or Forgejo; needs an HTTPS token)</label>
-    <label class="toggle"><input type="checkbox" data-pf="git_tasks" data-id="${esc(p.id)}" ${p.git_tasks ? 'checked' : ''}> give each task its own branch from the newest base branch, so tasks can work at the same time</label>
-` : ''}
-    ${!p.git_url && pjIsOwner(p) ? `<h4 class="pj-h4">Git</h4><p class="hint">Not connected to a repository. <button type="button" class="link-btn" data-act="project-git-show" data-id="${esc(p.id)}">Connect a git repository…</button></p>
-    <div class="hidden" data-cg="${esc(p.id)}">
-      <p class="hint">The repository is cloned, and this project's current files are laid over it as changes on the working branch. Nothing is pushed until you turn that on.</p>
-      <label>Git URL <span class="hint">(https://… or ssh://… or git@host:path)</span></label><input data-pf="cg_url" data-id="${esc(p.id)}" placeholder="https://github.com/me/repo.git" autocomplete="off">
-      <label>Base branch <span class="hint">(work starts from it and pull requests go to it; empty = the repository's default branch)</span></label><input data-pf="cg_base" data-id="${esc(p.id)}" placeholder="for example dev" autocomplete="off" spellcheck="false">
-      <label>Branch to commit to <span class="hint">(made from the base branch if missing; default outpost)</span></label><input data-pf="cg_branch" data-id="${esc(p.id)}" placeholder="outpost">
-      <label>Access token <span class="hint">(for an HTTPS address; stored encrypted)</span></label><input data-pf="cg_token" data-id="${esc(p.id)}" type="password" autocomplete="off">
+    ${(p.suggestions || []).map((s) => `<div class="note u6 nv-note"><span class="nv-grow"><b>Suggested after a failed task:</b> ${esc(s.text)} <span class="muted">(${esc(s.task_title || '')})</span></span><button class="small primary" data-act="project-suggest" data-id="${pid}" data-sid="${esc(s.id)}" data-do="add">Add to instructions</button><button class="small" data-act="project-suggest" data-id="${pid}" data-sid="${esc(s.id)}" data-do="dismiss">Dismiss</button></div>`).join('')}
+    ${own ? `<div class="pset-danger"><p class="hint">Deletes the project with its tasks, chat and files. A git remote is not touched.</p><button type="button" class="danger" data-act="project-delete" data-id="${pid}">Delete project…</button></div>` : ''}`;
+  const repo = !own ? '' : p.git_url ? `<div class="pset-repo"><code>${esc(p.git_url)}</code><p class="hint">${p.git_tasks ? 'A branch for each task' : `Commits go to branch <code>${esc(p.git_branch)}</code>`}${p.last_push ? ' · last push ' + ago(p.last_push) : ''}${p.last_pr ? ` · <a href="${esc(p.last_pr)}" target="_blank" rel="noopener">last pull request</a>` : ''}</p></div>
+    ${pjSecret('git_token', p.id, 'Access token', p.git_token_set, `<input id="pj-set-token" type="password" data-pf="git_token" data-id="${pid}" aria-label="Access token" placeholder="paste a token" autocomplete="off"><p class="hint">Needed to push and to open pull requests. Stored encrypted.</p><p class="hint tok-help" id="pj-set-token-help"></p>`)}
+    ${ssh ? pjSecret('git_ssh_key', p.id, 'SSH private key', p.git_ssh_key_set, `<textarea rows="3" data-pf="git_ssh_key" data-id="${pid}" aria-label="SSH private key" autocomplete="off" spellcheck="false"></textarea>`) : ''}
+    <label for="pj-set-base">Base branch</label><input id="pj-set-base" data-pf="git_base" data-id="${pid}" value="${esc(p.git_base || '')}" placeholder="the repository's default branch" autocomplete="off" spellcheck="false"><p class="hint">Work starts from it and pull requests go to it. Empty means the repository's default branch.</p>
+    <h4>When a task finishes</h4>
+    ${tick('git_push', p.git_push, 'Push the work', 'Each finished round is committed and pushed to the server.')}
+    ${tick('git_pr', p.git_pr, 'Open a pull request', 'GitHub, GitLab, Gitea or Forgejo. Needs an access token.')}
+    ${tick('git_tasks', p.git_tasks, 'Give each task its own branch', 'Starts from the newest base branch, so tasks can work at the same time.')}`
+    : `<p class="hint pset-top">Not connected to a repository. Connecting clones it and lays this project's files over it as changes. Nothing is pushed until you turn that on.</p>
+    <div data-cg="${pid}">
+      <label>Git URL <span class="hint">(https://… or ssh://… or git@host:path)</span></label><input data-pf="cg_url" data-id="${pid}" placeholder="https://github.com/me/repo.git" autocomplete="off">
+      <label>Base branch <span class="hint">(work starts from it and pull requests go to it; empty = the repository's default branch)</span></label><input data-pf="cg_base" data-id="${pid}" placeholder="for example dev" autocomplete="off" spellcheck="false">
+      <label>Branch to commit to <span class="hint">(made from the base branch if missing; default outpost)</span></label><input data-pf="cg_branch" data-id="${pid}" placeholder="outpost">
+      <label>Access token <span class="hint">(for an HTTPS address; stored encrypted)</span></label><input data-pf="cg_token" data-id="${pid}" type="password" autocomplete="off">
       <p class="hint tok-help" data-pf="cg_help"></p>
-      <label>or SSH private key <span class="hint">(optional; stored encrypted)</span></label><textarea rows="3" data-pf="cg_key" data-id="${esc(p.id)}" autocomplete="off"></textarea>
-      <label class="toggle"><input type="checkbox" data-pf="cg_push" data-id="${esc(p.id)}"> push each finished round to the branch</label>
-      <label class="toggle"><input type="checkbox" data-pf="cg_pr" data-id="${esc(p.id)}"> also open a pull request (GitHub, GitLab, Gitea or Forgejo; needs an HTTPS token)</label>
-      <label class="toggle"><input type="checkbox" data-pf="cg_tasks" data-id="${esc(p.id)}"> give each task its own branch from the newest base branch, so tasks can work at the same time</label>
-      <p><button type="button" class="small primary" data-act="project-git-connect" data-id="${esc(p.id)}">Connect repository</button></p>
-    </div>` : ''}
-    <h4 class="pj-h4">Task defaults</h4><p class="hint">Defaults for tasks started in <b>${esc(p.name)}</b>. A task's own options still win.</p>
-    <div class="row2"><div><label for="pj-set-planner">Planner <span class="hint">(plans tasks and answers the project chat)</span></label>
-    <select id="pj-set-planner" data-pf="planner" data-id="${esc(p.id)}" ${pjIsOwner(p) ? '' : 'disabled title="Only the owner can change the planner"'}><option value="">Default planner (set in Settings → Tasks)</option>${plannerOptions(p.planner || '__none__')}</select></div>
-    <div><label for="pj-set-model">Claude model <span class="hint">(when Claude plans or answers)</span></label>
-    <select id="pj-set-model" data-pf="claude_model" data-id="${esc(p.id)}" ${pjIsOwner(p) ? '' : 'disabled title="Only the owner can change the Claude model"'}>${pjModelOptions(p.claude_model || '')}</select></div></div>
-    ${pjIsOwner(p) ? `<label for="pj-set-cap">Monthly spending cap <span class="hint">(US dollars of Claude and OpenRouter for this project, besides the cap in Settings; empty = none of its own)</span></label><input id="pj-set-cap" type="number" min="0" step="1" data-pf="monthly_cap_usd" data-id="${esc(p.id)}" value="${p.monthly_cap_usd || ''}" placeholder="no cap of its own"><p class="hint">${usd(p.month_spent_usd || 0)} spent this month.</p>` : ''}
-    <label>Setup command <span class="hint">(optional; runs in a task's copy before its commands and tests, in place of the plan's. The network opens when it names an installer)</span></label><input data-pf="setup_command" data-id="${esc(p.id)}" value="${esc(p.setup_command || '')}" ${ownerOnly} placeholder="none, for example go mod download">
-    <label>Test command <span class="hint">(runs on a node after the code is written; a failure goes to the fix rounds. It passes when it exits 0. Empty: the planner picks one for each task)</span></label><input data-pf="test_command" data-id="${esc(p.id)}" value="${esc(p.test_command)}" ${ownerOnly} placeholder="none, for example go test ./...">
-    <p class="hint hidden" id="pj-set-suggest"></p>
-    <label>Format or lint check <span class="hint">(optional; runs before the tests, and a failure goes to the fix rounds. It passes when it exits 0, so for gofmt use <code>test -z "$(gofmt -l .)"</code>)</span></label><input data-pf="format_command" data-id="${esc(p.id)}" value="${esc(p.format_command || '')}" ${ownerOnly} placeholder="none, for example ruff check .">
-    <label>Agent commands <span class="hint">(what the agent may run on a node; risky means a download piped into a shell, an upload or remote connection, <code>git push</code>, <code>sudo</code>, reading secrets. A scheduled run nobody watches skips what would need a question)</span></label>
-    <select data-pf="agent_commands" data-id="${esc(p.id)}" ${pjIsOwner(p) ? '' : 'disabled title="Only the owner can change the commands that run on the nodes"'}>${[['', 'Run all, flag risky ones (default)'], ['ask_risky', 'Ask before risky commands'], ['ask_all', 'Ask before every command']].map(([v, w]) => `<option value="${v}" ${(p.agent_commands || '') === v ? 'selected' : ''}>${w}</option>`).join('')}</select>
-    <div class="row2"><div><label>Fix rounds</label>${sel('fix_rounds', [0, 1, 2, 3, 5, 8], p.fix_rounds, (v) => v, (state && state.default_fix_rounds) || 3)}</div><div><label>Test time limit</label>${sel('test_minutes', [0, 5, 10, 30, 60], p.test_minutes, (v) => v + ' min', (state && state.default_test_minutes) || 10)}</div></div>
-    <label>Nodes <span class="hint">(tasks run only on nodes with this label; empty = any node)</span></label><input data-pf="node_label" data-id="${esc(p.id)}" value="${esc(p.node_label || '')}" placeholder="any label">
-    <label class="toggle"><input type="checkbox" data-pf="review" data-id="${esc(p.id)}" ${p.review === false ? '' : 'checked'}> peer review</label>
-    ${p.git_url && pjIsOwner(p) && /^https:\/\/(www\.)?github\.com\//i.test(p.git_url) ? `<h4 class="pj-h4">Review a pull request</h4><p class="hint">Paste a pull request from this repository. The project's planner reads the changes and writes a draft review here: a model on your cluster, or Claude or OpenRouter if you chose one (then the changes are sent to that service). Nothing is posted to GitHub unless you press Post, and the draft is not kept anywhere.</p>
-    <div class="pr-row"><input data-pf="pr_url" data-id="${esc(p.id)}" placeholder="https://github.com/owner/repo/pull/12" autocomplete="off" aria-label="Pull request address"><button type="button" class="small primary" data-act="pr-review-draft" data-id="${esc(p.id)}">Draft a review</button></div>
-    <div class="hidden" data-prbox="${esc(p.id)}"><p class="hint" data-pf="pr_note" data-id="${esc(p.id)}"></p><textarea rows="12" data-pf="pr_text" data-id="${esc(p.id)}" aria-label="Draft review" spellcheck="false"></textarea>
-    <p><button type="button" class="small" data-act="pr-review-post" data-id="${esc(p.id)}" title="Needs the project's GitHub token with permission to comment">Post as a comment on GitHub…</button></p></div>` : ''}
-    ${pjIsOwner(p) ? `<div data-always="${esc(p.id)}"></div>` : ''}
-    ${pjIsOwner(p) && me && me.role === 'admin' ? `<div data-ci="${esc(p.id)}"></div>` : ''}
-    <h4 class="pj-h4">Project chat</h4><p class="hint">The project chat is answered by the planner chosen above (or, if left on default, the default planner in Settings → Tasks). With Claude or OpenRouter each answer is a small paid call, shown on the Usage page as "${esc(p.name)} · project chat".</p>
-    <button class="small" data-act="proj-chat-clear" data-id="${esc(p.id)}">Clear project chat…</button>
-    <div class="modal-foot">${pjIsOwner(p) ? `<button class="danger" data-act="project-delete" data-id="${esc(p.id)}">Delete project…</button>` : ''}<span class="spacer"></span><button data-close>Cancel</button><button class="primary" data-act="project-save" data-id="${esc(p.id)}">Save</button></div>`);
+      <label>or SSH private key <span class="hint">(optional; stored encrypted)</span></label><textarea rows="3" data-pf="cg_key" data-id="${pid}" autocomplete="off"></textarea>
+      <label class="toggle pset-tick"><input type="checkbox" data-pf="cg_push" data-id="${pid}"><span><b>Push each finished round</b></span></label>
+      <label class="toggle pset-tick"><input type="checkbox" data-pf="cg_pr" data-id="${pid}"><span><b>Also open a pull request</b>GitHub, GitLab, Gitea or Forgejo. Needs an HTTPS token.</span></label>
+      <label class="toggle pset-tick"><input type="checkbox" data-pf="cg_tasks" data-id="${pid}"><span><b>Give each task its own branch</b>From the newest base branch, so tasks can work at the same time.</span></label>
+      <p><button type="button" class="small primary" data-act="project-git-connect" data-id="${pid}">Connect repository</button></p>
+    </div>`;
+  const models = `<label for="pj-set-planner">Planner</label>
+    <select id="pj-set-planner" data-pf="planner" data-id="${pid}" ${own ? '' : 'disabled title="Only the owner can change the planner"'}><option value="">Default planner (set in Settings → Tasks)</option>${plannerOptions(p.planner || '__none__')}</select>
+    <p class="hint">Plans this project's tasks and answers its chat. With Claude or OpenRouter each answer is a small paid call, shown on the Usage page as "${esc(p.name)} · project chat".</p>
+    <label for="pj-set-model">Claude model</label>
+    <select id="pj-set-model" data-pf="claude_model" data-id="${pid}" ${own ? '' : 'disabled title="Only the owner can change the Claude model"'}>${pjModelOptions(p.claude_model || '')}</select>
+    <p class="hint">Used when Claude plans or answers.</p>
+    ${own ? `<label for="pj-set-cap">Monthly spending cap, US dollars</label><input id="pj-set-cap" type="number" min="0" step="1" data-pf="monthly_cap_usd" data-id="${pid}" value="${p.monthly_cap_usd || ''}" placeholder="no cap of its own"><p class="hint">${usd(p.month_spent_usd || 0)} spent this month on Claude and OpenRouter. The cap in Settings applies as well.</p>` : ''}`;
+  const checks = `<p class="hint pset-top">How a task checks its work, in this order. A failure goes to the fix rounds. A task's own options still win.</p>
+    ${cmd('setup_command', 'Setup command', p.setup_command, 'none, for example go mod download', '<p class="hint">Runs in the task\'s copy before its commands and tests, in place of the plan\'s. The network opens when it names an installer.</p>')}
+    ${cmd('format_command', 'Format or lint check', p.format_command, 'none, for example ruff check .', '<p class="hint">Passes when it exits 0. For gofmt use <code>test -z "$(gofmt -l .)"</code></p>')}
+    ${cmd('test_command', 'Test command', p.test_command, 'none, for example go test ./...', '<p class="hint">Runs on a node. Empty: the planner picks one for each task.</p><p class="hint hidden" id="pj-set-suggest"></p>')}
+    <div class="row2"><div><label for="pj-set-fix_rounds">Fix rounds</label>${sel('fix_rounds', [0, 1, 2, 3, 5, 8], p.fix_rounds, (v) => v, (state && state.default_fix_rounds) || 3)}</div><div><label for="pj-set-test_minutes">Test time limit</label>${sel('test_minutes', [0, 5, 10, 30, 60], p.test_minutes, (v) => v + ' min', (state && state.default_test_minutes) || 10)}</div></div>
+    ${tick('review', p.review !== false, 'Peer review', 'Another node checks each finished part and fixes its mistakes, when one is free.')}`;
+  const nodes = `<label for="pj-set-label">Node label</label><input id="pj-set-label" data-pf="node_label" data-id="${pid}" value="${esc(p.node_label || '')}" placeholder="any node"><p class="hint">Tasks run only on nodes with this label. Empty means any node.</p>
+    <label for="pj-set-agent">Commands the agent runs</label>
+    <select id="pj-set-agent" data-pf="agent_commands" data-id="${pid}" ${own ? '' : 'disabled title="Only the owner can change the commands that run on the nodes"'}>${[['', 'Run all, flag risky ones (default)'], ['ask_risky', 'Ask before risky commands'], ['ask_all', 'Ask before every command']].map(([v, w]) => `<option value="${v}" ${(p.agent_commands || '') === v ? 'selected' : ''}>${w}</option>`).join('')}</select>
+    <p class="hint">Risky means a download piped into a shell, an upload or remote connection, <code>git push</code>, <code>sudo</code> or reading secrets. A scheduled run that nobody watches skips what would need a question.</p>
+    ${own ? `<div data-always="${pid}"></div>` : ''}`;
+  const html = { general, repo, models, checks, nodes }, secs = PJ_SECS.filter(([k]) => html[k]);
+  $('pj-set-title').textContent = 'Project settings · ' + p.name;
+  $('pj-set-body')._h = null; // the same HTML as last time would be skipped, and what was typed before a Cancel would still be there
+  setHTML('pj-set-body', `<div class="pset-main"><nav class="pset-nav" aria-label="Sections">${secs.map(([k, t]) => `<button type="button" data-psec="${k}">${t}</button>`).join('')}</nav>
+    <div class="pset-body">${secs.map(([k]) => `<div class="hidden" data-sec="${k}">${html[k]}${k === 'repo' && own && me && me.role === 'admin' ? `<div data-ci="${pid}"></div>` : ''}</div>`).join('')}</div></div>
+    <div class="modal-foot pset-foot"><span class="hint" id="pj-set-note" role="status"></span><span class="spacer"></span><button data-close>Cancel</button><button class="primary" data-act="project-save" data-id="${pid}">Save</button></div>`);
   // The dialog body is built here, after the page-load binding of [data-close], so bind Cancel now.
   $('pj-set-body').querySelectorAll('[data-close]').forEach((b) => { b.onclick = () => closeModal('modal-pj-settings'); });
   const pf = (k) => $('pj-set-body').querySelector(`[data-pf=${k}]`);
+  $('pj-set-body').querySelectorAll('[data-psec]').forEach((b) => { b.onclick = () => pjSetSection(b.dataset.psec); });
   if (pf('git_push')) { gitBoxes(pf('git_push'), pf('git_pr'), pf('git_tasks')); tokenHelpFor(null, $('pj-set-token-help'), p.git_url); }
+  pjWireSecrets(p.id);
   if (pf('cg_url')) tokenHelpFor(pf('cg_url'), pf('cg_help'));
   if (pf('cg_push')) gitBoxes(pf('cg_push'), pf('cg_pr'), pf('cg_tasks'), pf('cg_branch'), pf('cg_token'));
-  if (pjIsOwner(p)) pjSuggestCommands(p.id, pf('setup_command'), pf('test_command'), $('pj-set-suggest'));
+  if (own) pjSuggestCommands(p.id, pf('setup_command'), pf('test_command'), $('pj-set-suggest'));
+  $('pj-set-body').oninput = $('pj-set-body').onchange = () => pjSetMarks(p.id);
   $('pj-edit-name').onkeydown = (e) => { if (e.key === 'Enter' && !composing(e)) { e.preventDefault(); $('pj-set-body').querySelector('[data-act=project-save]').click(); } };
   $('pj-edit-draft').onclick = async () => {
     const btn = $('pj-edit-draft'), note = $('pj-edit-draft-note'), ta = $('pj-edit-instr'); // this dialog's own: another project's may be open when the answer comes
@@ -1196,10 +1246,26 @@ function openPjSettings(id = pageArg, focus) {
     const el = pf('claude_model');
     if (el && el.isConnected) { const v = el.value; el.innerHTML = pjModelOptions(v); el.value = v; }
   }).catch(() => {});
+  pjSetSection(focus ? 'general' : section || 'general');
   openModal('modal-pj-settings');
   pjCiServer(p.id);
   pjAlways(p.id);
   if (focus) { const el = $(focus === 'name' ? 'pj-edit-name' : 'pj-edit-instr'); el.focus(); if (focus === 'name') el.select(); }
+}
+
+const pjCanReview = (p) => pjIsOwner(p) && /^https:\/\/(www\.)?github\.com\//i.test(p.git_url || '');
+function openPjReview(id) {
+  const p = projectById(id); if (!p) return;
+  const pid = esc(p.id);
+  $('pj-pr-body')._h = null;
+  setHTML('pj-pr-body', `<p class="hint">Paste a pull request from <code>${esc(p.git_url)}</code>. The project's planner reads the changes and writes a draft review here: a model on your cluster, or Claude or OpenRouter if you chose one (then the changes are sent to that service). Nothing is posted to GitHub unless you press Post, and the draft is not kept anywhere.</p>
+    <div class="pr-row"><input data-pf="pr_url" data-id="${pid}" placeholder="https://github.com/owner/repo/pull/12" autocomplete="off" aria-label="Pull request address"><button type="button" class="small primary" data-act="pr-review-draft" data-id="${pid}">Draft a review</button></div>
+    <div class="hidden" data-prbox="${pid}"><p class="hint" data-pf="pr_note" data-id="${pid}"></p><textarea rows="12" data-pf="pr_text" data-id="${pid}" aria-label="Draft review" spellcheck="false"></textarea>
+    <p><button type="button" class="small" data-act="pr-review-post" data-id="${pid}" title="Needs the project's GitHub token with permission to comment">Post as a comment on GitHub…</button></p></div>
+    <div class="modal-foot"><button data-close>Close</button></div>`);
+  $('pj-pr-body').querySelector('[data-close]').onclick = () => closeModal('modal-pj-pr');
+  openModal('modal-pj-pr');
+  $('pj-pr-body').querySelector('[data-pf=pr_url]').focus();
 }
 
 function openPjArts() {
@@ -1233,7 +1299,7 @@ function pjConvAfterRemove(id) {
 }
 async function projectAction(act, el) {
   const id = el.dataset.id;
-  const f = (k) => document.querySelector(`#modal-pj-settings [data-pf="${k}"][data-id="${id}"]`) || document.querySelector(`[data-pf="${k}"][data-id="${id}"]`);
+  const f = (k) => document.querySelector(`#modal-pj-pr [data-pf="${k}"][data-id="${id}"], #modal-pj-settings [data-pf="${k}"][data-id="${id}"]`) || document.querySelector(`[data-pf="${k}"][data-id="${id}"]`);
   if (act === 'project-delete') {
     const pj = projectById(id) || {};
     if (!pjIsOwner(pj)) { toast('Only the owner can delete this project', 4000); return; }
@@ -1256,9 +1322,9 @@ async function projectAction(act, el) {
     el.disabled = true; el.textContent = 'Drafting…'; toast('Reading the pull request and writing a draft. On a slow node this can take a few minutes.', 6000);
     try {
       const r = await post(`/api/projects/${id}/pr-review`, { url });
-      if (!f('pr_text')) { toast('The draft review came after the project\'s settings were closed. Open them and draft it again.', 6000); return; }
+      if (!f('pr_text') || $('modal-pj-pr').classList.contains('hidden')) { toast('The draft review came after its window was closed. Open it and draft it again.', 6000); return; }
       f('pr_text').value = r.draft; f('pr_note').textContent = `${r.title} · ${r.files} file${r.files === 1 ? '' : 's'}${r.cut ? ' · the diff was too big, so the model saw only part of it' : ''}. A model's draft: read and edit it before posting.`;
-      const bx = document.querySelector(`#modal-pj-settings [data-prbox="${id}"]`); bx.classList.remove('hidden'); bx.dataset.url = url; // Post goes to the address that was reviewed
+      const bx = document.querySelector(`#modal-pj-pr [data-prbox="${id}"]`); bx.classList.remove('hidden'); bx.dataset.url = url; // Post goes to the address that was reviewed
     } catch (x) { toast(x.message, 8000); }
     el.disabled = false; el.textContent = 'Draft a review';
   } else if (act === 'pr-review-post') {
@@ -1272,9 +1338,6 @@ async function projectAction(act, el) {
       toast('Posted' + (r.url ? ': ' + r.url : ''), 7000);
     } catch (x) { toast(x.message, 8000); }
     el.disabled = false;
-  } else if (act === 'project-git-show') {
-    document.querySelector(`#modal-pj-settings [data-cg="${id}"]`).classList.remove('hidden'); el.closest('p').classList.add('hidden');
-    f('cg_url').focus();
   } else if (act === 'project-git-connect') {
     const url = f('cg_url').value.trim();
     if (!url) { toast('Give the repository URL', 4000); return; }
@@ -1288,19 +1351,26 @@ async function projectAction(act, el) {
     setProjects(await api('/api/projects')); refresh();
   } else if (act === 'project-save') {
     const name = $('pj-edit-name').value.trim();
-    if (!name) { toast('Give the project a name'); $('pj-edit-name').focus(); return; }
+    if (!name) { toast('Give the project a name'); pjSetSection('general'); $('pj-edit-name').focus(); return; }
     const all = pjSetFields(id), was = pjSetWas && pjSetWas.id === id ? pjSetWas : { instructions: '' };
     // Only what was changed here is sent: this dialog may have been open for an hour, and somebody else's changes stay.
     const body = Object.fromEntries(Object.entries(all).filter(([k, v]) => v !== was[k]));
     const long = 'instructions' in body && pjRulesLong(body.instructions);
-    if (long) { toast(long, 6000); $('pj-edit-instr').focus(); return; }
+    if (long) { toast(long, 6000); pjSetSection('general'); $('pj-edit-instr').focus(); return; }
     if ('instructions' in body) body.was_instructions = was.saved || '';
+    // The other server's workflows are saved by their own call (projects_ci_server.go).
+    if ('ci_api' in body || 'ci_repo' in body) {
+      await post(`/api/projects/${id}/ci-server`, { api: all.ci_api, repo: all.ci_repo });
+      if (pjSetWas && pjSetWas.id === id) Object.assign(pjSetWas, { ci_api: all.ci_api, ci_repo: all.ci_repo });
+      delete body.ci_api; delete body.ci_repo;
+    }
     // A new token goes first: a base branch changed in the same save is looked up with it, not with the one being replaced.
-    if (body.git_token && 'git_base' in body) { await post(`/api/projects/${id}`, { git_token: body.git_token }); const t = projectById(id); if (t) t.git_token_set = true; delete body.git_token; }
+    // A removal waits: the look-up still needs the saved one.
+    if (body.git_token && body.git_token !== '-' && 'git_base' in body) { await post(`/api/projects/${id}`, { git_token: body.git_token }); const t = projectById(id); if (t) t.git_token_set = true; delete body.git_token; }
     const r = Object.keys(body).length ? await saveText(`/api/projects/${id}`, body, 'was_instructions') : {};
     if (!r) return; // looks at the newer text first: the dialog stays
     if ('git_base' in body && r.git_base) body.git_base = r.git_base; // an empty box took the repository's default branch
-    if (body.git_token) { body.git_token_set = true; delete body.git_token; }
+    for (const k of ['git_token', 'git_ssh_key']) if (body[k]) { body[k + '_set'] = body[k] !== '-'; delete body[k]; }
     const pj = projectById(id); if (pj) { Object.assign(pj, body); delete pj.was_instructions; }
     toast(r.note ? 'Saved. ' + r.note : 'Saved', r.note ? 8000 : undefined); if (el.isConnected) closeModal('modal-pj-settings'); renderSidePins(); renderProjects(); renderSideTasks();
   } else if (act === 'project-suggest') {
@@ -1334,7 +1404,7 @@ async function projPageAction(act, el) {
   const id = el.dataset.id;
   switch (act) {
     case 'proj-new': npGit(false); npFiles = []; npFilesDraw(); openModal('modal-newproj'); $('np-name').focus(); return;
-    case 'proj-planner-pick': case 'proj-settings': openPjSettings(id); return;
+    case 'proj-planner-pick': case 'proj-settings': openPjSettings(id, '', 'models'); return;
     case 'proj-planner-settings':
       location.hash = '#/settings';
       setTimeout(() => { const a = document.querySelector('#set-nav a[href="#set-tasks"]'); if (a) a.click(); }, 150);
@@ -1402,7 +1472,6 @@ async function projPageAction(act, el) {
     case 'proj-file': await openPjFile(el.dataset.path, el.dataset.line); return;
     case 'proj-chat-stop': if (chatCur) { await post(`/api/chats/${encodeURIComponent(chatCur.id)}/stop`); chatLoad(chatCur.id); } return;
     case 'proj-open-stash': openPjStash(); return;
-    case 'proj-chat-clear': if (!pjSetDirty(id)) closeModal('modal-pj-settings'); await pjClearConv(id); return;
     case 'proj-edit': closeModal('modal-pj-files'); openPjEdit(id); return;
   }
 }
@@ -1495,6 +1564,7 @@ function openProjMenu(id, x, y, from) {
     own ? item('share', 'Share…') : '',
     '<hr>',
     here ? item('files', 'Files' + k('F'), 'data-key="f"') : '',
+    pjCanReview(p) ? item('review', 'Review a pull request…') : '',
     here && typeof chatCur !== 'undefined' && chatCur && chatShows(chatCur.id) && (chatCur.messages || []).length ? item('export', 'Export project chat…') : '',
     here && own ? item('stash', 'Searchable files') : '',
     item('download', 'Download files (.zip)'),
@@ -1541,7 +1611,7 @@ async function deleteProject(id) {
 
 async function runProjMenu(act, id) {
   const p = projectById(id);
-  closeProjMenu(!['settings', 'settings-all', 'rename', 'files', 'duplicate', 'share'].includes(act));
+  closeProjMenu(!['settings', 'settings-all', 'rename', 'files', 'review', 'duplicate', 'share'].includes(act));
   if (!p) return;
   try {
     switch (act) {
@@ -1560,6 +1630,7 @@ async function runProjMenu(act, id) {
       case 'rename': openPjSettings(id, 'name'); break;
       case 'settings-all': openPjSettings(id); break;
       case 'files': openPjFiles(); break;
+      case 'review': openPjReview(id); break;
       case 'stash': openPjStash(); break;
       case 'all': location.hash = '#/projects'; break;
       case 'export': chatExportOpen(); break;

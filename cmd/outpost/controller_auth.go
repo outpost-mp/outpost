@@ -588,7 +588,7 @@ func (c *Controller) handleNewAPIToken(w http.ResponseWriter, r *http.Request) {
 	// One person cannot use up everyone's room: 50 each, 500 in all.
 	mine, owner := 0, c.me(r).ID
 	for _, t := range c.apiTokens {
-		if t.Owner == owner {
+		if t.Owner == owner || t.Owner == "" && owner == adminID { // one from before accounts is the admin's
 			mine++
 		}
 	}

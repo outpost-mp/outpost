@@ -685,7 +685,7 @@ func (c *Controller) undoRefusedLocked(ev *PlaceEvent) error {
 		return errors.New(gone("node"))
 	case c.peekLiveLocked(ev.Node).conn == nil:
 		return errors.New(msgNodeOffline)
-	case p != nil && !p.release || c.claimedLocked(ev.Node):
+	case p != nil && !p.release || c.stillLoadingLocked(ev.Node) || c.claimedLocked(ev.Node):
 		return errNodeSettingUp
 	case len(n.Pool) > 0 || c.lendingToLocked(ev.Node) != "":
 		return errChangedSince

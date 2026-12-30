@@ -157,8 +157,9 @@ func xlsbText(data []byte) (string, int, error) {
 			continue
 		}
 		walked += len(part)
-		row := map[int]string{}
+		row, rowBytes := map[int]string{}, 0
 		flush := func() {
+			rowBytes = 0
 			if len(row) == 0 {
 				return
 			}
@@ -169,6 +170,9 @@ func xlsbText(data []byte) (string, int, error) {
 			sort.Ints(cols)
 			last := 0
 			for _, c := range cols {
+				if b.Len() > maxDocText+2 { // past what is kept, so that the text is marked as cut
+					break
+				}
 				b.WriteString(strings.Repeat("\t", c-last))
 				b.WriteString(row[c])
 				last = c
@@ -236,8 +240,10 @@ func xlsbText(data []byte) (string, int, error) {
 				s, _, _ = xlsbString(v, 1)
 				s = cellClean.Replace(s)
 			}
-			if s != "" {
+			// A cell is 12 bytes in the file and may name a shared text of megabytes: a row is held to the text of a document.
+			if s != "" && rowBytes <= maxDocText {
 				row[col] = s
+				rowBytes += len(s) + 1
 			}
 			return true
 		})

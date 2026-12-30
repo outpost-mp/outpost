@@ -308,7 +308,7 @@ func msgTime(f *oleFile, kids []int, ids ...uint16) string {
 		if !strings.EqualFold(f.entries[c].name, "__properties_version1.0") {
 			continue
 		}
-		s := f.streamAt(c)
+		s := f.streamAtMax(c, 1<<20) // tens of thousands of properties: no message has more
 		for _, id := range ids {
 			for off := 32; off+16 <= len(s); off += 16 {
 				tag := binary.LittleEndian.Uint32(s[off:])
@@ -326,6 +326,7 @@ func msgTime(f *oleFile, kids []int, ids ...uint16) string {
 				}
 			}
 		}
+		break // a file can list one large stream many times
 	}
 	return ""
 }

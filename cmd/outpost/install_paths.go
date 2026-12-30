@@ -353,23 +353,33 @@ func trayOf(cmdline []string, data, defaultData string, all bool) bool {
 
 // ---- folders in a person's home ----
 
-// mkdirFor is os.MkdirAll by root in a person's home: the folders it had to create are given to that person. A
+// mkdirFor is MkdirAll by root in a person's home: the folders it had to create are given to that person. A
 // ~/Library/LaunchAgents that belongs to root would keep every other program from adding a login item.
-func mkdirFor(dir string, chown func(dir string) error) error {
+func mkdirFor(home *os.Root, dir string, chown func(dir string) error) error {
 	var made []string
-	for d := dir; ; d = filepath.Dir(d) {
-		if _, err := os.Lstat(d); err == nil || filepath.Dir(d) == d {
+	for d := dir; d != filepath.Dir(d); d = filepath.Dir(d) { // ends at "."
+		if _, err := home.Lstat(d); err == nil {
 			break
 		}
 		made = append(made, d)
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := home.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
 	for _, d := range made {
 		_ = chown(d)
 	}
 	return nil
+}
+
+// removeInHome removes a file from a home folder by root. As in removeTrayAutostart, a link that leads out is refused.
+func removeInHome(home, rel string) error {
+	hr, err := os.OpenRoot(home)
+	if err != nil {
+		return err
+	}
+	defer hr.Close()
+	return hr.Remove(rel)
 }
 
 // trayFiles are what installTrayAutostart puts into a Linux account's home folder.

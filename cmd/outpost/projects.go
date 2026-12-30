@@ -71,6 +71,8 @@ type Project struct {
 	// Instructions are this project's standing rules, added after the ones in
 	// Settings for every task started in the project.
 	Instructions string `json:"instructions,omitempty"`
+	// InstrOthers: some of them may be the words of somebody other than the owner, or of a program (instrWrittenLocked).
+	InstrOthers bool `json:"instructions_by_others,omitempty"`
 	// Suggestions are rules proposed after failed tasks (project_suggest.go).
 	Suggestions []ProjectSuggestion `json:"suggestions,omitempty"`
 	// Pinned projects are listed in the sidebar under Projects.
@@ -485,6 +487,8 @@ type projectReq struct {
 	GitPR         *bool    `json:"git_pr"`
 	GitTasks      *bool    `json:"git_tasks"` // a branch for each task
 	Pinned        *bool    `json:"pinned"`
+
+	byOwner bool // ownerByHand, set by the handler
 }
 
 // apply copies the request onto p (the git URL is only set at creation). Secrets are encrypted.
@@ -529,7 +533,11 @@ func (c *Controller) applyProjectReq(p *Project, req projectReq) error {
 		p.NodeLabel = normLabel(*req.NodeLabel)
 	}
 	if req.Instr != nil {
+		was := p.Instructions
 		p.Instructions = clipInstructions(*req.Instr)
+		if req.byOwner || p.Instructions != was { // in one step with the text; sent again by the owner as it is, it is theirs too
+			p.instrWrittenLocked(req.byOwner, true)
+		}
 	}
 	if req.GitBranch != nil {
 		p.GitBranch = strings.TrimSpace(*req.GitBranch)
@@ -571,6 +579,22 @@ func (c *Controller) applyProjectReq(p *Project, req projectReq) error {
 	return nil
 }
 
+// instrWrittenLocked notes who changed the instructions: the owner at the web UI, or anyone else. whole: they saved the
+// whole text, so what others had written stands there by the owner's choice; adding a line says nothing about the rest.
+// p.mu is held.
+func (p *Project) instrWrittenLocked(byOwner, whole bool) {
+	if !byOwner {
+		p.InstrOthers = p.Instructions != ""
+	} else if whole {
+		p.InstrOthers = false
+	}
+}
+
+// ownerByHand reports whether a request is the project's owner at the web UI.
+func (c *Controller) ownerByHand(r *http.Request, p *Project) bool {
+	return owns(c.me(r).ID, p.Owner) && c.byHand(r)
+}
+
 func (c *Controller) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 	var req projectReq
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil || strings.TrimSpace(req.Name) == "" {
@@ -584,6 +608,7 @@ func (c *Controller) handleCreateProject(w http.ResponseWriter, r *http.Request)
 		writeJSON(w, 400, map[string]string{"error": err.Error()})
 		return
 	}
+	req.byOwner = c.ownerByHand(r, p)
 	if err := c.applyProjectReq(p, req); err != nil {
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
 		return
@@ -735,6 +760,7 @@ func (c *Controller) handleUpdateProject(w http.ResponseWriter, r *http.Request)
 			return
 		}
 	}
+	req.byOwner = c.ownerByHand(r, p)
 	if err := c.applyProjectReq(p, req); err != nil {
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
 		return
@@ -942,7 +968,7 @@ func (c *Controller) handleDuplicateProject(w http.ResponseWriter, r *http.Reque
 	p.mu.Lock()
 	cp := &Project{Schema: projectSchema, Owner: c.me(r).ID, ID: newID("proj"), Created: time.Now(), slot: make(chan struct{}, 1),
 		Name: copyName(p.Name), Planner: p.Planner, ClaudeModel: p.ClaudeModel, MonthlyCapUSD: p.MonthlyCapUSD, SetupCommand: p.SetupCommand, TestCommand: p.TestCommand, FormatCommand: p.FormatCommand, AgentCommands: p.AgentCommands, FixRounds: p.FixRounds,
-		TestMinutes: p.TestMinutes, NodeLabel: p.NodeLabel, Instructions: p.Instructions,
+		TestMinutes: p.TestMinutes, NodeLabel: p.NodeLabel, Instructions: p.Instructions, InstrOthers: p.InstrOthers,
 		GitURL: p.GitURL, GitBranch: p.GitBranch, GitBase: p.GitBase, GitParked: p.GitParked, GitUser: p.GitUser, GitTokenEnc: p.GitTokenEnc, GitKeyEnc: p.GitKeyEnc}
 	if p.Review != nil {
 		v := *p.Review
