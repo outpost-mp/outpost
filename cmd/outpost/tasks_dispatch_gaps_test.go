@@ -309,7 +309,7 @@ func TestAnAnswerWithAFileMissing(t *testing.T) {
 		log   string
 	}{
 		"left out":  {InferenceOutput{FinishReason: "stop"}, []string{"did not include complete content for: test_b.py."}, "asking for the rest"},
-		"cut off":   {InferenceOutput{FinishReason: "length"}, []string{"too long and was cut off", "Write far fewer tests"}, "giving it more room"},
+		"cut off":   {InferenceOutput{FinishReason: "length"}, []string{"too long and was cut off", "Write far fewer tests"}, "was cut off at"},
 		"in a loop": {InferenceOutput{FinishReason: repeatFinish}, []string{"got stuck repeating the same lines"}, "asking for the rest"},
 	} {
 		t.Run(name, func(t *testing.T) {
