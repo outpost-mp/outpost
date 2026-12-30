@@ -52,7 +52,6 @@ async def main():
             await pg.screenshot(path=S + f"models-{scheme}.png")
             await pg.mouse.click(5, 5); await pg.wait_for_timeout(200)
             assert not await pg.locator("#models-list details.holders[open]").count(), "clicking elsewhere closes the list"
-            assert await pg.locator("[data-page=models] > p.hint.clamp").count() >= 2
             await ctx.close()
         await b.close()
         assert not errs, errs

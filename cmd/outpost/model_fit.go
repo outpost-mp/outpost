@@ -22,6 +22,9 @@ type NodeFit struct {
 	Online  bool   `json:"online"`
 	CanLoad bool   `json:"can_load"` // online and free to start a load (not busy, not lending its memory)
 	Need    int64  `json:"need_bytes"`
+	// How well it runs there, 0 (does not fit) to 5, and the expected tok/s when known (model_rating.go).
+	Rating int     `json:"rating"`
+	TPS    float64 `json:"tps,omitempty"`
 }
 
 const (

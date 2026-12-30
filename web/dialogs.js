@@ -430,6 +430,7 @@ document.addEventListener('click', async (e) => {
       case 'goto': location.hash = el.dataset.to; return;
       case 'run': openRun(id); break;
       case 'catalog-add': await post('/api/models', { catalog_id: id, storage: el.dataset.storage }); toast(el.dataset.storage === 'direct' ? 'Added. Nodes download it when you load it.' : 'Downloading to the controller'); break;
+      case 'rate-load': { el.closest('details').open = false; await loadOnNode(el.dataset.node, el.dataset.name, el.dataset.catalog === '1'); break; }
       case 'model-load-fit': {
         const fits = ((models.fits || {})[el.dataset.name] || []).filter((f) => f.fit === 'vram' && f.can_load);
         // Models that are in use there now would be gone: name them first.
