@@ -135,8 +135,11 @@ def chat_to_3d(x):
     if not cad.get("render_nodes"):
         raise Skip("no node can render 3D models (OpenSCAD): " + (cad.get("note") or "")[:120])
     before = {r["id"] for r in cad.get("models") or []}
-    _, _, a = new_chat(x, "chat to 3d", "Make a 3D model of a simple phone stand: a 80 mm wide base plate 5 mm thick, a back plate "
-                       "70 mm tall leaning back 15 degrees, and a 10 mm lip at the front. Use the 3D modelling skill.",
+    # Every size is given: without the base's depth the lab's model asked for it, which is a fair question and no fault.
+    _, _, a = new_chat(x, "chat to 3d", "Make a 3D model of a simple phone stand. All sizes: a base plate 80 mm wide, 70 mm deep and 5 mm "
+                       "thick; a back plate 80 mm wide, 70 mm tall and 5 mm thick, standing on the rear edge of the base and leaning back "
+                       "15 degrees; a lip 80 mm wide, 10 mm tall and 5 mm thick along the front edge of the base. One solid part, no holes, "
+                       "no rounded edges. Use the 3D modelling skill.",
                        approve=("make_3d_model",))
     for r in x.ok("GET", "/api/cad").get("models") or []:  # right after the answer: only the model this chat started
         if r.get("id") not in before:

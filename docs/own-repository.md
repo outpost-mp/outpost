@@ -1,7 +1,7 @@
 # Work on your own repository in Outpost
 
 Link a git repository to a project, ask for changes in plain words, and get a pull request for each one. Your nodes
-write the code and run your tests; you approve each plan and merge what you like. This page goes from nothing to a
+write the code and run your tests; you merge what you like. This page goes from nothing to a
 merged change. It assumes a working cluster ([Getting started](getting-started.md)).
 
 ## Before you start
@@ -59,28 +59,34 @@ Use what you would type in a fresh copy of the repository to know that nothing b
 | Rust | `cargo fetch` | `cargo test` |
 | Make | | `make test` |
 
-In the project's **Settings**, a line under the test command says what the repository's files suggest; **Use it** fills it in.
+In the project's **Settings**, under **Checks**, a line under the test command says what the repository's files suggest; **Use it** fills it in.
 
 - The **setup command** runs first and may use the network when it calls a package installer. Tests often run without
   network, so fetch everything in setup.
 - Left empty, the planner picks a test command for each task, which is a guess.
 - A node has to have the language: **Nodes** shows what each one found. See
   [agent mode](using-tasks.md#agent-mode) for what a command on a node may and may not do.
-- A format or lint check has its own box in the project's settings.
+- A format or lint check has its own box there too.
 
 ## 4. Ask for work
 
-Open the project and type in the box at the bottom.
+Open the project and say what you want in the box at the bottom. This is the **project chat**: it answers quick
+questions itself and gives anything longer, every task included, to a **thread** of its own, then tells you what came
+of it.
 
-- **Ask** talks about the project: "where is the export button handled?". Paste a screenshot to show what you mean.
-- **Task** asks for a change: "fix the export button on Safari". The planner shows a plan; read it and press
-  **Approve and start**, or reply to change it.
+- A question, such as "where is the export button handled?", gets an answer. Paste a screenshot to show what you mean.
+- A request for a change, such as "fix the export button on Safari", becomes a task in a thread, and its plan **starts
+  by itself**; **Stop** ends it. It waits for your **Approve and start** instead when the planner has a question, when
+  the plan deletes or renames files, or when the work read text from outside.
+  [More on when it waits](using-tasks.md#projects-attachments-and-git).
+- To read the plan before anything is built, ask for one ("plan the export page", "don't build it yet"), or send the
+  request with **＋ → Start as a task**.
 
 Start as many tasks as you like. With a branch for each task they work side by side, each on a fresh copy of the newest
 base branch, and none sees another's work. Work that builds on a task belongs in that task as a follow-up, or in a new
 task after its pull request is merged.
 
-The **Threads** panel shows what needs you, what is working and what is done.
+Click a thread to open it beside the project chat. The **Threads** panel shows what needs you, what is working and what is done.
 
 ## 5. Read the result and merge
 
@@ -94,7 +100,9 @@ If a request left most of a file gone without saying it would, the task says so 
 press **Commit it anyway** (or **Undo this request**).
 
 In the project chat you can ask "is it green?" and say "merge #12". A card shows the pull request, the target branch and
-the checks, and nothing is merged until you press **Merge**. This needs the project's owner and a model that can call
+the checks, and nothing is merged until you press **Merge** (or a choice on a question card that says what it
+merges). If you pressed **Always allow** on such a card once, a plain order such as "merge #12" then merges green
+pull requests into that branch without a card. This needs the project's owner and a model that can call
 tools. Merging on the server works as always. The same chat can list the repository's workflows and start
 one, also with a card first ([start the checks](using-tasks.md#projects-attachments-and-git)).
 
@@ -102,14 +110,14 @@ one, also with a card first ([start the checks](using-tasks.md#projects-attachme
 
 | You see | What to do |
 | --- | --- |
-| *The server did not accept the token* | The token is incomplete, expired or revoked. Make a new one and save it under the project's **Settings**, **Git** |
+| *The server did not accept the token* | The token is incomplete, expired or revoked. Make a new one and save it under the project's **Settings**, **Repository** (**Replace…**, then **Save**) |
 | *The token is not allowed to do this*, or *the push failed* | It can read but not write. Give it *Contents* write, then ask for a follow-up: the waiting commit is pushed with it |
 | *There is no repository at that address* | Check the address, and that the token was given this repository |
 | *Pull request: … answered 403* | The token lacks *Pull requests* write. The branch is pushed; fix the token or open the pull request yourself |
 | *GitHub would not show the checks* | Give the token *Actions* and *Commit statuses* read |
 | *Finished with failing tests* | Open **Last test output**. A missing program or package belongs in the setup command; then reply with what is wrong |
 | Tests are skipped | No node allows commands. Turn it on, then press **Run the tests** on the finished task |
-| *Paused at the project's monthly cap* | Raise it in the project's settings, or finish with a model on a node |
+| *Paused at the project's monthly cap* | Raise it in the project's **Settings**, **Models & spending**, or finish with a model on a node |
 | A pull request has conflicts | Another change touched the same lines. Resolve it on the server, or close it and ask for the task again |
 
 Outpost never force-pushes. Commits others push to a task's branch are kept and merged in.
