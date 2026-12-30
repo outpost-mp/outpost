@@ -24,7 +24,7 @@ async def run():
         await pg.goto(U + "/#/projects/" + pid); await pg.wait_for_selector(".pj-starter")
         await pg.click("#pj-name-btn"); await pg.click("[data-pctx=pause]")
         await pg.wait_for_selector("#pj-paused:not(.hidden)")
-        assert "Paused by you" in await pg.inner_text("#pj-paused")
+        assert "Paused by you just now" in await pg.inner_text("#pj-paused")
         assert await pg.get_attribute("#chat-text", "placeholder") == "Paused: work waits for Resume"
         await pg.fill("#chat-text", "Build a word counter script"); await pg.click("#chat-send")
         task = None

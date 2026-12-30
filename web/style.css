@@ -3232,3 +3232,8 @@ html.fv-right .fv.beside { left: calc(100vw - var(--fv-w)); }
 .rk-file pre.out { min-height: 0; white-space: pre-wrap; overflow-wrap: anywhere; } /* nothing may run out of sight to the right */
 .rk-warn { color: var(--warn); }
 mark.rk-odd { background: color-mix(in srgb, var(--warn) 45%, transparent); color: inherit; border-radius: 3px; }
+/* 2026-12-30 walk: the model library keeps its ⋯ button on screen in a narrow desktop window, and a repository
+   skills banner keeps its two buttons together on a phone. */
+@media (min-width: 701px) and (max-width: 1100px) { #models-list .lib td:first-child { min-width: 170px; } }
+@media (min-width: 701px) and (max-width: 990px) { #models-list .lib tr > :nth-child(4) { display: none; } #models-list .lib td:first-child { min-width: 130px; } }
+@media (max-width: 560px) { .pj-main > #pj-skills-wait > span:nth-child(2) { flex-basis: calc(100% - 40px); } }
