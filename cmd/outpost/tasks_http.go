@@ -561,6 +561,7 @@ func (c *Controller) handleGetTask(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 404, map[string]string{"error": gone("task")})
 		return
 	}
+	_ = c.restoreTree(r.Context(), t) // logged; the task stays readable without its files
 	workers, execs := c.workerCounts()
 	t.mu.Lock()
 	b, _ := json.Marshal(t)

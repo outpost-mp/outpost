@@ -923,7 +923,11 @@ func (s *msgSess) zip(taskID string) {
 	}
 	go func() {
 		defer m.end(k, run)
-		path, name, err := taskResultZip(t)
+		var path, name string
+		err := s.c.restoreTree(context.Background(), t)
+		if err == nil {
+			path, name, err = taskResultZip(t)
+		}
 		if err == nil {
 			err = s.file(path, name+".zip")
 		}
