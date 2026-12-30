@@ -34,8 +34,9 @@ type ScheduleCard struct {
 	Note     string    `json:"note,omitempty"`    // what Outpost filled in
 	Outside  bool      `json:"outside,omitempty"` // the answer that wrote it had read outside text
 	OwnURLs  []string  `json:"own_urls,omitempty"`
-	Saved    string    `json:"saved,omitempty"` // the saved task it became
-	Next     time.Time `json:"next,omitzero"`   // its first run
+	Saved    string    `json:"saved,omitempty"`  // the saved task it became
+	Paused   bool      `json:"paused,omitempty"` // it was there already, and is paused
+	Next     time.Time `json:"next,omitzero"`    // its first run
 }
 
 var scheduleBlockRe = newActionBlock("schedule task", true)
@@ -56,18 +57,35 @@ When is plain words: every day, weekdays, every Monday and Thursday, every 6 hou
 var (
 	whenLineRe = regexp.MustCompile(`(?im)^[ \t]*(?:\*\*)?when(?:\*\*)?[ \t]*:(?:\*\*)?[ \t]*(.*)$`)
 	nameLineRe = regexp.MustCompile(`(?im)^[ \t]*(?:\*\*)?title(?:\*\*)?[ \t]*:(?:\*\*)?[ \t]*(.*)$`)
-	// recurringRe is the owner asking for something to repeat. It is narrower than any mention of "daily".
-	recurringRe = regexp.MustCompile(`(?i)\b(?:(?:every|each)\s+(?:\d+\s+)?(?:hours?|day|week|month|morning|evening|night|weekday|weekend|monday|tuesday|wednesday|thursday|friday|saturday|sunday)s?|on\s+(?:mon|tues|wednes|thurs|fri|satur|sun)days|(?:daily|weekly|monthly|nightly|hourly)(?:\s*[.!?]?\s*$|\s+(?:at|on)\b)|schedule\s+(?:a|an|this|that|it|the)\b)`)
 	// scheduledSaidRe is an answer saying that something is scheduled.
 	scheduledSaidRe = regexp.MustCompile(`(?i)\b(?:I(?:['’]ve| have|['’]ll| will)?\s+(?:now\s+)?(?:scheduled|set\s+(?:it|this|that)\s+up\s+to\s+run)|(?:it|this|that)\s+is\s+now\s+scheduled)\b`)
-	nowRe           = regexp.MustCompile(`(?i)\b(?:now|right away|today|immediately|straight away)\b`)
+	// nowRe is the owner asking for a run at once as well.
+	nowRe = regexp.MustCompile(`(?i)\b(?:right now|right away|immediately|straight away|now too|now as well|once now|(?:and|also)\b[^.!?]{0,30}\b(?:now|today))\b`)
 )
+
+const repeatUnit = `(?:hours?|days?|weeks?|months?|mornings?|evenings?|nights?|weekdays?|weekends?|(?:mon|tues|wednes|thurs|fri|satur|sun)days?)`
+
+// A request to repeat something: the repetition opens the message, closes it or carries a time. A mention in passing
+// ("the function that runs every hour") is not one.
+var (
+	recurOpenRe = regexp.MustCompile(`(?i)^\W*(?:(?:hi|ok|okay|also|and|now|please|can you|could you)\b[\s,]*)*(?:(?:every|each)\s+(?:\d+\s+|other\s+)?` + repeatUnit + `|schedule\b|(?:daily|weekly|monthly|nightly|hourly)\s*[,:])`)
+	recurMidRe  = regexp.MustCompile(`(?i)(?:\b(?:every|each)\s+(?:\d+\s+|other\s+)?` + repeatUnit + `|\bon\s+(?:mon|tues|wednes|thurs|fri|satur|sun)days|\b(?:daily|weekly|monthly|nightly|hourly))(?:(?:\s+(?:morning|evening|night))?\s+at\s+(?:\d|noon|midnight)|(?:\s+(?:morning|evening|night|and\s+` + repeatUnit + `|on\s+\w+days?))*\s*[.!?]*\s*$)`)
+	describesRe = regexp.MustCompile(`(?i)\b(?:that|which|it|this)\s+(?:runs?|ran|happens?|is run)\s*$`)
+)
+
+func recurringAsk(msg string) bool {
+	if recurOpenRe.MatchString(msg) {
+		return true
+	}
+	at := recurMidRe.FindStringIndex(msg)
+	return at != nil && !describesRe.MatchString(msg[:at[0]])
+}
 
 const scheduledNothingNote = "**Nothing was scheduled.** No schedule card was made from this answer. Ask again with the times, or set it up on the Scheduled page."
 
 // scheduleReminder goes at the end of what the model reads when the owner asked for something that repeats.
 func scheduleReminder(msg string) string {
-	if !recurringRe.MatchString(msg) {
+	if !recurringAsk(msg) {
 		return ""
 	}
 	return "\nIf the owner wants work done on a repeating schedule, answer with one line and a [schedule task] block as in your rules, not a task or a thread. If they only talk about something that repeats, ignore this.\n"
@@ -82,7 +100,7 @@ var (
 	dailyRe    = regexp.MustCompile(`\b(?:daily|(?:every|each) day)\b`)
 	nightlyRe  = regexp.MustCompile(`\b(?:nightly|(?:every|each) night)\b`)
 	partRe     = regexp.MustCompile(`\b(morning|afternoon|evening|night)s?\b`)
-	weekdaysRe = regexp.MustCompile(`\b(?:weekdays?|work ?days?|monday (?:to|through|-) ?friday)\b`)
+	weekdaysRe = regexp.MustCompile(`\b(?:week ?days?|work ?days?|monday (?:to|through|-) ?friday)\b`)
 	weekendRe  = regexp.MustCompile(`\bweekends?\b`)
 	dayNameRe  = regexp.MustCompile(`\b(sun|mon|tue|tues|wed|thu|thur|thurs|fri|sat)(?:day|sday|nesday|rsday|urday)?s?\b`)
 )
@@ -104,14 +122,20 @@ func parseWhen(text string) (s Schedule, note string, err error) {
 		return m
 	}
 
-	part := ""
 	clock := take(clockRe)
 	if len(clock) > 1 {
 		return bad()
 	}
 	nightly := len(take(nightlyRe)) > 0
-	if p := take(partRe); len(p) > 0 {
-		part = p[0][1]
+	part := ""
+	for _, p := range take(partRe) {
+		if part != "" && part != p[1] {
+			return bad()
+		}
+		part = p[1]
+	}
+	if nightly && part != "" && part != "night" {
+		return bad()
 	}
 	hh, mm, timed := 0, 0, len(clock) == 1
 	if timed {
@@ -137,6 +161,9 @@ func parseWhen(text string) (s Schedule, note string, err error) {
 		default:
 			hh = 12
 		}
+		if m[1] == "" && m[7] == "" && hh == 12 && (part == "night" || part == "evening" || nightly) {
+			return bad() // "12 at night" is midnight to some and noon on a 24-hour clock
+		}
 		if m[1] == "" && m[7] == "" && hh < 12 {
 			if part == "afternoon" || part == "evening" || (part == "night" || nightly) && hh >= 6 {
 				hh += 12
@@ -150,10 +177,11 @@ func parseWhen(text string) (s Schedule, note string, err error) {
 	hours := take(hoursRe)
 	monthDay := take(ordinalRe)
 	monthly := len(take(monthlyRe)) > 0
+	everyWeekday := len(take(weekdaysRe)) > 0 // before "every week": "every week day"
 	weekly := len(take(weeklyRe)) > 0
 	daily := len(take(dailyRe)) > 0 || nightly
 	var days [7]bool
-	if len(take(weekdaysRe)) > 0 {
+	if everyWeekday {
 		for d := 1; d <= 5; d++ {
 			days[d] = true
 		}
@@ -178,7 +206,7 @@ func parseWhen(text string) (s Schedule, note string, err error) {
 
 	switch {
 	case len(hours) > 0:
-		if len(hours) > 1 || len(monthDay) > 0 || monthly || weekly || len(list) > 0 {
+		if len(hours) > 1 || len(monthDay) > 0 || monthly || weekly || len(list) > 0 || part != "" || nightly {
 			return bad()
 		}
 		n := 1
@@ -245,10 +273,14 @@ func (s Schedule) words() string {
 	name := func(d int) string { return time.Weekday(d).String() }
 	switch s.Every {
 	case "hours":
-		if s.Hours == 1 {
-			return "Every hour from " + s.At
+		out := "Every hour, day and night"
+		if s.Hours > 1 {
+			out = fmt.Sprintf("Every %d hours, day and night", s.Hours)
 		}
-		return fmt.Sprintf("Every %d hours from %s", s.Hours, s.At)
+		if s.At != "00:00" {
+			out += ", starting at " + s.At
+		}
+		return out
 	case "weekly":
 		return "Every " + name(s.Weekday) + " at " + s.At
 	case "days":
@@ -268,6 +300,27 @@ func (s Schedule) words() string {
 		return d
 	}
 	return "Every day at " + s.At
+}
+
+// bareAsk is a request without the Title and When lines a model puts above it, to compare two of them.
+func bareAsk(s string) string {
+	s = whenLineRe.ReplaceAllString(nameLineRe.ReplaceAllString(s, ""), "")
+	return strings.TrimSpace(s)
+}
+
+// notAlsoNow takes out the work that a schedule block of the same answer asks for: started as well, it would run at once,
+// unasked. left says that something was taken out.
+func notAlsoNow(owner string, blocks, asks []string, threads []threadBlock) ([]string, []threadBlock, bool) {
+	if len(blocks) == 0 || nowRe.MatchString(owner) {
+		return asks, threads, false
+	}
+	same := func(x string) bool {
+		return slices.ContainsFunc(blocks, func(b string) bool { return sameWords(bareAsk(x), bareAsk(b)) })
+	}
+	n := len(asks) + len(threads)
+	asks = slices.DeleteFunc(asks, same)
+	threads = slices.DeleteFunc(threads, func(t threadBlock) bool { return same(t.brief) })
+	return asks, threads, len(asks)+len(threads) < n
 }
 
 // splitScheduleBlocks takes the [schedule task] blocks out of an answer.
@@ -300,6 +353,7 @@ func scheduleCards(blocks []string, known func(string) bool, outside bool) (card
 		}
 		prompt := strings.TrimSpace(b)
 		if prompt == "" || sameWords(prompt, scheduleBodyHint) {
+			problem = "**Nothing was scheduled:** the answer had no request for it."
 			continue
 		}
 		s, note, err := parseWhen(when)
@@ -321,8 +375,8 @@ func scheduleCards(blocks []string, known func(string) bool, outside bool) (card
 		if known != nil {
 			for _, raw := range extractURLsMax(card.Prompt, 1000) {
 				for _, f := range addressForms(raw) {
-					if known(f) {
-						card.OwnURLs = append(card.OwnURLs, f)
+					if k := pageKey(f); known(k) {
+						card.OwnURLs = append(card.OwnURLs, k)
 					}
 				}
 			}
@@ -402,6 +456,10 @@ func (c *Controller) handleScheduleCard(w http.ResponseWriter, r *http.Request) 
 		writeJSON(w, 404, map[string]string{"error": "that card is gone: reload the page"})
 		return
 	}
+	if req.Act == "save" && card.Saved != "" && c.templateExists(card.Saved) {
+		writeJSON(w, 200, map[string]any{"ok": true, "saved": card.Saved}) // an older tab: what was saved may have been edited since
+		return
+	}
 	if req.Act == "save" {
 		if pid == "" || !c.canUseProject(me, pid) {
 			writeJSON(w, 404, map[string]string{"error": gone("project")})
@@ -420,7 +478,7 @@ func (c *Controller) handleScheduleCard(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 		c.mu.Lock()
-		card.Saved = saved.ID
+		card.Saved, card.Paused = saved.ID, saved.Paused != nil
 		if saved.NextRun != nil {
 			card.Next = *saved.NextRun
 		}
@@ -454,4 +512,39 @@ func (c *Controller) templateWritten(id string) (bool, func(string) bool) {
 	}
 	own := slices.Clone(t.OwnURLs)
 	return true, func(key string) bool { return slices.Contains(own, key) }
+}
+
+func (c *Controller) templateExists(id string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.templateLocked(id) != nil
+}
+
+// markWrittenLocked keeps the "a model wrote this" mark across a copy: a new saved task with the request of a marked one of
+// the same person is that request. c.mu is held.
+func (c *Controller) markWrittenLocked(t *Template) {
+	for _, o := range c.templates {
+		if o.ModelWrote && owns(t.Owner, o.Owner) && sameWords(o.Request.Prompt, t.Request.Prompt) {
+			t.ModelWrote, t.OwnURLs = true, slices.Clone(o.OwnURLs)
+			return
+		}
+	}
+}
+
+// addedURLs are the addresses in after that before did not have: the person typed those.
+func addedURLs(before, after string) (out []string) {
+	had := map[string]bool{}
+	for _, raw := range extractURLsMax(before, 1000) {
+		for _, f := range addressForms(raw) {
+			had[pageKey(f)] = true
+		}
+	}
+	for _, raw := range extractURLsMax(after, 1000) {
+		for _, f := range addressForms(raw) {
+			if k := pageKey(f); !had[k] {
+				out = append(out, k)
+			}
+		}
+	}
+	return out
 }

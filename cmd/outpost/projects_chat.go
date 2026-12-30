@@ -743,7 +743,7 @@ func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *proj
 	if ws.tainted() || pr.outside {
 		outsideFrom(ctx).set() // the answer is saved with the mark, so the next turns still ask first
 	}
-	scope.known = ws.knownURL
+	scope.known, scope.own = ws.knownURL, ws.userURL
 	msg := c.projectBlocks(p, pc.chatID, text, scope, ws.tainted() || pr.outside || chatOutside(pc.conv))
 	guardEmptyAnswer(&msg, 0)
 	if askedAgain {
@@ -814,17 +814,13 @@ func (c *Controller) projectBlocks(p *Project, chatID, text string, scope offerS
 	owner, _ := c.ownerAsk(chatID)
 	asks, saidStart := dropSaidStarts(asks)
 	asks, threads, sends, rq, copied := dropTemplates(owner, asks, threads, sends, rq)
+	asks, threads, alsoNow := notAlsoNow(owner, scheds, asks, threads)
 	asks, threads, routed := c.routeBlocks(chatID, asks, threads)
-	cards, noSchedule := scheduleCards(scheds, scope.known, tainted)
-	// A model that also started a task for the same words would run it at once, unasked.
-	ran := len(asks)
-	if !nowRe.MatchString(owner) {
-		asks = slices.DeleteFunc(asks, func(a string) bool {
-			return slices.ContainsFunc(cards, func(s ScheduleCard) bool { return sameWords(a, s.Prompt) })
-		})
-	}
-	if ran > len(asks) {
+	cards, noSchedule := scheduleCards(scheds, scope.own, tainted)
+	if alsoNow && len(cards) > 0 {
 		noSchedule = joinNotes(noSchedule, "Not started now: it runs at the scheduled time.")
+	} else if alsoNow {
+		noSchedule = joinNotes(noSchedule, "Nothing was started either.")
 	}
 	var pick *routePick
 	if owner != "" {
@@ -980,7 +976,7 @@ func (c *Controller) projectBlocks(p *Project, chatID, text string, scope offerS
 	} else if said == "" && owner != "" && nothing && claimsStart(msg.Text) {
 		said = startedNothingNote
 	}
-	if len(scheds) == 0 && owner != "" && recurringRe.MatchString(owner) && scheduledSaidRe.MatchString(msg.Text) {
+	if len(scheds) == 0 && owner != "" && recurringAsk(owner) && scheduledSaidRe.MatchString(msg.Text) {
 		said = joinParagraphs(said, scheduledNothingNote)
 	}
 	said = joinParagraphs(noSchedule, said)
@@ -1067,6 +1063,7 @@ func transcriptParts(msgs []ProjectChatMsg, budget int, after map[string]string)
 		if len(m.Tasks) > 0 {
 			line += "\n(started task " + strings.Join(m.Tasks, ", ") + ")"
 		}
+		line += schedulesSummary(m.Schedules)
 		if m.Role == "user" && len(m.Threads) > 0 {
 			line += "\n(a thread works on this: " + strings.Join(m.Threads, ", ") + ")"
 		}

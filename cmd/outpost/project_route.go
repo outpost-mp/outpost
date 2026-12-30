@@ -54,7 +54,7 @@ var (
 // threadReminder goes at the end of what the model reads when the owner asked for a review or an investigation. The rule is
 // also in the system prompt, but qwen3-coder-30b read the file with its tool and then wrote the whole review in the project chat.
 func threadReminder(msg string) string {
-	if !reviewIntent(msg) || !threadWorkRe.MatchString(msg) || answerHereRe.MatchString(msg) || recurringRe.MatchString(msg) {
+	if !reviewIntent(msg) || !threadWorkRe.MatchString(msg) || answerHereRe.MatchString(msg) || recurringAsk(msg) {
 		return ""
 	}
 	if notNowRe.MatchString(msg) { // "tell the review thread to also ...": a start thread block to copy would open a second thread

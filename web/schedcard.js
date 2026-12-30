@@ -1,13 +1,15 @@
+'use strict';
 // A schedule asked for in a project chat (project_schedule.go): the card under the answer with the request and the
 // times. Nothing is saved until Save schedule. Plain script: shares globals with app.js (see index.html).
 
 function scheduleCards(m, chat) {
   return (m.schedules || []).map((s) => {
-    const head = `<div class="offer-t">🗓 ${esc(s.title)}</div><div class="offer-h">${esc(s.when)}, controller time · planned and run on your nodes</div>`;
+    const head = `<div class="offer-t">Schedule: ${esc(s.title)}</div><div class="offer-h">${esc(s.when)}, controller time · planned and run on your nodes</div>`;
     const ask = `<div class="sched-ask">${esc(s.prompt)}</div>`;
     if (s.saved) {
       const next = s.next ? ` Next run ${esc(nextRunText(s.next))}.` : '';
       const off = state.schedules_paused ? ' All schedules are paused.' : '';
+      if (s.paused) return `<div class="offer-card sched-card">${head}<div class="offer-h">✓ Already saved, and paused. <a href="#/scheduled">Resume it on the Scheduled page</a></div></div>`;
       return `<div class="offer-card sched-card">${head}<div class="offer-h">✓ Saved.${next}${off} <a href="#/scheduled">Change or remove it on the Scheduled page</a></div></div>`;
     }
     return `<div class="offer-card sched-card" data-sched-chat="${esc(chat)}" data-sched-msg="${esc(m.id)}" data-sched-card="${esc(s.id)}">${head}${s.note ? `<div class="offer-h">${esc(s.note)}</div>` : ''}${ask}

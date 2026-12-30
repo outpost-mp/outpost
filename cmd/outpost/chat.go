@@ -1035,7 +1035,7 @@ func (c *Controller) beginAnswerLocked(ch *Chat, alts []ChatAlt, ver int) {
 			case proj != nil:
 				sc := scope
 				if pj != nil {
-					sc.known = pj.ws.knownURL
+					sc.known, sc.own = pj.ws.knownURL, pj.ws.userURL
 				}
 				asked := false
 				if c.mayAskAgain(ch.ID, msg.Text) {

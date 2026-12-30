@@ -79,6 +79,7 @@ account                  GET /api/chats
 own:chat,lost            GET /api/chats/{id}
 own:chat                 GET /api/chats/{id}/doc
 own:chat/session         GET /api/chats/{id}/events
+own:chat/session         POST /api/chats/{id}/schedule
 own:chat                 GET /api/chats/{id}/image
 own:chat                 GET /api/chats/{id}/run-file
 account                  GET /api/cluster/check

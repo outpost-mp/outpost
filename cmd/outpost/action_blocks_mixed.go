@@ -17,7 +17,7 @@ var (
 	mixedOpenRe = regexp.MustCompile(`(?im)^[ \t]*(?:<tool_call>\s*)?<[ \t]*function[ \t]*=[ \t]*["'\[]?[ \t]*(start|to|schedule)[ _\-]*(task|thread|research)[ \t]*["']?[ \t]*[\]>]+`)
 	mixedEndRe  = regexp.MustCompile(`(?i)<[ \t]*/[ \t]*(?:function|tool_call)[ \t]*>`)
 	// blockParamRe is a parameter that the block writes as a line of its own; the text of any other is the block's text.
-	blockParamRe = regexp.MustCompile(`(?i)<[ \t]*parameter[ \t]*=[ \t]*["']?(title|brief|thread|message)["']?[ \t]*[\]>][ \t]*\n?`)
+	blockParamRe = regexp.MustCompile(`(?i)<[ \t]*parameter[ \t]*=[ \t]*["']?(title|brief|thread|message|when)["']?[ \t]*[\]>][ \t]*\n?`)
 	toolTagRe    = regexp.MustCompile(`(?i)` + toolTag)
 	// toolTagEndRe are such tags on lines of their own, or left at the very end.
 	toolTagEndRe = regexp.MustCompile(`(?im)(?:^[ \t]*(?:` + toolTag + `[ \t]*)+$|(?:\s*` + toolTag + `)+\s*\z)`)
@@ -52,6 +52,9 @@ func plainBlockTags(text string) string {
 			return "\n" + strings.ToUpper(k[:1]) + strings.ToLower(k[1:]) + ": "
 		})
 		body = strings.TrimSpace(toolTagRe.ReplaceAllString(body, "\n"))
+		if name == "schedule task" {
+			body = strings.Replace(body, "Brief: ", "", 1)
+		}
 		block := "\n[" + name + "]\n" + body + "\n[/" + name + "]\n"
 		if body == "" {
 			block = "\n"

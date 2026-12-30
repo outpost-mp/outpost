@@ -21,6 +21,7 @@ import (
 	"log"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -436,6 +437,7 @@ func (c *Controller) handleNewTemplate(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 409, map[string]string{"error": fmt.Sprintf("at most %d saved tasks; delete one first", maxTemplates)})
 		return
 	}
+	c.markWrittenLocked(t)
 	c.templates = append(c.templates, t)
 	c.saveTemplatesLocked()
 	c.mu.Unlock()
@@ -488,8 +490,8 @@ func (c *Controller) handleEditTemplate(w http.ResponseWriter, r *http.Request) 
 		cp.Name = strings.TrimSpace(*req.Name)
 	}
 	if req.Request != nil {
-		if req.Request.Prompt != cp.Request.Prompt { // the person wrote it now
-			cp.ModelWrote, cp.OwnURLs = false, nil
+		if cp.ModelWrote { // the addresses the person adds are theirs; what the model wrote stays its own
+			cp.OwnURLs = append(slices.Clone(cp.OwnURLs), addedURLs(cp.Request.Prompt, req.Request.Prompt)...)
 		}
 		nr := *req.Request
 		nr.Prompt = strings.TrimSpace(nr.Prompt)
