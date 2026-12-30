@@ -313,17 +313,37 @@ func (pp *projectPulls) startWorkflow(s workflowServer, a workflowArgs, branch s
 // what is missing from it may have failed. Neither is a server that tests each change by itself and has not started
 // on this one; where runs are only started by hand or by a schedule, nothing is waited for.
 func (pp *projectPulls) otherChecks(ctx context.Context, sha string) (string, bool) {
+	r := pp.otherResult(ctx, sha)
+	return r.line, r.bad
+}
+
+// otherResult is what otherChecks found.
+type otherResult struct {
+	line   string
+	bad    bool // anything but all passed
+	failed bool // a run ended without passing, or the result is not known: more than only not done yet
+}
+
+// betterNow reports whether a yes to a card that showed r still covers what the server says now: everything
+// has passed since, or what was still to come on the card has moved on and nothing failed.
+func (r otherResult) betterNow(now otherResult) bool {
+	return r.bad && now.line != "" && (!now.bad || !r.failed && !now.failed)
+}
+
+func (pp *projectPulls) otherResult(ctx context.Context, sha string) otherResult {
 	all := pp.c.workflowServers(pp.p, pp.uid)
 	if len(all) == 0 || all[0].name == "GitHub" {
-		return "", false
+		return otherResult{}
 	}
 	s := all[0]
+	unread := otherResult{line: "On " + s.name + ": the runs could not be read", bad: true, failed: true}
 	runs, cut, err := s.Runs(ctx, "", sha)
 	if err != nil {
-		return "On " + s.name + ": the runs could not be read", true
+		return unread
 	}
 	var parts []string
-	bad, seen := false, map[string]bool{}
+	var res otherResult
+	seen := map[string]bool{}
 	for _, r := range runs { // newest first: a workflow run again counts by its latest run
 		key := r.Name + "\x00" + r.Job + "\x00" + r.Event
 		if seen[key] {
@@ -331,7 +351,8 @@ func (pp *projectPulls) otherChecks(ctx context.Context, sha string) (string, bo
 		}
 		seen[key] = true
 		failed := r.State != "success" && r.State != "skipped"
-		bad = bad || failed
+		res.bad = res.bad || failed
+		res.failed = res.failed || failed && !r.going()
 		// Every result counts; only the line is kept short, the ones that are not green first.
 		part := clip(oneLine(strings.TrimSpace(r.Name+" "+r.Job)), 60) + " " + r.State
 		if failed {
@@ -344,24 +365,36 @@ func (pp *projectPulls) otherChecks(ctx context.Context, sha string) (string, bo
 		parts = append(parts[:6], fmt.Sprintf("%d more", len(parts)-6))
 	}
 	if cut > 0 {
-		if len(parts) == 0 {
-			return fmt.Sprintf("On %s: unknown, no run of this commit is among the newest %d there", s.name, cut), true
+		res.bad, res.failed = true, true
+		res.line = fmt.Sprintf("On %s: unknown, no run of this commit is among the newest %d there", s.name, cut)
+		if len(parts) > 0 {
+			res.line = fmt.Sprintf("On %s: %s (only the newest %d runs there were looked at, so some may be missing)", s.name, strings.Join(parts, ", "), cut)
 		}
-		return fmt.Sprintf("On %s: %s (only the newest %d runs there were looked at, so some may be missing)", s.name, strings.Join(parts, ", "), cut), true
+		return res
 	}
 	if !slices.ContainsFunc(runs, workflowRun.byItself) {
 		usual, err := pp.testsEachChange(ctx, s)
 		if err != nil {
-			return "On " + s.name + ": the runs could not be read", true
+			return unread
 		}
 		if usual {
-			parts, bad = append(parts, "it normally tests each change by itself, and has not started on this commit"), true
+			parts = append(parts, "it normally tests each change by itself, and has not started on this commit")
+			res.bad = true
 		}
 	}
-	if len(parts) == 0 {
-		return "", false
+	if len(parts) > 0 {
+		res.line = "On " + s.name + ": " + strings.Join(parts, ", ")
 	}
-	return "On " + s.name + ": " + strings.Join(parts, ", "), bad
+	return res
+}
+
+// going reports whether the run has yet to end. A word that is not known counts as an end.
+func (r workflowRun) going() bool {
+	switch r.State {
+	case "waiting", "queued", "pending", "requested", "blocked", "running", "in_progress":
+		return true
+	}
+	return false
 }
 
 // byItself reports whether a new commit started the run, not a person or a schedule.
@@ -374,29 +407,32 @@ func (r workflowRun) byItself() bool {
 }
 
 // testsEachChange reports whether the server's newest runs show that it tests changes like this project's by itself:
-// a pull request started one, or a push to a branch of the project's own. A push to any other branch says nothing, as
-// a workflow may run for the base branch or releases only.
+// a push to a branch of the project's own (also of a task deleted since) started one, or a pull request did, on the
+// server that has the project's pull requests. A push to any other branch says nothing, as a workflow may run for the
+// base branch or releases only; nor does a pull request opened on a mirror.
 func (pp *projectPulls) testsEachChange(ctx context.Context, s workflowServer) (bool, error) {
 	runs, _, err := s.Runs(ctx, "", "")
 	if err != nil {
 		return false, err
 	}
 	pp.p.mu.Lock()
-	base := pp.p.GitBase
+	base, remote := pp.p.GitBase, pp.p.GitURL
 	pp.p.mu.Unlock()
+	_, _, path, ok := splitRemote(remote)
+	home := ok && s.host != "" && strings.EqualFold(gitRemoteHost(remote), s.host) && strings.EqualFold(strings.Join(path, "/"), s.repo)
 	looked := map[string]bool{}
 	for _, r := range runs {
 		if !r.byItself() {
 			continue
 		}
-		if r.Event != "push" {
+		if home && r.Event != "push" {
 			return true, nil
 		}
 		if r.Branch == base || looked[r.Branch] {
 			continue
 		}
 		looked[r.Branch] = true
-		if pp.c.ownPull(pp.p, hostPull{SameRepo: true, Branch: r.Branch}) {
+		if strings.HasPrefix(r.Branch, "outpost-") || pp.c.ownPull(pp.p, hostPull{SameRepo: true, Branch: r.Branch}) {
 			return true, nil
 		}
 	}

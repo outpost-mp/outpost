@@ -882,7 +882,7 @@ the branch of one of this project's tasks; anything else is left to the server. 
 ones with their checks. "Merge it" always shows a card with the pull request, the branch it goes into, the commit and
 the check state, and merges only on **Merge** (or without the card, see **Always allow** below, or by one click on a choice on a question card that says it, when the checks are green). A card cannot be
 answered yes from a script with an API token or from a messaging app. A state that could not be read says *unknown*, never that it passed. If the branch, the
-target or the checks change while the card waits, nothing is merged. It is merged as one commit where the repository allows
+target or the checks change while the card waits, nothing is merged; only a second server (below) may start or pass its checks meanwhile. It is merged as one commit where the repository allows
 that. The token needs to read pull requests, and to merge also write access to *contents* and *pull requests* (a
 fine-grained token: Contents and Pull requests read and write). Titles, check names and logs are read as outside text, so
 *Always allow* for other actions (tasks, loading models) stops applying in that conversation. Merging is offered only on a message you typed yourself, not on a
@@ -895,7 +895,7 @@ Forgejo: an admin who owns the project picks a saved HTTP API and the repository
 Repository → Checks on another server**. What that server ran on a pull request's commit is shown beside the other checks. Outpost
 looks at the newest 50 runs there: when the server has more and does not pick out the commit's own (older Gitea and Forgejo
 versions only list the newest jobs), its result counts as unknown and the merge card always comes. It comes too when that server normally tests each change by itself (its newest runs
-include one for a pull request or for a branch of this project) but has not started on this commit. Runs started by hand
+include one that a change of this project started) but has not started on this commit. Runs started by hand
 or by a schedule are not waited for. Starting
 shows a card with the workflow, branch and every input (or runs without it, see below), only for a message you typed;
 it is recorded in the audit log, and the token never reaches a model.

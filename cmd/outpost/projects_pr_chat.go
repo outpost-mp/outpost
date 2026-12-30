@@ -260,7 +260,8 @@ func (pp *projectPulls) merge(h codeHost, n int, note func(string)) string {
 	}
 	state, passed := checkState(res, cerr)
 	ctx0, cancel0 := context.WithTimeout(pp.ctx, time.Minute)
-	other, otherBad := pp.otherChecks(ctx0, pr.SHA)
+	second := pp.otherResult(ctx0, pr.SHA)
+	other, otherBad := second.line, second.bad
 	cancel0()
 	passed = passed && !otherBad
 	ctx, cancel := context.WithTimeout(pp.ctx, time.Minute)
@@ -322,9 +323,10 @@ func (pp *projectPulls) merge(h codeHost, n int, note func(string)) string {
 		return "error: the project's git settings changed while the card waited, so nothing was merged"
 	}
 	ctx1, cancel1 := context.WithTimeout(pp.ctx, time.Minute)
-	nowOther, _ := pp.otherChecks(ctx1, pr.SHA)
+	nowSecond := pp.otherResult(ctx1, pr.SHA)
+	nowOther := nowSecond.line
 	cancel1()
-	if nowOther != other {
+	if nowOther != other && !second.betterNow(nowSecond) {
 		return fmt.Sprintf("error: the checks of pull request #%d on the other server changed while the card waited (now: %s), so it was not merged. Say so; the person can ask again.", n, firstNonEmpty(nowOther, "none"))
 	}
 	now, nowRes, nowErr, err := read()
