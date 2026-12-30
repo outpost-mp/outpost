@@ -691,32 +691,75 @@ func dropWrapUps(p *Plan) {
 // The file follows the verb at once, or after "in", "to" or "into": "add tests that use main.go" does not change it.
 var changesFile = regexp.MustCompile("(?i)\\b(?:(?:update|change|modify|edit|extend)|(?:update|change|modify|edit|extend|add|register|wire|insert)\\b([^.\\n]{0,60}?) (?:in|to|into))(?: the| existing| file)* [`'\"(]*([\\w./-]*\\w\\.\\w+)")
 
+// inFileChange is the other order, which planners write as often: "In main.go's run function, add a case". It counts only
+// where a sentence starts that way (or after "and", "then"), and only when the order to change follows the place at once:
+// "In store.go there is a helper, call it" changes nothing there.
+var inFileChange = regexp.MustCompile("(?i)(?:^\\W*(?:\\d+[.)]\\s*)?(?:(?:also|next|finally|now|then|and)\\b,?\\s*)*|\\b(?:and|then),? )(?:in|inside) (?:the )?(?:existing )?(?:file )?[`'\"(]*([\\w./-]*\\w\\.\\w+)[`'\")]*" +
+	"(?:(?:'s|,? (?:in|inside|within|at|after|before|below|near))\\b[^,:]{0,50}?)?[,:]?\\s+(?:(?:also|then)\\s+)?" +
+	"(?:add|register|wire|insert|change|update|modify|edit|extend|replace|remove|call|handle|dispatch|hook|import)\\b")
+
 // otherFile finds words after which "in store.go" says where something is, not what to change: "add a list that uses the
 // helper in store.go".
 var otherFile = regexp.MustCompile(`(?i)\b(that|which|with|using|uses?|like|similar|from|writes?|reads?)\b`)
 
-// addForgottenFiles gives a subtask the existing files its own instructions change but no subtask lists: a worker may
-// only write the files on its list, so a new command was written and never connected. It returns what it added.
-func addForgottenFiles(p *Plan, repo string) []string {
-	norm := func(f string) string { return strings.TrimPrefix(strings.TrimSpace(f), "./") }
-	owned, exists := map[string]bool{}, map[string]bool{}
-	for _, s := range p.Subtasks {
-		for _, f := range s.Files {
-			owned[norm(f)] = true
+// notAChange finds words before a file's name that turn an order around or make it an example: "do not change main.go".
+var notAChange = regexp.MustCompile(`(?i)\b(?:not\s|never\b|without\b|no need\b|nothing\b|unchanged\b|already\b|for example\b|for instance\b)|n't\b`)
+
+var egWords = regexp.MustCompile(`(?i)\be\.g\.`) // its dots would end a sentence
+
+var instructionEnd = regexp.MustCompile(`[.!?;]\s+|\n`)
+
+// filesToChange names the files that a subtask's instructions order to be changed.
+func filesToChange(instructions string) (names []string) {
+	instructions = egWords.ReplaceAllString(instructions, "for example")
+	for _, line := range instructionEnd.Split(instructions, -1) {
+		for _, m := range changesFile.FindAllStringSubmatchIndex(line, -1) {
+			between := ""
+			if m[2] >= 0 {
+				between = line[m[2]:m[3]]
+			}
+			if !otherFile.MatchString(between) && !notAChange.MatchString(line[:m[5]]) {
+				names = append(names, line[m[4]:m[5]])
+			}
+		}
+		for _, m := range inFileChange.FindAllStringSubmatchIndex(line, -1) {
+			if !notAChange.MatchString(line[:m[1]]) {
+				names = append(names, line[m[2]:m[3]])
+			}
 		}
 	}
+	return names
+}
+
+// addForgottenFiles gives a subtask the existing files its own instructions change but no subtask lists: a worker may
+// only write the files on its list, so a new command was written and never connected. A file of any size can be added:
+// one too long to show whole is changed with edit blocks (partfiles.go). It returns what it added.
+func addForgottenFiles(p *Plan, repo string) []string {
+	norm := func(f string) string { return strings.TrimPrefix(strings.TrimSpace(f), "./") }
+	owned, ownedBase, exists := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	take := func(f string) {
+		owned[norm(f)], ownedBase[path.Base(norm(f))] = true, true
+	}
+	for _, s := range p.Subtasks {
+		for _, f := range s.Files {
+			take(f)
+		}
+	}
+	byBase := map[string][]string{}
 	for _, f := range listRepo(repo) {
 		switch path.Ext(f.Path) {
 		case ".json", ".jsonl", ".csv", ".tsv", ".txt", ".log", ".lock", ".sum": // data a program writes, not a file to write anew
 		default:
-			exists[f.Path] = f.Bytes <= 12000 // a longer one may be shown in part and lose the rest
+			exists[f.Path] = true
+			byBase[path.Base(f.Path)] = append(byBase[path.Base(f.Path)], f.Path)
 		}
 	}
 	for _, f := range p.Delete {
-		owned[norm(f)] = true
+		take(f)
 	}
 	for _, r := range p.Rename {
-		owned[norm(r.From)], owned[norm(r.To)] = true, true
+		take(r.From)
+		take(r.To)
 	}
 	var added []string
 	for i := range p.Subtasks {
@@ -724,17 +767,16 @@ func addForgottenFiles(p *Plan, repo string) []string {
 		if !slices.ContainsFunc(s.Files, func(f string) bool { return !isTestFilePath(f) }) {
 			continue
 		}
-		for _, line := range strings.Split(s.Instructions, "\n") {
-			low := strings.ToLower(line)
-			if strings.Contains(low, "not ") || strings.Contains(low, "n't ") || strings.Contains(low, "without ") {
-				continue // "do not change main.go"
+		for _, name := range filesToChange(s.Instructions) {
+			f := norm(name)
+			// "main.go" for cmd/app/main.go: only where one file has that name and the plan lists none like it.
+			if !exists[f] && !strings.Contains(f, "/") && !ownedBase[f] && len(byBase[f]) == 1 {
+				f = byBase[f][0]
 			}
-			for _, m := range changesFile.FindAllStringSubmatch(line, -1) {
-				if f := norm(m[2]); !otherFile.MatchString(m[1]) && exists[f] && !owned[f] {
-					owned[f] = true
-					s.Files = append(s.Files, f)
-					added = append(added, fmt.Sprintf("%s now writes %s", s.ID, f))
-				}
+			if exists[f] && !owned[f] {
+				take(f)
+				s.Files = append(s.Files, f)
+				added = append(added, fmt.Sprintf("%s now writes %s", s.ID, f))
 			}
 		}
 	}
