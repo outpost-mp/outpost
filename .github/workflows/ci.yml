@@ -208,7 +208,9 @@ jobs:
           go-version-file: go.mod
       - name: gosec, new findings only
         env:
-          # A push can carry several commits, so compare with where the branch was. A pull request is checked out as its
+          # A push can carry several commits, so compare with where the branch was. A direct push whose run GitHub skips for
+          # a newer one (see concurrency above) is not compared; merged pull requests were in their own runs.
+          # A pull request is checked out as its
           # merge, whose first parent is its base; its own "before" is only the previous push to it.
           BEFORE: ${{ github.event_name == 'push' && github.event.before || '' }}
         run: sh .github/gosec-new.sh "$BEFORE"

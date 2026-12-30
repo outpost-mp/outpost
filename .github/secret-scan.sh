@@ -7,10 +7,10 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT"
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
-GOBIN="$TMP/bin" go install "github.com/zricethezav/gitleaks/v8@$VERSION"
+GOBIN="$TMP/bin" go install "github.com/zricethezav/gitleaks/v8@$VERSION" || { echo "::error::gitleaks did not run: it could not be installed"; exit 2; }
 rc=0
 "$TMP/bin/gitleaks" git --redact --no-banner --exit-code 3 -f json -r "$TMP/report.json" . || rc=$?
-[ "$rc" = 0 ] || [ "$rc" = 3 ] || exit "$rc"
+[ "$rc" = 0 ] || [ "$rc" = 3 ] || { echo "::error::gitleaks did not run to the end (exit $rc)"; exit 2; }
 python3 -I - "$TMP/report.json" <<'PY'
 import json, sys
 

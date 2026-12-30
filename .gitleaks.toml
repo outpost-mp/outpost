@@ -13,5 +13,5 @@ regexes = [
   '''^ghp_abcdefghijklmnop1234$''',
   '''^s3cr3t-t0ken-abcdef$''',
   '''^0123456789abcdef0123456789abcdef$''',
-  '''^-----BEGIN OPENSSH PRIVATE KEY-----\\n\" \+ base64\.b64encode\(''',
+  '''^-----BEGIN OPENSSH PRIVATE KEY-----\\n" \+ base64\.b64encode\(\(mark\("deploykey"\) \* 6\)\.encode\(\)\)\.decode\(\) \+ "\\n-----END OPENSSH PRIVATE KEY-----$''',
 ]

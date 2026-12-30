@@ -51,4 +51,6 @@ fi
 
 if [ "$evict" = merged ]; then
   report router-eviction "router mode eviction fix is merged" "\`$UP\` pull request 34181 is merged. It fixes a just-loaded model being unloaded so that its request fails, which was the reason to wait before building router mode in Outpost."
+elif [ "$evict" = closed ]; then
+  report router-eviction-closed "router mode eviction fix was closed unmerged" "\`$UP\` pull request 34181 was closed without being merged. This watch cannot find a replacement by itself: someone needs to look whether the fault it fixed is still there."
 fi
