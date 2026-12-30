@@ -361,3 +361,37 @@ func TestStandingLimits(t *testing.T) {
 		t.Errorf("took %v", d)
 	}
 }
+
+// Which sentences count as naming a file to delete, for the words of a hold.
+func TestNamedToDelete(t *testing.T) {
+	for text, want := range map[string]bool{
+		"Delete old_notes.txt, we don't need it.":                 true,
+		"Can you remove old_notes.txt?":                           true,
+		"There is no need to delete old_notes.txt.":               false,
+		"I did not ask to remove old_notes.txt.":                  false,
+		"Do not under any circumstances delete old_notes.txt.":    false,
+		"Move the mean() notes from old_notes.txt into stats.py.": false,
+		"Should we delete old_notes.txt?":                         false,
+	} {
+		told := ownerSays{all: []ownerLine{newOwnerLine("u", text, false, time.Now())}}
+		if got := told.namedToDelete("old_notes.txt", false); got != want {
+			t.Errorf("%q: %v", text, got)
+		}
+	}
+}
+
+// What the owner types in the thread itself is nobody else's part.
+func TestOwnMessageInAThreadIsNoPart(t *testing.T) {
+	now := time.Now()
+	first := ChatMsg{ID: "f", Role: "user", From: threadFrom, At: now}
+	first.handOver([]FwdMsg{{ID: "u", Text: "Two tasks: fix mean() and add mode()", At: now, Own: true, Typed: true}}, "Fix mean()", true)
+	main := &Chat{ID: "chat_main"}
+	typed := ChatMsg{ID: "t", Role: "user", Text: "now add median()", ByHand: true, At: now.Add(time.Minute)}
+	th := &Chat{ID: "chat_th", ParentID: main.ID, Messages: []ChatMsg{first, typed}}
+	c := &Controller{chats: map[string]*Chat{main.ID: main, th.ID: th}}
+	for at, want := range map[time.Duration]bool{time.Second: true, time.Hour: false} {
+		if got := c.ownerSaysIn(th.ID, now.Add(at), now.Add(time.Hour)).part; got != want {
+			t.Errorf("after %v: part %v", at, got)
+		}
+	}
+}

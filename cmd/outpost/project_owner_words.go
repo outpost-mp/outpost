@@ -14,6 +14,7 @@ package main
 
 import (
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -74,14 +75,15 @@ func (c *Controller) ownerSaysIn(id string, created, until time.Time) (told owne
 	}
 	msgs, parent := read(id)
 	main := msgs
-	var asked []string // ids of the messages the task was started for
+	var asked []string     // ids of the messages the task was started for
+	var handedAt time.Time // when the project chat's last hand-over before it reached the thread
 	if parent != "" {
 		main, _ = read(parent)
 		for _, m := range msgs {
 			if m.From == "" || m.At.After(created) || len(m.Fwd) == 0 {
 				continue
 			}
-			asked, told.part = asked[:0], strings.HasPrefix(m.Coord, fwdPartNote)
+			asked, told.part, handedAt = asked[:0], strings.HasPrefix(m.Coord, fwdPartNote), m.At
 			for _, f := range m.Fwd {
 				asked = append(asked, f.ID)
 			}
@@ -104,6 +106,9 @@ func (c *Controller) ownerSaysIn(id string, created, until time.Time) (told owne
 			add(m)
 			if m.From == "" && !m.At.After(created) {
 				asked = append(asked, m.ID)
+				if m.Role == "user" && !m.notWritten() && m.At.After(handedAt) {
+					told.part = false // written in the thread itself since: no other thread has that
+				}
 			}
 		}
 		slices.SortStableFunc(told.all, func(a, b ownerLine) int { return a.at.Compare(b.at) })
@@ -322,9 +327,20 @@ func (told ownerSays) unaskedDeletes(repo string, p *Plan) (files []string, any 
 func (told ownerSays) namedToDelete(file string, typed bool) bool {
 	return slices.ContainsFunc(told.all, func(l ownerLine) bool {
 		return l.typed == typed && slices.ContainsFunc(saidSentences(clip(l.text, limitTextMax)), func(s string) bool {
-			return liftDeleteRe.MatchString(s) && !limitNotRe.MatchString(s) && mentions(s, file) &&
-				(!strings.HasSuffix(strings.TrimSpace(s), "?") || liftAskRe.MatchString(s))
+			return asksRemoval(s) && mentions(s, file) && (!strings.HasSuffix(strings.TrimSpace(s), "?") || liftAskRe.MatchString(s))
 		})
+	})
+}
+
+// removeRe is deleting itself: "move the notes out of x" asks for no file to go.
+var removeRe = regexp.MustCompile(`(?i)\b(?:delete|remove|erase|get rid of|throw (?:away|out)|drop)\b`)
+
+// asksRemoval: a sentence has such a verb with no "not" or "no" before it in its clause. "Delete x, we don't need it"
+// does; "there is no need to delete x" does not.
+func asksRemoval(s string) bool {
+	return slices.ContainsFunc(removeRe.FindAllStringIndex(s, limitMaxHits), func(m []int) bool {
+		before := s[:m[0]]
+		return !limitNotWordRe.MatchString(before[strings.LastIndexAny(before, ",;:()")+1:])
 	})
 }
 
