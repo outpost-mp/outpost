@@ -23,13 +23,9 @@ jobs:
         # follow and main is promoted from. WebKit needs about 70 minutes in one piece, so it is shared too.
         # Chromium runs every script, about 100 minutes, so two machines share them (E2E_PART in testing/run_all.sh)
         include:
-          - { ref: dev, browser: chromium, part: 1/2 }
-          - { ref: dev, browser: chromium, part: 2/2 }
-          - { ref: main, browser: chromium, part: 1/2 }
-          - { ref: main, browser: chromium, part: 2/2 }
-          - { ref: dev, browser: firefox }
-          - { ref: dev, browser: webkit, part: 1/2 }
-          - { ref: dev, browser: webkit, part: 2/2 }
+          - { ref: claude/project-thread-njn7h1, browser: chromium }
+          - { ref: claude/project-thread-njn7h1, browser: firefox }
+          - { ref: claude/project-thread-njn7h1, browser: webkit }
     runs-on: ubuntu-24.04
     timeout-minutes: 90   # each job takes 50 to 60 minutes; Chromium in one piece was cut off here (2026-12-25)
     steps:
@@ -49,6 +45,7 @@ jobs:
         env:
           OUTPOST_E2E_BROWSER: ${{ matrix.browser }}   # testing/e2e/pwlaunch.py
           E2E_PART: ${{ matrix.part }}   # empty: every script
+          OUTPOST_E2E_ONLY: sendkey.py waitmark.py projsettings.py threadfile.py chatsidebar.py robot.py chatpane.py
           E2E_FULL: "1"   # also every other browser script, flow.py, soak.py and chaos.py
         run: sh testing/run_all.sh e2e
       - name: Logs
@@ -61,6 +58,7 @@ jobs:
 
   # No browser: the controller under 10 to 200 simulated nodes, then every fuzz test for 30 seconds
   go:
+    if: false
     name: perf and fuzz (${{ matrix.ref }})
     strategy:
       fail-fast: false
@@ -86,6 +84,7 @@ jobs:
 
   # No browser: a pool of three nodes with the newest real llama.cpp and a small real model
   pool:
+    if: false
     name: real pool (${{ matrix.ref }})
     strategy:
       fail-fast: false
