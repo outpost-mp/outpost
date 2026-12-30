@@ -18,7 +18,7 @@ func TestProjectShortAndUnreadBlocks(t *testing.T) {
 
 	for _, text := range []string{
 		"On it.\n[task]\nAdd a readme\n[/task]",
-		"On it.\n  [ Task ] Add a licence file [/TASK]\nMore soon.",
+		"On it.\n  [ Task ]\nAdd a licence file\n  [/TASK]\nMore soon.",
 	} {
 		m := c.projectBlocks(p, ch.ID, text, scope, false)
 		if len(m.Threads) != 1 || strings.Contains(m.Text, "[") || strings.Contains(m.Text, unreadBlockNote) {
@@ -32,6 +32,7 @@ func TestProjectShortAndUnreadBlocks(t *testing.T) {
 	}
 	for _, text := range []string{
 		"[task]\nAdd a readme",
+		"[task] Add a readme [/task]",
 		"[start-job]\nx\n[/start-job]\n[new task]\nAdd a readme\n[/new task]",
 		"<task>\nAdd a readme\n</task>",
 		"**[Create Task]**\nAdd a readme",
@@ -43,6 +44,21 @@ func TestProjectShortAndUnreadBlocks(t *testing.T) {
 		}
 	}
 
+	// Inside another block it is that block's text.
+	for _, text := range []string{
+		"[start thread]\nTitle: Check parser\nBrief: explain this format:\n[task]\nAdd a readme\n[/task]\n[/start thread]",
+		"[start task]\n[task]\nAdd a readme\n[/task]\n[/start task]",
+	} {
+		m := c.projectBlocks(p, ch.ID, text, scope, false)
+		if len(m.Threads) != 1 || strings.Contains(m.Text, "[") {
+			t.Errorf("%q: %+v", text, m)
+		}
+	}
+	// A stray closing tag after a block that was read is not a block.
+	if m = c.projectBlocks(p, ch.ID, "[start task]\nAdd tests\n[/start task]\n[/task]", scope, false); strings.Contains(m.Text, unreadBlockNote) {
+		t.Errorf("stray closer: %q", m.Text)
+	}
+
 	// Words about the tags, quotations, lists and links start nothing and need no line above them.
 	for _, text := range []string{
 		"Write [task] and then [/task] around the work.",
@@ -51,6 +67,11 @@ func TestProjectShortAndUnreadBlocks(t *testing.T) {
 		"- [ ] task one\n- [x] research two",
 		"[Task list](https://example.local/tasks)",
 		"[tasks]\nworkers = 2",
+		"[task] opens the block, and the work goes below it.",
+		"    [task]\n    Add a readme\n    [/task]",
+		"[Research](https://example.local/r) has the details.",
+		"[task]: https://example.local/t",
+		"[Task] Add a readme - done\n[Research] Compare formats - open",
 	} {
 		m := c.projectBlocks(p, ch.ID, text, scope, false)
 		if len(m.Threads)+len(m.Tasks) != 0 || m.Text != text {

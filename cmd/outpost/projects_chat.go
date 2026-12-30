@@ -772,6 +772,8 @@ func (c *Controller) projectBlocks(p *Project, chatID, text string, scope offerS
 	reply, rq := splitResearchBlocks(reply)
 	reply, threads := splitThreadBlocks(reply)
 	reply, sends := splitToThreadBlocks(reply)
+	reply, short := splitShortTasks(reply)
+	asks = append(asks, short[:min(len(short), maxChatTasks-len(asks))]...)
 	reply, rq = restore(reply), restore(rq)
 	for i := range asks { // a block may hold a code example: put it back
 		asks[i] = restore(asks[i])
@@ -958,7 +960,6 @@ func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
 // splitTaskBlocks takes the [start task] blocks out of an answer.
 func splitTaskBlocks(text string) (string, []string) {
 	var asks []string
-	text = shortTaskRe.ReplaceAllString(text, "[start task]\n${1}\n[/start task]")
 	for _, m := range taskBlockRe.FindAllStringSubmatch(text, -1) {
 		if s := strings.TrimSpace(m[1]); s != "" && len(asks) < maxChatTasks {
 			asks = append(asks, s)

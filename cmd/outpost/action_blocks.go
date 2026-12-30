@@ -15,19 +15,35 @@ type actionBlock struct {
 	unclosed *regexp.Regexp // open at the start of a line, to the end of the answer (nil: not accepted)
 }
 
-// newActionBlock builds the reader for the block called name ("start task"). A missing closing tag is
-// accepted only when unclosedOK, and then only for an opening tag that is alone on its line.
 var (
 	// shortTaskRe is "[task] … [/task]", which a local model writes for [start task]. It counts only when it is closed
-	// and stands on its own lines, so a sentence that names the tags starts nothing.
-	shortTaskRe = regexp.MustCompile(`(?ims)^[ \t]*\[[ \t]*task[ \t]*\]\s*(.*?)\s*\[[ \t]*/[ \t]*task[ \t]*\][ \t]*\r?$`)
-	// unreadBlockRe is a line that opens or closes what looks like an action block, whatever its spelling. It is only
-	// looked for in what is left once the blocks Outpost reads are taken out, to say that nothing came of it.
-	unreadBlockRe = regexp.MustCompile(`(?im)^[ \t]*(?:\*\*)?(?:\[|<)[ \t]*/?[ \t]*(?:(?:start|new|create|begin|open)[ _\-]*(?:a[ _\-]*)?(?:task|thread|research)s?|(?:send[ _\-]*)?to[ _\-]*thread|task|research)[ \t]*(?:[:=][^\]>\n]*)?(?:\]|>)`)
+	// and each tag stands alone on its line (not indented as code), so a sentence that names the tags starts nothing.
+	shortTaskRe = regexp.MustCompile(`(?ims)^ {0,3}\[[ \t]*task[ \t]*\][ \t]*\r?\n(.*?)\r?\n {0,3}\[[ \t]*/[ \t]*task[ \t]*\][ \t]*\r?$`)
+	// unreadBlockRe is a line that opens what looks like an action block, whatever its spelling: the tag alone on its
+	// line, or closed on the same line. It is only looked for in what is left once the blocks Outpost reads are taken out.
+	unreadBlockRe = regexp.MustCompile(`(?im)^ {0,3}(?:\*\*)?(?:\[|<)[ \t]*` + unreadName + `[ \t]*(?:[:=][^\]>\n]*)?(?:\]|>)(?:\*\*)?(?:[ \t]*\r?$|[^\n]*(?:\[|<)[ \t]*/[ \t]*` + unreadName + `[ \t]*(?:\]|>)[ \t]*\r?$)`)
 )
+
+const unreadName = `(?:(?:start|new|create|begin|open)[ _\-]*(?:a[ _\-]*)?(?:task|thread|research)s?|(?:send[ _\-]*)?to[ _\-]*thread|task|research)`
 
 // unreadBlockNote goes above an answer that still holds such a line.
 const unreadBlockNote = "**Outpost could not read a block in this answer, so nothing was started for it.** To have that done, ask for it again."
+
+// splitShortTasks takes the "[task]" blocks out of an answer. It runs after the other blocks are out, so one written
+// inside a thread's brief, a message or a task's request stays part of that text.
+func splitShortTasks(text string) (string, []string) {
+	var asks []string
+	for _, m := range shortTaskRe.FindAllStringSubmatch(text, -1) {
+		if s := strings.TrimSpace(m[1]); s != "" {
+			asks = append(asks, s)
+		}
+	}
+	if len(asks) == 0 {
+		return text, nil
+	}
+	rest := strings.TrimSpace(shortTaskRe.ReplaceAllString(text, ""))
+	return regexp.MustCompile(`\n{3,}`).ReplaceAllString(rest, "\n\n"), asks
+}
 
 // unreadBlock reports whether text, outside code fences and quoted lines, still holds what looks like an action block.
 func unreadBlock(text string) bool {
@@ -35,6 +51,8 @@ func unreadBlock(text string) bool {
 	return unreadBlockRe.MatchString(masked)
 }
 
+// newActionBlock builds the reader for the block called name ("start task"). A missing closing tag is
+// accepted only when unclosedOK, and then only for an opening tag that is alone on its line.
 func newActionBlock(name string, unclosedOK bool) *actionBlock {
 	words := strings.Fields(name)
 	for i := range words {
