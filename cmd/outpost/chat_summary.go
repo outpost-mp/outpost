@@ -126,7 +126,7 @@ func summaryRequest(prev string, msgs []ChatMessage, room int) string {
 		switch {
 		case m.Role == "assistant":
 			who = "Assistant"
-		case m.auto: // nobody typed it, so it sets no rules
+		case m.auto || m.reported: // nobody typed it, so it sets no rules
 			who = "Report"
 		}
 		b.WriteString(who + ": " + cutMiddle(strings.TrimSpace(m.Content), clipOf(m)) + "\n\n")
@@ -227,7 +227,7 @@ func excerpts(msgs []ChatMessage, ask string, room int) string {
 		switch {
 		case m.Role == "assistant":
 			name = "Assistant"
-		case m.auto:
+		case m.auto || m.reported:
 			name = "Report"
 		}
 		// Not the list of an old answer's code runs: next to a new question it reads as if they had just been made.

@@ -1146,7 +1146,7 @@ func chatHistoryDocs(msgs []ChatMsg, load func(string) string, doc func(DocInfo)
 			}
 		}
 		text += runsSummary(m.Runs)
-		out = append(out, ChatMessage{Role: m.Role, Content: text, Images: imgOf[i], typed: typed, quote: quote, codeDoc: codeDoc, carried: m.Role == "user" && (len(m.Docs) > 0 || len(m.Images) > 0 || m.notWritten()), auto: m.Role == "user" && (m.Auto != "" || m.From != ""), ownURLs: m.OwnURLs, notOwnURLs: m.NotOwnURLs})
+		out = append(out, ChatMessage{Role: m.Role, Content: text, Images: imgOf[i], typed: typed, quote: quote, codeDoc: codeDoc, carried: m.Role == "user" && (len(m.Docs) > 0 || len(m.Images) > 0 || m.notWritten()), auto: m.Role == "user" && (m.Auto != "" || m.From != ""), reported: m.Picked || m.notWritten(), ownURLs: m.OwnURLs, notOwnURLs: m.NotOwnURLs})
 		if m.Role == "user" && len(m.Threads) > 0 {
 			out = append(out, ChatMessage{Role: "assistant", Content: "(A thread works on this; its result is reported below.)"})
 		} else if m.Role == "user" && len(m.Tasks) > 0 {
@@ -1593,12 +1593,7 @@ func (c *Controller) answerChatOnce(ctx context.Context, chatID, pref string, hi
 		// from a link or a quoted answer, which the content also holds, and not a message Outpost wrote for them.
 		// (When the question rides on the answer's prompt, memoryOnChat, the model still sees the conversation,
 		// attachments included: accepted for the person's own files, since nothing is saved without their click.)
-		var owner []string
-		for _, m := range hist {
-			if m.Role == "user" && !m.auto {
-				owner = append(owner, firstNonEmpty(m.typed, m.Content))
-			}
-		}
+		owner := typedTexts(hist)
 		plain := func(ctx context.Context, spec InferenceSpec) (*InferenceOutput, error) {
 			ctx = withoutCapture(ctx)
 			// Carry on from the prompt the node just read, so it reads nothing

@@ -20,6 +20,10 @@ From the whole-repo read of 2026-12-29 (K1-1, K1-2, K1-3, K1-5, K1-9, S-1, H1-3)
 - **An API token cannot give *Always allow*** through `POST /api/me/prefs`, only take it back, as on the card.
 - **A chat an agent started over MCP** is outside text when another chat looks it up.
 
+**Notes and memory** (owner's decision, 2026-12-30: "No, only what I typed"; H1-2 of the same read): a clicked choice and an
+edited report are a "Report" in the chat's notes and excerpts, and are left out of the messages the memory question reads
+(`typedTexts`). **Remember for this project** on a card stays: it saves only what the owner clicks.
+
 Found and left:
 
 - **Remember for this project** is also offered on a card whose question came after outside text. The owner sees and can
