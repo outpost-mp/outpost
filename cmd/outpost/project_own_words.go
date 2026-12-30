@@ -148,6 +148,7 @@ func (c *Controller) stopReplacedPlans(t *Task) {
 		if stop {
 			now := time.Now()
 			o.Status, o.AutoResume, o.ProjectPaused, o.Ended = "cancelled", false, false, &now
+			o.ReplacedBy = id
 			o.saveLocked()
 		}
 		o.mu.Unlock()

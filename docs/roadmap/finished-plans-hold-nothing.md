@@ -16,12 +16,14 @@ own plan is ready:
 - **All approved:** the task starts by itself, unless something else makes its plan wait (deletions, outside text, a plan
   asked for, a file the owner said to leave alone), the owner wrote since to hold this work back, or they already wrote
   something about its plan.
-- **Stopped, failed or deleted without a yes:** the task does not start by itself, because that was no yes to more of the
+- **Stopped (also after a yes), could not be made, or deleted:** the task does not start by itself, because that was no yes to more of the
   same work. Its reason says what happened to the plan, and one click starts it.
-- **Replaced by a newer plan in the same thread:** it waits for the newer one.
+- **Replaced by a newer plan (`Task.ReplacedBy`):** it waits for the newer one.
 - A task that also waits for an answer names the question, not the plan, and is not started by a plan's approval.
 
-Tasks saved by an older version, which kept only the sentence, are matched by the plan's name.
+Tasks saved by an older version, which kept only the sentence, are matched by the plan's name. When that plan was approved
+before the update, only their reason is corrected: they may have waited for days, so a click starts them. A sentence that
+names no plan (its words came from outside) stays as it was saved.
 
 Limits: only plans are looked at again. A task that waits for an answer to a question still waits for a click after the
 answer, because its plan was made before it and may not fit; its reason keeps naming the question.

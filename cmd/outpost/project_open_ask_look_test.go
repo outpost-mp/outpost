@@ -44,7 +44,7 @@ func holdNow(tk *Task) (status, why string, self int) {
 
 // On the real cluster two tasks still waited for a plan that was approved and built.
 func TestHeldTaskStartsOnceThePlanIsApproved(t *testing.T) {
-	for _, legacy := range []bool{false, true} { // legacy: saved by a version that kept only the words
+	for _, legacy := range []bool{false, true} { // legacy: saved by a version that kept only the words, looked at while the plan waits
 		c, _, _, plan, held := heldRig(t)
 		if legacy {
 			held.OpenAskPlans = nil
@@ -77,17 +77,31 @@ func TestHeldTaskAfterAPlanThatWasNotApproved(t *testing.T) {
 	}{
 		"stopped": {func(c *Controller, _ *Project, plan, _ *Task) { plan.setStatus("cancelled") }, `the plan "stats", which you asked to see first, was stopped`},
 		"failed":  {func(c *Controller, _ *Project, plan, _ *Task) { plan.setStatus("failed") }, "could not be made"},
-		"deleted": {func(c *Controller, _ *Project, plan, _ *Task) { c.deleteTaskNow(plan) }, "was deleted before you approved it"},
+		"deleted": {func(c *Controller, _ *Project, plan, _ *Task) { c.deleteTaskNow(plan) }, "is not there any more"},
 		"deleted, only the words saved": {func(c *Controller, _ *Project, plan, held *Task) {
 			held.OpenAskPlans = nil
 			c.deleteTaskNow(plan)
-		}, "was deleted before you approved it"},
+		}, "is not there any more"},
 		"planned again": {func(c *Controller, _ *Project, plan, _ *Task) { plan.setStatus("planning") }, "still waits for you"},
 		"replaced by a newer plan": {func(c *Controller, p *Project, plan, _ *Task) {
 			plan.setStatus("cancelled")
 			n := planThatWaits(t, c, p, "k3", "stats with tests", plan.ChatID)
-			n.PlanOnly = true
+			n.PlanOnly, plan.ReplacedBy = true, n.ID
 		}, planWaits("stats with tests")},
+		"stopped, and another plan in its thread": {func(c *Controller, p *Project, plan, _ *Task) {
+			plan.setStatus("cancelled")
+			planThatWaits(t, c, p, "k3", "colors", plan.ChatID).PlanOnly = true
+		}, `the plan "stats", which you asked to see first, was stopped`},
+		"approved, then stopped": {func(c *Controller, _ *Project, plan, _ *Task) {
+			now := time.Now()
+			plan.Approved = &now
+			plan.setStatus("cancelled")
+		}, "was stopped"},
+		"approved before the update": {func(c *Controller, _ *Project, plan, held *Task) {
+			now := time.Now()
+			plan.Approved, held.OpenAskPlans = &now, nil
+			plan.setStatus("done")
+		}, "can start when you say so"},
 		"one approved, one stopped": {func(c *Controller, p *Project, plan, held *Task) {
 			now := time.Now()
 			plan.Approved = &now

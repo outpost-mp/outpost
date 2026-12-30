@@ -6,7 +6,7 @@ package main
 //
 //   - every plan it waited for was approved: it starts by itself, as it would have beside an approved plan, unless
 //     something else holds it or the owner held it back in the meantime;
-//   - one was stopped, failed or was deleted without having been approved: that is no yes to more of the same work. It
+//   - one was stopped (also after a yes), could not be made or was deleted: that is no yes to more of the same work. It
 //     keeps waiting for a click, and says what happened;
 //   - one still waits: so does this task, and its reason names that plan.
 
@@ -18,11 +18,12 @@ import (
 )
 
 const (
-	askTick       = time.Minute
-	planWaitsEnd  = " that you asked to see first still waits for you"
-	planWaitsOut  = "a question or a plan of another task still waits for you" // its words may come from outside: not quoted
-	planGoneHold  = "the plan that this waited for was deleted before you approved it, so you decide whether this one starts"
-	planEndedHold = "the plan %s, which you asked to see first, %s, so you decide whether this one starts"
+	askTick        = time.Minute
+	planWaitsEnd   = " that you asked to see first still waits for you"
+	planWaitsOut   = "a question or a plan of another task still waits for you" // its words may come from outside: not quoted
+	planGoneHold   = "the plan that this waited for is not there any more, so you decide whether this one starts"
+	planPassedHold = "the plan %q that this waited for was approved, so this one can start when you say so"
+	planEndedHold  = "the plan %s, which you asked to see first, %s, so you decide whether this one starts"
 )
 
 // planWaits is the reason that names a plan the owner asked to see first.
@@ -47,6 +48,7 @@ func (c *Controller) lookAgain(t *Task) (l askLook, ok bool) {
 		return l, false
 	}
 	l = askLook{was: why}
+	old := false // it may have waited for days: an update of Outpost is no reason to start it
 	if len(plans) == 0 {
 		if !strings.HasSuffix(why, planWaitsEnd) {
 			return l, false
@@ -59,6 +61,7 @@ func (c *Controller) lookAgain(t *Task) (l askLook, ok bool) {
 			}
 			o.mu.Unlock()
 		}
+		old = true
 		if len(plans) == 0 {
 			l.why = planGoneHold
 			return l, true
@@ -67,21 +70,20 @@ func (c *Controller) lookAgain(t *Task) (l askLook, ok bool) {
 	ended := ""
 	for _, id := range plans {
 		o := c.getTask(id)
-		if o != nil {
-			if n := c.newerPlan(o, t); n != nil {
-				o = n
-			}
-		}
 		if o == nil {
 			ended = firstNonEmpty(ended, planGoneHold)
 			continue
 		}
+		o = c.newerPlan(o)
 		out := c.taskOutside(o)
 		o.mu.Lock()
 		oid, name, status, approved := o.ID, o.planNameLocked(), o.Status, o.Approved != nil
 		o.mu.Unlock()
 		switch {
-		case approved:
+		case approved && status != "cancelled":
+			if old {
+				ended = firstNonEmpty(ended, fmt.Sprintf(planPassedHold, clip(oneLine(name), 80)))
+			}
 		case taskEnded(status):
 			quoted, how := fmt.Sprintf("%q", clip(oneLine(name), 80)), "was stopped"
 			if out {
@@ -112,26 +114,20 @@ func (c *Controller) lookAgain(t *Task) (l askLook, ok bool) {
 // planNameLocked is what a task's plan is called in a reason. t.mu is held.
 func (t *Task) planNameLocked() string { return firstNonEmpty(t.Title, clip(t.Prompt, 1500)) }
 
-// newerPlan is the plan that took the place of o in its thread after o ended without a yes (stopReplacedPlans), or nil.
-func (c *Controller) newerPlan(o, waiting *Task) (n *Task) {
-	o.mu.Lock()
-	chat, pid, owner, created, over := o.ChatID, o.ProjectID, o.Owner, o.Created, taskEnded(o.Status) && o.Approved == nil
-	o.mu.Unlock()
-	if !over || chat == "" || c.isMainChat(chat) {
-		return nil
-	}
-	newest := created
-	for _, x := range c.projectTasksOf(pid) {
-		if x == o || x == waiting {
-			continue
+// newerPlan is the plan that took the place of o (stopReplacedPlans), or o itself. A plan that a person stopped was
+// refused, whatever else was planned after it.
+func (c *Controller) newerPlan(o *Task) *Task {
+	for range 20 { // each is newer than the one before; the count is only a guard
+		o.mu.Lock()
+		by := o.ReplacedBy
+		o.mu.Unlock()
+		n := c.getTask(by)
+		if by == "" || n == nil {
+			break
 		}
-		x.mu.Lock()
-		if x.ChatID == chat && x.Owner == owner && x.PlanOnly && x.Created.After(newest) {
-			n, newest = x, x.Created
-		}
-		x.mu.Unlock()
+		o = n
 	}
-	return n
+	return o
 }
 
 // heldBackSince is what the owner wrote after the task was made that holds this work back, as a reason, or "".

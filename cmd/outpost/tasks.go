@@ -253,6 +253,8 @@ type Task struct {
 	// OpenAskPlans are the tasks whose plans it waits for, when that is why (project_open_ask_look.go).
 	OpenAsk      string   `json:"open_ask,omitempty"`
 	OpenAskPlans []string `json:"open_ask_plans,omitempty"`
+	// ReplacedBy is the task whose newer plan stopped this one (stopReplacedPlans).
+	ReplacedBy string `json:"replaced_by,omitempty"`
 	// Per-node models (tasks_models.go): load a best-fit model on each opted-in
 	// node before work starts, and put the previous ones back afterwards unless
 	// KeepModels. ModelSwaps is what was done, saved so a resume does not redo it.
