@@ -28,6 +28,20 @@ async function imgPoll() {
   imgTimer = pollLater(imgPoll, live ? 1500 : 6000);
 }
 
+let imgFor = ''; // the model the size and length lists were last set for
+const imgPickOr = (id, v, text) => { const l = $(id); if (![...l.options].some((o) => o.value === v)) l.add(new Option(text, v)); l.value = v; };
+// A model draws well only near the size it was trained at, and clips differ in frames a second: start from its own numbers.
+function imgDefaults(m) {
+  const h = m.height || m.size;
+  imgFor = m.id;
+  if (!m.size) return;
+  imgPickOr('img-size', m.size + 'x' + h, `${m.size} × ${h}`);
+  if (m.kind !== 'video') return;
+  const l = $('img-len'), sec = l.selectedIndex < 0 ? 2 : [1, 2, 4, 5][l.selectedIndex] || 2;
+  l.innerHTML = [1, 2, 4, 5].map((n) => `<option value="${n * (m.fps || 16) + 1}">${n} second${n > 1 ? 's' : ''}</option>`).join('');
+  l._h = undefined;
+  l.value = String(sec * (m.fps || 16) + 1);
+}
 const imgSel = () => (imgModels || []).find((m) => m.id === $('img-model').value);
 const imgGenPct = (g) => {
   const its = g.items || [];
@@ -43,6 +57,7 @@ function imgRender() {
     const ready = m.nodes.some((n) => n.has_model);
     return `<option value="${esc(m.id)}">${esc(m.label)}${ready ? '' : ' · not downloaded'}</option>`;
   }).join('');
+  const was = imgFor;
   setHTML(sel, opts);
   if (cur && imgModels.some((m) => m.id === cur && m.kind === imgKind)) sel.value = cur;
   else {
@@ -54,6 +69,7 @@ function imgRender() {
     if (pick) sel.value = pick.id;
   }
   const m = imgSel();
+  if (m && m.id !== was) imgDefaults(m);
 
   const nodes = (m ? m.nodes : []).filter((n) => n.online);
   const can = nodes.filter((n) => n.can_run).length;
@@ -121,7 +137,7 @@ const imgPick = {}; // model -> node picked to download to: the list is drawn ag
 document.addEventListener('change', (e) => { const s = e.target.closest && e.target.closest('[data-nodesel]'); if (s) imgPick[s.dataset.nodesel] = s.value; });
 function imgModelsCard() {
   const ops = (state && state.ops) || {};
-  setHTML('img-models', (imgModels || []).map((m) => {
+  setHTML('img-models', (imgModels || []).filter((m) => m.kind === imgKind).map((m) => {
     const online = m.nodes.filter((n) => n.online);
     const have = online.filter((n) => n.has_model);
     const best = online.find((n) => n.can_run) || online.find((n) => n.fit && n.fit !== 'no');
@@ -134,7 +150,7 @@ function imgModelsCard() {
       const pct = o.bytes_total ? 100 * o.bytes_done / o.bytes_total : 0;
       return `<div class="prog"><span>${esc(n.name)}: ${esc(o.state)}${o.bytes_total ? ` ${bytes(o.bytes_done)} of ${bytes(o.bytes_total)}` : '…'}</span>${bar(pct, 'good')}</div>`;
     }).join('');
-    return `<div class="card gen-model"><div class="rowline"><b>${esc(m.label)}</b> ${m.kind === 'video' ? '<span class="pill st-running">video</span>' : ''}<span class="pill ${m.restricted ? 'st-warn' : 'st-pending'}" title="${m.restricted ? 'Limits how you may use the pictures' : 'Open license'}">${esc(m.license)}</span>
+    return `<div class="card gen-model"><div class="rowline"><b>${esc(m.label)}</b> <span class="pill ${m.restricted ? 'st-warn' : 'st-pending'}" title="${m.restricted ? 'Limits how you may use the pictures' : 'Open license'}">${esc(m.license)}</span>${m.untried ? '<span class="pill st-warn" title="Outpost has the files and settings for it, but nobody has made anything with it yet">Not tried yet</span>' : ''}
         <span class="spacer"></span><span class="sub">${bytes(m.bytes)}</span></div>
       <div class="sub">${esc(m.about)}</div>
       <div class="sub">${fitTxt}${have.length ? ' · downloaded on ' + have.map((n) => esc(n.name)).join(', ') : ''}</div>${progress}
@@ -160,8 +176,9 @@ document.addEventListener('click', async (e) => {
         $('img-prompt').value = g.prompt; $('img-neg').value = g.negative || '';
         imgSetKind(g.kind === 'video' ? 'video' : 'image');
         if (imgModels.some((m) => m.id === g.model)) $('img-model').value = g.model;
-        const pickOr = (id, v, text) => { const l = $(id); if (![...l.options].some((o) => o.value === v)) l.add(new Option(text, v)); l.value = v; }; // made through the API: a size that is not in the list
-        pickOr('img-size', g.width + 'x' + g.height, `${g.width} × ${g.height}`); if (g.frames) pickOr('img-len', String(g.frames), `${g.frames} frames`);
+        const its = imgSel(); if (its) imgDefaults(its); // first, or the next redraw would put the size back
+        // Made through the API: a size that is not in the list.
+        imgPickOr('img-size', g.width + 'x' + g.height, `${g.width} × ${g.height}`); if (g.frames) imgPickOr('img-len', String(g.frames), `${g.frames} frames`);
         // A number that is only the model's own default stays out of the box, or it would follow to the next model chosen.
         const m = imgSel() || {};
         $('img-steps').value = g.steps && g.steps !== m.steps ? g.steps : ''; $('img-cfg').value = g.cfg && g.cfg !== m.cfg ? g.cfg : '';
@@ -237,7 +254,7 @@ function imgSetKind(k) {
   $('img-len').classList.toggle('hidden', k !== 'video');
   $('img-title').textContent = k === 'video' ? 'Describe a short clip for the cluster to film' : 'Describe a picture for the cluster to draw';
   $('img-prompt').placeholder = k === 'video' ? 'Describe the clip. For example: waves rolling onto a beach at sunrise, slow camera pan.' : 'Describe the picture. For example: a lighthouse on a cliff at dusk, oil painting.';
-  $('img-model').value = '';
+  $('img-model').value = ''; imgFor = '';
   imgRender();
 }
 // Pressing the one that is on already keeps the model, size and count chosen.

@@ -136,7 +136,7 @@ func TestWhatEndsTheMarkOfANode(t *testing.T) {
 		h := &Hello{RunID: "r1", AgentVersion: "1.0.0"}
 		c.noteSDRuns("n", v, "b1", h, errors.New(notHereMsg))
 		change(c, h)
-		if got := c.sdNoRunLocked("n", v, h); got != (name == "") {
+		if got := c.sdNoRunLocked("n", v, h, &imageCatalog[0]); got != (name == "") {
 			t.Errorf("%q: marked %v", name, got)
 		}
 	}

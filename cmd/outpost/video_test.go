@@ -51,11 +51,11 @@ func TestVideoSpecAndFit(t *testing.T) {
 		t.Fatalf("body %v", body)
 	}
 	args := strings.Join(sdServerArgs(ok, "/m", 1234), " ")
-	if !strings.Contains(args, "-M vid_gen") {
-		t.Fatalf("args %s", args)
+	if strings.Contains(args, "-M") {
+		t.Fatalf("sd-server refuses sd-cli's -M: %s", args)
 	}
-	t.Setenv("OUTPOST_SD_VIDEO_ARGS", "none")
-	if strings.Contains(strings.Join(sdServerArgs(ok, "/m", 1234), " "), "vid_gen") {
+	t.Setenv("OUTPOST_SD_VIDEO_ARGS", "--threads 2")
+	if !strings.HasSuffix(strings.Join(sdServerArgs(ok, "/m", 1234), " "), "--threads 2") {
 		t.Fatal("override ignored")
 	}
 }
