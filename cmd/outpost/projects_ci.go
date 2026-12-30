@@ -474,10 +474,10 @@ type ciPending struct {
 	round int
 }
 
-// dropPendingCIFixLocked takes back a CI fix that a pause caught before it changed anything: the task is done again,
+// dropPendingCIFix takes back a CI fix that a pause caught before it changed anything: the task is done again,
 // the attempt is not counted, and the checks are watched anew, which starts the fix once the project is resumed. The
 // failing checks' logs live only in the run, so holding it as a task would lose them. t.mu is held.
-func (c *Controller) dropPendingCIFixLocked(t *Task) bool {
+func (c *Controller) dropPendingCIFix(t *Task) bool {
 	f := t.ciPending
 	if f == nil || t.CIFixRun != f.round || t.Round != f.round {
 		return false
