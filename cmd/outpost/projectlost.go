@@ -125,6 +125,9 @@ func (c *Controller) lostProjectGate(w http.ResponseWriter, u *User, pat, kind, 
 		msg := msgNeedEdit
 		if need == "owner" {
 			msg = msgNeedOwnerPub
+			if strings.HasSuffix(pat, "/comments/fix") {
+				msg = "only the project's owner can do this: the comments are read with the project's own token"
+			}
 		}
 		writeJSON(w, 403, map[string]string{"error": msg})
 		return false

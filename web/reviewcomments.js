@@ -12,9 +12,10 @@ function loadComments(t, again) {
   if (!again && rv.key === key) return;
   rv = { key, task: t.id, data: rv.task === t.id ? rv.data : null };
   const ask = ++rvAsk;
-  if (!t.project_id || !(t.pr || t.git_round)) { rv.data = null; return; }
+  if (!t.project_id || !t.pr) { rv.data = null; return; }
   api(`/api/tasks/${t.id}/comments`).then((data) => {
-    if (ask !== rvAsk || curTask() !== t.id) return;
+    if (ask !== rvAsk) return;
+    if (curTask() !== t.id) { rv.key = ''; return; }
     rv.data = data;
     pollTask();
   }).catch((e) => {
@@ -46,7 +47,7 @@ function commentsCard(t) {
   const open = all.filter((c) => !c.resolved), done = all.filter((c) => c.resolved);
   const unsent = open.filter((c) => !c.sent).slice(0, 20);
   const fixAll = unsent.length > 1 && rvStopped(t) ? `<button type="button" class="small" data-rv="all"${rvSending ? ' disabled' : ''}>Fix all ${unsent.length}</button>` : '';
-  const resolved = done.length ? `<details class="rv-foot"><summary class="hint">${done.length} resolved</summary>${done.map((c) => rvRow(t, c, d.host)).join('')}</details>` : '';
+  const resolved = done.length ? `<details class="rv-foot"${rvOpen.has('resolved') ? ' open' : ''}><summary class="hint">${done.length} resolved</summary>${done.map((c) => rvRow(t, c, d.host)).join('')}</details>` : '';
   const html = `<div class="card-msg"><div class="rv-head"><div class="card-head">Review comments on #${d.pr}</div>${fixAll}<button type="button" class="small" data-rv="refresh">Refresh</button></div>
     ${d.error ? `<p class="hint">They could not be read: ${esc(d.error)}</p>` : ''}${open.map((c) => rvRow(t, c, d.host)).join('')}${resolved}
     ${d.more ? '<p class="hint">There may be more than are listed here.</p>' : ''}
@@ -73,6 +74,11 @@ async function fixComments(ids) {
   pollTask();
 }
 
+// Coming back to a thread reads its comments again.
+window.addEventListener('hashchange', () => { rv.key = ''; });
+document.addEventListener('toggle', (e) => {
+  if (e.target.classList && e.target.classList.contains('rv-foot')) e.target.open ? rvOpen.add('resolved') : rvOpen.delete('resolved');
+}, true);
 document.addEventListener('click', (e) => {
   const el = e.target.closest('[data-rv]');
   if (!el || el.disabled || !rv.data) return;

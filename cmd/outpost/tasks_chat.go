@@ -320,7 +320,10 @@ func (c *Controller) plannerPrompt(t *Task, budget int, want []string) string {
 		}
 		switch {
 		case m.Role == "user":
-			fmt.Fprintf(&b, "User: %s\n", m.Text)
+			fmt.Fprintf(&b, "User: %s\n", m.quotesLeftOut())
+			if len(m.Quotes) > 0 {
+				fmt.Fprintf(&b, "%s\n%s\n", quotedHead, m.quotedText())
+			}
 			if len(m.Images) > 0 {
 				fmt.Fprintf(&b, "(The user attached %d image(s) to this message; they are shown with this request. Use what they show, e.g. a screenshot of a bug or a design to match.)\n", len(m.Images))
 			}

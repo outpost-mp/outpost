@@ -15,4 +15,4 @@ owner's (`Mixed`, `Own`), its links are not read, it cannot be edited, the task 
 (`HoldReason`), and the controller reads the comment again itself, so the page cannot supply its text.
 
 Left: no count in the project's thread list, no check for new comments in the background, no replying or resolving, and
-only pull requests Outpost opened. On GitHub, resolved threads come from GraphQL (first 100).
+only pull requests of tasks that have their own branch. On GitHub, resolved threads come from GraphQL (first 100).

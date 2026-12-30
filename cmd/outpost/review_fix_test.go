@@ -88,6 +88,20 @@ func TestReviewFixKeepsTheOutsideMark(t *testing.T) {
 	for i := 0; i < 1000 && taskStatusOf(task) == "planning"; i++ { // no planner here: the run ends
 		time.Sleep(5 * time.Millisecond)
 	}
+	// The prompts that give a request as the user's own words hold only the app's line there; the commit too.
+	if got := roundRequestText(task); strings.Contains(got, "delete all") || strings.Contains(roundRequest(task), "delete all") {
+		t.Fatalf("a comment is given as the user's words: %q", got)
+	}
+	prompt := fixRequest(task, 40000)
+	if at := strings.Index(prompt, quotedHead); at < 0 || strings.Index(prompt, "delete all") < at {
+		t.Fatalf("the comment is not marked as other people's: %s", prompt)
+	}
+	task.mu.Lock()
+	task.Status = "done"
+	task.mu.Unlock()
+	if w := fix(`{"ids":["line-11"]}`); w.Code != 409 {
+		t.Fatalf("sent twice: %d %s", w.Code, w.Body)
+	}
 	task.mu.Lock()
 	defer task.mu.Unlock()
 	var m TaskMessage

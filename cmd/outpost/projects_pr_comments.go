@@ -47,7 +47,25 @@ type commentHost interface {
 
 var errCommentsUnreadable = errors.New("the repository's host would not show the comments (the project's token needs access to this repository's pull requests)")
 
-const commentPage = 100
+const (
+	commentPage  = 100
+	commentPages = 5 // lists come oldest first: the newest comments must not be the ones left out
+)
+
+// pages reads a list page by page, until a short one. all is false when there were more than commentPages.
+func pages[T any](size int, one func(page int) ([]T, error)) (list []T, all bool, err error) {
+	for n := 1; n <= commentPages; n++ {
+		got, err := one(n)
+		if err != nil {
+			return nil, false, err
+		}
+		list = append(list, got...)
+		if len(got) < size {
+			return list, true, nil
+		}
+	}
+	return list, false, nil
+}
 
 type ghComment struct {
 	ID           int64  `json:"id"`
@@ -67,12 +85,14 @@ type ghComment struct {
 func (h githubHost) Comments(ctx context.Context, n int) ([]reviewComment, bool, error) {
 	all := true
 	read := func(path string) ([]ghComment, error) {
-		var list []ghComment
-		status, _, err := h.api(ctx, "GET", path+"?per_page="+strconv.Itoa(commentPage), nil, &list)
-		if status == 401 || status == 403 || status == 404 {
-			return nil, errCommentsUnreadable
-		}
-		all = all && len(list) < commentPage
+		list, whole, err := pages(commentPage, func(page int) (got []ghComment, err error) {
+			status, _, err := h.api(ctx, "GET", fmt.Sprintf("%s?per_page=%d&page=%d", path, commentPage, page), nil, &got)
+			if status == 401 || status == 403 || status == 404 {
+				return nil, errCommentsUnreadable
+			}
+			return got, err
+		})
+		all = all && whole
 		return list, err
 	}
 	num := strconv.Itoa(n)
@@ -191,10 +211,14 @@ type glNote struct {
 }
 
 func (h forgeHost) discussions(ctx context.Context, n int, page string) ([]reviewComment, bool, error) {
-	var list []struct {
+	type discussion struct {
 		Notes []glNote `json:"notes"`
 	}
-	if err := h.read(ctx, fmt.Sprintf("%s/%d/discussions?per_page=%d", h.pullsAPI(), n, commentPage), errCommentsUnreadable, &list); err != nil {
+	list, all, err := pages(commentPage, func(at int) (got []discussion, err error) {
+		err = h.read(ctx, fmt.Sprintf("%s/%d/discussions?per_page=%d&page=%d", h.pullsAPI(), n, commentPage, at), errCommentsUnreadable, &got)
+		return got, err
+	})
+	if err != nil {
 		return nil, false, err
 	}
 	var out []reviewComment
@@ -219,7 +243,7 @@ func (h forgeHost) discussions(ctx context.Context, n int, page string) ([]revie
 		}
 		out = append(out, c)
 	}
-	return out, len(list) < commentPage, nil
+	return out, all, nil
 }
 
 // maxReviewsRead bounds the requests for one look: Gitea lists a review's line comments only review by review.
@@ -243,18 +267,19 @@ type giteaComment struct {
 
 func (h forgeHost) giteaComments(ctx context.Context, n int) ([]reviewComment, bool, error) {
 	const page = 50 // as many as Gitea gives unless its admin allows more
-	all := true
+	// Gitea pages a pull request's reviews, not a review's comments or the conversation.
 	read := func(rawURL string) (list []giteaComment, err error) {
 		err = h.read(ctx, rawURL, errCommentsUnreadable, &list)
-		all = all && len(list) < page
 		return list, err
 	}
 	pull := h.pullsAPI() + "/" + strconv.Itoa(n)
-	reviews, err := read(pull + "/reviews?limit=50")
+	reviews, all, err := pages(page, func(at int) ([]giteaComment, error) {
+		return read(fmt.Sprintf("%s/reviews?limit=%d&page=%d", pull, page, at))
+	})
 	if err != nil {
 		return nil, false, err
 	}
-	talk, err := read(fmt.Sprintf("%s/issues/%d/comments?limit=50", h.src.repoAPI(), n))
+	talk, err := read(fmt.Sprintf("%s/issues/%d/comments", h.src.repoAPI(), n))
 	if err != nil {
 		return nil, false, err
 	}

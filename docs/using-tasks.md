@@ -860,6 +860,7 @@ Turning it on for a project that already has tasks loses nothing: older tasks ke
 committed or not pushed stays where it is (saving says so), but new tasks do not have it. Tasks of people the project is shared with get a branch too, which is not pushed.
 
 Pull requests say what was done, what was asked for and how the tests went. Commits have the token's account as author and Outpost as committer, so they count as yours on the server; where the
+server does not tell the account's address for commits, or the account hides it, both are Outpost.
 
 **Review comments.** When a task's pull request is open, its thread shows what reviewers wrote on it (comments on lines,
 review summaries and the conversation), read when you open the thread or press **Refresh**. Resolved ones are folded away
@@ -868,8 +869,7 @@ one change, **Fix all** for every open one, when the work there has stopped. Not
 or resolved on the server. A comment is somebody else's text: the thread quotes it as theirs, it never counts as your own
 words, links in it are not read, and the plan waits for your approval. The thread keeps that outside mark, so what it
 reports in the project chat carries it too. Only the project's owner sees the comments, because they are read with the
-project's token. In a project whose tasks share one branch, the pull request's comments show in the thread that pushed last.
-server does not tell the account's address for commits, or the account hides it, both are Outpost.
+project's token. This needs a branch for each task: with one shared branch the comments are not shown.
 
 <a id="git-servers"></a>**Which git servers.** Any server works that `git` reaches over HTTPS or SSH. What Outpost can do beyond pushing depends on the server, which it finds out by itself:
 

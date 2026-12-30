@@ -407,7 +407,7 @@ func roundRequest(t *Task) string {
 	req := t.Prompt
 	for _, m := range t.Messages {
 		if m.Round == t.Round && m.Role == "user" && m.Kind == "text" && !m.Superseded {
-			req = m.Text
+			req = m.quotesLeftOut() // other people's comments stay out of the commit and the pull request
 			break
 		}
 	}

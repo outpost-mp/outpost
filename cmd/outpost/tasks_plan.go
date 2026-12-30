@@ -996,6 +996,7 @@ func (c *Controller) failTask(t *Task, err error) {
 // through alone. It reuses the investigate path (agent.go) with Edits set.
 func singleAgentPlan(t *Task, why error) *Plan {
 	req := roundRequestText(t)
+	quoted := quotedBlock(t, 6000)
 	title := strings.TrimSpace(t.Title)
 	if title == "" {
 		title = firstLine(req, 60)
@@ -1008,7 +1009,7 @@ func singleAgentPlan(t *Task, why error) *Plan {
 		Summary:  "One agent works through the whole request with tools: it reads the project, changes files, and runs commands to check its work.",
 		Fallback: true,
 		Note:     "The planner could not make a usable plan (" + firstLine(why.Error(), 160) + "). Run the request as a single agent task instead?",
-		Subtasks: []PlanSubtask{{ID: "t1", Title: "Do the whole request", Kind: "investigate", Edits: true, Difficulty: "hard", Files: []string{}, DependsOn: []string{}, Instructions: req}},
+		Subtasks: []PlanSubtask{{ID: "t1", Title: "Do the whole request", Kind: "investigate", Edits: true, Difficulty: "hard", Files: []string{}, DependsOn: []string{}, Instructions: req + quoted}},
 	}
 }
 
@@ -1046,7 +1047,7 @@ func (t *Task) roundRequestLocked() string {
 	var parts []string
 	for _, m := range t.Messages {
 		if m.Round == t.Round && !m.Superseded && m.Role == "user" && (m.Kind == "text" || m.Kind == "answers") && strings.TrimSpace(m.Text) != "" {
-			parts = append(parts, strings.TrimSpace(m.Text))
+			parts = append(parts, strings.TrimSpace(m.quotesLeftOut()))
 		}
 	}
 	if len(parts) == 0 {
