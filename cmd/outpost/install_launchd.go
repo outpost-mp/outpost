@@ -14,6 +14,7 @@ import (
 	"flag"
 	"fmt"
 	"html"
+	"io/fs"
 	"os"
 	"os/exec"
 	"os/user"
@@ -243,7 +244,7 @@ func installNodeDarwin(args []string) error {
 	// Retire the LaunchAgent of an older install (stopped above); two nodes
 	// would fight over the same controller identity.
 	if tu != nil {
-		if err := os.Remove(launchAgentPath(tu.HomeDir)); err == nil {
+		if err := removeInHome(tu.HomeDir, launchAgentPath("")); err == nil {
 			fmt.Println("Removed the old per-user LaunchAgent for the node.")
 		}
 	}
@@ -276,16 +277,9 @@ func installNodeDarwin(args []string) error {
 	if tu != nil {
 		trayPlist := trayAgentPath(tu.HomeDir)
 		_ = exec.Command("launchctl", "bootout", "gui/"+tu.Uid+"/"+launchdTrayLabel).Run()
-		toUser := func(dir string) error { return os.Lchown(dir, uid, gid) }
-		_ = mkdirFor(filepath.Dir(trayPlist), toUser)
-		logDir := trayLogDir(tu.HomeDir)
-		if mkdirFor(logDir, toUser) == nil {
-			_ = os.Chown(logDir, uid, gid)
-		}
-		if err := os.WriteFile(trayPlist, []byte(launchdTrayPlist(installedBinary, *data, filepath.Join(logDir, "tray.log"))), 0o644); err != nil {
+		if err := writeTrayAgent(tu.HomeDir, *data, uid, gid); err != nil {
 			fmt.Println("Could not write the menu bar item's LaunchAgent:", err)
 		} else {
-			_ = os.Chown(trayPlist, uid, gid)
 			if out, err := exec.Command("launchctl", "bootstrap", "gui/"+tu.Uid, trayPlist).CombinedOutput(); err != nil {
 				fmt.Printf("The menu bar item starts at your next login (%v: %s).\n", err, strings.TrimSpace(string(out)))
 			} else {
@@ -306,17 +300,41 @@ func installNodeDarwin(args []string) error {
 	return nil
 }
 
+// writeTrayAgent writes the LaunchAgent of the menu bar item into a person's home folder and makes the folder for its
+// log. Root does it in folders that person owns, so it stays inside the home folder (see installTrayAutostart).
+func writeTrayAgent(home, data string, uid, gid int) error {
+	hr, err := os.OpenRoot(home)
+	if err != nil {
+		return err
+	}
+	defer hr.Close()
+	toUser := func(name string) error { return hr.Lchown(name, uid, gid) }
+	agent, logs := trayAgentPath(""), trayLogDir("") // relative to the home folder
+	if err := mkdirFor(hr, filepath.Dir(agent), toUser); err != nil {
+		return err
+	}
+	if mkdirFor(hr, logs, toUser) == nil {
+		_ = toUser(logs) // it may be root's from an earlier install
+	}
+	plist := launchdTrayPlist(installedBinary, data, filepath.Join(trayLogDir(home), "tray.log"))
+	if err := writeRootFile(hr, agent, []byte(plist), 0o644); err != nil {
+		return err
+	}
+	_ = toUser(agent)
+	return nil
+}
+
 func uninstallNodeDarwin() error {
 	if err := checkInstallableDarwin(); err != nil {
 		return err
 	}
 	if tu := trayUser(); tu != nil {
 		_ = exec.Command("launchctl", "bootout", "gui/"+tu.Uid+"/"+launchdTrayLabel).Run()
-		if err := os.Remove(trayAgentPath(tu.HomeDir)); err != nil && !os.IsNotExist(err) {
-			return err
+		if err := removeInHome(tu.HomeDir, trayAgentPath("")); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			fmt.Println("Could not remove the menu bar item's LaunchAgent:", err) // the service goes all the same
 		}
 		_ = exec.Command("launchctl", "bootout", "gui/"+tu.Uid+"/"+launchdLabel).Run()
-		_ = os.Remove(launchAgentPath(tu.HomeDir))
+		_ = removeInHome(tu.HomeDir, launchAgentPath(""))
 	}
 	_ = exec.Command("launchctl", "bootout", "system/"+launchdLabel).Run()
 	if err := os.Remove(launchDaemonPath); err != nil && !os.IsNotExist(err) {

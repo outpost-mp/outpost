@@ -103,20 +103,26 @@ func (c *Controller) startEverything() (nodes int, controller bool, canary strin
 		}
 	}
 	controller = c.controllerReleaseLocked() != nil
+	if len(ids) == 0 && c.rollout.running() { // its last nodes may be back on the new version, with their check still to come
+		c.mu.Unlock()
+		return 0, false, "", errNodesUpdating
+	}
 	c.mu.Unlock()
 	sort.Strings(ids)
 	if len(ids) == 0 && !controller {
 		return 0, false, "", errors.New("everything is up to date")
 	}
+	var ran *rolloutState
 	if len(ids) > 0 {
-		if canary, err = c.startRollout(ids); err != nil {
+		if ran, err = c.beginRollout(ids); err != nil {
 			return 0, false, "", err
 		}
+		canary = ran.Canary
 	}
 	c.mu.Lock()
 	c.everything = &everythingState{State: "nodes", Text: "Updating the nodes", Started: time.Now()}
 	c.mu.Unlock()
-	go c.runEverything(ids, controller)
+	go c.runEverything(ran, ids, controller)
 	return len(ids), controller, canary, nil
 }
 
@@ -139,29 +145,21 @@ func (c *Controller) ownBuildUntriedLocked(ran *rolloutState, ids []string) bool
 	return asked
 }
 
-func (c *Controller) runEverything(ids []string, controller bool) {
-	var ran *rolloutState // the rollout of this run
-	if len(ids) > 0 {
+// runEverything is the rest of the run. ran is its own rollout of the nodes ids, or nil when no node needed one.
+func (c *Controller) runEverything(ran *rolloutState, ids []string, controller bool) {
+	if ran != nil {
 		for {
 			c.mu.Lock()
-			r := c.rollout
-			var ended bool
-			var rs, rt string
-			if r != nil {
-				ended, rs, rt = r.Ended != nil, r.State, r.Text
-			}
+			ended, rs, rt := ran.Ended != nil, ran.State, ran.Text
 			c.mu.Unlock()
 			if ended {
 				if rs != "done" {
 					c.endEverything("failed", rt+" The controller was not updated.")
 					return
 				}
-				ran = r
 				break
 			}
-			if r != nil {
-				c.setEverything("nodes", rt)
-			}
+			c.setEverything("nodes", rt)
 			time.Sleep(everythingPoll)
 		}
 		// The controller serves the node downloads: let them finish before it restarts.
@@ -217,6 +215,7 @@ func (c *Controller) runEverything(ids []string, controller bool) {
 	c.mu.Lock()
 	rel = c.controllerReleaseLocked() // the wait may have been long: a check may have replaced the release
 	untested = ran.untestedLocked(rel)
+	rolling := c.rollout.running() // this run's own has ended: somebody began another one meanwhile
 	c.mu.Unlock()
 	if untested {
 		c.endHold(h, "failed", "The controller was not restarted: "+errReplaced.Error()+".")
@@ -226,6 +225,11 @@ func (c *Controller) runEverything(ids []string, controller bool) {
 	if rel == nil {
 		c.endHold(h, "done", "The controller already runs the newest release.")
 		c.endEverything("done", updated+"; the controller is already current.")
+		return
+	}
+	if rolling { // as updateControllerHeld: the restart would end that update, and the checks in it, without a word
+		c.endHold(h, "failed", "The controller was not restarted: "+errNodesUpdating.Error()+".")
+		c.endEverything("failed", "The controller was not updated: "+errNodesUpdating.Error()+".")
 		return
 	}
 	c.setEverything("controller", fmt.Sprintf("Restarting the controller on v%s", rel.Version))

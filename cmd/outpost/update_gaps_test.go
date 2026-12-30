@@ -246,7 +246,7 @@ func TestUpdateEverythingEndings(t *testing.T) {
 		c.mu.Lock()
 		c.everything = &everythingState{State: "nodes", Started: time.Now()}
 		c.mu.Unlock()
-		go c.runEverything(nil, tc.controller)
+		go c.runEverything(nil, nil, tc.controller)
 		if e := waitEverything(t, c); e.State != tc.state || !strings.Contains(e.Text, tc.text) {
 			t.Errorf("%s: %s %q, want %s with %q", tc.name, e.State, e.Text, tc.state, tc.text)
 		}

@@ -11,6 +11,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"io/fs"
 	"net"
 	"os"
@@ -120,15 +121,42 @@ func copySelfToBin() error {
 	if s, _ := filepath.EvalSymlinks(self); s == installedBinary {
 		return nil
 	}
-	tmp := installedBinary + ".new"
-	if err := copyFile(self, tmp, 0o755); err != nil {
+	if err := placeProgram(self, installedBinary); err != nil {
 		return fmt.Errorf("copy to %s: %w", installedBinary, err)
-	}
-	if err := os.Rename(tmp, installedBinary); err != nil {
-		return err
 	}
 	fmt.Printf("Installed %s (Outpost %s)\n", installedBinary, Version)
 	return nil
+}
+
+// placeProgram puts a copy of the program self at dst. It is written to a new file under a name nobody can foresee: on a
+// Mac with Homebrew the folder belongs to a person, who could have put a link under a fixed name for root to write through.
+func placeProgram(self, dst string) error {
+	in, err := os.Open(self)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.CreateTemp(filepath.Dir(dst), ".outpost-new-*")
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(out, in)
+	if err == nil {
+		err = out.Chmod(0o755)
+	}
+	if err == nil {
+		err = out.Sync() // on disk before the rename, as in copyFile
+	}
+	if e := out.Close(); err == nil {
+		err = e
+	}
+	if err == nil {
+		err = renameSynced(out.Name(), dst)
+	}
+	if err != nil {
+		os.Remove(out.Name())
+	}
+	return err
 }
 
 func systemdQuote(s string) string {

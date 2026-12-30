@@ -36,7 +36,7 @@ that server. Checks and updates from GitHub are in daily use on a real cluster (
 reload and a test command where the node has them, run side by side); if that node fails it is rolled back and nothing else is touched,
 the controller included. While it runs, the bar fills with the share of machines finished (the nodes still waiting for their turn and the controller count as not done, and a node that is downloading or installing counts partly), and a light band moves across the filled part so you can see it is alive. Once it passes, the other nodes update in waves ([below](#updating-in-waves)), then the controller restarts last, after the
 nodes' downloads have finished and once no task is planning, running or testing (it waits up to an hour for running
-tasks, then stops and says so) and no transfer is running (below). The page shows each step and a failure sends the usual "Update stopped" notification.
+tasks, then stops and says so) and no transfer is running (below). It does not restart the controller while an update of nodes that somebody else started still runs: press it again when that has ended. The page shows each step and a failure sends the usual "Update stopped" notification.
 Offline nodes are skipped and update when they are back. **Choose individually…** brings back an Update button per
 machine and per platform group (when a machine has nothing newer, its button is greyed out as **Up to date**, or as **No update** when it is older than the controller and nothing newer is stored for it, so the
 column never empties), and **Roll back** stays on every row. The sidebar badge and the button count the same

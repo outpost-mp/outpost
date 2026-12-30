@@ -325,8 +325,8 @@ func scanShareTree(root string) (finds []shareFind, sizes map[string]int64, unre
 			if name == shareDownloadMark {
 				ours = true // a model Outpost downloaded here: already in the library, not a find
 			}
-			if strings.HasPrefix(name, ".") || e.Type()&fs.ModeSymlink != 0 {
-				continue
+			if strings.HasPrefix(name, ".") || e.Type()&fs.ModeSymlink != 0 || strings.Contains(name, modelTrashMark) {
+				continue // the last: what is left of a removed download (dropRemovedShareFolder)
 			}
 			if e.IsDir() {
 				if depth < shareScanDepth {
@@ -732,7 +732,7 @@ func (c *Controller) adoptFromShare(fm *foundModel) string {
 	c.mu.Lock()
 	if c.models[m.Name] != nil {
 		c.mu.Unlock()
-		return "a model with that name is already in the library"
+		return msgModelTaken
 	}
 	if twin := c.modelTwinLocked(m.Name); twin != "" {
 		c.mu.Unlock()
@@ -974,6 +974,40 @@ func (c *Controller) placeDownloadLocked(m *ModelRec) {
 	}
 }
 
+// shareDropHook is called when a removed model's folder in a network folder is about to be deleted (tests only).
+var shareDropHook func()
+
+// dropRemovedShareFolder deletes the download of a model that left the library. The files go one by one over the
+// network, so the folder is moved aside first: a model added again under that name meanwhile gets a folder of its own.
+// c.mu is not held for the move, because a share can hang, so the library is looked at once more after it.
+func (c *Controller) dropRemovedShareFolder(dir string, m *ModelRec) {
+	if _, err := os.Lstat(filepath.Join(dir, shareDownloadMark)); err != nil {
+		return // not a folder Outpost made: leave it alone
+	}
+	aside := dir + modelTrashMark + randHex(4)
+	moved := os.Rename(dir, aside) == nil
+	if !moved {
+		aside = dir // a file in it is still open: its files are deleted where they are
+	}
+	if shareDropHook != nil {
+		shareDropHook()
+	}
+	c.mu.Lock()
+	again := c.models[m.Name] != nil
+	c.mu.Unlock()
+	if again && (!moved || os.Rename(aside, dir) == nil) {
+		return // the new download goes on from these files
+	}
+	c.dropShareFolder(aside, m)
+	if moved && !again {
+		if _, err := os.Lstat(aside); err == nil { // it holds somebody's own files: they keep the name they had
+			if err := os.Rename(aside, dir); err != nil {
+				log.Printf("%s could not be renamed back to %s: %v", aside, dir, explainErr(err))
+			}
+		}
+	}
+}
+
 // removeShareDownload deletes the folder Outpost made in a network folder for a model it downloaded there.
 // Models found in a network folder are never deleted from it.
 // run is the model's download run: the files are removed after it has stopped, and not at all if the name is
@@ -996,7 +1030,7 @@ func (c *Controller) removeShareDownload(m *ModelRec, run chan struct{}) {
 		again := c.models[m.Name] != nil
 		c.mu.Unlock()
 		if !again {
-			c.dropShareFolder(filepath.Join(root, m.Name), m)
+			c.dropRemovedShareFolder(filepath.Join(root, m.Name), m)
 		}
 	}()
 }

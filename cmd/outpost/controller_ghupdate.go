@@ -637,7 +637,7 @@ func (c *Controller) autoInstall() {
 	ours := map[string]bool{} // nodes whose update this run started and then waited for
 	if len(ids) > 0 {
 		// One node first (rollout.go). A rollout already running is left alone.
-		if _, err := c.startRollout(ids); err != nil {
+		if r, err := c.beginRollout(ids); err != nil {
 			if !proven {
 				// No node tried the new version (all busy, or refused before the start), so the controller does not take
 				// it either: it used to go on and update itself to a build nothing had run. The next check tries again.
@@ -646,10 +646,11 @@ func (c *Controller) autoInstall() {
 			}
 			log.Printf("the automatic update of the remaining nodes did not start; install it from the Nodes page: %v", explainErr(err))
 		} else {
-			// The rollout runs on for minutes after startRollout returns. Wait for it here, as Update
+			ran = r
+			// The rollout runs on for minutes after beginRollout returns. Wait for it here, as Update
 			// everything does: without this the controller check below always saw a running rollout
 			// and the controller stayed on the old version until the next check, hours later.
-			if state, text := c.waitRolloutEnd(); state != "done" {
+			if state, text := c.waitRolloutEnd(ran); state != "done" {
 				log.Printf("auto-install: the node update did not finish (%s), so the controller is not updated: %s", state, text)
 				return
 			}
@@ -663,9 +664,6 @@ func (c *Controller) autoInstall() {
 			for _, id := range ids {
 				ours[id] = true
 			}
-			c.mu.Lock()
-			ran = c.rollout
-			c.mu.Unlock()
 		}
 	}
 	c.mu.Lock()
@@ -720,17 +718,14 @@ func (c *Controller) autoInstall() {
 	}
 }
 
-// waitRolloutEnd blocks until the node rollout that is running has ended and returns its last state
+// waitRolloutEnd blocks until this node rollout has ended and returns its last state
 // and text ("done" when no node failed). The rollout bounds itself (rolloutBackWait and the
 // check waits, for each wave), so this does too.
-func (c *Controller) waitRolloutEnd() (state, text string) {
+func (c *Controller) waitRolloutEnd(r *rolloutState) (state, text string) {
 	for {
 		c.mu.Lock()
-		r := c.rollout
-		ended := r == nil || r.Ended != nil
-		if r != nil {
-			state, text = r.State, r.Text
-		}
+		ended := r.Ended != nil
+		state, text = r.State, r.Text
 		c.mu.Unlock()
 		if ended {
 			return state, text

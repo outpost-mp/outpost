@@ -8,6 +8,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -118,6 +119,8 @@ func (c *Controller) foundModels() []foundModel {
 	return out
 }
 
+const msgModelTaken = "a model with that name is already in the library"
+
 // handleAdoptModel adds a model found on a disk to the library (pinned).
 func (c *Controller) handleAdoptModel(w http.ResponseWriter, r *http.Request) {
 	var req struct {
@@ -139,7 +142,7 @@ func (c *Controller) handleAdoptModel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if taken {
-		writeJSON(w, 409, map[string]string{"error": "a model with that name is already in the library"})
+		writeJSON(w, 409, map[string]string{"error": msgModelTaken})
 		return
 	}
 	var fm *foundModel
@@ -215,9 +218,25 @@ func (c *Controller) adoptOnController(fm *foundModel) string {
 		m.Files = append(m.Files, ModelFile{Path: f.Path, Bytes: f.Bytes})
 	}
 	c.mu.Lock()
-	c.models[m.Name] = m
-	c.saveModelLocked(m)
+	refused := "" // looked at again: reading the disk took a while
+	if c.models[m.Name] != nil {
+		refused = msgModelTaken
+	} else if twin := c.modelTwinLocked(m.Name); twin != "" {
+		refused = twinError(twin)
+	} else {
+		c.models[m.Name] = m
+		c.saveModelLocked(m)
+	}
 	c.mu.Unlock()
+	if refused != "" {
+		if fm.Loose {
+			if err := moveModelFiles(fm.Files, dir, c.modelsStoreDir()); err != nil {
+				log.Printf("the files of %s stay in %s: %v", fm.Name, dir, explainErr(err))
+			}
+			os.Remove(dir) // only when empty: the model of that name may have its record there
+		}
+		return refused
+	}
 	c.modelSavedNow(m.Name)
 	go c.finishUploadProgress(m, m.Name)
 	return ""
