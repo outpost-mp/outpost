@@ -187,7 +187,7 @@ func TestOnlyNvidiaCardKeepsItsSizeBesideAnother(t *testing.T) {
 	fakeDRM(t, []map[string]string{{"vendor": "0x10de"}, {"vendor": "0x1002", "mem_info_vram_total": "8589934592"}})
 	hw := detectHardware()
 	if len(hw.GPUs) != 2 {
-		t.Fatalf("GPUs: %+v", hw.GPUs)
+		t.Fatalf("GPUs: %+v, unusable %+v, %q, smi %q", hw.GPUs, hw.Unusable, hw.GPUTrouble, smiSays())
 	}
 	for _, g := range hw.GPUs {
 		if g.Vendor == "nvidia" && g.VRAMBytes == 0 {

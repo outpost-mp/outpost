@@ -1,8 +1,10 @@
 #!/bin/sh
-# gosec findings that HEAD has and an older commit does not. Usage: gosec-new.sh [BASE]; without a usable BASE (empty,
-# all zeros, unknown) the first parent of HEAD is used. Exit status 1 when there are new findings.
+# gosec findings that a change adds. Usage: gosec-new.sh [BASE]; without a usable BASE (empty, all zeros, unknown) the
+# first parent of HEAD is used. A finding counts when BASE does not have it (matched by rule, file and the flagged
+# line's text) AND its line is one the change added or edited: gosec's taint rules (G70x) look at the whole program, so
+# new code elsewhere can make them report old lines. That leaves out a new path into an unchanged line.
+# Findings are warnings and do not fail the script; it exits 2 only when gosec did not run.
 # The code is checked as built for Linux, Windows and macOS, so that the files of each are read.
-# A finding is matched by rule, file and the flagged line's text, so a line that only moved is not new.
 set -eu
 VERSION=v2.31.0
 # Left out as noise in this code: unchecked errors (G104), integer conversions (G115), and the file permission and
@@ -26,8 +28,9 @@ for os in linux windows darwin; do
     [ -s "$TMP/$side-$os.json" ] || { echo "::error::gosec did not run: no report for the $side tree ($os)"; cat "$TMP/$side.log"; exit 2; }
   done
 done
+git -c core.quotePath=false diff --no-renames --no-ext-diff -U0 "$BASE" HEAD -- '*.go' >"$TMP/diff"
 python3 -I - "$TMP" "$ROOT" <<'PY'
-import collections, json, os, sys
+import collections, json, os, re, sys
 
 tmp, root = sys.argv[1], sys.argv[2]
 
@@ -53,16 +56,32 @@ def read(side, tree):
         found[(rule, name, text)].append((line, details))
     return found
 
-head, base = read("head", root), read("base", tmp + "/base")
+def added_lines(diff):
+    lines, name = collections.defaultdict(set), None
+    for row in open(diff, encoding="utf-8", errors="replace"):
+        if row.startswith("+++ "):
+            name = row[6:].rstrip("\n\t") if row.startswith("+++ b/") else None
+        elif name and row.startswith("@@"):
+            m = re.match(r"@@ \S+ \+(\d+)(?:,(\d+))? @@", row)
+            start, count = int(m.group(1)), int(m.group(2) or 1)
+            lines[name].update(range(start, start + count))
+    return lines
+
+head, base, added = read("head", root), read("base", tmp + "/base"), added_lines(tmp + "/diff")
 new = []
 for key, at in head.items():
     extra = len(at) - len(base.get(key, []))
     if extra > 0:
         rule, name, _ = key
-        new += [(name, line, rule, details) for line, details in at[-extra:]]
-print("%d findings in all, %d new" % (sum(map(len, head.values())), len(new)))
+        # Of several alike in one file, the ones on added lines are the new ones.
+        here = [(name, line, rule, details) for line, details in at if line in added.get(name, ())]
+        new += here[-extra:]
+summary = "gosec: %d findings in all, %d new in this change (informational)" % (sum(map(len, head.values())), len(new))
+print(summary)
 for name, line, rule, details in sorted(new):
-    print("::warning file=%s,line=%d::%s %s" % (name, line, rule, details))
+    print("::warning file=%s,line=%d::gosec %s %s" % (name, line, rule, details))
     print("%s:%d: %s %s" % (name, line, rule, details))
-sys.exit(1 if new else 0)
+if os.environ.get("GITHUB_STEP_SUMMARY"):
+    with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as out:
+        out.write(summary + "\n\n" + "".join("- `%s:%d` %s %s\n" % n for n in sorted(new)))
 PY

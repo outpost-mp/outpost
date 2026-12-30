@@ -60,7 +60,7 @@ func shareCheckDue(m *ModelRec, now time.Time) bool {
 // modelNeedsCheck says whether a ready model has no check of its current files under the current rules.
 // Caller holds c.mu (or owns m alone).
 func modelNeedsCheck(m *ModelRec) bool {
-	return m.Status == "ready" && (m.Check == nil || m.Check.Rules < gguf.CheckRules || m.Check.Of != checkKey(m))
+	return m.Status == "ready" && m.Source != sourcePicture && (m.Check == nil || m.Check.Rules < gguf.CheckRules || m.Check.Of != checkKey(m))
 }
 
 // checkKey names what a check read: where the files are and each file's name, size and hash.

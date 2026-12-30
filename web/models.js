@@ -134,7 +134,7 @@ function renderModels() {
         : m.offline ? `<span class="st-warn" title="The network folder that holds it is not responding. Nodes that already have a copy keep running it.">folder not responding</span>` : pill('ready');
       const h = holders(m.name), nm = esc(m.name);
       const main = [], rest = [], hf = !!m.format; // hf: a Hugging Face folder model, run by vLLM and loaded from a node's Change… dialog
-      const chat = !(m.embedding || m.rerank || m.decision || m.speech);
+      const chat = !(m.embedding || m.rerank || m.decision || m.speech || m.picture);
       if (m.status === 'downloading') main.push(`<button class="small" data-act="model-pause" data-name="${nm}" title="Stop downloading and keep what has arrived; Resume continues from there">Pause</button>`);
       if (m.status === 'paused') main.push(`<button class="small primary" data-act="model-resume" data-name="${nm}">Resume</button>`);
       if (m.status === 'failed' && m.source === 'share') main.push(`<button class="small primary" data-act="model-retry" data-name="${nm}" title="Read the files in the network folder again and check them">Check again</button>`);
@@ -148,9 +148,9 @@ function renderModels() {
       if (!isDirect(m) && !m.source && !m.share && m.status === 'ready') rest.push(`<button class="small" data-act="model-release" data-name="${nm}"${heldDis || ` title="Copy it to the node with the most free disk, then free ${bytes(m.bytes_total)} on the controller. Other nodes copy it from that node."`}>Release to a node</button>`);
       if (!isDirect(m) && !m.source && !m.share && m.status !== 'failed') rest.push(`<button class="small" data-act="model-unstore" data-name="${nm}"${heldDis || ` title="Free ${bytes(m.bytes_total)} on the controller; nodes download it from Hugging Face instead"`}>Free controller space</button>`);
       const ce = models.catalog.find((c) => c.id === m.name);
-      if (!ce && !hf) rest.push(`<label class="menu-field" title="What the model does. Only chat models can be picked for chats and tasks">Type <select class="small" data-kind="${nm}" aria-label="Model type">${kindOptions(m.kind, 'Auto (' + ((KINDS.find((k) => k[0] === m.kind_guess) || KINDS[0])[1]) + ')')}</select></label>`);
-      if ((chat || m.sampling) && !hf) rest.push(`<button class="small" data-act="model-sampling" data-name="${nm}" title="Temperature, top-p, top-k and min-p used when a request sends none">Sampler settings…</button>`);
-      if (!m.embedding) rest.push(`<label class="menu-field" title="Used to route hard subtasks to the strongest model">Strength <select class="small" data-tier="${nm}" aria-label="Model strength">${[['', 'auto (' + (m.tier_guess || 'medium') + ')'], ['small', 'Small'], ['medium', 'Medium'], ['large', 'Large']].map(([v, l]) => `<option value="${v}" ${(m.tier || '') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>`);
+      if (!ce && !hf && !m.picture) rest.push(`<label class="menu-field" title="What the model does. Only chat models can be picked for chats and tasks">Type <select class="small" data-kind="${nm}" aria-label="Model type">${kindOptions(m.kind, 'Auto (' + ((KINDS.find((k) => k[0] === m.kind_guess) || KINDS[0])[1]) + ')')}</select></label>`);
+      if ((chat || m.sampling) && !hf && !m.picture) rest.push(`<button class="small" data-act="model-sampling" data-name="${nm}" title="Temperature, top-p, top-k and min-p used when a request sends none">Sampler settings…</button>`);
+      if (!m.embedding && !m.picture) rest.push(`<label class="menu-field" title="Used to route hard subtasks to the strongest model">Strength <select class="small" data-tier="${nm}" aria-label="Model strength">${[['', 'auto (' + (m.tier_guess || 'medium') + ')'], ['small', 'Small'], ['medium', 'Medium'], ['large', 'Large']].map(([v, l]) => `<option value="${v}" ${(m.tier || '') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>`);
       rest.push(`<button class="small" data-act="model-pin" data-name="${nm}" data-pinned="${m.pinned ? '' : '1'}" title="${m.pinned ? 'Unpin: a node may remove it to make room when its disk is full' : 'Pin: never removed from a node to make room'}">${m.pinned ? 'Unpin' : 'Pin'}</button>`);
       rest.push(`<button class="small danger" data-act="model-delete" data-name="${nm}">${['downloading', 'paused', 'uploading'].includes(m.status) ? 'Cancel' : 'Remove'}</button>`);
       if (m.repo) rest.push(`<div class="menu-note">${esc(m.repo)}</div>`);
@@ -162,6 +162,7 @@ function renderModels() {
         + (m.rerank ? tag('Reranker', 'Re-orders search results by how well they answer the question; not a chat model. Used automatically once a node has it') : '')
         + (m.decision ? tag('Routing', 'Checks which thread a project chat message belongs to; not a chat model. Used automatically once a node has it') : '')
         + (m.speech ? tag('Speech', 'Turns speech into text; not a chat model. Used by the microphone button and for audio files') : '')
+        + (m.picture ? tag('Pictures', 'Makes pictures or video; not a chat model. Used on the New image page, where nodes copy it from here') : '')
         + (m.pinned ? tag('Pinned', 'Never removed from a node to make room. Unpin it from the ⋯ menu.') : '')
         + (m.source === 'url' ? tag('From URL', 'Downloaded from a web address') : m.source === 'upload' ? tag('Uploaded', 'Uploaded from your computer') : '')
         + (m.sampling ? tag('Custom sampling', 'Custom sampler settings are set for this model') : '')

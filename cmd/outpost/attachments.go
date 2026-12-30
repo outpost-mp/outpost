@@ -62,12 +62,34 @@ type createReq struct {
 	CapUSD      float64       `json:"cap_usd"`
 	Review      *bool         `json:"review"`
 	Project     string        `json:"project"`
-	Mockup      bool          `json:"mockup"`       // plan design variants to pick from first (visual.go)
-	TestFirst   bool          `json:"test_first"`   // the plan starts with a subtask that writes the tests (tasks_testfirst.go)
-	FixRounds   int           `json:"fix_rounds"`   // 0 = project or default
-	TestMinutes int           `json:"test_minutes"` // 0 = project or default
-	Images      []imageUpload `json:"images"`       // screenshots for the planner (tasks_images.go)
-	NodeLabel   string        `json:"node_label"`   // only nodes with this label work on it; "" = project default, then any
+	ProjectID   string        `json:"project_id,omitempty"` // the same, as chats and the task list call it
+	Mockup      bool          `json:"mockup"`               // plan design variants to pick from first (visual.go)
+	TestFirst   bool          `json:"test_first"`           // the plan starts with a subtask that writes the tests (tasks_testfirst.go)
+	FixRounds   int           `json:"fix_rounds"`           // 0 = project or default
+	TestMinutes int           `json:"test_minutes"`         // 0 = project or default
+	Images      []imageUpload `json:"images"`               // screenshots for the planner (tasks_images.go)
+	NodeLabel   string        `json:"node_label"`           // only nodes with this label work on it; "" = project default, then any
+}
+
+// decode reads the request's JSON. A field that Outpost does not know is refused by name: a task that quietly leaves out
+// what its sender set, such as its project, does the wrong work.
+func (req *createReq) decode(r io.Reader) error {
+	d := json.NewDecoder(r)
+	d.DisallowUnknownFields()
+	if err := d.Decode(req); err != nil {
+		if _, field, ok := strings.Cut(err.Error(), "unknown field "); ok {
+			return fmt.Errorf("there is no field %s in a task request", field)
+		}
+		if te := (*json.UnmarshalTypeError)(nil); errors.As(err, &te) && te.Field != "" {
+			return fmt.Errorf("the field %q cannot be a %s", te.Field, te.Value)
+		}
+		return errors.New("write what the task should do first")
+	}
+	if req.Project != "" && req.ProjectID != "" && req.Project != req.ProjectID {
+		return errors.New("project and project_id name two projects: send one of them")
+	}
+	req.Project = firstNonEmpty(req.Project, req.ProjectID)
+	return nil
 }
 
 type attachedFile struct {
@@ -80,10 +102,8 @@ type attachedFile struct {
 func readCreateRequest(w http.ResponseWriter, r *http.Request) (createReq, []attachedFile, error) {
 	var req createReq
 	if !strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
-		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxImageBodyBytes)).Decode(&req); err != nil {
-			return req, nil, errors.New("write what the task should do first")
-		}
-		return req, nil, nil
+		err := req.decode(http.MaxBytesReader(w, r.Body, maxImageBodyBytes))
+		return req, nil, err
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxAttachBytes+maxImageBodyBytes)
 	mr, err := r.MultipartReader()
@@ -102,8 +122,8 @@ func readCreateRequest(w http.ResponseWriter, r *http.Request) (createReq, []att
 		}
 		switch part.FormName() {
 		case "payload":
-			if err := json.NewDecoder(io.LimitReader(part, maxImageBodyBytes)).Decode(&req); err != nil {
-				return req, nil, errors.New("write what the task should do first")
+			if err := req.decode(io.LimitReader(part, maxImageBodyBytes)); err != nil {
+				return req, nil, err
 			}
 		case "files":
 			name := filepath.Base(strings.ReplaceAll(part.FileName(), "\\", "/"))

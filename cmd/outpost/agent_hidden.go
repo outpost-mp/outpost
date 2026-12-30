@@ -174,7 +174,7 @@ var (
 // hidden files (python3 vendor/run.py), and a program can still print one: this stops the agent's obvious next try only.
 func showsHidden(repo, command string) string {
 	ig := loadIgnore(repo)
-	seen, cwd := map[string]bool{}, ""
+	seen, cwd, lost := map[string]bool{}, "", false                                                                    // lost: a cd led where this cannot follow
 	command = quoted.ReplaceAllStringFunc(command, func(q string) string { return inQuotes.ReplaceAllString(q, "_") }) // grep "a|b" file
 	for _, part := range strings.FieldsFunc(command, func(r rune) bool { return strings.ContainsRune(";&|\n()", r) }) {
 		words := strings.Fields(noQuotes.Replace(strings.ReplaceAll(cmdRedir.ReplaceAllString(part, ""), "<", " ")))
@@ -193,11 +193,15 @@ func showsHidden(repo, command string) string {
 		pattern, shows := showsFiles[strings.ToLower(path.Base(words[0]))]
 		if !shows {
 			switch words[0] {
-			case "cd":
-				if len(words) != 2 || strings.ContainsAny(words[1][:1], "/~$-") {
-					return "" // no telling where it goes on
+			case "cd", "pushd":
+				switch {
+				case len(words) == 2 && strings.HasPrefix(words[1], hiddenRoot):
+					cwd, lost = path.Join(".", words[1][len(hiddenRoot):]), false
+				case len(words) != 2 || strings.ContainsAny(words[1][:1], "/~$-"):
+					lost = true // only paths from the project folder can still be told
+				default:
+					cwd = path.Join(cwd, words[1])
 				}
-				cwd = path.Join(cwd, words[1])
 				continue
 			case "ls", "echo", "pwd", "set", "true":
 				continue
@@ -218,10 +222,14 @@ func showsHidden(repo, command string) string {
 				pattern = false
 				continue
 			}
-			if strings.HasPrefix(w, "/") {
+			if rest, ok := strings.CutPrefix(w, hiddenRoot); ok {
+				w = path.Join(".", rest)
+			} else if lost || strings.HasPrefix(w, "/") {
 				continue
+			} else {
+				w = path.Join(cwd, w)
 			}
-			if w = path.Join(cwd, w); seen[w] {
+			if seen[w] {
 				continue
 			}
 			seen[w] = true

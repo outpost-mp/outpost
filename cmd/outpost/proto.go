@@ -601,7 +601,8 @@ type ModelFetchStop struct {
 
 type ModelFetchFile struct {
 	ModelFile
-	URL string `json:"url"`
+	URL      string `json:"url"`
+	repoPath string // where it is in its repository (controller only, never sent)
 }
 
 type ModelLoad struct {
@@ -899,4 +900,4 @@ type NodePause struct {
 
 // nodeFeatures lists the controller-to-node messages added after 0.8.0, so the
 // controller can tell an older node apart instead of waiting for no answer.
-var nodeFeatures = append([]string{"node.ask", "node.pause", "node.gen", "node.video", featGenTune, "cache.scope", "storage.limit", "exec.self", "model.tune", "link.test", "job.transcribe", "job.rerank", "job.decide", "engine.attach", "mcp.run", linkFeature, featInputsPack, featSaysPooled}, kvFeatures()...)
+var nodeFeatures = append([]string{"node.ask", "node.pause", "node.gen", "node.video", featGenTune, featGenInput, "cache.scope", "storage.limit", "exec.self", "model.tune", "link.test", "job.transcribe", "job.rerank", "job.decide", "engine.attach", "mcp.run", linkFeature, featInputsPack, featSaysPooled}, kvFeatures()...)

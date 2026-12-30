@@ -27,6 +27,7 @@ type cliModel struct {
 	Rerank     bool   `json:"rerank"`
 	Decision   bool   `json:"decision"`
 	Embedding  bool   `json:"embedding"`
+	Picture    bool   `json:"picture"`
 	Format     string `json:"format"`
 }
 
@@ -59,7 +60,7 @@ func findModel(models []cliModel, want string) (*cliModel, error) {
 		if !strings.Contains(strings.ToLower(m.Name+" "+m.Label), w) {
 			continue
 		}
-		if m.Embedding || m.Speech || m.Rerank || m.Decision {
+		if m.Embedding || m.Speech || m.Rerank || m.Decision || m.Picture {
 			other = m
 			continue
 		}
@@ -90,6 +91,8 @@ func modelKind(m *cliModel) string {
 		return "decision"
 	case m.Speech:
 		return "speech"
+	case m.Picture:
+		return "picture"
 	case m.Vision:
 		return "vision"
 	case m.Format == modelFormatHF:

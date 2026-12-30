@@ -1,0 +1,16 @@
+[
+{"name": "qwen3.5-0.8b-q4km", "type": "Chat", "gb": 0.7, "catalog_id": "qwen3.5-0.8b-q4km"},
+{"name": "lfm3-1.7b-q80", "type": "Chat", "gb": 1.85, "repo": "LiquidAI/LFM3-1.7B-GGUF", "files": ["LFM3-1.7B-Q8_0.gguf"]},
+{"name": "olmoe-1b-7b-0125-instruct-q4km", "type": "Chat", "gb": 4.21, "repo": "allenai/OLMoE-1B-7B-0125-Instruct-GGUF", "files": ["OLMoE-1B-7B-0125-Instruct-Q4_K_M.gguf"]},
+{"name": "qwen2.5-coder-3b-q4km", "type": "Code", "gb": 2.1, "catalog_id": "qwen2.5-coder-3b-q4km"},
+{"name": "qwen3-vl-2b-instruct-q4km", "type": "Vision", "gb": 1.93, "repo": "Qwen/Qwen3-VL-2B-Instruct-GGUF", "files": ["Qwen3VL-2B-Instruct-Q4_K_M.gguf"], "mmproj": "mmproj-Qwen3VL-2B-Instruct-F16.gguf"},
+{"name": "hy-mt3-1.8b-q80", "type": "Translation", "gb": 1.91, "repo": "tencent/Hy-MT3-1.8B-GGUF", "files": ["Hy-MT3-1.8B-Q8_0.gguf"]},
+{"name": "embeddinggemma-2-q80", "type": "Embedding", "gb": 0.31, "repo": "ggml-org/embeddinggemma-2-GGUF", "files": ["embeddinggemma-2-Q8_0.gguf"]},
+{"name": "rerank-bge-reranker-v2-m3-q80", "type": "Reranker", "gb": 0.64, "repo": "gpustack/bge-reranker-v2-m3-GGUF", "files": ["bge-reranker-v2-m3-Q8_0.gguf"]},
+{"name": "cohere-transcribe-2.0-nano-q80-asr", "type": "Speech to text", "gb": 0.81, "repo": "ggml-org/cohere-transcribe-2.0-nano-GGUF", "files": ["cohere-transcribe-2.0-nano-Q8_0.gguf"], "mmproj": "mmproj-cohere-transcribe-2.0-nano-BF16.gguf"},
+{"name": "vllm-d3-mini-q80-decision", "type": "Decision", "gb": 5.16, "repo": "ggml-org/vllm-d3-mini-GGUF", "files": ["vllm-d3-mini-Q8_0.gguf"]},
+{"name": "granite-4.2-30b-q4km", "type": "Chat", "gb": 17.72, "repo": "ibm-granite/granite-4.2-30b-GGUF", "files": ["granite-4.2-30b-Q4_K_M.gguf"]},
+{"name": "sd15-q8", "type": "Picture", "gb": 1.9},
+{"name": "z-image-turbo-q4", "type": "Picture", "gb": 7.1},
+{"name": "wan21-t2v-1.3b", "type": "Video", "gb": 9.8}
+]

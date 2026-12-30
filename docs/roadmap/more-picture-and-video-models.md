@@ -20,5 +20,11 @@ picture with a real `sd-server` and which have never been run.
 - **The page** starts from the size and frame rate of the model chosen, lists only models of the kind chosen, and marks those
   nobody has run as "Not tried yet" (`Untried`; remove it once a model has worked).
 
-**Not in the list:** HunyuanVideo 1.0 (stable-diffusion.cpp runs only 1.5), and models that work from a picture (FLUX.1 Kontext,
-Qwen Image Edit, Wan image-to-video), which need a way to send one.
+**Not in the list:** HunyuanVideo 1.0 (stable-diffusion.cpp runs only 1.5). Models that work from a picture came after:
+`start-from-a-picture.md`.
+
+**Tried on 2026-12-30** with `sd-server` build 1352 alone, on a processor and at small sizes (384 × 384 for most), each result looked
+at: eleven of the new picture models, FLUX.2 klein 4B also from a picture, and Wan 2.1 (320 × 192, 20 steps, 13 frames; with 4
+steps it gives only haze). **Wan 2.2 5B is still open:** a clip of 320 × 192 from a picture ran to the end and began with that
+picture, but the frames after it fell apart. The size is far below what the model is made for, so try it at 832 × 480 on a
+graphics card before changing its settings.

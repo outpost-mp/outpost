@@ -85,6 +85,7 @@ Rules for new tests:
 - **Wait for what you check**, with `waitUntil` (it says what it waited for), `waitFor` or `waitChan`; all give a busy machine `testPatience` (20 seconds), which is also the limit for a wait written by hand. A fixed `time.Sleep` before a check is a guess.
 - **Judge nothing on less than about a second.** A machine that checks pull requests can stop a process for that long. Where a short limit is what is tested, have the stand-in decide when things happen (a channel, a named point such as `llamaMgr.at`), not the clock.
 - **What a test starts ends before the test does.** Go removes `t.TempDir()` as soon as the test ends; a goroutine that saves into it then fails the test with "directory not empty". Wait for the last thing the work does (for a node, its last message), or call the rig's own end (`retireTasksAtCleanup`, `flush`).
+- **A rig that makes a controller calls `endWorkAtCleanup`** (`cmd/outpost/settle_test.go`), right after its first `t.TempDir()`. It retires the tasks, then waits for every function of the program that the test set going, and names what does not end. `chatController`, `testController` and `newBonRig` do it, so tests built on them need nothing. A loop that only ends with the controller goes in `endlessLoops`.
 - **A save that is booked for later is made at once in tests.** New code that delays a save asks `!asyncStateWrites.get() || controllerClosing.Load()` first, as `saveSoonLocked` in `tasks.go` does.
 - **Package variables are put back only after the work that reads them has ended**, or the race detector reports a later test. A setting that work in the background reads (a node's hello, a chat, a timer) is a `swappable` (`cmd/outpost/swappable.go`), changed in a test with `swap(t, setting, value)`.
 - **A test that changes shared state puts it back** with `t.Cleanup`: a package variable, local-only mode, the environment, the working folder. `split_test.sh` (and so `run_all.sh` and CI) adds a check after every test of `cmd/outpost` that names the one that did not (`testing/state_check.sh`; it looks at the variables some test assigns, the `swappable`s, the `atomic.Bool`s the program sets, local-only mode, the environment, the working folder, the log's writer and the default transport). A cache that a test only empties goes in `emptied` in `testing/leftovers/main.go`.
@@ -557,8 +558,8 @@ and fails when a node got slower twice in a row. Refused on a scheduled run. See
 
 **`testing/model_library.py LIST.json`** (not a stage) **downloads a list of models and checks each on a node**: it fills the network
 folder ticked **Download here** two downloads at a time, and for each model loads it on the best idle node, asks fixed questions
-with known answers for its type (chat, code with a tool call, pictures, translation, embedding, reranker, speech, decision), unloads
-it, deletes the node's copy and loads the node's own model back. It never starts without such a folder, never copies a model that
+with known answers for its type (chat, code with a tool call, pictures, translation, embedding, reranker, speech, decision; a picture or clip
+from picture and video models), unloads it, deletes the node's copy and loads the node's own model back. It never starts without such a folder, never copies a model that
 would push a node over its storage limit (Outpost would delete the owner's models to make room), and stops when a node could not be
 put back. Results go to a JSON file and a progress page, which `OUTPOST_LIBRARY_PROJECT` also puts into a project's Artifacts; models with a result are skipped on the next start. A coding model's test
 function runs as a command on a Linux node that allows commands, in its sandbox. The header lists the variables and the format of the list.

@@ -1144,6 +1144,88 @@ class ModelLibrary(unittest.TestCase):
             self.assertIsNone(got, say)
             self.assertIn(say, why)
 
+    def run_with(self, builds, env=None):
+        """Runs one chat model that fails on every node; returns what was recorded, and the nodes it was tried on."""
+        nodes = [self.node(n, hello={"models": [], "runtime": {"build": b}}) for n, b in builds.items()]
+        fits = [{"node_id": n, "fit": "vram", "rating": 3, "online": True} for n in builds]
+
+        def call(method, path, body=None, timeout=30):
+            if path == "/api/models":
+                return 200, {"models": [{"name": "m", "status": "ready", "bytes_total": 1e9}], "fits": {"m": fits}}
+            return 200, {"nodes": nodes}
+        lab, tried = types.SimpleNamespace(call=call, failures=[], say=lambda *a: None), []
+        clock = iter(range(0, 10**7, 20))
+
+        def check(m, rec, node):
+            tried.append(node["name"])
+            raise model_library.Failed("no")
+        with unittest.mock.patch.dict(os.environ, {"OUTPOST_LIBRARY_PATIENCE": "5", **(env or {})}), unittest.mock.patch.object(time, "sleep"), \
+                unittest.mock.patch.object(time, "time", lambda: next(clock)), unittest.mock.patch.object(model_library.Library, "feeder", lambda self: None):
+            lib = model_library.Library(lab, [{"name": "m", "type": "Chat", "gb": 1}], os.path.join(tempfile.mkdtemp(), "r.json"))
+            lib.check = check
+            lib.run()
+        return (lib.done.get("m") or {}).get("result"), tried
+
+    def test_when_a_model_fails(self):
+        self.assertEqual(self.run_with({"a": "b200", "b": "b200", "c": "b200"}), ("fails", ["a", "b"]))
+        # An old llama.cpp does not count: the model is tried on both newer nodes before it is said to fail.
+        self.assertEqual(self.run_with({"a": "v1.2.0", "b": "b100", "c": "b200", "d": "b200"}), ("fails", ["a", "b", "c", "d"]))
+        # Nodes that may not be used now can still show that it works: no result yet, and the run ends by itself.
+        self.assertEqual(self.run_with({"a": "v1.2.0", "b": "b200"}, {"OUTPOST_LIBRARY_NODES": "a"}), (None, ["a"]))
+
+    def test_picture_nodes(self):
+        def view(*nodes):
+            return {"nodes": [{"id": i, "fit": fit, "can_run": run, "online": True, "why": why} for i, fit, run, why in nodes]}
+        fits = {f["node_id"]: f["fit"] for f in model_library.picture_fits(view(
+            ("card", "vram", True, "busy"), ("cpu", "ram", True, ""), ("old", "vram", False, "update this node's Outpost to make images")))}
+        self.assertEqual(fits, {"card": "vram", "cpu": "no", "old": "no"})
+        fits = model_library.picture_fits(view(("cpu", "ram", True, ""), ("small", "no", False, "the model does not fit")))
+        self.assertEqual([f["fit"] for f in fits], ["ram", "no"])
+
+    def test_picture_model(self):
+        """Downloaded through its own route, installed on the node, asked for a picture, and off the node again afterwards."""
+        calls, state = [], {"stored": None, "on_node": False}
+        made = model_library.png(200, 200, lambda x, y: (x, y, (x * y) % 255))
+
+        def call(method, path, body=None, timeout=30):
+            calls.append(method + " " + path)
+            if path.endswith("/store"):
+                state["stored"] = "ready"
+                return 202, {}
+            if path.endswith("/install"):
+                state["on_node"] = True
+                return 202, {}
+            if path == "/api/images/models":
+                return 200, {"models": [{"id": "sd", "accepted": True, "nodes": [{"id": "a", "fit": "vram", "can_run": True, "online": True,
+                                                                                "has_model": state["on_node"], "ready": state["on_node"]}]}]}
+            if path == "/api/images":
+                return 200, {"id": "g"}
+            if path == "/api/images/g":
+                return 200, {"items": [{"status": "done", "node": "a", "node_name": "a", "seconds": 3}]}
+            if path == "/api/models":
+                return 200, {"models": [{"name": "img-sd", "status": state["stored"], "share": "s", "bytes_total": 1e9}] if state["stored"] else []}
+            if path == "/api/model-shares":
+                return 200, {"shares": [{"id": "s", "name": "nas", "downloads": True, "state": "ok", "free": 9e12}]}
+            if path == "/api/state":
+                return 200, {"nodes": [self.node("a", hello={"models": [{"name": "img-sd"}] if state["on_node"] else []})]}
+            if method == "DELETE" and path == "/api/nodes/a/models/img-sd":
+                state["on_node"] = False
+            return 200, {}
+        lab = types.SimpleNamespace(call=call, failures=[], say=lambda *a: None)
+        lab.fail = lab.failures.append
+        lib = model_library.Library(lab, [{"name": "sd", "type": "Picture", "gb": 1}], os.path.join(tempfile.mkdtemp(), "r.json"))
+        lib.raw = lambda *a, **k: contextlib.closing(io.BytesIO(made))
+        with unittest.mock.patch.object(time, "sleep"):
+            lib.feed()
+            m, rec, node = lib.next_model()
+            lib.record(m, "works", **lib.check(m, rec, node))
+            self.assertEqual(list(lib.left), ["a/img-sd"])  # the picture server still holds it for some minutes
+            lib.tidy(after=0)
+        self.assertEqual((state["on_node"], lib.left, lab.failures, lib.done["sd"]["node"]), (False, {}, [], "a"))
+        self.assertNotIn("POST /api/images/models/sd/accept", calls)
+        with open(os.path.join(os.path.dirname(lib.path), "pictures", "sd.png"), "rb") as f:
+            self.assertEqual(f.read(), made)
+
     def test_node_is_put_back_after_a_failure(self):
         calls, state = [], {"loaded": "m", "models": ["own", "m"]}
 

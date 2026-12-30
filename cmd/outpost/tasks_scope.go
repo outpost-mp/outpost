@@ -124,8 +124,14 @@ func outsideWorkspace(command string) string {
 // inlineCodeRe is a command that gives a program its code on the command line.
 var inlineCodeRe = regexp.MustCompile(`\b(node|nodejs|python[0-9.]*)\s+(-[A-Za-z]*[cep]|--eval|--print)\s`)
 
+// jobFolderPathRe is a path to the folder of a job on a node.
+var jobFolderPathRe = regexp.MustCompile(`[/\\]work[/\\]ws_`)
+
 // scopeRefusal is the tool result for a command that was not run.
 func scopeRefusal(command, word string) string {
+	if jobFolderPathRe.MatchString(word) && !strings.Contains(word, "..") { // another run's, or mistyped
+		return fmt.Sprintf("skipped: this command was not run because it uses %q. You are already in the project folder. Run it again without that path.", word)
+	}
 	hint := ""
 	if inlineCodeRe.MatchString(command) {
 		hint = " If that is part of your inline code and not a path, write the code another way (new RegExp(\"...\") instead of /.../, or string joining instead of a \"/\" on its own), or run the project's own tests instead."
@@ -167,7 +173,7 @@ func noSuchFolderNote(command, output string) string {
 	if m == nil {
 		return ""
 	}
-	dir := m[1] + m[2] + m[3] // one of the three is set
+	dir := strings.TrimPrefix(m[1]+m[2]+m[3], "./") // one of the three is set; a shell may name the folder in full
 	for _, line := range strings.Split(output, "\n") {
 		// sh, bash and zsh name cd and the folder; PowerShell writes the path out in full, with its own slashes.
 		sh := strings.Contains(line, "cd:") && strings.Contains(line, dir) &&

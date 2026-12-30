@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -19,6 +20,7 @@ import (
 type Request struct {
 	System      string
 	User        string
+	CacheAt     []int // places in User up to which it is sent again in a later call: a Claude model keeps it in its cache until there
 	MaxTokens   int
 	MinTokens   int     // cloud task calls: below this much room under a spending cap the task pauses instead (0 = a default)
 	Temperature float64 // not sent to Claude (claude.go)
@@ -55,23 +57,19 @@ type Response struct {
 // UsageCost prices one Claude response.
 func UsageCost(model string, in, out, cacheW, cacheR int) float64 {
 	p := PriceOf(model)
-	inP, outP := p.In, p.Out
+	inP, outP, writeP, readP := p.In, p.Out, p.CacheWrite, p.CacheR
 	if p.LongIn > 0 && in+cacheW+cacheR > 100000 {
 		inP, outP = p.LongIn, p.LongOut
+		writeP, readP = writeP*p.LongIn/p.In, readP*p.LongIn/p.In // the cache prices follow the input price
 	}
-	return (float64(in)*inP + float64(out)*outP + float64(cacheW)*p.CacheWrite + float64(cacheR)*p.CacheR) / 1e6
+	return (float64(in)*inP + float64(out)*outP + float64(cacheW)*writeP + float64(cacheR)*readP) / 1e6
 }
 
 // EstimateCost gives an upper-bound guess for a call that may write up to maxOut tokens: every one of them (a model's
-// thinking counts among them), and the input at the price of writing it to the cache, or at the long-prompt price
-// where that is higher.
+// thinking counts among them), and the input at the price of writing it to the cache, which is the highest.
 func EstimateCost(model string, inputChars, maxOut int) float64 {
-	in := inputChars / 3
-	est := UsageCost(model, 0, maxOut, in, 0)
-	if p := PriceOf(model); p.LongIn > p.CacheWrite && in > 100000 {
-		est += float64(in) * (p.LongIn - p.CacheWrite) / 1e6
-	}
-	return est
+	in := inputChars / CharsPerToken
+	return UsageCost(model, 0, maxOut, in, 0)
 }
 
 type claudeError struct {
@@ -543,6 +541,9 @@ func readClaudeStream(body io.Reader, live Sink) (*Response, error) {
 				} `json:"usage"`
 			} `json:"message"`
 			Usage struct {
+				In     int `json:"input_tokens"`
+				CacheW int `json:"cache_creation_input_tokens"`
+				CacheR int `json:"cache_read_input_tokens"`
 				Out    int `json:"output_tokens"`
 				Server struct {
 					Searches int `json:"web_search_requests"`
@@ -574,6 +575,9 @@ func readClaudeStream(body io.Reader, live Sink) (*Response, error) {
 			}
 		case "message_delta":
 			r.OutTokens = ev.Usage.Out
+			if u := ev.Usage; u.In+u.CacheW+u.CacheR > r.InTokens+r.CacheWrite+r.CacheRead {
+				r.InTokens, r.CacheWrite, r.CacheRead = u.In, u.CacheW, u.CacheR // what web searches brought in was read too
+			}
 			r.Cut, r.StopReason = cutStop(ev.Delta.StopReason), ev.Delta.StopReason
 			if n := ev.Usage.Server.Searches; n > r.WebSearches {
 				r.WebSearches = n // web searches cost money too; the count arrives with the final usage
@@ -621,14 +625,40 @@ func claudeImage(img Image) map[string]any {
 	return map[string]any{"type": "image", "source": map[string]string{"type": "base64", "media_type": img.Media, "data": img.B64}}
 }
 
-// claudeUser is the user turn: plain text, or image blocks followed by the text.
+// claudeUser is the user turn: plain text, or image blocks followed by the text, cut where the cache is to reach to.
 func claudeUser(req Request) any {
-	if len(req.Images) == 0 {
+	if len(req.Images) == 0 && len(req.CacheAt) == 0 {
 		return req.User
 	}
 	blocks := make([]map[string]any, 0, len(req.Images)+1)
 	for _, img := range req.Images {
 		blocks = append(blocks, claudeImage(img))
 	}
-	return append(blocks, map[string]any{"type": "text", "text": req.User})
+	return append(blocks, cachedText(req)...)
+}
+
+// maxUserCacheMarks is how many places of the user turn can be marked: a request has four at most, and the
+// instructions take one.
+const maxUserCacheMarks = 3
+
+// cachedText is the user's text as blocks, those that end at CacheAt marked for the cache. The next call finds the
+// entry only when it cuts its text at the same places, so callers keep them and only add to the end.
+func cachedText(req Request) []map[string]any {
+	var out []map[string]any
+	from, marks := 0, len(req.CacheAt)
+	for i, at := range append(slices.Clone(req.CacheAt), len(req.User)) {
+		if at > len(req.User) || at < from || strings.TrimSpace(req.User[from:at]) == "" { // a blank block is refused
+			continue
+		}
+		b := map[string]any{"type": "text", "text": req.User[from:at]}
+		if i < marks && i >= marks-maxUserCacheMarks {
+			b["cache_control"] = map[string]string{"type": "ephemeral"}
+		}
+		out = append(out, b)
+		from = at
+	}
+	if len(out) == 0 {
+		return []map[string]any{{"type": "text", "text": req.User}}
+	}
+	return out
 }

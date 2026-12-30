@@ -254,6 +254,23 @@ func (c *Controller) nodeHasModel(nodeID, name string) bool {
 // loadClaimHook is called between the first checks of a load request and its claim (tests only).
 var loadClaimHook func()
 
+// argList is a program's arguments: one text, as the load dialog sends it, or a list, as a node's saved load settings
+// (load_prefs) have it.
+type argList []string
+
+func (a *argList) UnmarshalJSON(b []byte) error {
+	var s string
+	if len(b) > 0 && b[0] == '[' {
+		var list []string
+		err := json.Unmarshal(b, &list)
+		*a = list
+		return err
+	}
+	err := json.Unmarshal(b, &s)
+	*a = strings.Fields(s)
+	return err
+}
+
 // handleLoadModel runs the whole pipeline for a node in the background:
 // make sure llama.cpp is installed, push the model if missing, then load it.
 func (c *Controller) handleLoadModel(w http.ResponseWriter, r *http.Request) {
@@ -263,7 +280,7 @@ func (c *Controller) handleLoadModel(w http.ResponseWriter, r *http.Request) {
 		Ctx       int      `json:"ctx"`
 		GPULayers string   `json:"gpu_layers"`
 		Threads   int      `json:"threads"`
-		ExtraArgs string   `json:"extra_args"`
+		ExtraArgs argList  `json:"extra_args"`
 		Pool      []string `json:"pool"` // helper node IDs that lend their memory
 		CacheType string   `json:"cache_type"`
 		FlashAttn string   `json:"flash_attn"`
@@ -273,14 +290,18 @@ func (c *Controller) handleLoadModel(w http.ResponseWriter, r *http.Request) {
 		SplitMode string   `json:"split_mode"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSONBody)).Decode(&req); err != nil || req.Name == "" {
-		writeJSON(w, 400, map[string]string{"error": "give the model's name"})
+		msg := "give the model's name"
+		if te := (*json.UnmarshalTypeError)(nil); errors.As(err, &te) && te.Field != "" {
+			msg = fmt.Sprintf("the field %q cannot be a %s", te.Field, te.Value)
+		}
+		writeJSON(w, 400, map[string]string{"error": msg})
 		return
 	}
 	c.mu.Lock()
 	m := c.models[req.Name]
 	n := c.nodes[id]
 	online := c.peekLiveLocked(id).conn != nil
-	loadable := c.canLoadOnLocked(m, id)
+	loadable, picture := c.canLoadOnLocked(m, id), m != nil && m.kind() == kindPicture
 	busy := c.setupHoldsLocked(id)
 	gpuN := 0
 	if n != nil && n.Hello != nil {
@@ -288,6 +309,9 @@ func (c *Controller) handleLoadModel(w http.ResponseWriter, r *http.Request) {
 	}
 	c.mu.Unlock()
 	switch {
+	case picture:
+		writeJSON(w, 409, map[string]string{"error": "that model makes pictures or video: use it under New image"})
+		return
 	case !loadable:
 		writeJSON(w, 409, map[string]string{"error": "that model is not ready in the library yet: check its download on the Models page"})
 		return
@@ -319,7 +343,7 @@ func (c *Controller) handleLoadModel(w http.ResponseWriter, r *http.Request) {
 			req.Ctx = m.MaxCtx
 		}
 		req.Parallel = 0 // vLLM batches requests by itself; llama.cpp's slot count would only limit it
-		req.GPULayers, req.Threads, req.ExtraArgs, req.CacheType, req.FlashAttn, req.Draft, req.CPUMoe, req.SplitMode = "", 0, "", "", "", "", "", ""
+		req.GPULayers, req.Threads, req.ExtraArgs, req.CacheType, req.FlashAttn, req.Draft, req.CPUMoe, req.SplitMode = "", 0, nil, "", "", "", "", ""
 	}
 	if err := c.checkPool(id, req.Pool); err != nil {
 		writeJSON(w, 409, map[string]string{"error": err.Error()})
@@ -356,7 +380,7 @@ func (c *Controller) handleLoadModel(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	ml := ModelLoad{Name: req.Name, Ctx: req.Ctx, GPULayers: req.GPULayers, Threads: req.Threads, ExtraArgs: strings.Fields(req.ExtraArgs), CPUMoe: req.CPUMoe,
+	ml := ModelLoad{Name: req.Name, Ctx: req.Ctx, GPULayers: req.GPULayers, Threads: req.Threads, ExtraArgs: req.ExtraArgs, CPUMoe: req.CPUMoe,
 		CacheType: req.CacheType, FlashAttn: req.FlashAttn, Draft: req.Draft, Parallel: req.Parallel, SplitMode: req.SplitMode}
 	if hf {
 		ml.Engine = engineVLLM

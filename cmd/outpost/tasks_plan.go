@@ -57,7 +57,10 @@ Otherwise answer with only a JSON object, no other text:
 // too large to paste in, so it sees an index instead.
 const plannerIndexHelp = `
 
-This project is large, so you see an index (each file's path, size and top-level declarations) instead of the file contents. If you need to read some files before planning, answer once with only {"need_files": ["path/one", "path/two"]} (at most 12 paths) and they will be added. Otherwise plan from the index; a worker is given the current content of every file its subtask changes and the declarations of the files it depends on.`
+This project is large, so you see an index instead of the file contents: the files that seem to matter for the request (path, size, summary, some of their top-level declarations) and the project's folders with their files. If you need to read some files before planning, answer with only {"need_files": ["path/one", "path/two"]} and they will be added: ask for all you need at once, at most 12 paths. A path that ends in "/" gives the index of that folder. Otherwise plan from the index; a worker is given the current content of every file its subtask changes and the declarations of the files it depends on.`
+
+// maxPlanTries is how often the planner is asked for one plan when its answers cannot be used.
+const maxPlanTries = 3
 
 // maxPlannerCrashes is how often planning waits for a planner's node that crashed or dropped out, as fix rounds do.
 const maxPlannerCrashes = 2
@@ -93,7 +96,7 @@ func (c *Controller) planTask(ctx context.Context, t *Task) {
 	extra += c.taskMemory(t)
 	told := c.ownerToldFor(t, time.Now())
 	extra += told.plannerText(t.repoDir(), roundRequestText(t), budget)
-	user := c.plannerPrompt(t, budget, nil) + extra
+	user := c.plannerPrompt(t, budget) + extra
 	c.mu.Lock()
 	webSearch := c.settings.WebSearch
 	c.mu.Unlock()
@@ -105,15 +108,23 @@ func (c *Controller) planTask(ctx context.Context, t *Task) {
 	mockup := t.Mockup
 	testFirst := t.TestFirst && t.firstRequestLocked() && !t.Seeded
 	t.mu.Unlock()
-	fetched, temp := false, 0.2
+	// What later calls of this pass send again, a paid model reads from its cache. Writing it there costs a quarter more,
+	// so only what is likely to be sent again is marked: a large project's index, and files after which it may ask for others.
+	var cacheAt []int
+	if indexed {
+		cacheAt = append(cacheAt, len(user))
+	}
+	reads, noMore, temp := 0, false, 0.2 // files it asked for, and whether it may no longer ask
 	crashes := 0
 	var crash error // the first call lost to a crash or a dropped node
 	var plan *Plan
 	var against *Plan // usable, but it goes against the owner's words: kept in case the planner has no better one
 	var lastErr error
 	planOut, planMin, raised := t.plannerOut(8000, cloudPlanOut), planNeed, false
-	for attempt := 0; attempt < 3 && plan == nil; attempt++ {
-		req := llmRequest{System: plannerSystem + c.toolsPrompt(), User: user, MaxTokens: planOut, MinTokens: planMin, Temperature: temp, Label: "Planning", WebSearch: webSearch, Images: t.roundImages()}
+	var said error     // the reason that is in the log already
+	readSince := false // it was given files since its last answer that could not be used
+	for attempt := 0; attempt < maxPlanTries && plan == nil; attempt++ {
+		req := llmRequest{System: plannerSystem + c.toolsPrompt(), User: user, CacheAt: cacheAt, MaxTokens: planOut, MinTokens: planMin, Temperature: temp, Label: "Planning", WebSearch: webSearch, Images: t.roundImages()}
 		if indexed {
 			req.System += plannerIndexHelp
 		}
@@ -129,13 +140,21 @@ func (c *Controller) planTask(ctx context.Context, t *Task) {
 			req.User += "\n\nYou have already asked your questions for this request. Do not ask again; produce the plan, using sensible defaults for anything still open."
 		}
 		if attempt > 0 {
-			req.User += "\n\nYour previous answer could not be used: " + lastErr.Error() + ". Answer again with only the JSON object."
+			if lastErr != said {
+				t.logf("warn", "Asking the planner again (try %d of %d): its answer could not be used: %v.", attempt+1, maxPlanTries, lastErr)
+				said, readSince = lastErr, false
+			}
+			which := "Your previous answer"
+			if readSince {
+				which = "Before you asked for files, an answer of yours"
+			}
+			req.User += "\n\n" + which + " could not be used: " + lastErr.Error() + ". Answer again with only the JSON object."
 			if !t.cloudPlanner() {
 				// A local model's first answer failed (not JSON, asked again, a bad plan): this time
 				// llama-server holds it to the plan's shape, and only to the answers still allowed
 				// (no questions once it may not ask; files only while the index is in use).
-				req.JSONSchema = planSchemaFor(mayAsk, indexed && !fetched)
-				t.logf("info", "Asking the planner again with the answer held to the plan's JSON shape (%v).", lastErr)
+				req.JSONSchema = planSchemaFor(mayAsk, indexed && !noMore)
+				t.logf("info", "This time the answer is held to the plan's JSON shape.")
 			}
 		}
 		resp, err := c.plannerCall(ctx, t, req)
@@ -192,12 +211,29 @@ func (c *Controller) planTask(ctx context.Context, t *Task) {
 		}
 		raw := []byte(extractJSON(resp.Text))
 		var need struct {
-			NeedFiles []string `json:"need_files"`
+			NeedFiles []string          `json:"need_files"`
+			Subtasks  []json.RawMessage `json:"subtasks"`
 		}
-		if indexed && !fetched && json.Unmarshal(raw, &need) == nil && len(need.NeedFiles) > 0 {
-			fetched = true
-			user = c.plannerPrompt(t, budget, need.NeedFiles) + extra
-			t.logf("info", "The planner asked for %s from the project index.", countOf(len(need.NeedFiles), "file"))
+		_ = json.Unmarshal(raw, &need) // what is not JSON at all is dealt with below
+		if asked := cleanWanted(need.NeedFiles); len(asked) > 0 && len(need.Subtasks) == 0 {
+			if !indexed {
+				lastErr = errors.New("you asked for files, but all files of the project are shown already; produce the plan")
+				continue
+			}
+			if noMore {
+				lastErr = fmt.Errorf("you asked for files again after %s; produce the plan with what you have seen", countOf(reads, "time"))
+				continue
+			}
+			reads++
+			// Never so much that the prompt outgrows what the planner can read. Without room for more it has to plan.
+			more, again := moreFiles(t.repoDir(), user, roundRequestText(t), asked, budget/3, budget*11/12-len(user), maxPlannerReads-reads)
+			user += more
+			noMore = !again
+			readSince = true
+			if again {
+				cacheAt = append(cacheAt, len(user))
+			}
+			t.logf("info", "The planner asked for %s from the project index: %s.", countOf(len(asked), "file"), someOf(asked))
 			attempt-- // the file exchange is not a failed attempt
 			continue
 		}
@@ -321,6 +357,7 @@ func (c *Controller) planTask(ctx context.Context, t *Task) {
 		}
 		if again := told.planAgain(t.repoDir(), p); again != "" && against == nil && attempt < 2 {
 			against, lastErr = p, errors.New(again)
+			said = lastErr
 			t.logf("info", "Asking the planner again: %s.", again)
 			continue
 		}
@@ -375,7 +412,7 @@ func (c *Controller) planTask(ctx context.Context, t *Task) {
 		repoTok := files * 1200
 		var fix float64
 		if t.Planner == "openrouter" {
-			fix = openRouterEstimate(t.ORModel, (repoTok+3000)*3, (repoTok/2+500)*3)
+			fix = openRouterEstimate(t.ORModel, (repoTok+3000)*charsPerToken, (repoTok/2+500)*3)
 		} else {
 			fix = usageCost(t.ClaudeModel, repoTok+3000, repoTok/2+500, 0, 0)
 		}
@@ -410,6 +447,7 @@ func (c *Controller) planTask(ctx context.Context, t *Task) {
 			t.addMsgLocked(TaskMessage{Role: "event", Kind: "event", Text: "Started on its own: the project conversation asked for this work. Stop it any time."})
 			t.mu.Unlock()
 			t.logf("info", "Plan ready: %d subtasks; started on its own (from the project conversation).", len(plan.Subtasks))
+			c.stopReplacedPlans(t)
 			c.spendRename(t.ID, renamed) // does nothing without a new name
 			c.startTask(t, c.execTask)
 			return
@@ -420,6 +458,7 @@ func (c *Controller) planTask(ctx context.Context, t *Task) {
 		t.addMsgLocked(TaskMessage{Role: "event", Kind: "event", Text: "Before you approve: " + ownerHold + "."})
 	}
 	t.mu.Unlock()
+	c.stopReplacedPlans(t)
 	c.spendRename(t.ID, renamed)
 	c.notifyTask(t, "plan", fmt.Sprintf("Plan ready with %d subtasks. Review it and approve to start.", len(plan.Subtasks)))
 	t.logf("info", "Plan ready: %d subtasks. Review it and approve to start.", len(plan.Subtasks))
@@ -652,32 +691,75 @@ func dropWrapUps(p *Plan) {
 // The file follows the verb at once, or after "in", "to" or "into": "add tests that use main.go" does not change it.
 var changesFile = regexp.MustCompile("(?i)\\b(?:(?:update|change|modify|edit|extend)|(?:update|change|modify|edit|extend|add|register|wire|insert)\\b([^.\\n]{0,60}?) (?:in|to|into))(?: the| existing| file)* [`'\"(]*([\\w./-]*\\w\\.\\w+)")
 
+// inFileChange is the other order, which planners write as often: "In main.go's run function, add a case". It counts only
+// where a sentence starts that way (or after "and", "then"), and only when the order to change follows the place at once:
+// "In store.go there is a helper, call it" changes nothing there.
+var inFileChange = regexp.MustCompile("(?i)(?:^\\W*(?:\\d+[.)]\\s*)?(?:(?:also|next|finally|now|then|and)\\b,?\\s*)*|\\b(?:and|then),? )(?:in|inside) (?:the )?(?:existing )?(?:file )?[`'\"(]*([\\w./-]*\\w\\.\\w+)[`'\")]*" +
+	"(?:(?:'s|,? (?:in|inside|within|at|after|before|below|near))\\b[^,:]{0,50}?)?[,:]?\\s+(?:(?:also|then)\\s+)?" +
+	"(?:add|register|wire|insert|change|update|modify|edit|extend|replace|remove|call|handle|dispatch|hook|import)\\b")
+
 // otherFile finds words after which "in store.go" says where something is, not what to change: "add a list that uses the
 // helper in store.go".
 var otherFile = regexp.MustCompile(`(?i)\b(that|which|with|using|uses?|like|similar|from|writes?|reads?)\b`)
 
-// addForgottenFiles gives a subtask the existing files its own instructions change but no subtask lists: a worker may
-// only write the files on its list, so a new command was written and never connected. It returns what it added.
-func addForgottenFiles(p *Plan, repo string) []string {
-	norm := func(f string) string { return strings.TrimPrefix(strings.TrimSpace(f), "./") }
-	owned, exists := map[string]bool{}, map[string]bool{}
-	for _, s := range p.Subtasks {
-		for _, f := range s.Files {
-			owned[norm(f)] = true
+// notAChange finds words before a file's name that turn an order around or make it an example: "do not change main.go".
+var notAChange = regexp.MustCompile(`(?i)\b(?:not\s|never\b|without\b|no need\b|nothing\b|unchanged\b|already\b|for example\b|for instance\b)|n't\b`)
+
+var egWords = regexp.MustCompile(`(?i)\be\.g\.`) // its dots would end a sentence
+
+var instructionEnd = regexp.MustCompile(`[.!?;]\s+|\n`)
+
+// filesToChange names the files that a subtask's instructions order to be changed.
+func filesToChange(instructions string) (names []string) {
+	instructions = egWords.ReplaceAllString(instructions, "for example")
+	for _, line := range instructionEnd.Split(instructions, -1) {
+		for _, m := range changesFile.FindAllStringSubmatchIndex(line, -1) {
+			between := ""
+			if m[2] >= 0 {
+				between = line[m[2]:m[3]]
+			}
+			if !otherFile.MatchString(between) && !notAChange.MatchString(line[:m[5]]) {
+				names = append(names, line[m[4]:m[5]])
+			}
+		}
+		for _, m := range inFileChange.FindAllStringSubmatchIndex(line, -1) {
+			if !notAChange.MatchString(line[:m[1]]) {
+				names = append(names, line[m[2]:m[3]])
+			}
 		}
 	}
+	return names
+}
+
+// addForgottenFiles gives a subtask the existing files its own instructions change but no subtask lists: a worker may
+// only write the files on its list, so a new command was written and never connected. A file of any size can be added:
+// one too long to show whole is changed with edit blocks (partfiles.go). It returns what it added.
+func addForgottenFiles(p *Plan, repo string) []string {
+	norm := func(f string) string { return strings.TrimPrefix(strings.TrimSpace(f), "./") }
+	owned, ownedBase, exists := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	take := func(f string) {
+		owned[norm(f)], ownedBase[path.Base(norm(f))] = true, true
+	}
+	for _, s := range p.Subtasks {
+		for _, f := range s.Files {
+			take(f)
+		}
+	}
+	byBase := map[string][]string{}
 	for _, f := range listRepo(repo) {
 		switch path.Ext(f.Path) {
 		case ".json", ".jsonl", ".csv", ".tsv", ".txt", ".log", ".lock", ".sum": // data a program writes, not a file to write anew
 		default:
-			exists[f.Path] = f.Bytes <= 12000 // a longer one may be shown in part and lose the rest
+			exists[f.Path] = true
+			byBase[path.Base(f.Path)] = append(byBase[path.Base(f.Path)], f.Path)
 		}
 	}
 	for _, f := range p.Delete {
-		owned[norm(f)] = true
+		take(f)
 	}
 	for _, r := range p.Rename {
-		owned[norm(r.From)], owned[norm(r.To)] = true, true
+		take(r.From)
+		take(r.To)
 	}
 	var added []string
 	for i := range p.Subtasks {
@@ -685,17 +767,16 @@ func addForgottenFiles(p *Plan, repo string) []string {
 		if !slices.ContainsFunc(s.Files, func(f string) bool { return !isTestFilePath(f) }) {
 			continue
 		}
-		for _, line := range strings.Split(s.Instructions, "\n") {
-			low := strings.ToLower(line)
-			if strings.Contains(low, "not ") || strings.Contains(low, "n't ") || strings.Contains(low, "without ") {
-				continue // "do not change main.go"
+		for _, name := range filesToChange(s.Instructions) {
+			f := norm(name)
+			// "main.go" for cmd/app/main.go: only where one file has that name and the plan lists none like it.
+			if !exists[f] && !strings.Contains(f, "/") && !ownedBase[f] && len(byBase[f]) == 1 {
+				f = byBase[f][0]
 			}
-			for _, m := range changesFile.FindAllStringSubmatch(line, -1) {
-				if f := norm(m[2]); !otherFile.MatchString(m[1]) && exists[f] && !owned[f] {
-					owned[f] = true
-					s.Files = append(s.Files, f)
-					added = append(added, fmt.Sprintf("%s now writes %s", s.ID, f))
-				}
+			if exists[f] && !owned[f] {
+				take(f)
+				s.Files = append(s.Files, f)
+				added = append(added, fmt.Sprintf("%s now writes %s", s.ID, f))
 			}
 		}
 	}
