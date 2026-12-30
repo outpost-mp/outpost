@@ -103,6 +103,7 @@ func (c *Controller) handleEditMessage(w http.ResponseWriter, r *http.Request) {
 		t.Plan, t.Approved, t.Ended = nil, nil, nil
 		t.Subtasks = []*SubtaskState{}
 		t.TestStatus, t.TestOutput, t.FixRounds, t.Error, t.PausedFrom = "", "", 0, "", ""
+		t.Looked = false
 		t.BuildStatus, t.BuildOutput = "", ""
 		t.Declined = false
 		t.Asked = false

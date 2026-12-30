@@ -516,6 +516,7 @@ func (c *Controller) visualCheck(ctx context.Context, t *Task) {
 	planner, orModel, looked := t.Planner, t.ORModel, t.Looked
 	t.mu.Unlock()
 	if looked {
+		t.logf("info", "Visual review already done for these files.")
 		return // a run that goes on after a pause or a restart: the review of these files is done and paid for
 	}
 	if err := c.checkPlannerVision(planner, orModel); err != nil {
@@ -545,6 +546,7 @@ func (c *Controller) visualCheck(ctx context.Context, t *Task) {
 			return
 		}
 		if err != nil {
+			t.setLooked() // the review itself is paid for
 			t.logf("warn", "Screenshots after the fix failed: %v", err)
 			return
 		}

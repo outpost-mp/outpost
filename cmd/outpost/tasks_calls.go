@@ -219,6 +219,11 @@ func (c *Controller) pauseForCap(ctx context.Context, t *Task, est float64, kind
 	}
 	cost, cap := t.CostUSD, t.CapUSD
 	t.mu.Unlock()
+	return c.pauseAndWait(ctx, t, kind, 0, awayNote{}, func() { c.sayCapPause(t, est, kind, cost, cap) })
+}
+
+// sayCapPause tells the person which cap a task has paused at.
+func (c *Controller) sayCapPause(t *Task, est float64, kind string, cost, cap float64) {
 	switch kind {
 	case "monthly":
 		limit, spent := c.monthlyCap()
@@ -232,17 +237,22 @@ func (c *Controller) pauseForCap(ctx context.Context, t *Task, est float64, kind
 		c.notifyTask(t, "cap", fmt.Sprintf("Paused at %s of the %s cap. Raise the cap or switch planner to continue.", fmtUSD(cost), fmtUSD(cap)))
 		t.logf("warn", "Paused: the next cloud model call (about %s) would pass the %s cap (spent %s). Raise the cap or switch to a local planner to continue.", fmtUSD(est), fmtUSD(cap), fmtUSD(cost))
 	}
-	return c.pauseAndWait(ctx, t, kind, 0)
 }
 
 // pauseAndWait holds one call of a task shown as paused until a Resume wakes it. A monthly cap also lifts when the next
-// month starts, and again (when it is not 0) ends the wait after that long.
-func (c *Controller) pauseAndWait(ctx context.Context, t *Task, kind string, again time.Duration) error {
+// month starts, and again (when it is not 0) ends the wait after that long. note is why, for a call that does not wait
+// at a cap; announce says so once the task shows as paused.
+func (c *Controller) pauseAndWait(ctx context.Context, t *Task, kind string, again time.Duration, note awayNote, announce func()) error {
 	defer countCapWait(ctx, time.Now())
 	t.mu.Lock()
 	from := t.Status
 	if from == "paused_cap" { // already paused (woken but still over a cap): keep where it came from
 		from = t.PausedFrom
+	}
+	// Looked at again under this lock: a Stop that ended the run meanwhile must not be written over with "paused".
+	if ctx.Err() != nil || from == "done" || from == "failed" || from == "cancelled" {
+		t.mu.Unlock()
+		return errCancelled
 	}
 	ch := t.resume
 	t.capSeq++
@@ -251,9 +261,17 @@ func (c *Controller) pauseAndWait(ctx context.Context, t *Task, kind string, aga
 		t.capWaiting = map[int]string{}
 	}
 	t.capWaiting[mine] = kind
-	t.PausedFrom, t.Status, t.CapKind = from, "paused_cap", t.capKindLocked()
+	if note.why != "" {
+		if t.awayNotes == nil {
+			t.awayNotes = map[int]awayNote{}
+		}
+		t.awayNotes[mine] = note
+	}
+	t.PausedFrom, t.Status = from, "paused_cap"
+	t.showPauseLocked()
 	t.saveLocked()
 	t.mu.Unlock()
+	announce()
 	var nextMonth, tryAgain <-chan time.Time
 	if kind == "monthly" || kind == "project" {
 		tm := time.NewTicker(time.Minute) // by the clock on the wall: one long timer stands still while the machine sleeps
@@ -270,6 +288,7 @@ func (c *Controller) pauseAndWait(ctx context.Context, t *Task, kind string, aga
 		case <-ctx.Done():
 			t.mu.Lock()
 			delete(t.capWaiting, mine)
+			delete(t.awayNotes, mine)
 			t.mu.Unlock()
 			return errCancelled
 		case <-ch:
@@ -286,17 +305,15 @@ func (c *Controller) pauseAndWait(ctx context.Context, t *Task, kind string, aga
 	}
 	t.mu.Lock()
 	delete(t.capWaiting, mine)
+	delete(t.awayNotes, mine)
 	if len(t.capWaiting) == 0 {
-		t.Status, t.PausedFrom, t.CapKind = from, "", ""
+		t.Status, t.PausedFrom, t.CapKind, t.PausedWhy = from, "", "", ""
 	} else {
 		// Another call of this task still waits (it paused again, or waits at the other cap): the task stays paused, so
 		// that Resume is not refused as "not paused" and that call is not left asleep behind a task shown as running.
-		t.CapKind = t.capKindLocked()
+		t.showPauseLocked()
 	}
 	t.runStarted = time.Now() // the wait at the cap does not count towards the unattended limit
-	if len(t.capWaiting) == 0 {
-		t.PausedWhy = ""
-	}
 	cap := t.CapUSD
 	t.saveLocked()
 	t.mu.Unlock()
@@ -328,38 +345,57 @@ func (c *Controller) pauseForAway(ctx context.Context, t *Task, who, why string,
 		again = awayWait(t.awayTries)
 		t.awayTries++
 	}
+	var note awayNote
 	switch {
 	case why == llm.AwayCredit:
-		t.PausedWhy = fmt.Sprintf("The %s account has no credit left or has reached its spending limit. Add credit or raise the limit in your %s account and press Resume, or finish with a local planner.", who, who)
+		note.why = fmt.Sprintf("The %s account has no credit left or has reached its spending limit. Add credit or raise the limit in your %s account and press Resume, or finish with a local planner.", who, who)
 	case again > 0:
-		t.PausedWhy = fmt.Sprintf("%s is not answering. The task tries again by itself; Resume tries now, or finish with a local planner.", who)
+		note = awayNote{why: fmt.Sprintf("%s is not answering. The task tries again by itself; Resume tries now, or finish with a local planner.", who), self: true}
 	default:
-		t.PausedWhy = fmt.Sprintf("%s broke off in the middle of an answer. Press Resume to ask again, which is paid again, or finish with a local planner.", who)
+		note.why = fmt.Sprintf("%s broke off in the middle of an answer. Press Resume to ask again, which is paid again, or finish with a local planner.", who)
 	}
-	text := t.PausedWhy
-	first := t.awaySaid != text // trying again by itself says nothing new
-	t.awaySaid = text
+	first := t.awaySaid != note.why // trying again by itself says nothing new
+	t.awaySaid = note.why
 	t.mu.Unlock()
-	if first {
-		c.notifyTask(t, "cap", "Paused. "+text)
-		t.logf("warn", "Paused: %s (%s)", text, said)
+	return c.pauseAndWait(ctx, t, why, again, note, func() {
+		if first {
+			c.notifyTask(t, "cap", "Paused. "+note.why)
+			t.logf("warn", "Paused: %s (%s)", note.why, said)
+		}
+	})
+}
+
+// awayNote is why one call waits for a service that cannot be used. self: it tries again by itself.
+type awayNote struct {
+	why  string
+	self bool
+}
+
+// showPauseLocked sets what a paused task shows from the calls that wait: the kind, and for a service that cannot be
+// used the reason that goes with it, one that needs the person before one that does not. t.mu must be held.
+func (t *Task) showPauseLocked() {
+	t.CapKind, t.PausedWhy = t.capKindLocked(), ""
+	best := awayNote{}
+	for k, n := range t.awayNotes {
+		if t.capWaiting[k] == t.CapKind && (best.why == "" || best.self && !n.self) {
+			best = n
+		}
 	}
-	return c.pauseAndWait(ctx, t, why, again)
+	t.PausedWhy = best.why
 }
 
 // capKindLocked is the cap a paused task shows: the monthly one while any of its calls waits there, then the
-// project's, because raising one of those only wakes tasks that show it (wakeCapPaused). t.mu must be held.
+// project's, because raising one of those only wakes tasks that show it (wakeCapPaused), then no credit, then a
+// service that is down. t.mu must be held.
 func (t *Task) capKindLocked() string {
-	shown := ""
-	for _, k := range t.capWaiting {
-		if k == "monthly" {
-			return k
-		}
-		if k == "project" || k != "" && shown == "" {
-			shown = k
+	for _, want := range []string{"monthly", "project", llm.AwayCredit, llm.AwayDown} {
+		for _, k := range t.capWaiting {
+			if k == want {
+				return k
+			}
 		}
 	}
-	return shown
+	return ""
 }
 
 // waitsAtLocked: one of the task's calls waits at a cap of this kind, also when another one is what it shows. t.mu

@@ -156,3 +156,34 @@ func TestPausedForCreditSurvivesAsItIs(t *testing.T) {
 		t.Fatalf("%s", b)
 	}
 }
+
+// A Stop that comes while a call is about to pause is not written over with "paused".
+func TestStopIsNotOverwrittenByAPause(t *testing.T) {
+	c, tk := awayTask(t, "cancelled")
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := c.pauseAndWait(ctx, tk, llm.AwayCredit, 0, awayNote{why: "why"}, func() { t.Error("announced") }); err != errCancelled {
+		t.Fatalf("got %v", err)
+	}
+	if tk.Status != "cancelled" || tk.PausedFrom != "" || len(tk.capWaiting) != 0 {
+		t.Fatalf("status %q from %q", tk.Status, tk.PausedFrom)
+	}
+}
+
+// Of several waiting calls, the reason shown is that of one that needs the person, and it follows who still waits.
+func TestPauseShowsTheReasonThatNeedsThePerson(t *testing.T) {
+	tk := &Task{capWaiting: map[int]string{1: "down", 2: "down", 3: ""}, awayNotes: map[int]awayNote{1: {why: "by itself", self: true}, 2: {why: "press Resume"}}}
+	for _, want := range []struct{ kind, why string }{{"down", "press Resume"}, {"down", "by itself"}, {"", ""}} {
+		tk.showPauseLocked()
+		if tk.CapKind != want.kind || tk.PausedWhy != want.why {
+			t.Fatalf("shows %q %q, want %v", tk.CapKind, tk.PausedWhy, want)
+		}
+		if want.why == "press Resume" {
+			delete(tk.capWaiting, 2)
+			delete(tk.awayNotes, 2)
+		} else {
+			delete(tk.capWaiting, 1)
+			delete(tk.awayNotes, 1)
+		}
+	}
+}

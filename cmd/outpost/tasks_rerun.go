@@ -73,6 +73,7 @@ func (c *Controller) handleRerunPlan(w http.ResponseWriter, r *http.Request) {
 		t.applyRerunCap(req.CapUSD)
 		t.Ended, t.Error, t.PausedFrom = nil, "", ""
 		t.TestStatus, t.TestOutput, t.FixRounds = "", "", 0
+		t.Looked = false
 		t.BuildStatus, t.BuildOutput = "", ""
 		t.Status = "running"
 		note := "Retrying the plan: " + countOf(reset, "failed subtask") + " run again; finished ones are kept."
@@ -133,6 +134,7 @@ func (c *Controller) rerunWhole(t *Task, capUSD float64, edited bool) (restored,
 		t.Subtasks[i] = &SubtaskState{ID: s.ID, Status: "pending"}
 	}
 	t.TestStatus, t.TestOutput, t.FixRounds, t.Error, t.PausedFrom = "", "", 0, "", ""
+	t.Looked = false
 	t.BuildStatus, t.BuildOutput = "", ""
 	t.Artifacts, t.Declined = nil, false
 	t.applyRerunCap(capUSD)
