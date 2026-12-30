@@ -51,6 +51,8 @@ type TaskMessage struct {
 	Own   string `json:"own,omitempty"`
 	// Known: the project chat gave this answer for the owner, from what they had said (project_known.go).
 	Known *KnownAnswer `json:"known,omitempty"`
+	// Quotes: review comments by other people that this request quotes (review_fix.go); Own is the app's line above them.
+	Quotes []reviewQuote `json:"quotes,omitempty"`
 }
 
 type Question struct {
@@ -318,7 +320,10 @@ func (c *Controller) plannerPrompt(t *Task, budget int, want []string) string {
 		}
 		switch {
 		case m.Role == "user":
-			fmt.Fprintf(&b, "User: %s\n", m.Text)
+			fmt.Fprintf(&b, "User: %s\n", m.quotesLeftOut())
+			if len(m.Quotes) > 0 {
+				fmt.Fprintf(&b, "%s\n%s\n", quotedHead, m.quotedText())
+			}
 			if len(m.Images) > 0 {
 				fmt.Fprintf(&b, "(The user attached %d image(s) to this message; they are shown with this request. Use what they show, e.g. a screenshot of a bug or a design to match.)\n", len(m.Images))
 			}
@@ -409,6 +414,9 @@ func (c *Controller) takeTaskMessage(t *Task, status, text string, imgNames []st
 		steered()
 		t.mu.Unlock()
 	}
+	if status == "interrupted" && t.noteWhileHeld(text, imgNames, steered) {
+		return status, true
+	}
 	switch status {
 	case "awaiting_answers":
 		marked()
@@ -449,8 +457,33 @@ func (c *Controller) takeTaskMessage(t *Task, status, text string, imgNames []st
 	return status, true
 }
 
+// noteWhileHeld keeps a message for a task that waits for its project's Resume, as for one that runs: without this it
+// would count as a follow-up to an ended request and drop the plan.
+func (t *Task) noteWhileHeld(text string, imgNames []string, steered func()) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.Status != "interrupted" || !t.ProjectPaused {
+		return false
+	}
+	steered()
+	if t.Approved != nil && t.PausedFrom != "planning" {
+		t.Steering = append(t.Steering, text)
+		t.addMsgLocked(TaskMessage{Role: "user", Kind: "steer", Text: text, Images: imgNames})
+	} else {
+		t.Queued = append(t.Queued, QueuedNote{ID: fmt.Sprintf("q%d", time.Now().UnixNano()), Text: text, Images: imgNames})
+	}
+	t.addMsgLocked(TaskMessage{Role: "event", Kind: "event", Text: "Noted. It is used when the project is resumed."})
+	t.saveLocked()
+	return true
+}
+
 // startFollowUp begins a new round on a finished task's files.
 func (c *Controller) startFollowUp(t *Task, text string, imgNames []string, mixed bool) {
+	c.startFollowUpMsg(t, TaskMessage{Role: "user", Kind: "text", Text: text, Images: imgNames, Mixed: mixed}, "")
+}
+
+// startFollowUpMsg is startFollowUp for a message that is already made; note, when set, is a line under it.
+func (c *Controller) startFollowUpMsg(t *Task, m TaskMessage, note string) {
 	next, local := c.localAfter(t) // stopped before its node took over: the follow-up is not paid for either
 	t.mu.Lock()
 	if local {
@@ -464,7 +497,10 @@ func (c *Controller) startFollowUp(t *Task, text string, imgNames []string, mixe
 	t.Looked = false
 	t.BuildStatus, t.BuildOutput = "", ""
 	t.Declined = false
-	t.addMsgLocked(TaskMessage{Role: "user", Kind: "text", Text: text, Images: imgNames, Mixed: mixed})
+	t.addMsgLocked(m)
+	if note != "" {
+		t.addMsgLocked(TaskMessage{Role: "event", Kind: "event", Text: note})
+	}
 	t.mu.Unlock()
 	c.replan(t, "Planning the follow-up on the existing project.")
 }

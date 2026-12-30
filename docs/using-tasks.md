@@ -862,6 +862,15 @@ committed or not pushed stays where it is (saving says so), but new tasks do not
 Pull requests say what was done, what was asked for and how the tests went. Commits have the token's account as author and Outpost as committer, so they count as yours on the server; where the
 server does not tell the account's address for commits, or the account hides it, both are Outpost.
 
+**Review comments.** When a task's pull request is open, its thread shows what reviewers wrote on it (comments on lines,
+review summaries and the conversation), read when you open the thread or press **Refresh**. Resolved ones are folded away
+(on GitHub that needs a token that may use its GraphQL API; without it all are listed). **Fix this** asks the thread for that
+one change, **Fix all** for every open one, when the work there has stopped (not while the project is paused). Nothing starts by itself and nothing is posted
+or resolved on the server. A comment is somebody else's text: the thread quotes it as theirs, it never counts as your own
+words, links in it are not read, and the plan waits for your approval. The thread keeps that outside mark, so what it
+reports in the project chat carries it too. Only the project's owner sees the comments, because they are read with the
+project's token. This needs a branch for each task: with one shared branch the comments are not shown.
+
 <a id="git-servers"></a>**Which git servers.** Any server works that `git` reaches over HTTPS or SSH. What Outpost can do beyond pushing depends on the server, which it finds out by itself:
 
 | Server | Clone, push, a branch for each task | Opens pull requests, notices a merged one | Follows checks, merges from the project chat | Drafts reviews | The token needs |
@@ -958,3 +967,22 @@ task is deleted.
 whenever Claude plans or answers there. **Default** follows the model in Settings. A model picked for one task or
 message still wins, and a model that Anthropic no longer offers gives way to the one in Settings. Only the project's
 owner can change it. The planner is set the same way, just above it.
+
+### Pausing a project
+
+**Pause project**, in the menu under the project's name, stops the project from starting anything on its own. The owner and
+people with edit access can use it, and **Resume project** (the same menu, or the banner) starts what waited.
+
+While it is paused:
+
+- A running task finishes the step it is on (one subtask, test run or planner call) and then waits; finished work is kept.
+  **Stop it now** in the banner drops that step, which is done again on Resume. A node model loaned to the task stays loaded.
+- New work, approved plans and **Run again** are accepted and wait. Research waits too.
+- Your messages are still answered. With a paid planner they cost as usual; Outpost starts no answer of its own, and posts
+  how threads ended without one.
+- Saved tasks on a schedule, and triggers, skip their times for this project and note it in their run history. Skipped runs
+  are not made up.
+- A fix for failing CI checks waits. A merge you click still happens.
+- A task that waits at a spending cap or because Claude is unavailable keeps that pause. Resuming the project does not
+  lift it; use the task's own Resume afterwards.
+- A restart of the controller leaves the project paused.

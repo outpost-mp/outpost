@@ -38,7 +38,7 @@ func (c *Controller) suggestFromFailure(t *Task) {
 	var req strings.Builder
 	for _, m := range t.Messages {
 		if m.Role == "user" && !m.Superseded && (m.Kind == "text" || m.Kind == "steer") {
-			fmt.Fprintf(&req, "- %s\n", clipText(strings.TrimSpace(m.Text), 1500))
+			fmt.Fprintf(&req, "- %s\n", clipText(strings.TrimSpace(m.quotesLeftOut()), 1500))
 		}
 	}
 	out := t.TestOutput

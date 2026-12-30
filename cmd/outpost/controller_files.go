@@ -321,6 +321,9 @@ func (c *Controller) runBuild(ctx context.Context, t *Task) bool {
 	plan := t.Plan
 	t.mu.Unlock()
 	build := strings.TrimSpace(plan.BuildCommand)
+	if build != "" && c.holdForProject(t) {
+		return false // the tests run again on Resume, and the build after them
+	}
 	if build == "" {
 		return ctx.Err() == nil
 	}
@@ -346,7 +349,9 @@ func (c *Controller) runBuild(ctx context.Context, t *Task) bool {
 	}
 	execs = capable
 	node := c.leastBusy(execs)
-	t.setStatus("building")
+	if !t.statusUnlessStopped(ctx, "building") {
+		return false
+	}
 	t.logf("info", "Building on %s: %s", c.nodeLabel(node), build)
 	inputs, srcs, skipped := repoJobInputs(t.repoDir())
 	if len(skipped) > 0 {

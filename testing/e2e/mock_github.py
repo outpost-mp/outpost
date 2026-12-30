@@ -5,7 +5,8 @@
 #
 # Tokens say what happens: "good" may do everything, "readonly" may read but not push or open pull requests,
 # "nochecks" may not read checks, anything else is refused. The file <folder>/checks says what every commit's
-# checks say: "success" (default), "failure", "pending" or "none".
+# checks say: "success" (default), "failure", "pending" or "none". The file <folder>/comments holds what reviewers
+# wrote on every pull request, as {"lines": [...], "reviews": [...], "talk": [...]} in the API's own shape.
 import base64, json, os, re, subprocess, sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
@@ -19,6 +20,13 @@ ENV = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"
 def git(repo, *a):
     r = subprocess.run(["git", "-c", "safe.directory=*", "-c", "user.name=stub", "-c", "user.email=stub@example.local", "--git-dir", repo, *a], env=ENV, capture_output=True, text=True)
     return r.returncode, r.stdout.strip()
+
+
+def comments(kind):
+    try:
+        return json.load(open(ROOT + "/comments")).get(kind, [])
+    except OSError:
+        return []
 
 
 def checks():
@@ -98,6 +106,8 @@ class H(BaseHTTPRequestHandler):
             return self.send(401, {"message": "Bad credentials"})
         if path == "/user":
             return self.send(200, {"login": "octo", "id": 7, "email": None})
+        if path == "/graphql":  # asked which review threads are resolved: none are
+            return self.send(200, {"data": {}})
         if not m:
             return self.send(404, {"message": "Not Found"})
         owner, name, rest = m[1], m[2], m[3] or ""
@@ -119,6 +129,9 @@ class H(BaseHTTPRequestHandler):
             p = {"number": len(PULLS) + 1, "owner": owner, "repo": name, "head": b["head"], "base": b["base"], "title": b["title"], "body": b.get("body", ""), "merged": False, "state": "open"}
             PULLS.append(p)
             return self.send(201, self.pull(p))
+        c = re.match(r"/(pulls|issues)/\d+/(comments|reviews)$", rest)
+        if c and method == "GET":
+            return self.send(200, comments("talk" if c[1] == "issues" else "reviews" if c[2] == "reviews" else "lines"))
         m = re.match(r"/pulls/(\d+)(/merge)?$", rest)
         if m:
             p = next((p for p in mine if p["number"] == int(m[1])), None)
