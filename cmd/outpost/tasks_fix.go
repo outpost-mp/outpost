@@ -84,7 +84,7 @@ func (c *Controller) testAndFix(ctx context.Context, t *Task) {
 	}
 	t.actClear()
 	for round := 0; ; round++ {
-		if ctx.Err() != nil {
+		if ctx.Err() != nil || c.holdForProject(t) {
 			return
 		}
 		if compileOnly {
@@ -236,6 +236,9 @@ func (c *Controller) testAndFix(ctx context.Context, t *Task) {
 		said := "Tests failed"
 		if timedOut != "" {
 			said = timedOut
+		}
+		if c.holdForProject(t) {
+			return
 		}
 		t.logf("warn", "%s; fix round %d of %d.", said, round+1, t.fixLimit())
 		t.setStatus("fixing")

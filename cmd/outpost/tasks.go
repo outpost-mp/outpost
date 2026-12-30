@@ -109,24 +109,26 @@ type TaskEvent struct {
 }
 
 type Task struct {
-	actMu      sync.Mutex       // one action of a person at a time (taskact.go); taken before every other lock
-	ID         string           `json:"id"`
-	Owner      string           `json:"owner,omitempty"` // user id; empty (saved before 1.0.0) is the admin (users.go)
-	Prompt     string           `json:"prompt"`
-	Title      string           `json:"title"`
-	Pinned     bool             `json:"pinned,omitempty"`      // kept above the other groups in the sidebar
-	GroupID    string           `json:"group_id,omitempty"`    // sidebar group (groups.go)
-	ResolvedAt *time.Time       `json:"resolved_at,omitempty"` // marked resolved on the project page; see resolvedLocked
-	KeepOpen   bool             `json:"keep_open,omitempty"`   // reopened by hand: the 24 h auto-resolve of successful tasks leaves it alone
-	Status     string           `json:"status"`
-	PausedFrom string           `json:"paused_from,omitempty"`
-	CapKind    string           `json:"cap_kind,omitempty"`   // while paused_cap: "" = this task's cap, "monthly" = the monthly cap (spend.go), "project" = the project's (project_cap.go); "credit" or "down" = no cap: the paid service cannot be used (llm.Away)
-	PausedWhy  string           `json:"paused_why,omitempty"` // then: why it waits and what to do, for the person
-	Looked     bool             `json:"looked,omitempty"`     // the screenshots of the files as they are have been reviewed (visual.go)
-	awaySaid   string           // the last such sentence notified, until a call works again
-	awayNotes  map[int]awayNote // why each call waiting for such a service does (by its number in capWaiting)
-	awayTries  int              // how often in a row the task has asked a service that was down
-	Planner    string           `json:"planner"` // "claude", "openrouter" or "node:<id>"
+	actMu      sync.Mutex // one action of a person at a time (taskact.go); taken before every other lock
+	ID         string     `json:"id"`
+	Owner      string     `json:"owner,omitempty"` // user id; empty (saved before 1.0.0) is the admin (users.go)
+	Prompt     string     `json:"prompt"`
+	Title      string     `json:"title"`
+	Pinned     bool       `json:"pinned,omitempty"`      // kept above the other groups in the sidebar
+	GroupID    string     `json:"group_id,omitempty"`    // sidebar group (groups.go)
+	ResolvedAt *time.Time `json:"resolved_at,omitempty"` // marked resolved on the project page; see resolvedLocked
+	KeepOpen   bool       `json:"keep_open,omitempty"`   // reopened by hand: the 24 h auto-resolve of successful tasks leaves it alone
+	Status     string     `json:"status"`
+	PausedFrom string     `json:"paused_from,omitempty"`
+	// ProjectPaused: while interrupted, because its project is paused (project_pause.go).
+	ProjectPaused bool             `json:"project_paused,omitempty"`
+	CapKind       string           `json:"cap_kind,omitempty"`   // while paused_cap: "" = this task's cap, "monthly" = the monthly cap (spend.go), "project" = the project's (project_cap.go); "credit" or "down" = no cap: the paid service cannot be used (llm.Away)
+	PausedWhy     string           `json:"paused_why,omitempty"` // then: why it waits and what to do, for the person
+	Looked        bool             `json:"looked,omitempty"`     // the screenshots of the files as they are have been reviewed (visual.go)
+	awaySaid      string           // the last such sentence notified, until a call works again
+	awayNotes     map[int]awayNote // why each call waiting for such a service does (by its number in capWaiting)
+	awayTries     int              // how often in a row the task has asked a service that was down
+	Planner       string           `json:"planner"` // "claude", "openrouter" or "node:<id>"
 	// AfterPlan: a paid planner makes only the plan; "auto" or "node:<id>" takes over once it is approved
 	// (planner_handover.go). PlannedBy is who made the plan, after that.
 	AfterPlan    string          `json:"after_plan,omitempty"`
@@ -428,6 +430,9 @@ func (t *Task) logf(level, format string, a ...any) {
 func (t *Task) setStatus(s string) {
 	t.mu.Lock()
 	t.Status = s
+	if s != "interrupted" {
+		t.ProjectPaused = false
+	}
 	if s == "done" || s == "failed" || s == "cancelled" {
 		now := time.Now()
 		t.Ended = &now
@@ -499,6 +504,11 @@ func (c *Controller) loadTasks() {
 			if t.PausedWhy != "" { // the card is gone with the run; the thread keeps why it waited
 				msg += " Before that it was paused: " + t.PausedWhy
 				t.PausedWhy = ""
+			}
+			// A task that waited at a cap keeps its own Resume.
+			if p := c.projects[t.ProjectID]; p != nil && p.paused.Load() && t.PausedFrom != "paused_cap" {
+				t.ProjectPaused, t.AutoResume = true, false
+				msg = "The controller restarted. The project is paused, so this task goes on when the project is resumed."
 			}
 			t.Events = append(t.Events, TaskEvent{Time: time.Now(), Level: "warn", Text: msg})
 			t.saveLocked()

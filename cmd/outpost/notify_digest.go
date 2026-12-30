@@ -47,7 +47,7 @@ func (c *Controller) digestText(since time.Time) string {
 			done = append(done, row{title, *t.Ended})
 		case t.Ended != nil && t.Ended.After(since) && t.Status == "failed":
 			failed = append(failed, row{title, *t.Ended})
-		case t.Status == "awaiting_answers" || t.Status == "awaiting_approval" || t.Status == "paused_cap" || t.Status == "interrupted" || t.waitsHeldLocked():
+		case t.Status == "awaiting_answers" || t.Status == "awaiting_approval" || t.Status == "paused_cap" || t.Status == "interrupted" && !t.ProjectPaused || t.waitsHeldLocked():
 			waiting = append(waiting, row{title, t.Created})
 		}
 		t.mu.Unlock()

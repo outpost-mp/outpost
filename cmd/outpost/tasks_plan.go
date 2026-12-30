@@ -72,7 +72,7 @@ func (c *Controller) plannerMayReturn(node string) bool {
 }
 
 func (c *Controller) planTask(ctx context.Context, t *Task) {
-	if !c.prepareTree(ctx, t) || !c.placeStart(ctx, t) {
+	if !c.prepareTree(ctx, t) || !c.placeStart(ctx, t) || c.holdForProject(t) {
 		return
 	}
 	t.mu.Lock()

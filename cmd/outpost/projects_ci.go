@@ -357,7 +357,7 @@ func (c *Controller) watchCIFrom(t *Task, p *Project, sha string, round int, sta
 	if len(short) > 8 {
 		short = short[:8]
 	}
-	announced := false
+	announced, held := false, false
 	for {
 		if v, _ := ciWatching.Load(t.ID); v != sha {
 			return // a newer push took over
@@ -407,6 +407,14 @@ func (c *Controller) watchCIFrom(t *Task, p *Project, sha string, round int, sta
 		case len(res.Failed) == 0:
 			note("info", "CI: the checks on %s passed.", short)
 			return
+		case c.projectPaused(p.ID):
+			// The fix waits for Resume: the checks are read again until then.
+			if !held {
+				held = true
+				note("info", "CI: checks on %s failed. The project is paused, so the fix waits for Resume.", short)
+			}
+			time.Sleep(ciPoll)
+			continue
 		default:
 			names, text := ciOutput(res.Failed)
 			c.ciFailed(t, p, sha, round, names, text, note)
@@ -471,6 +479,9 @@ func (c *Controller) ciFixRun(ctx context.Context, t *Task, p *Project, sha stri
 	defer func() { <-slot }()
 	if ctx.Err() != nil {
 		return // stopped, and the status says so already
+	}
+	if c.holdForProject(t) {
+		return
 	}
 	done := func(msg string) {
 		t.mu.Lock()

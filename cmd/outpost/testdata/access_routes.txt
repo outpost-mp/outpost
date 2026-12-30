@@ -341,6 +341,8 @@ project:use              POST /api/projects/{id}/chat/stop
 project:edit             POST /api/projects/{id}/draft-instructions
 project:owner            POST /api/projects/{id}/duplicate
 project:edit             POST /api/projects/{id}/file
+project:edit             POST /api/projects/{id}/pause
+project:edit             POST /api/projects/{id}/resume
 project:owner            POST /api/projects/{id}/git
 admin                    GET /api/projects/{id}/ci-server
 admin                    POST /api/projects/{id}/ci-server
