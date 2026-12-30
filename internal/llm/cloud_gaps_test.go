@@ -346,7 +346,8 @@ func TestPricesAndEstimates(t *testing.T) {
 		inP      float64
 		outP     float64
 	}{{100000, 0, 0, p.In, p.Out}, {50000, 25000, 25001, p.LongIn, p.LongOut}, {50000, 25000, 25000, p.In, p.Out}} {
-		want := (float64(x.in)*x.inP + 1000*x.outP + float64(x.w)*p.CacheWrite + float64(x.r)*p.CacheR) / 1e6
+		up := x.inP / p.In // the cache prices of a long prompt go up as its input price does
+		want := (float64(x.in)*x.inP + 1000*x.outP + float64(x.w)*p.CacheWrite*up + float64(x.r)*p.CacheR*up) / 1e6
 		if got := UsageCost(h, x.in, 1000, x.w, x.r); !near(got, want) {
 			t.Errorf("%+v: %f, want %f", x, got, want)
 		}

@@ -319,18 +319,19 @@ func TestANoteWhileThePlannerWrites(t *testing.T) {
 	}
 }
 
-// The planner of a large project sees an index and may ask for files once.
+// The planner of a large project sees an index and may ask for files a few times. What it saw stays as it was, so that a
+// cache can be used, and an answer that is of no use says why in the log.
 func TestPlanningOnALargeProject(t *testing.T) {
-	r := newPlanRig(t, `{"need_files":["pkg/a.py"]}`, `{"need_files":["pkg/b.py"]}`, goodPlan)
+	r := newPlanRig(t, `{"need_files":["pkg/a.py"]}`, `{"need_files":["pkg/b.py","pkg/a.py"]}`, `{"need_files":["pkg/", "no/such.py"]}`, `{"need_files":["pkg/c.py"]}`, goodPlan)
 	for _, f := range []string{"a", "b", "c", "d"} {
-		writeAt(t, filepath.Join(r.task.repoDir(), "pkg", f+".py"), "def func_"+f+"():\n    pass  # inside "+f+"\n"+strings.Repeat("# padding line\n", 600))
+		writeAt(t, filepath.Join(r.task.repoDir(), "pkg", f+".py"), "def func_"+f+"():\n    pass  # inside "+f+"\n"+strings.Repeat("# padding line\n", 400))
 	}
-	r.c.nodes["n1"].LoadPrefs = &ModelLoad{Ctx: 14000} // room for one of the files, not for all four
+	r.c.nodes["n1"].LoadPrefs = &ModelLoad{Ctx: 16000} // room for some of the files, not for all four
 	r.task.Round = 2
 	r.task.Messages[0].Text = "the first request"
 	r.task.Messages = append(r.task.Messages, TaskMessage{ID: "m2", Role: "user", Kind: "text", Text: "now with teams", Round: 2})
 	r.c.planTask(shortCtx(t), r.task)
-	if r.kinds() != "awaiting_approval: text text plan" || len(r.asks) != 3 {
+	if r.kinds() != "awaiting_approval: text text plan" || len(r.asks) != 5 {
 		t.Fatalf("%s after %d\n%s", r.kinds(), len(r.asks), r.logs())
 	}
 	if !strings.Contains(r.sys[0], "need_files") || !strings.Contains(r.asks[0], "Project index") || !strings.Contains(r.asks[0], "func_a") || strings.Contains(r.asks[0], "inside a") {
@@ -341,8 +342,22 @@ func TestPlanningOnALargeProject(t *testing.T) {
 			t.Errorf("not shown %q", w)
 		}
 	}
-	if strings.Contains(r.asks[2], "inside b") || !strings.Contains(r.asks[2], "could not be used") {
-		t.Error("files were given a second time")
+	for i := 1; i < 4; i++ {
+		if !strings.HasPrefix(r.asks[i], r.asks[i-1]) {
+			t.Errorf("prompt %d does not go on from the one before", i)
+		}
+	}
+	if !strings.Contains(r.asks[2], "inside b") || strings.Count(r.asks[2], "inside a") != 1 || !strings.Contains(r.asks[2], "Already shown above: pkg/a.py.") || !strings.Contains(r.asks[2], "at most 1 time more)") {
+		t.Errorf("the second request: %s", r.asks[2][len(r.asks[1]):])
+	}
+	if !strings.Contains(r.asks[3], "pkg/ index") || !strings.Contains(r.asks[3], "Not in the project: no/such.py.") || !strings.Contains(r.asks[3], "You cannot ask for more files") {
+		t.Errorf("the third request: %s", r.asks[3][len(r.asks[2]):])
+	}
+	if strings.Contains(r.asks[4], "inside c") || !strings.Contains(r.asks[4], "could not be used: you asked for files again after 3 times") {
+		t.Error("files were given a fourth time")
+	}
+	if !strings.Contains(r.logs(), "Asking the planner again (try 2 of 3): its answer could not be used: you asked for files again") {
+		t.Error("the log does not say why:", r.logs())
 	}
 }
 
@@ -350,12 +365,12 @@ func TestPlanningAFollowUpOnASmallProject(t *testing.T) {
 	r := newPlanRig(t, goodPlan)
 	writeAt(t, filepath.Join(r.task.repoDir(), "old.py"), "# the old code\n")
 	r.task.Seeded = true
-	p := r.c.plannerPrompt(r.task, 50000, nil)
+	p := r.c.plannerPrompt(r.task, 50000)
 	if !strings.Contains(p, "This request starts from existing files") || !strings.Contains(p, "# the old code") || strings.Contains(p, "test command is") {
 		t.Errorf("%s", p)
 	}
 	r.c.projects["p1"].TestCommand = "make test"
-	if p = r.c.plannerPrompt(r.task, 50000, nil); !strings.Contains(p, "The project's test command is: make test") {
+	if p = r.c.plannerPrompt(r.task, 50000); !strings.Contains(p, "The project's test command is: make test") {
 		t.Errorf("%s", p)
 	}
 	r.task.Messages = append(r.task.Messages, TaskMessage{Kind: "plan", Role: "assistant", Round: 1, Plan: &Plan{Title: "First", Summary: "It was.", TestCommand: "old test"}},
@@ -363,7 +378,7 @@ func TestPlanningAFollowUpOnASmallProject(t *testing.T) {
 		TaskMessage{Role: "user", Kind: "text", Text: "the second", Round: 2, Images: []string{"a.png"}},
 		TaskMessage{Kind: "plan", Role: "assistant", Round: 2, Plan: &Plan{Title: "Second"}}, TaskMessage{Role: "user", Kind: "text", Text: "smaller please", Round: 2})
 	r.task.Round = 2
-	p = r.c.plannerPrompt(r.task, 50000, nil)
+	p = r.c.plannerPrompt(r.task, 50000)
 	for _, w := range []string{"This is a follow-up request", "Project: First\nIt was.\n", "Test command so far: old test", "- a dice game\n", "Current project files:\n", "# the old code",
 		"User: the second\n(The user attached 1 image(s)", "You proposed a plan (below).", "Your latest plan:\n{\n  \"title\": \"Second\"", "User: smaller please"} {
 		if !strings.Contains(p, w) {
@@ -622,7 +637,7 @@ func TestEditedOpeningRequestIsPlannedAsTheFirst(t *testing.T) {
 			want = "make check-all"
 			writeAt(t, filepath.Join(tk.repoDir(), "old.py"), "x = 1\n")
 		}
-		if !strings.Contains(r.c.plannerPrompt(tk, 100000, nil), want) {
+		if !strings.Contains(r.c.plannerPrompt(tk, 100000), want) {
 			t.Fatal("setup")
 		}
 		r.taskCall(t, r.c.handleEditMessage, `{"text":"a dice game with cards"}`, "msg", "m1")
@@ -650,7 +665,7 @@ func TestPlanningGivenToANodeAtTheCapFitsTheNode(t *testing.T) {
 	r.c.nodes["n1"].LoadPrefs = nil
 	want := r.c.plannerBudget(r.task)
 	r.task.Planner = "claude"
-	if big := len(r.c.plannerPrompt(r.task, r.c.plannerBudget(r.task), nil)); big <= want {
+	if big := len(r.c.plannerPrompt(r.task, r.c.plannerBudget(r.task))); big <= want {
 		t.Fatalf("setup: %d bytes for Claude, %d fit the node", big, want)
 	}
 	r.task.CapUSD, r.task.ClaudeModel, r.task.resume = 0.0001, defaultClaudeModel, make(chan struct{}, 1)

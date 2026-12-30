@@ -414,11 +414,11 @@ func TestFirstPlanOnALargeProjectUsesTheIndex(t *testing.T) {
 	tk.Seeded = true
 	c := &Controller{}
 	const budget = 6144
-	p := c.plannerPrompt(tk, budget, nil)
+	p := c.plannerPrompt(tk, budget)
 	if !strings.Contains(p, "Project index") || len(p) > budget {
 		t.Errorf("%d characters: %.200s", len(p), p)
 	}
-	if p := c.plannerPrompt(tk, budget, []string{"want.go"}); !strings.Contains(p, "// wanted") {
+	if p, _ := moreFiles(tk.repoDir(), p, "", []string{"want.go"}, budget/3, budget/3, 1); !strings.Contains(p, "// wanted") {
 		t.Error("the file the planner asked for is missing")
 	}
 }
