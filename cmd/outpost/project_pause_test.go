@@ -134,7 +134,9 @@ func TestProjectPauseAndClaudePause(t *testing.T) {
 	if err := c.pauseProject(p, "", false); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(50 * time.Millisecond) // a try under way ends
+	// A try that was let go just before the pause may still be under way, on a busy machine for longer than any sleep:
+	time.Sleep(50 * time.Millisecond)
+	waitFor(t, func() bool { return tk.pausedAs("down") }) // it has failed and the task waits again
 	n := calls.Load()
 	mended.Store(true)
 	time.Sleep(50 * time.Millisecond)

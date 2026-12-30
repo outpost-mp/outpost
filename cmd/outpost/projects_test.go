@@ -37,7 +37,7 @@ func testController(t *testing.T) *Controller {
 	allowLocalGit = true
 	t.Cleanup(func() { allowLocalGit = false })
 	c := &Controller{dataDir: t.TempDir(), projects: map[string]*Project{}, tasks: map[string]*Task{}}
-	retireTasksAtCleanup(t, c)
+	endWorkAtCleanup(t, c)
 	return c
 }
 

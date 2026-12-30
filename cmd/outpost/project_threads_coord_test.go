@@ -63,6 +63,9 @@ func dropThreadReportsAtCleanup(t *testing.T, c *Controller) {
 		for _, ch := range old { // a report being noted right now is saved first; nothing is saved after this
 			ch.mu.Lock()
 			ch.deleted = true
+			if ch.cancel != nil { // an answer or research that nothing else will end
+				ch.cancel()
+			}
 			ch.mu.Unlock()
 		}
 		threadReports.Lock()
