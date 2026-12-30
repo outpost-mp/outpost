@@ -1019,7 +1019,8 @@ func (a *agentRun) loop(ctx context.Context) error {
 				}
 				// A command that was refused as outside the project did nothing: trying it again is not being stuck in a loop,
 				// and the round's calls still bound it.
-				refusedRun := strings.HasPrefix(out, "skipped") && !strings.HasPrefix(out, commandDeclined)
+				// A paid model is still stopped: each of its turns costs money.
+				refusedRun := call.Name == "run" && strings.HasPrefix(out, "skipped") && !strings.HasPrefix(out, commandDeclined) && !a.t.cloudPlanner()
 				repeated = repeated || same[k] >= maxSameCalls && !refusedRun
 			}
 			if call.Name != "read_file" && call.Name != "run" {

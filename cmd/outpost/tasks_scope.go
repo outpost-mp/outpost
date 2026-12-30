@@ -235,11 +235,12 @@ func blankCodeSlashes(command string) string {
 			i += 2
 		}
 		if i < len(words) && codeProgramRe.MatchString(text(i)) {
-			node := strings.Contains(path.Base(text(i)), "node")
+			node := strings.HasPrefix(path.Base(text(i)), "node")
 			for i++; i < len(words) && text(i)[0] == '-'; i++ {
 				if codeOptionRe.MatchString(text(i)) {
 					if i++; i < len(words) {
-						if node {
+						// Plain -c is node's syntax check of a file: what follows is a path, not code.
+						if node && text(i-1) != "-c" {
 							maskRegexes(out[words[i].from:words[i].to])
 						}
 						blankSlashesIn(out[words[i].from:words[i].to])
@@ -364,16 +365,34 @@ func maskRegexes(word []byte) {
 			mask(i, i+j+4)
 			i += j + 3
 			continue
-		case c == '/' && (strings.IndexByte("=(,:[!&|?{;>\x00", prev) >= 0 || bytes.HasSuffix(bytes.TrimRight(code[:i], " "), []byte("return"))):
+		case c == '/' && (strings.IndexByte("=(,:[!&|?{;>\x00", prev) >= 0 || returnBeforeRe.Match(code[:i])):
 			j := regexEnd(code, i)
 			if j < 0 {
 				return
 			}
 			mask(i, j)
 			i = j - 1
+		case c == '/' && !dividesAfter(code[:i]):
+			// A division, or a regular expression after ")", "+", "typeof" and the like. A quote or "//" inside one
+			// would be read as the start of a string or comment, and hide what follows: so go no further.
+			rest, _, _ := bytes.Cut(code[i+1:], []byte("\n"))
+			if bytes.ContainsAny(rest, "'\"`\\/") {
+				return
+			}
 		}
 		prev = code[i]
 	}
+}
+
+var (
+	returnBeforeRe  = regexp.MustCompile(`(^|[^A-Za-z0-9_$.])return[ \t]*$`)
+	keywordBeforeRe = regexp.MustCompile(`(^|[^A-Za-z0-9_$.])(typeof|case|else|do|in|of|void|delete|throw|new|yield|await|instanceof)[ \t\r\n]*$`)
+	operandEndRe    = regexp.MustCompile(`[A-Za-z0-9_$\]][ \t\r\n]*$`)
+)
+
+// dividesAfter reports whether a "/" after this code can only be a division: it follows a name, a number or "]".
+func dividesAfter(before []byte) bool {
+	return operandEndRe.Match(before) && !keywordBeforeRe.Match(before)
 }
 
 // shellExpandsRe is what sh replaces inside double quotes: a variable, a command.

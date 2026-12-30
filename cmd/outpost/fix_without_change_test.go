@@ -119,6 +119,7 @@ func TestRegexInInlineCodeIsNoPath(t *testing.T) {
 	for _, ok := range []string{
 		`node -e "const numRegex = /([0-9]+(\.[0-9]*)?)/iy; console.log(numRegex.exec('1.5'))"`,
 		`node -e 'const re = /(a|b)/g; re.exec("a")'`,
+		`node -e 'x = (a+b)/2; y = c / d; /(e)/.test("e")'`,
 		`node -e "// see /(x) here
 console.log(1)"`,
 		`node -e "/* not a /(path) */ console.log('a'.replace(/(a)/, 'b'))"`,
@@ -140,6 +141,12 @@ console.log(1)"`,
 		`node -e "a = /($HOME)/" /etc/passwd`,
 		`node -e 'a = /(x)/' && cat /etc/passwd`,
 		`python3 -c 'x = 1 # /(' && ls /`,
+		`node -e 'const u = "^" + /https?:\/\//.source; require("fs").readFileSync("/etc/passwd")'`,
+		`node -e 'if (x) /"/.test(s); get("http://a"); require("fs").readFileSync("/etc/passwd")'`,
+		`node -e 'for (const f of fs.readdirSync(".")) /"/.test(f) && console.log("//"); fs.readFileSync("/etc/passwd")'`,
+		`node -e 'typeof /"/; u = "//"; fs.readFileSync("/etc/passwd")'`,
+		`node -c '/etc/'`,
+		`node -c "/tmp/d.js"`,
 	} {
 		if outsideWorkspace(bad) == "" {
 			t.Errorf("let through: %s", bad)
