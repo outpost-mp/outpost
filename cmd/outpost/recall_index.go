@@ -127,6 +127,9 @@ func (c *Controller) recallFile(id string) string {
 // recallForget deletes a chat's vectors (removeChat, and chats whose owner turned recall off).
 func (c *Controller) recallForget(id string) {
 	c.recallIx.drop(id)
+	c.recallIx.mu.Lock()
+	delete(c.recallIx.failed, id) // nothing looks at a deleted chat again, to drop it from this list
+	c.recallIx.mu.Unlock()
 	os.Remove(c.recallFile(id))
 }
 
@@ -434,8 +437,8 @@ func (c *Controller) recallIndexPass(ctx context.Context) (more bool) {
 				got[recallHash(batch[j])] = v
 			}
 			if bad {
-				c.recallIx.leaveAlone(m.id, now)
 				c.recallForget(m.id)
+				c.recallIx.leaveAlone(m.id, now)
 				break
 			}
 		}

@@ -131,5 +131,7 @@ none    cli      completion.powershell
 chat    cli      launch.claude      # an MCP only token for the cluster tools, a Chat only token with --local
 chat    cli      launch.codex
 chat    cli      launch.opencode
+chat    cli      launch.hermes      # --local only, with a Chat only token
+chat    cli      launch.openclaw
 none    cli      version
 none    cli      help

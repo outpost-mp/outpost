@@ -586,7 +586,7 @@ func (c *Controller) reviewShots(ctx context.Context, t *Task, plan *Plan, shots
 	}
 	files := repoSnapshotFirst(t.repoDir(), budget/2, hint.String())
 	user := t.instructionsBlock() + fmt.Sprintf("Request:\n%s\n\nProject: %s\n%s\n\nScreenshots, in order:\n%s\nProject files:\n%s",
-		t.Prompt, plan.Title, plan.Summary, named.String(), files) + t.steeringText()
+		roundRequestText(t), plan.Title, plan.Summary, named.String(), files) + t.steeringText()
 	resp, err := c.plannerCall(ctx, t, llmRequest{System: visualSystem, User: user, MaxTokens: t.plannerOut(16000, cloudWriteOut), MinTokens: writeNeed, Temperature: 0.2, Label: fmt.Sprintf("Visual review %d", round), Images: imgs})
 	if err != nil {
 		return nil, "", err

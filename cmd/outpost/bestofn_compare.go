@@ -231,6 +231,7 @@ func (c *Controller) handleBestOfPick(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	t.touch(rec.Files...)
+	c.noteLosses(t) // the result changed: say anew what it lost
 	rec.Picked = pick.Label
 	if pick.Label == rec.Winner {
 		rec.Picked = ""

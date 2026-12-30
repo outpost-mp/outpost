@@ -332,10 +332,56 @@ func onlyAnds(cmd string) bool {
 // plain command: "setup && pytest || echo none" ends well when the setup failed, "setup && a; b" goes on with b, and a
 // "set -e" does not count inside a chain.
 func shSteps(parts []string) string {
+	if len(parts) > 1 {
+		// A here-document that a step leaves open would take the rest of the script, the test command included, as its
+		// text, and end well.
+		parts = slices.Clone(parts)
+		for i := range parts[:len(parts)-1] {
+			parts[i] = closeHereDocs(parts[i])
+		}
+	}
 	if len(parts) < 2 || !slices.ContainsFunc(parts, func(p string) bool { return !onlyAnds(p) }) {
 		return strings.Join(parts, " && ")
 	}
 	return strings.Join(parts, stopIfFailed)
+}
+
+// closeHereDocs adds the closing lines that a step's here-documents lack: sh ends them with the script, the step's
+// author meant them to end with the step.
+func closeHereDocs(step string) string {
+	var open []string // the words still waited for, in order
+	q := quotesOut(step)
+	raw := strings.Split(q, "\n")
+	for _, line := range raw {
+		if len(open) > 0 {
+			if strings.TrimLeft(line, "\t") == open[0] {
+				open = open[1:]
+			}
+			continue
+		}
+		for i := 0; ; {
+			n := strings.Index(line[i:], "<<")
+			if n < 0 {
+				break
+			}
+			i += n
+			before := line[:i]
+			if strings.HasPrefix(line[i:], "<<<") {
+				i += 3
+				continue
+			}
+			comment := strings.HasPrefix(before, "#") || strings.Contains(before, " #") || strings.Contains(before, "\t#")
+			arithmetic := strings.Count(before, "((") > strings.Count(before, "))")
+			if m := hereDocRe.FindStringSubmatch(line[i:]); m != nil && !comment && !arithmetic {
+				open = append(open, m[1])
+			}
+			i += 2
+		}
+	}
+	if len(open) == 0 {
+		return step
+	}
+	return strings.TrimSuffix(step, "\n") + "\n" + strings.Join(open, "\n")
 }
 
 // stopIfFailed stands between two steps of a sh script.
