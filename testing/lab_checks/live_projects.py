@@ -2,7 +2,7 @@
 result, rename, pin, duplicate and delete. Every project is deleted at the end (its chats and tasks go with it)."""
 import time
 from . import check, Skip
-from .live_util import new_chat, send, wait_answer, need_live, need_exec, expect, text_of, has
+from .live_util import new_chat, send, wait_answer, post_when_free, need_live, need_exec, expect, text_of, has
 
 
 def _project(x, label, **extra):
@@ -114,10 +114,7 @@ def _until_status(x, tid, want, minutes=15):
 
 def _say(x, cid, text):
     """send, but as a person signed in to the web UI: what the project chat does without a model is for a person."""
-    n = len(x.ok("GET", f"/api/chats/{cid}").get("messages") or [])
-    code, res = x.person("POST", f"/api/chats/{cid}/messages", {"text": text})
-    assert code == 200, f"sending {text[:40]!r} returned {code}: {str(res)[:200]}"
-    return wait_answer(x, cid, n)
+    return wait_answer(x, cid, post_when_free(x, cid, {"text": text}, x.person))
 
 
 def _status_items(msg, ids):

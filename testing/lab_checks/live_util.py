@@ -37,12 +37,39 @@ def new_chat(x, label, text, approve=(), **extra):
 
 
 def send(x, cid, text, approve=(), **extra):
-    """Sends a follow-up and waits for its answer. Returns (chat, last answer)."""
-    n = len(x.ok("GET", f"/api/chats/{cid}").get("messages") or [])
+    """Sends a follow-up and waits for its answer. Returns (chat, the answer to it)."""
     body = {"text": text}
     body.update(extra)
-    x.ok("POST", f"/api/chats/{cid}/messages", body, timeout=120)
+    n = post_when_free(x, cid, body, x.call)
     return wait_answer(x, cid, n, approve)
+
+
+def post_when_free(x, cid, body, call, timeout=ANSWER_TIMEOUT):
+    """Posts a message as the app does: while the chat is writing (a project chat also writes on its own, about work
+    that ended) the message waits, and a 409 from a race waits too. Returns the number of messages before it."""
+    end = time.time() + timeout
+    while True:
+        ch = x.ok("GET", f"/api/chats/{cid}")
+        if not ch.get("busy"):
+            n = len(ch.get("messages") or [])
+            code, res = call("POST", f"/api/chats/{cid}/messages", body, timeout=120)
+            if code == 200:
+                return n
+            assert code == 409, f"sending {body['text'][:40]!r} returned {code}: {str(res)[:200]}"
+        assert time.time() < end, f"the chat stayed busy for {timeout} s; {body['text'][:40]!r} was not sent"
+        time.sleep(3)
+
+
+def answer_after(msgs, before):
+    """The answer to the message sent when the chat had `before` messages, or None. It is not always the last one: a
+    project chat posts lists and reports of its own afterwards, and a line when the person wrote in a thread."""
+    mine = False
+    for m in msgs[before:]:
+        if m.get("role") == "user":
+            mine = mine or not (m.get("auto") or m.get("from"))
+        elif mine and "heard" not in m:
+            return m
+    return None
 
 
 def wait_answer(x, cid, before, approve=(), timeout=ANSWER_TIMEOUT):
@@ -76,8 +103,8 @@ def wait_answer(x, cid, before, approve=(), timeout=ANSWER_TIMEOUT):
                 x.call("POST", f"/api/chats/{cid}/stop", {})
                 raise AssertionError(f"the chat started loading a model ({p.get('label') or p.get('model')}) although placement is Loaded; stopped it")
         msgs = ch.get("messages") or []
-        if not ch.get("busy") and len(msgs) >= before + 2 and msgs[-1].get("role") == "assistant":
-            last = msgs[-1]
+        last = answer_after(msgs, before)
+        if last and (not ch.get("busy") or last is not msgs[-1]):
             if last.get("error"):
                 raise AssertionError(f"the answer failed: {last['error'][:300]}")
             ch["_declined"] = declined

@@ -74,7 +74,7 @@ func statusLine(text string) string {
 			continue // a heading says what follows, not what happened
 		}
 		ln = stripMarks(mdLinkRe.ReplaceAllString(ln, "$1"))
-		if ln = strings.TrimSpace(listMarkRe.ReplaceAllString(ln, "")); ln != "" {
+		if ln = withoutTemplate(strings.TrimSpace(listMarkRe.ReplaceAllString(ln, ""))); ln != "" {
 			out = ln
 			break
 		}

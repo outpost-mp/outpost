@@ -784,8 +784,9 @@ func (c *Controller) projectBlocks(p *Project, chatID, text string, scope offerS
 	for i := range sends {
 		sends[i].message = restore(sends[i].message)
 	}
-	asks, threads, routed := c.routeBlocks(chatID, asks, threads)
 	owner, _ := c.ownerAsk(chatID)
+	asks, threads, sends, rq, copied := dropTemplates(owner, asks, threads, sends, rq)
+	asks, threads, routed := c.routeBlocks(chatID, asks, threads)
 	var pick *routePick
 	if owner != "" {
 		// decide.go: a sure pick of the routing model corrects the blocks, if its thread still exists for this person
@@ -915,7 +916,9 @@ func (c *Controller) projectBlocks(p *Project, chatID, text string, scope offerS
 	if ch := c.getChat(chatID); ch != nil && owner != "" && msg.Text != "" && msg.Offer == nil && nothing {
 		said = c.notPassedOn(p, ch, owner, pick)
 	}
-	if unreadBlock(msg.Text) {
+	if copied > 0 && nothing {
+		said = joinParagraphs(said, templateBlockNote)
+	} else if unreadBlock(msg.Text) {
 		said = joinParagraphs(said, unreadBlockNote)
 	} else if said == "" && owner != "" && nothing && claimsStart(msg.Text) {
 		said = startedNothingNote
