@@ -930,5 +930,31 @@ class UpdateVersions(unittest.TestCase):
             self.assertEqual((lab_update._cmp(a, b), lab_update._cmp(b, "v" + a), lab_update._cmp(a, a)), (-1, 1, 0), (a, b))
 
 
+class Answers(unittest.TestCase):
+    """The answer to a message is not always the last one: a project chat also writes on its own."""
+
+    MINE = {"role": "user", "text": "Start a task"}
+    ANSWER = {"role": "assistant", "text": "I started one.", "threads": ["t2"]}
+    LIST = {"role": "assistant", "text": "Nothing needs you.", "status": {"items": []}}
+
+    def test_answer_after(self):
+        heard = {"role": "assistant", "heard": {}}
+        report = {"role": "user", "auto": "Task finished", "text": "[From Outpost]"}
+        old = [self.MINE, self.ANSWER]
+        for tail in ([self.LIST], [report, {"role": "assistant", "text": "It is done."}]):
+            self.assertIs(live_util.answer_after(old + [self.MINE, self.ANSWER] + tail, 2), self.ANSWER)
+        self.assertIs(live_util.answer_after(old + [self.MINE, heard, self.ANSWER], 2), self.ANSWER)
+        self.assertIsNone(live_util.answer_after(old + [self.MINE], 2))
+        self.assertIsNone(live_util.answer_after(old + [self.LIST], 2))
+
+    def test_a_busy_chat_is_waited_for(self):
+        chats = [{"busy": "answering"}, {"messages": [1, 2]}, {"messages": [1, 2, 3, 4]}]
+        codes = [409, 200]
+        x = types.SimpleNamespace(ok=lambda method, path: chats.pop(0))
+        with unittest.mock.patch.object(live_util.time, "sleep"):
+            n = live_util.post_when_free(x, "c", {"text": "What needs me?"}, lambda *a, **k: (codes.pop(0), {}))
+        self.assertEqual((n, codes, chats), (4, [], []))
+
+
 if __name__ == "__main__":
     unittest.main()
