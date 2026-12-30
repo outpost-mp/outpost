@@ -70,6 +70,9 @@ func (c *Controller) continueProjectStatus(chatID, label, text string, outside b
 		if pid == "" || c.getProject(pid) == nil {
 			return true
 		}
+		if c.projectPaused(pid) {
+			return false // no model answers on its own in a paused project: the caller says it without one
+		}
 		ch.mu.Lock()
 		if ch.deleted || c.accountOff(ch.Owner) { // removed while this waited, or nothing answers in its name
 			ch.mu.Unlock()

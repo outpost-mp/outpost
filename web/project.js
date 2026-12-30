@@ -25,6 +25,7 @@ const canResolve = (t) => RESTING.includes(t.status) && !t.needs_you;
 
 // projectGroup puts a task in one of the four Threads sections.
 function projectGroup(t) {
+  if (t.status === 'interrupted' && t.project_paused) return 'paused';
   if (t.needs_you) return 'waiting';
   if (ACTIVE.includes(t.status) || resuming(t)) return 'working';
   return t.resolved ? 'resolved' : 'idle';
@@ -33,7 +34,7 @@ function projectGroup(t) {
 // belong to none of them are added here.
 function projectCounts(id) {
   const n = (projectById(id) || {}).threads || {}, ids = new Set(n.ids || []);
-  const c = { waiting: n.waiting || 0, working: n.working || 0, idle: n.idle || 0, resolved: n.resolved || 0 };
+  const c = { paused: 0, waiting: n.waiting || 0, working: n.working || 0, idle: n.idle || 0, resolved: n.resolved || 0 };
   projectTasks(id).filter((t) => !ids.has(t.chat_id)).forEach((t) => { c[projectGroup(t)]++; });
   return c;
 }
@@ -60,7 +61,7 @@ function renderProjects() {
       c.idle ? `<span class="pill">${c.idle} idle</span>` : '', c.resolved ? `<span class="pill">${c.resolved} resolved</span>` : ''].join('');
     return `<div class="pj-card-wrap ${ctxProjId === p.id ? 'menu-open' : ''}" data-proj="${esc(p.id)}"><a class="pj-card pj-card-link" href="#/projects/${esc(p.id)}" aria-keyshortcuts="Shift+F10 F2 Delete"><span class="pj-card-name" dir="auto">${p.pinned ? '<span class="pin-mark" aria-label="Pinned"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-pin"/></svg></span>' : ''}▤ ${esc(p.name)}</span>
       <span class="pj-card-sub">${p.files} file${p.files === 1 ? '' : 's'} · ${p.git_url ? 'git → ' + esc(pjGitTo(p)) : 'plain folder'}${p.tasks ? ` · ${p.tasks} task${p.tasks === 1 ? '' : 's'}` : ''}${last ? ' · active ' + ago(last) : ''}${pjIsOwner(p) ? (p.shared_with ? ' · <svg class="gly" aria-hidden="true" focusable="false"><use href="#i-users"/></svg> shared with ' + p.shared_with : '') : ' · <svg class="gly" aria-hidden="true" focusable="false"><use href="#i-users"/></svg> shared by ' + esc(p.shared_by || 'the owner')}</span>
-      <span class="pj-card-pills">${pills}</span></a>
+      <span class="pj-card-pills">${p.paused_at ? '<span class="pill">⏸ Paused</span>' : ''}${pills}</span></a>
       <button class="side-task-more pj-card-more" data-proj-menu="${esc(p.id)}" aria-haspopup="menu" aria-expanded="${ctxProjId === p.id}" aria-label="Actions for ${esc(p.name)}" title="Actions">⋯</button></div>`;
   }).join('');
   setHTML('projects-list', `<div class="pj-cards">${cards}${all.length && !shownP.length ? '<p class="hint">No projects match.</p>' : ''}${(projects || []).length ? '' : `<button class="pj-card pj-card-new" data-act="proj-new">＋ New project<span class="pj-card-sub">An empty folder, or a clone of a git repository</span></button>`}</div>`); // the header button covers it once there are cards
@@ -364,11 +365,11 @@ const pjThreadHref = (id) => (pjWide() ? `#/projects/${esc(chatProject || pageAr
 // Where a thread stands: the controller says it (needs, working, failed, done), with a line about it.
 function pjThreadGroup(c) {
   if (c.busy || c.state === 'working') return 'working';
-  return c.resolved ? 'resolved' : c.state === 'needs' ? 'waiting' : 'idle';
+  return c.resolved ? 'resolved' : c.state === 'needs' ? 'waiting' : c.state === 'paused' ? 'paused' : 'idle';
 }
 function pjThreadIcon(c) {
   const g = c ? pjThreadGroup(c) : 'idle';
-  return g === 'working' ? statusIcon('work', 'Working') : g === 'waiting' ? statusIcon('needs', 'Needs you') : c && c.state === 'failed' && g !== 'resolved' ? statusIcon('failed', 'Failed') : statusIcon('done', 'Done');
+  return g === 'working' ? statusIcon('work', 'Working') : g === 'waiting' ? statusIcon('needs', 'Needs you') : g === 'paused' ? statusIcon('paused', 'Paused') : c && c.state === 'failed' && g !== 'resolved' ? statusIcon('failed', 'Failed') : statusIcon('done', 'Done');
 }
 // The grouped status list Outpost posts when threads and tasks the project chat started have settled
 // (project_status_post.go): a summary line, then Needs you, Failed, Done and Still working, one line each
@@ -669,7 +670,7 @@ function pjConvRow(c, feed = {}) {
 function pjGroups(p) {
   const feed = {}; ((pjData && pjDataFor === p.id && pjData.feed) || []).forEach((f) => { feed[f.id] = f; });
   const threads = (pjConvsFor === p.id ? pjConvs : []).filter(pjIsThread), ids = new Set(threads.map((c) => c.id));
-  const groups = { pinned: [], waiting: [], working: [], idle: [], resolved: [] };
+  const groups = { pinned: [], waiting: [], paused: [], working: [], idle: [], resolved: [] };
   threads.forEach((c) => groups[pjListGroup(c)].push({ c, at: c.updated, text: fold([c.title, c.line, ...pjThreadTasks(c.id).map((t) => t.title)].join(' ')), html: () => pjConvRow(c, feed) }));
   projectTasks(p.id).filter((t) => !ids.has(t.chat_id)).forEach((t) => groups[projectGroup(t)].push({ t, at: t.updated, text: pjTaskText(t, feed[t.id]), html: () => pjRow(t, feed[t.id]) }));
   Object.values(groups).forEach((g) => g.sort((x, y) => new Date(y.at) - new Date(x.at)));
@@ -720,7 +721,7 @@ function renderPjPanel(p) {
     return `<section class="pj-sec resolved"><div class="pj-sec-h"><button class="small" data-act="proj-res-back">‹ Back</button><b>Resolved</b><span class="pj-n">· ${g.length}</span></div>${g.slice(0, PJ_RES_MAX).map((r) => r.html()).join('')}${g.length > PJ_RES_MAX ? `<p class="pj-none">Showing the newest ${PJ_RES_MAX}. Search above to find older ones.</p>` : ''}</section>`;
   }
   if (q) { // a search shows matches in every group, Resolved open
-    const body = sec('pinned', 'Pinned') + sec('waiting', 'Needs you') + sec('working', 'Working') + sec('idle', 'Idle') + sec('resolved', 'Resolved');
+    const body = sec('pinned', 'Pinned') + sec('waiting', 'Needs you') + sec('paused', 'Paused') + sec('working', 'Working') + sec('idle', 'Idle') + sec('resolved', 'Resolved');
     return body || `<p class="pj-none">Nothing matches “${esc(pjQuery.trim())}”.</p>`;
   }
   const shown = arts.slice(0, PJ_ARTS_ROW);
@@ -733,6 +734,7 @@ function renderPjPanel(p) {
   return `${artsSec}
     ${sec('pinned', 'Pinned')}
     ${sec('waiting', 'Needs you')}
+    ${sec('paused', 'Paused')}
     ${sec('working', 'Working')}
     ${sec('idle', 'Idle', groups.idle.length > 1 && !pjFolded.has('idle') ? '<span class="spacer"></span><button class="link-btn" data-act="proj-resolve-all">Resolve all</button>' : '')}
     ${none}${sec('resolved', 'Resolved')}`;
@@ -758,13 +760,15 @@ function renderProjectPage() {
     $('pj-conv').classList.toggle('gone', !!projects);
     setHTML('pj-gone', projects ? `<div class="pj-empty"><h3>This project does not exist any more.</h3><p><a href="#/projects">All projects</a></p></div>` : '');
     setHTML('pj-threads', '');
+    pjPauseBanner(null);
     return;
   }
   document.title = pageTitle(p.name);
   $('pj-name').textContent = p.name;
   // The header stays one slim row: the name opens the project's menu, and the file count, test command and git branch are its tooltip.
   $('pj-name-btn').title = `${p.files} file${p.files === 1 ? '' : 's'}${p.test_command ? ` · tests ${p.test_command}` : ''}${p.git_url ? ` · git → ${pjGitTo(p)}${p.last_push ? ' · pushed ' + ago(p.last_push) : ''}` : ''}`;
-  setHTML('pj-sub', pjIsOwner(p) ? (p.shared_with ? `<span class="pill share-pill">Shared with ${p.shared_with}</span>` : '') : `<span class="pill share-pill">Shared by ${esc(p.shared_by || 'the owner')} · can ${p.role}</span>`);
+  pjPauseBanner(p);
+  setHTML('pj-sub', (p.paused_at ? '<span class="pill">⏸ Paused</span> ' : '') + (pjIsOwner(p) ? (p.shared_with ? `<span class="pill share-pill">Shared with ${p.shared_with}</span>` : '') : `<span class="pill share-pill">Shared by ${esc(p.shared_by || 'the owner')} · can ${p.role}</span>`));
   const waiting = pjGroups(p).waiting.length;
   $('pj-threads-n').textContent = waiting || '';
   $('pj-threads-n').classList.toggle('hidden', !waiting);
@@ -779,6 +783,25 @@ function renderProjectPage() {
   if (!paneTask && pjTabNow() === 'context' && pjPanelOpen) { setHTML('pj-context', renderPjContext(p)); pjCtxLoad(p.id); }
   if ($('modal-pj-files') && !$('modal-pj-files').classList.contains('hidden')) renderPjFiles(p);
   if (!pjData || pjDataFor !== p.id || Date.now() - pjFetchedAt > 3000) pjFetch();
+}
+
+// The banner over a paused project: what waits, what is still finishing, and Resume.
+function pjPauseBanner(p) {
+  const el = $('pj-paused'), on = !!(p && p.paused_at);
+  el.classList.toggle('hidden', !on);
+  if (!on) { setHTML('pj-paused', ''); return; }
+  const ts = projectTasks(p.id), held = ts.filter((t) => t.status === 'interrupted' && t.project_paused).length;
+  const busy = ts.filter((t) => WORKING.includes(t.status)).length;
+  const edit = pjCanEdit(p), pid = esc(p.id);
+  const said = [`Paused by ${p.paused_by ? esc(p.paused_by) : 'you'} ${esc(ago(p.paused_at))}.</b> Nothing starts on its own.`,
+    busy ? `${busy} task${busy === 1 ? ' is' : 's are'} still finishing a step.` : held ? `${held} task${held === 1 ? ' waits' : 's wait'} for Resume.` : ''].join(' ');
+  setHTML('pj-paused', `<span aria-hidden="true">⏸</span><span><b>${said}</span><span class="spacer"></span>${edit && busy ? `<button class="small" data-act="proj-pause-now" data-id="${pid}" title="Drop the step under way; it is done again on Resume">Stop it now</button>` : ''}${edit ? `<button class="small primary" data-act="proj-resume" data-id="${pid}">Resume</button>` : ''}`);
+}
+async function pjPause(id, how) {
+  if (how === 'resume') await post(`/api/projects/${encodeURIComponent(id)}/resume`, {});
+  else await post(`/api/projects/${encodeURIComponent(id)}/pause`, { now: how === 'now' });
+  await refresh();
+  renderProjects();
 }
 
 // A thread in the main view (always so on a phone, which shows one thing at a time) has a way up on the left, and on a
@@ -1407,6 +1430,8 @@ async function projPageAction(act, el) {
   const id = el.dataset.id;
   switch (act) {
     case 'proj-new': npGit(false); npFiles = []; npFilesDraw(); openModal('modal-newproj'); $('np-name').focus(); return;
+    case 'proj-resume': await pjPause(id, 'resume'); return;
+    case 'proj-pause-now': await pjPause(id, 'now'); return;
     case 'proj-planner-pick': case 'proj-settings': openPjSettings(id, '', 'models'); return;
     case 'proj-planner-settings':
       location.hash = '#/settings';
@@ -1565,6 +1590,7 @@ function openProjMenu(id, x, y, from) {
     edit ? item('settings', 'Instructions…' + k('I'), 'data-key="i"') : '',
     edit ? item('settings-all', 'Settings…' + k('S'), 'data-key="s"') : '',
     own ? item('share', 'Share…') : '',
+    edit ? item(p.paused_at ? 'resume' : 'pause', p.paused_at ? 'Resume project' : 'Pause project') : '',
     '<hr>',
     here ? item('files', 'Files' + k('F'), 'data-key="f"') : '',
     pjCanReview(p) ? item('review', 'Review a pull request…') : '',
@@ -1620,6 +1646,8 @@ async function runProjMenu(act, id) {
     switch (act) {
       case 'open-tab': openTab('#/projects/' + id); break;
       case 'share': openPjShare(id); break;
+      case 'pause': await pjPause(id, 'pause'); break;
+      case 'resume': await pjPause(id, 'resume'); break;
       case 'pin':
         await post(`/api/projects/${id}`, { pinned: !p.pinned }); p.pinned = !p.pinned;
         renderSidePins(); if (page === 'projects') renderProjects();

@@ -254,7 +254,7 @@ func (c *Controller) pauseAndWait(ctx context.Context, t *Task, kind string, aga
 		t.mu.Unlock()
 		return errCancelled
 	}
-	ch := t.resume
+	ch, pid := t.resume, t.ProjectID
 	t.capSeq++
 	mine := t.capSeq
 	if t.capWaiting == nil {
@@ -273,15 +273,16 @@ func (c *Controller) pauseAndWait(ctx context.Context, t *Task, kind string, aga
 	t.mu.Unlock()
 	announce()
 	var nextMonth, tryAgain <-chan time.Time
+	var tryTimer *time.Timer
 	if kind == "monthly" || kind == "project" {
 		tm := time.NewTicker(time.Minute) // by the clock on the wall: one long timer stands still while the machine sleeps
 		defer tm.Stop()
 		nextMonth = tm.C
 	}
 	if again > 0 {
-		tm := time.NewTimer(again)
-		defer tm.Stop()
-		tryAgain = tm.C
+		tryTimer = time.NewTimer(again)
+		defer tryTimer.Stop()
+		tryAgain = tryTimer.C
 	}
 	for month, waiting := monthKey(time.Now()), true; waiting; {
 		select {
@@ -293,14 +294,22 @@ func (c *Controller) pauseAndWait(ctx context.Context, t *Task, kind string, aga
 			return errCancelled
 		case <-ch:
 			if t.passResume(mine, ch) {
+				// A raised cap in a paused project starts nothing: the task goes on when the project is resumed.
+				if c.holdForProject(t) {
+					return errCancelled
+				}
 				waiting = false
 			} else {
 				time.Sleep(5 * time.Millisecond) // the wake-up was for a call that waited before this one: it takes it now
 			}
 		case <-nextMonth:
-			waiting = monthKey(time.Now()) == month
+			waiting = monthKey(time.Now()) == month || c.projectPaused(pid)
 		case <-tryAgain:
-			waiting = false
+			if c.projectPaused(pid) {
+				tryTimer.Reset(again)
+			} else {
+				waiting = false
+			}
 		}
 	}
 	t.mu.Lock()

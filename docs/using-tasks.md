@@ -958,3 +958,22 @@ task is deleted.
 whenever Claude plans or answers there. **Default** follows the model in Settings. A model picked for one task or
 message still wins, and a model that Anthropic no longer offers gives way to the one in Settings. Only the project's
 owner can change it. The planner is set the same way, just above it.
+
+### Pausing a project
+
+**Pause project**, in the menu under the project's name, stops the project from starting anything on its own. The owner and
+people with edit access can use it, and **Resume project** (the same menu, or the banner) starts what waited.
+
+While it is paused:
+
+- A running task finishes the step it is on (one subtask, test run or planner call) and then waits; finished work is kept.
+  **Stop it now** in the banner drops that step, which is done again on Resume. A node model loaned to the task stays loaded.
+- New work, approved plans and **Run again** are accepted and wait. Research waits too.
+- Your messages are still answered. With a paid planner they cost as usual; Outpost starts no answer of its own, and posts
+  how threads ended without one.
+- Saved tasks on a schedule, and triggers, skip their times for this project and note it in their run history. Skipped runs
+  are not made up.
+- A fix for failing CI checks waits. A merge you click still happens.
+- A task that waits at a spending cap or because Claude is unavailable keeps that pause. Resuming the project does not
+  lift it; use the task's own Resume afterwards.
+- A restart of the controller leaves the project paused.

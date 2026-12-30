@@ -76,6 +76,9 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 	if ctx.Err() != nil {
 		return // stopped or deleted while it waited for the run before it: none of the plan's renames or deletes any more
 	}
+	if c.holdForProject(t) {
+		return
+	}
 	t.mu.Lock()
 	plan := t.Plan
 	t.mu.Unlock()
@@ -157,7 +160,16 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 				ready = append(ready, s.ID)
 			}
 		}
+		pid := t.ProjectID
 		t.mu.Unlock()
+		// A paused project: what is under way ends, and nothing new is placed.
+		paused := c.projectPaused(pid)
+		if paused {
+			ready = nil
+			if running == 0 && c.holdForProject(t) {
+				return
+			}
+		}
 		if pending == 0 && running == 0 {
 			if failed > 0 {
 				if c.failDiskFull(t) {
@@ -168,7 +180,7 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 			}
 			break
 		}
-		if len(ready) == 0 && running == 0 {
+		if len(ready) == 0 && running == 0 && !paused {
 			if c.failDiskFull(t) {
 				return
 			}
@@ -480,6 +492,14 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 				t.mu.Unlock()
 				continue
 			}
+			if m.err != nil && c.projectPaused(pid) {
+				t.mu.Lock()
+				st := state[m.id]
+				st.Status, st.Node, st.NodeName, st.Started = "pending", "", "", nil // tried again after Resume
+				t.saveLocked()
+				t.mu.Unlock()
+				continue
+			}
 			if m.err != nil {
 				// Last resort: the planner writes the subtask itself, unless its files could not be saved either.
 				err := c.canSave("the task's files")
@@ -510,6 +530,9 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 		}
 	}
 	c.leaveLine(spot) // what follows makes calls of its own
+	if c.holdForProject(t) {
+		return
+	}
 	c.visualCheck(ctx, t)
 	if ctx.Err() != nil {
 		return

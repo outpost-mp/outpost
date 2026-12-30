@@ -180,6 +180,7 @@ type JobRec struct {
 }
 
 type Controller struct {
+	pauseMu       sync.Mutex       // pausing and resuming a project, and holding its tasks (project_pause.go); taken before mu
 	holds         capHolds         // what paid calls under way may still cost (cap_hold.go)
 	began         time.Time        // when this run of the controller started (nodesBackWait); set once, before anything reads it
 	vllmUp        vllmUpdates      // newest vLLM version known (controller_vllm.go)

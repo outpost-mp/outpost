@@ -25,27 +25,28 @@ import (
 )
 
 type taskSummary struct {
-	ID          string     `json:"id"`
-	Title       string     `json:"title"`
-	Status      string     `json:"status"`
-	Planner     string     `json:"planner"`
-	CostUSD     float64    `json:"cost_usd"`
-	CapUSD      float64    `json:"cap_usd"`
-	Done        int        `json:"done"`
-	Total       int        `json:"total"`
-	TestStatus  string     `json:"test_status"`
-	Created     time.Time  `json:"created"`
-	Ended       *time.Time `json:"ended,omitempty"`
-	ResultBytes int64      `json:"result_bytes"`
-	NeedsYou    bool       `json:"needs_you"` // waiting for answers, approval, a higher cap or a resume
-	Round       int        `json:"round"`
-	ProjectID   string     `json:"project_id,omitempty"`
-	ChatID      string     `json:"chat_id,omitempty"` // the conversation that started it
-	Updated     time.Time  `json:"updated"`
-	Pinned      bool       `json:"pinned,omitempty"`
-	GroupID     string     `json:"group_id,omitempty"`
-	AutoResume  bool       `json:"auto_resume,omitempty"` // interrupted, resuming on its own once its node is back
-	CapKind     string     `json:"cap_kind,omitempty"`    // paused_cap: "monthly", "project", "credit" or "down" (tasks.go)
+	ID            string     `json:"id"`
+	Title         string     `json:"title"`
+	Status        string     `json:"status"`
+	Planner       string     `json:"planner"`
+	CostUSD       float64    `json:"cost_usd"`
+	CapUSD        float64    `json:"cap_usd"`
+	Done          int        `json:"done"`
+	Total         int        `json:"total"`
+	TestStatus    string     `json:"test_status"`
+	Created       time.Time  `json:"created"`
+	Ended         *time.Time `json:"ended,omitempty"`
+	ResultBytes   int64      `json:"result_bytes"`
+	NeedsYou      bool       `json:"needs_you"` // waiting for answers, approval, a higher cap or a resume
+	Round         int        `json:"round"`
+	ProjectID     string     `json:"project_id,omitempty"`
+	ChatID        string     `json:"chat_id,omitempty"` // the conversation that started it
+	Updated       time.Time  `json:"updated"`
+	Pinned        bool       `json:"pinned,omitempty"`
+	GroupID       string     `json:"group_id,omitempty"`
+	AutoResume    bool       `json:"auto_resume,omitempty"` // interrupted, resuming on its own once its node is back
+	ProjectPaused bool       `json:"project_paused,omitempty"`
+	CapKind       string     `json:"cap_kind,omitempty"` // paused_cap: "monthly", "project", "credit" or "down" (tasks.go)
 	// Resolved: marked resolved and nothing happened since (no new message,
 	// no later end, not running and not waiting on the person).
 	Resolved bool `json:"resolved,omitempty"`
@@ -53,11 +54,11 @@ type taskSummary struct {
 
 func (t *Task) summaryLocked() taskSummary {
 	s := taskSummary{ID: t.ID, Title: t.Title, Status: t.Status, Planner: t.Planner, CostUSD: t.CostUSD, CapUSD: t.CapUSD,
-		ProjectID: t.ProjectID, ChatID: t.ChatID, Total: len(t.Subtasks), TestStatus: t.TestStatus, Created: t.Created, Ended: t.Ended, ResultBytes: t.ResultBytes, Round: t.Round, Updated: t.Created, Pinned: t.Pinned, GroupID: t.GroupID, AutoResume: t.AutoResume, CapKind: t.CapKind}
+		ProjectID: t.ProjectID, ChatID: t.ChatID, Total: len(t.Subtasks), TestStatus: t.TestStatus, Created: t.Created, Ended: t.Ended, ResultBytes: t.ResultBytes, Round: t.Round, Updated: t.Created, Pinned: t.Pinned, GroupID: t.GroupID, AutoResume: t.AutoResume, ProjectPaused: t.ProjectPaused, CapKind: t.CapKind}
 	switch {
 	case t.Status == "interrupted" && t.AutoResume:
 		s.NeedsYou = false // resuming on its own
-	case t.Status == "awaiting_answers" || t.Status == "awaiting_approval" || t.Status == "paused_cap" || t.Status == "interrupted" || t.waitsHeldLocked(),
+	case t.Status == "awaiting_answers" || t.Status == "awaiting_approval" || t.Status == "paused_cap" || t.Status == "interrupted" && !t.ProjectPaused || t.waitsHeldLocked(),
 		t.Status == "queued" && t.FileWait != nil && t.FileWait.PR != "": // a pull request to merge
 		s.NeedsYou = true
 	default:
@@ -1181,7 +1182,16 @@ func (c *Controller) handleResumeTask(w http.ResponseWriter, r *http.Request) {
 		c.mu.Unlock()
 	}
 	t.mu.Lock()
+	pid := t.ProjectID
+	t.mu.Unlock()
+	paused := c.projectPaused(pid)
+	t.mu.Lock()
 	status, from, ch := t.Status, t.PausedFrom, t.resume
+	if paused && (status == "paused_cap" || t.ProjectPaused) {
+		t.mu.Unlock()
+		writeJSON(w, 409, map[string]string{"error": msgProjectPaused})
+		return
+	}
 	switch status {
 	case "paused_cap", "interrupted", "failed":
 		// The cap and the planner change only when the task really resumes: a refused request changes nothing.
@@ -1251,6 +1261,12 @@ func (c *Controller) restartTask(t *Task, status, from, note string) {
 	default:
 		t.setStatus("running")
 		c.startTask(t, c.execTask)
+	}
+	t.mu.Lock()
+	held := t.ProjectPaused
+	t.mu.Unlock()
+	if held {
+		return // its project is paused: the thread says so already
 	}
 	t.logf("info", "%s", note)
 	t.addMsg(TaskMessage{Role: "event", Kind: "event", Text: note})
@@ -1342,6 +1358,10 @@ func (c *Controller) startTask(t *Task, fn func(ctx context.Context, t *Task)) {
 		t.addMsg(TaskMessage{Role: "event", Kind: "event", Text: "Not started: " + why + "."})
 		return
 	}
+	if c.holdForProject(t) {
+		c.loanKick.fire()
+		return
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	ctx = asUser(withCacheScope(ctx, t.ID), t.Owner)
 	t.mu.Lock()
@@ -1354,6 +1374,7 @@ func (c *Controller) startTask(t *Task, fn func(ctx context.Context, t *Task)) {
 		t.cancel()
 	}
 	t.cancel = cancel
+	t.ProjectPaused = false
 	t.runStarted = time.Now()
 	t.resume = make(chan struct{}, 1)
 	done := make(chan struct{})
