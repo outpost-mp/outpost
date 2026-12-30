@@ -67,3 +67,11 @@ func TestProjectChatAsksAgainWhenNothingStarted(t *testing.T) {
 		})
 	}
 }
+
+// The project chat is told when an approved plan was behind what a thread answered.
+func TestThreadReportSaysPlanWasApproved(t *testing.T) {
+	_, text := threadReportText([]threadReport{{id: "chat_a", title: "CLI", text: "Built.", approved: true}})
+	if !strings.Contains(text, approvedPlanNote) {
+		t.Errorf("%q", text)
+	}
+}

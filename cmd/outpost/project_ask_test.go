@@ -144,3 +144,31 @@ func TestFoldReport(t *testing.T) {
 		t.Error("one thread reads as an answer")
 	}
 }
+
+// Choices under a line that ends in a colon are a card when the line asks to choose.
+func TestSplitAskColon(t *testing.T) {
+	_, q, ok := splitAsk("Three formats would work. Tell me which you want:\nA. JSON\nB. CSV\nC. Plain text")
+	if !ok || len(q.Options) != 3 || q.Question != "Tell me which you want:" {
+		t.Errorf("%v %+v", ok, q)
+	}
+	for _, s := range []string{"I did it:\nA. First\nB. Second", "I found two faults:\nA. One\nB. Two", "Which I took:\nA. One\nB. Two", "Your options:\nA. Only"} {
+		if _, _, ok := splitAsk(s); ok {
+			t.Errorf("%q was read as choices", s)
+		}
+	}
+}
+
+// Words the owner types in the project chat about other work are not the answer to its question.
+func TestAnswersQuestion(t *testing.T) {
+	q := Question{Question: "Should I add that usage section?", Options: []string{"Yes, add a short usage section (recommended): people can see the command", "No, leave README.md as it is for now"}}
+	for text, want := range map[string]bool{
+		"yes": true, "B": true, "b) please": true, "Leave the README.": true,
+		"Please write the usage section into the README after all, near the top of the file.":              true,
+		"The results should also be saved to a file. Before you start, ask me whether I want JSON or CSV.": false,
+		"A new task: make mean() raise ValueError for an empty list, with a test for it please.":           false,
+	} {
+		if got := answersQuestion(q, text, true); got != want {
+			t.Errorf("answersQuestion(%q) = %v", text, got)
+		}
+	}
+}
