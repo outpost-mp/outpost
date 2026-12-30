@@ -131,13 +131,14 @@ func TestServedJobFilesAreForgotten(t *testing.T) {
 		t.Fatal("no peer server")
 	}
 	dir := n.wsDir("ws_j")
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "big"), make([]byte, inlineMax+1), 0o600); err != nil {
-		t.Fatal(err)
-	}
 	for name, gone := range map[string]func(){"close": func() { n.dropArtifacts("ws_j") }, "sweep": func() { n.sweepWorkRoot() }} {
+		// The sweep deletes the folder, and the two run in any order.
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "big"), make([]byte, inlineMax+1), 0o600); err != nil {
+			t.Fatal(err)
+		}
 		f, e := n.collectFiles(dir, "j", []string{"big"})
 		if e != nil {
 			t.Fatal(e)
