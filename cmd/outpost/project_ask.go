@@ -49,8 +49,16 @@ var (
 	closingNotRe   = regexp.MustCompile("^\\s*(?:[-*•+]\\s|\\d+[.)]\\s|#|```|\\||>)") // a list, heading, code, table or quote
 	closingWaitsRe = regexp.MustCompile(`(?i)\b(?:(?:once|when|until|after|as soon as) you|let me know|tell me|your (?:call|choice|answer|pick)|(?:pick|choose) (?:one|either)|waiting (?:for|on) you)\b`)
 	closingChoseRe = regexp.MustCompile(`(?i)\binstead\b|\bI(?:'ve| have)? (?:took|taken|went|gone|chose|chosen|picked|used|did|done|built|finished|kept)\b`) // it went on already
+	colonAsksRe    = regexp.MustCompile(`(?i)\b(?:which (?:one |of (?:these|them) )?(?:do|would|should|works)|(?:pick|choose) (?:one|between|from)|let me know which|tell me which|your (?:options|choices|call|pick)|would you (?:like|prefer|rather)|do you (?:want|prefer)|should I)\b`)
 	askEmphRe      = regexp.MustCompile("\\*\\*|__|`")
 )
+
+// colonAsks reports whether a line that ends in a colon asks the owner to choose between the choices under it
+// ("Tell me which you want:"). A list of what was done or found ("I did it:") asks nothing.
+func colonAsks(line string, choices int) bool {
+	line = strings.Trim(line, "*_ ")
+	return choices > 1 && strings.HasSuffix(line, ":") && colonAsksRe.MatchString(line) && !closingChoseRe.MatchString(line)
+}
 
 // splitAsk reads a question with lettered choices off the end of an answer: rest is what stands before the question.
 // ok is false unless the choices run A, B, C in order after a question, or before a question that ends the answer. A
@@ -107,7 +115,7 @@ func splitAsk(text string) (rest string, q Question, ok bool) {
 			return text, Question{}, false
 		}
 		ask = strings.TrimSpace(lines[at-1])
-		if !strings.HasSuffix(strings.Trim(ask, "*_ "), "?") {
+		if !strings.HasSuffix(strings.Trim(ask, "*_ "), "?") && !colonAsks(ask, len(opts)) {
 			return text, Question{}, false
 		}
 		at--
@@ -260,6 +268,13 @@ func (a *AskCard) answeredTask(t *Task) {
 // answeredIn fills in how a chat's own question was answered: by what the owner wrote next in that chat. msgs belong to
 // a chat whose lock is held.
 func (a *AskCard) answeredIn(msgs []ChatMsg) {
+	a.answeredBy(msgs, nil)
+}
+
+// answeredBy is answeredIn where is, when set, says whether a typed message answers the question at all: what it
+// refuses leaves the card open. next says that it is the first one since the question.
+func (a *AskCard) answeredBy(msgs []ChatMsg, is func(m ChatMsg, next bool) bool) {
+	typed := 0
 	seen := false
 	for _, m := range msgs {
 		if m.ID == a.Msg {
@@ -285,6 +300,10 @@ func (a *AskCard) answeredIn(msgs []ChatMsg) {
 			}
 			continue
 		}
+		typed++
+		if is != nil && !m.Card && !m.Picked && !is(m, typed == 1) {
+			continue
+		}
 		a.Closed, a.Answer = true, m.Text
 		if len(m.Fwd) > 0 {
 			a.Answer = m.Fwd[len(m.Fwd)-1].Text
@@ -294,6 +313,29 @@ func (a *AskCard) answeredIn(msgs []ChatMsg) {
 	if !seen {
 		a.Closed = true
 	}
+}
+
+// shortAnswer is the length, in words, up to which the message right after a question is taken as its answer.
+const shortAnswer = 8
+
+// answerStartRe is a message that begins as an answer does: yes, no, a choice's letter, or a pointer to one.
+var answerStartRe = regexp.MustCompile(`(?i)^\s*(?:(?:yes|yeah|yep|no|nope|ok|okay|sure|neither|both|go ahead|option [a-f]|the (?:first|second|third|last|former|latter|recommended))\b|[a-f](?:[.):,]|\s*$))`)
+
+// answersQuestion reports whether a typed message reads as the answer to q: it begins like one, or is short and comes
+// right after the question, or shares two telling words with the question and its choices' names. A long message
+// about something else was once kept as the answer, and the question looked settled.
+func answersQuestion(q Question, text string, next bool) bool {
+	if strings.HasSuffix(strings.TrimSpace(text), "?") {
+		return false
+	}
+	if answerStartRe.MatchString(text) || next && len(strings.Fields(text)) <= shortAnswer {
+		return true
+	}
+	about := q.Question
+	for _, o := range q.Options {
+		about += "\n" + optionName(o)
+	}
+	return sharedWords(tellingWords(about), tellingWords(text)) >= 2
 }
 
 // chatForPage is the chat as the page gets it: with the cards of the questions in it, and whether they are answered.
@@ -370,7 +412,11 @@ func (c *Controller) chatForPage(ch *Chat) []byte {
 			}
 			if rest, q, ok := splitAsk(m.Text); ok {
 				a := &AskCard{Kind: "reply", Msg: m.ID, Text: rest, Questions: []Question{q}, Acts: m.Acts}
-				a.answeredIn(kept)
+				if ch.ParentID == "" { // the project chat: the owner types other things there while its question waits
+					a.answeredBy(kept, func(m ChatMsg, next bool) bool { return answersQuestion(q, m.Text, next) })
+				} else {
+					a.answeredIn(kept)
+				}
 				a.closeSettled(works[ch.ID], kept)
 				if remember {
 					a.offerMemory(facts)

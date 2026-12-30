@@ -193,6 +193,9 @@ func (c *Controller) othersAtWork(t *Task) bool {
 	return false
 }
 
+// approvedPlanNote tells a model that the person approved the plan of what was built.
+const approvedPlanNote = "The owner saw this task's plan and approved it, and only then was it built. If they asked to see a plan first, that was done: do not say it was built without their leave, and do not ask whether to keep or undo it for that reason."
+
 // taskDigest is what the lead is told about a finished task: how it ended, what an investigation
 // found, and the files written.
 func taskDigest(t *Task, id, title, status string) string {
@@ -218,7 +221,7 @@ func taskDigest(t *Task, id, title, status string) string {
 	if slices.ContainsFunc(t.Messages, func(m TaskMessage) bool {
 		return m.Round == t.Round && m.Kind == "event" && approvedPlanEvent(m.Text)
 	}) {
-		b.WriteString("The owner saw this task's plan and approved it, and only then was it built. If they asked to see a plan first, that was done: do not say it was built without their leave, and do not ask whether to keep or undo it for that reason.\n")
+		b.WriteString(approvedPlanNote + "\n")
 	}
 	var found []string
 	for _, st := range t.Subtasks {
