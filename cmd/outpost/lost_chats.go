@@ -154,6 +154,7 @@ func (c *Controller) restoreLostChat(id string) error {
 		ch.mu.Unlock()
 	}
 	c.takeLost(id)
+	c.takeUpWaiting(ch)
 	taskLive.changed("chat_" + id)
 	return nil
 }

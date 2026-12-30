@@ -870,8 +870,8 @@ func (w *orderWorld) event() {
 		code := w.request("POST", "/unload", map[string]string{"id": id}, "", w.c.handleUnloadModel)
 		w.say("unload %s: %d", id, code)
 		w.mu.Lock()
-		w.freed(was, nil)
 		if code == 200 {
+			w.freed(was, nil)
 			if w.wish[id].kind != "lend" { // a helper keeps lending: Unload there is for its own model
 				w.wish[id] = orderWish{kind: "unload"}
 				w.unheard[id] = true

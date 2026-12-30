@@ -250,7 +250,12 @@ func (c *Controller) giveBackLoan(id string, p *pipeline, before, written *Model
 	ln := *before.Loan
 	c.saveNodesLocked()
 	c.mu.Unlock()
-	// A look at the cards while the loan was gone (settleCards) wrote that the model stays.
+	c.loanStandsAgain(id, &ln)
+}
+
+// loanStandsAgain sets the tasks' cards right after a node's loan was given back: a look at them while it was gone
+// (settleCards) wrote that the model stays.
+func (c *Controller) loanStandsAgain(id string, ln *TaskLoan) {
 	for _, w := range ln.all() {
 		t := c.getTask(w.Task)
 		if t == nil {

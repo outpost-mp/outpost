@@ -144,8 +144,19 @@ func callClaude(ctx context.Context, key, model string, req Request) (*Response,
 		}
 		u := lost
 		u.Model = model
-		u.CostUSD = UsageCost(model, u.InTokens, u.OutTokens, u.CacheWrite, u.CacheRead) + float64(u.WebSearches)*WebSearchUSD
 		return &u, err
+	}
+	// Each try is priced by itself: a prompt's length decides its price, and two short ones are not a long one.
+	cost := func(r *Response) float64 {
+		return UsageCost(model, r.InTokens, r.OutTokens, r.CacheWrite, r.CacheRead) + float64(r.WebSearches)*WebSearchUSD
+	}
+	addLost := func(to *Response) {
+		to.CostUSD = cost(to) + lost.CostUSD
+		to.InTokens += lost.InTokens
+		to.OutTokens += lost.OutTokens
+		to.CacheRead += lost.CacheRead
+		to.CacheWrite += lost.CacheWrite
+		to.WebSearches += lost.WebSearches
 	}
 	modelMax, broke := 0, 0
 	for attempt := 0; attempt < maxTries; attempt++ {
@@ -169,22 +180,14 @@ func callClaude(ctx context.Context, key, model string, req Request) (*Response,
 				r, serr := readClaudeStream(resp.Body, req.Live)
 				resp.Body.Close()
 				if serr == nil {
-					r.InTokens += lost.InTokens
-					r.OutTokens += lost.OutTokens
-					r.CacheRead += lost.CacheRead
-					r.CacheWrite += lost.CacheWrite
-					r.WebSearches += lost.WebSearches
+					addLost(r)
 					r.ModelMax = modelMax
 					r.Model, r.ElapsedSecond = model, time.Since(start).Seconds()
-					r.CostUSD = UsageCost(model, r.InTokens, r.OutTokens, r.CacheWrite, r.CacheRead) + float64(r.WebSearches)*WebSearchUSD
 					return r, nil
 				}
 				if r != nil {
-					lost.InTokens += r.InTokens
-					lost.OutTokens += r.OutTokens
-					lost.CacheRead += r.CacheRead
-					lost.CacheWrite += r.CacheWrite
-					lost.WebSearches += r.WebSearches
+					addLost(r)
+					lost = Response{InTokens: r.InTokens, OutTokens: r.OutTokens, CacheRead: r.CacheRead, CacheWrite: r.CacheWrite, WebSearches: r.WebSearches, CostUSD: r.CostUSD}
 				}
 				if ctx.Err() != nil {
 					return spent(ctx.Err())
@@ -244,12 +247,7 @@ func callClaude(ctx context.Context, key, model string, req Request) (*Response,
 				r := &Response{Text: text.String(), Cut: cutStop(out.StopReason), StopReason: out.StopReason, Calls: calls, InTokens: out.Usage.In, OutTokens: out.Usage.Out,
 					CacheRead: out.Usage.CacheR, CacheWrite: out.Usage.CacheW, Model: model,
 					ModelMax: modelMax, WebSearches: out.Usage.Server.Searches, ElapsedSecond: time.Since(start).Seconds()}
-				r.InTokens += lost.InTokens // what broken tries before this one had used
-				r.OutTokens += lost.OutTokens
-				r.CacheRead += lost.CacheRead
-				r.CacheWrite += lost.CacheWrite
-				r.WebSearches += lost.WebSearches
-				r.CostUSD = UsageCost(model, r.InTokens, r.OutTokens, r.CacheWrite, r.CacheRead) + float64(r.WebSearches)*WebSearchUSD
+				addLost(r) // what broken tries before this one had used
 				return r, nil
 			}
 			ce := claudeErrorOf(resp.StatusCode, raw)

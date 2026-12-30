@@ -49,10 +49,12 @@ func filesForThread(msgs []ChatMsg, brief string) threadFiles {
 	for j := len(own) - 1; j >= 0; j-- { // newest first: it wins a name, and a place within the limits of one message
 		m := msgs[own[j]]
 		for k := len(m.Docs) - 1; k >= 0; k-- {
-			if name := strings.ToLower(m.Docs[k].Name); !seen[name] && len(f.docs) < maxChatDocs {
+			if !seen[strings.ToLower(m.Docs[k].Name)] && len(f.docs) < maxChatDocs {
 				f.docs = append(f.docs, m.Docs[k])
-				seen[name] = true
 			}
+		}
+		for _, d := range m.Docs { // only now: two files of one name on one message are two files
+			seen[strings.ToLower(d.Name)] = true
 		}
 		for k := len(m.Images) - 1; k >= 0; k-- {
 			if len(f.images) < maxTaskImages {
