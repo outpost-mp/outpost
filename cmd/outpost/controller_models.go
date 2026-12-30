@@ -1064,10 +1064,12 @@ func downloadResumable(ctx context.Context, client *http.Client, u, token, dst s
 		// Asking for the rest would get "416 Range Not Satisfiable".
 		return finish()
 	}
-	arrived := have > 0
+	client, closeIdle := ownConnections(client)
+	defer closeIdle()
+	arrived, odd := have > 0, 0
 	for attempt := 0; ; attempt++ {
 		before := have
-		done, fatal, err := downloadAttempt(ctx, client, u, token, part, h, &have, size, progress)
+		done, fatal, err := downloadAttempt(ctx, client, u, token, part, h, &have, size, &odd, progress)
 		if fatal {
 			return "", err
 		}
@@ -1121,13 +1123,15 @@ func hashKept(ctx context.Context, h hash.Hash, path string, progress func(int64
 }
 
 // partSavedEvery is how much of a download a power cut can cost.
-const partSavedEvery = 20 * time.Second
+var partSavedEvery = 20 * time.Second
 
 // downloadAttempt makes one request and appends what arrives to part, keeping
 // h and *have in step with the file. done means the body was read to its end;
 // fatal means the error must not be retried. limit, when above zero, is the size the
 // file was announced with: a server that sends more is cut off there, so it cannot fill the disk.
-func downloadAttempt(ctx context.Context, client *http.Client, u, token, part string, h hash.Hash, have *int64, limit int64, progress func(int64)) (done, fatal bool, err error) {
+// A big file is fetched in pieces (download_ranges.go) until the server has answered oddly for them in two
+// attempts in a row, which *odd counts: then it is asked for the rest in one go.
+func downloadAttempt(ctx context.Context, client *http.Client, u, token, part string, h hash.Hash, have *int64, limit int64, odd *int, progress func(int64)) (done, fatal bool, err error) {
 	actx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	stall := time.AfterFunc(downloadStallTimeout, func() { cancel(errDownloadStalled) })
@@ -1184,16 +1188,53 @@ func downloadAttempt(ctx context.Context, client *http.Client, u, token, part st
 		return false, true, err
 	}
 	defer f.Close()
-	saved := time.Now()
-	keep := func() { // what is on disk for sure is where a later run goes on
-		if flushFile(f) == nil {
-			markPartOf(part, *have, version)
-		}
-		saved = time.Now()
-	}
-	buf := make([]byte, 1<<20)
+	saver := &partSaver{f: f, part: part, version: version, last: time.Now()}
+	defer saver.wait()
 	last := time.Now()
 	room := watchRoom(part)
+	put := func(b []byte) error {
+		if err := room.check(); err != nil {
+			return err
+		}
+		if err := writeAndHash(f, h, b); err != nil {
+			return err
+		}
+		*have += int64(len(b))
+		if time.Since(last) > time.Second {
+			progress(*have)
+			last = time.Now()
+		}
+		saver.wrote(*have)
+		return nil
+	}
+	end := func() (bool, bool, error) {
+		// Close reports a failed flush (a full disk on some filesystems).
+		if cerr := f.Close(); cerr != nil {
+			return false, true, cerr
+		}
+		return true, false, nil
+	}
+	if *odd < 2 && canRange(resp, *have, limit, version) {
+		var werr error
+		wasOdd, err := fetchRanges(ctx, client, resp, limit, version, have,
+			func() { stall.Reset(downloadStallTimeout) }, why, func() { cancel(nil) },
+			func(b []byte) error { werr = put(b); return werr })
+		if wasOdd {
+			*odd++
+		} else {
+			*odd = 0
+		}
+		if werr != nil {
+			return false, true, werr
+		}
+		saver.wait()
+		saver.save(*have) // what is on disk for sure is where a later run goes on
+		if err != nil {
+			return false, false, err
+		}
+		return end()
+	}
+	buf := make([]byte, 1<<20)
 	for {
 		k, rerr := resp.Body.Read(buf)
 		if k > 0 {
@@ -1201,31 +1242,16 @@ func downloadAttempt(ctx context.Context, client *http.Client, u, token, part st
 			if limit > 0 && *have+int64(k) > limit {
 				return false, true, fmt.Errorf("%s sent more than the %s it announced for this file; stopped", sourceName(ctx), humanBytes(limit))
 			}
-			if err := room.check(); err != nil {
+			if err := put(buf[:k]); err != nil {
 				return false, true, err
-			}
-			if _, werr := f.Write(buf[:k]); werr != nil {
-				return false, true, werr
-			}
-			h.Write(buf[:k])
-			*have += int64(k)
-			if time.Since(last) > time.Second {
-				progress(*have)
-				last = time.Now()
-			}
-			if time.Since(saved) > partSavedEvery {
-				keep()
 			}
 		}
 		if rerr != nil {
-			keep()
+			saver.wait()
+			saver.save(*have)
 		}
 		if rerr == io.EOF {
-			// Close reports a failed flush (a full disk on some filesystems).
-			if cerr := f.Close(); cerr != nil {
-				return false, true, cerr
-			}
-			return true, false, nil
+			return end()
 		}
 		if rerr != nil {
 			return false, false, why(rerr)
