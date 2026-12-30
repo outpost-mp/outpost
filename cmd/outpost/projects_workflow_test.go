@@ -380,6 +380,14 @@ func TestOtherServerThatHasNotStartedYet(t *testing.T) {
 	}
 }
 
+// A yes covers what the card showed of one server, not another one picked meanwhile.
+func TestYesIsForTheServerOnTheCard(t *testing.T) {
+	card := otherResult{same: "a", line: "not started", bad: true}
+	if !card.betterNow(otherResult{same: "a", line: "passed"}) || card.betterNow(otherResult{same: "b", line: "passed"}) {
+		t.Fatal("the server is not told apart")
+	}
+}
+
 // A saved API named github does not stand in for the project's own repository on GitHub.
 func TestPickServerTellsTwoGitHubsApart(t *testing.T) {
 	two := []workflowServer{{name: "github", repo: "a/b"}, {name: "GitHub", repo: "c/d"}}

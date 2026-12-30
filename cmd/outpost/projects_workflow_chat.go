@@ -319,6 +319,7 @@ func (pp *projectPulls) otherChecks(ctx context.Context, sha string) (string, bo
 
 // otherResult is what otherChecks found.
 type otherResult struct {
+	same   string // the server it is from (workflowServer.same)
 	line   string
 	bad    bool // anything but all passed
 	failed bool // a run ended without passing, or the result is not known: more than only not done yet
@@ -327,7 +328,7 @@ type otherResult struct {
 // betterNow reports whether a yes to a card that showed r still covers what the server says now: everything
 // has passed since, or what was still to come on the card has moved on and nothing failed.
 func (r otherResult) betterNow(now otherResult) bool {
-	return r.bad && now.line != "" && (!now.bad || !r.failed && !now.failed)
+	return r.bad && r.same == now.same && now.line != "" && (!now.bad || !r.failed && !now.failed)
 }
 
 func (pp *projectPulls) otherResult(ctx context.Context, sha string) otherResult {
@@ -336,13 +337,13 @@ func (pp *projectPulls) otherResult(ctx context.Context, sha string) otherResult
 		return otherResult{}
 	}
 	s := all[0]
-	unread := otherResult{line: "On " + s.name + ": the runs could not be read", bad: true, failed: true}
+	unread := otherResult{same: s.same, line: "On " + s.name + ": the runs could not be read", bad: true, failed: true}
 	runs, cut, err := s.Runs(ctx, "", sha)
 	if err != nil {
 		return unread
 	}
 	var parts []string
-	var res otherResult
+	res := otherResult{same: s.same}
 	seen := map[string]bool{}
 	for _, r := range runs { // newest first: a workflow run again counts by its latest run
 		key := r.Name + "\x00" + r.Job + "\x00" + r.Event
