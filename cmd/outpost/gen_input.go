@@ -147,11 +147,19 @@ func validInput(s string) error {
 // dropLoneInputs removes the pictures of requests that were cut off before their record was saved: nothing points to
 // them, so nobody could see or delete them. A folder with anything else in it stays.
 func dropLoneInputs(genDir string) {
+	root, err := os.OpenRoot(genDir) // nothing outside the folder can be removed, whatever lies in it
+	if err != nil {
+		return
+	}
+	defer root.Close()
 	ents, _ := os.ReadDir(genDir)
 	for _, e := range ents {
-		dir := filepath.Join(genDir, e.Name())
-		if in, err := os.ReadDir(dir); err == nil && len(in) == 1 && (in[0].Name() == "input.png" || in[0].Name() == "input.jpg") {
-			os.RemoveAll(dir)
+		in, err := os.ReadDir(filepath.Join(genDir, e.Name()))
+		if !e.IsDir() || err != nil || len(in) != 1 || in[0].Name() != "input.png" && in[0].Name() != "input.jpg" {
+			continue
+		}
+		if root.Remove(filepath.Join(e.Name(), in[0].Name())) == nil {
+			_ = root.Remove(e.Name()) // fails, rightly, if something was put there meanwhile
 		}
 	}
 }

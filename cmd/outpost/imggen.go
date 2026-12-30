@@ -212,7 +212,7 @@ var imageCatalog = []ImageModelDef{
 		Size: 1024, Steps: 4, CFG: 1, Sampler: "euler", ComputeMB: 1300,
 	},
 	{
-		ID: "flux2-klein-9b-q4", Label: "FLUX.2 klein 9B (Q4)", Kind: genImage, Input: inputOptional, Untried: true, MinBuild: 563,
+		ID: "flux2-klein-9b-q4", Label: "FLUX.2 klein 9B (Q4)", Kind: genImage, Input: inputOptional, MinBuild: 563,
 		About:   "The bigger klein: more detail, still 4 steps. Fits an 8 to 12 GB card.",
 		License: "FLUX non-commercial license", LicenseURL: "https://huggingface.co/black-forest-labs/FLUX.2-klein-9B", Restricted: true,
 		Files: []ImageFileDef{

@@ -40,7 +40,7 @@ the model's own page and stable-diffusion.cpp's, and the page marks the model **
 | Stable Diffusion 3.5 Medium (Q8) | `sd35-medium-q8` | Picture | 9.3 GB | 1024 × 1024 | Stability AI Community license (**accept**) | no |
 | Stable Diffusion 3.5 Large Turbo (Q4) | `sd35-large-turbo-q4` | Picture | 11.1 GB | 1024 × 1024 | Stability AI Community license (**accept**) | no |
 | FLUX.2 klein 4B (Q8) | `flux2-klein-4b-q8` | Picture | 6.6 GB | 1024 × 1024 | Apache-2.0 | real program |
-| FLUX.2 klein 9B (Q4) | `flux2-klein-9b-q4` | Picture | 10.2 GB | 1024 × 1024 | FLUX non-commercial license (**accept**) | no |
+| FLUX.2 klein 9B (Q4) | `flux2-klein-9b-q4` | Picture | 10.2 GB | 1024 × 1024 | FLUX non-commercial license (**accept**) | real program |
 | FLUX.2 dev (Q4) | `flux2-dev-q4` | Picture | 32.4 GB | 1024 × 1024 | FLUX non-commercial license (**accept**) | no |
 | FLUX.3 Image klein (Q8) | `flux3-klein-q8` | Picture | 8.4 GB | 1024 × 1024 | FLUX Kommunity License (**accept**) | real program |
 | Qwen Image 2.1 Turbo (Q4) | `qwen-image-21-turbo-q4` | Picture | 9.2 GB | 1024 × 1024 | Qwen Research license (**accept**) | real program |
