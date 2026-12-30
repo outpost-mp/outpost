@@ -917,6 +917,9 @@ func (c *Controller) unloadNotSentLocked(id string, was *unloadedNode) *TaskLoan
 		c.liftUndoLocked(id, m)
 	}
 	n, p := c.nodes[id], c.pipelines[id]
+	if p != nil && p.release {
+		p = nil // only a copy to the node, as in handleUnloadModel
+	}
 	if n == nil || c.peekLiveLocked(id).hand != was.hand || n.LoadPrefs != nil || len(n.Pool) > 0 || p != nil && p != was.setup {
 		return nil
 	}

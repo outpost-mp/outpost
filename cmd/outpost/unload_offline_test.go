@@ -64,6 +64,12 @@ func TestRefusedUnloadKeepsThePool(t *testing.T) {
 	}{
 		{"offline", func(c *Controller) { c.liveLocked("a").conn = nil }, true, "m"},
 		{"connection lost at the send", func(c *Controller) { c.liveLocked("a").conn = &nodeConn{} }, true, "m"},
+		{"lost while a model was being copied to the node", func(c *Controller) {
+			c.liveLocked("a").conn = &nodeConn{}
+			p := newPipeline(func() {})
+			p.release = true
+			c.pipelines["a"] = p
+		}, true, "m"},
 		{"lost while the setup of the pool ran", func(c *Controller) {
 			c.liveLocked("a").conn = &nodeConn{}
 			p := newPipeline(func() {})
