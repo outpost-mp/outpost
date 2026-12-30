@@ -8,7 +8,7 @@ node back first) and start it again: models with a result are skipped.
 
   OUTPOST_LAB_URL=... OUTPOST_LAB_TOKEN=... OUTPOST_LAB_FINGERPRINT=... python3 testing/model_library.py LIST.json
 
-LIST.json is a list of models, checked in this order:
+LIST.json is a list of models, checked in this order (model_library_all.json and model_library_first_batch.json are two):
   {"name": "qwen3.5-0.8b-q8_0", "type": "Chat", "gb": 0.9, "repo": "owner/name", "files": ["x.gguf"], "mmproj": "mmproj.gguf"}
 "catalog_id" may stand in place of repo, files and mmproj. "check": false downloads a model without loading it. Types:
 Chat, Code, Vision, Translation, Embedding, Reranker, "Speech to text", Decision, Picture, Video. A model that is not in the catalog is added to Outpost with the type given here. For
