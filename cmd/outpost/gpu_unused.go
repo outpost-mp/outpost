@@ -116,7 +116,7 @@ func (c *Controller) loadOnGPU(ctx context.Context, id, name string, ml ModelLoa
 	if install {
 		// By itself first: when the node has to stay on its build (no internet, or the other one does not run there), the
 		// model is left alone.
-		err := c.installRuntimeOn(runtimeCtxFor(ctx, ml.Name), id, "")
+		err := c.installRuntimeOn(c.runtimeCtxFor(ctx, ml.Name), id, "")
 		has := false
 		for end := time.Now().Add(gpuBuildWait); err == nil && ctx.Err() == nil && !has && time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
 			c.mu.Lock()

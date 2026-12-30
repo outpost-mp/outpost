@@ -25,7 +25,8 @@ CPU node, unified memory on an Apple Silicon Mac):
 Mixture-of-experts models (names with A3B, A4B or A10B, and gpt-oss) read only a few billion weights per token,
 so they run much faster on a CPU than their size suggests. Models marked **Vision** read images: their vision
 projector file (`mmproj`) is downloaded with them and passed to llama-server automatically. Most of the newer
-models (Qwen3.5, Qwen3.6, Qwen3.8, Gemma 4, gpt-oss) need a current llama.cpp build. When you add a model, choose where it lives:
+models (Qwen3.5, Qwen3.6, Qwen3.8, Gemma 4, gpt-oss) need a current llama.cpp build. Outpost knows which llama.cpp build each kind of model needs, and
+keeps that in mind for every node: see [When a model needs a newer llama.cpp](#when-a-model-needs-a-newer-llamacpp). When you add a model, choose where it lives:
 - **Add · nodes download** (default): each node downloads it from Hugging Face when you load it.
   Uses no space on the controller; nodes need internet access.
 - **Store on controller:** downloaded once to the controller and copied to nodes over your
@@ -42,6 +43,23 @@ button, `/load` in a chat, the command line). If the old one is loaded there or 
 new file would not fit on the node's disk even without it, nothing is deleted: the load says so in both cases. Loads that
 Outpost starts by itself (a chat on Auto, an API request, a role, a task) never delete the old file, because it may be the
 only copy: they use another node, or say that the node has another file under this name.
+
+### When a model needs a newer llama.cpp
+
+A new kind of model loads only in a llama.cpp build that knows it, and its picture part can need a newer one still.
+Muse Glimmer 1.5 30B answers from build b10353 on, and reads pictures from b13489 on.
+
+Most nodes get the newest llama.cpp when such a model is loaded on them. Two cannot: a node on one of Outpost's
+compatible builds (older CPUs and systems; they come out about once a week, named like `v1.2.0`), and every node while
+a build is pinned in Settings. For those, Outpost says it before anything is downloaded:
+
+- A node whose llama.cpp cannot load the model at all is not offered it, is not picked for it, and a load is refused
+  with the build it needs. The model's rating lists the node with the reason.
+- A node that can load it, but not its pictures, is offered it with "no pictures on this node".
+
+If only the picture part fails to load for any other reason, the node loads the model without pictures, says why in
+its details, and shows **no pictures** beside the model. Messages with pictures go to other nodes. A version Outpost
+does not know yet never blocks anything.
 
 ## The Models page
 

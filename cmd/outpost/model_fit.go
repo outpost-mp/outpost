@@ -25,6 +25,8 @@ type NodeFit struct {
 	// How well it runs there, 0 (does not fit) to 5, and the expected tok/s when known (model_rating.go).
 	Rating int     `json:"rating"`
 	TPS    float64 `json:"tps,omitempty"`
+	// BuildNote says what the node's llama.cpp is too old for: the whole model (Fit is then "no") or its pictures.
+	BuildNote string `json:"build_note,omitempty"`
 }
 
 const (

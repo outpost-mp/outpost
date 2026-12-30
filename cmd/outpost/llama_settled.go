@@ -259,6 +259,13 @@ func wantNewestBuild(ctx context.Context) context.Context {
 	return context.WithValue(ctx, ctxNewestKey{}, true)
 }
 
+type ctxMinBuildKey struct{}
+
+// wantAtLeastBuild marks a load of a model that needs llama.cpp build n or newer (model_needs.go).
+func wantAtLeastBuild(ctx context.Context, n int) context.Context {
+	return context.WithValue(ctx, ctxMinBuildKey{}, n)
+}
+
 // settledTarget is the build node id should run for a normal load, or "" when it is unknown.
 // A node already on a newer build than the settled one stays there (a trial that has not failed, or a
 // special-build model's build): nothing moves a node backwards except a failed trial.
@@ -299,6 +306,13 @@ func (c *Controller) settledTarget(ctx context.Context, id, variant, cur string)
 		c.settledSaveLocked()
 		if st.Trial != "" && st.Trial != was {
 			log.Printf("llama.cpp %s is on trial on %s; the other nodes stay on %s", st.Trial, label, st.Build)
+		}
+	}
+	// A model that needs more than the settled build has takes the newest, unless that one has failed here.
+	if need, _ := ctx.Value(ctxMinBuildKey{}).(int); need > 0 && newest != "" && st.Failed[newest] == "" {
+		have, known := llamaNumber(target)
+		if can, ok := llamaNumber(newest); known && have < need && (!ok || can >= need) {
+			target = newest
 		}
 	}
 	if cur != "" && target != "" && st.Failed[cur] == "" {

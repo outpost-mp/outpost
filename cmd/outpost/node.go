@@ -1196,6 +1196,7 @@ func (n *Node) buildHeartbeat() Heartbeat {
 	chat := n.llama.look()
 	hb.LoadedModel, hb.InferenceBusy, hb.LlamaError = chat.model, chat.busy, chat.lastErr
 	hb.LoadedPooled = chat.pooled
+	hb.NoPictures = chat.noPics
 	hb.LoadedWithoutGPU = chat.model != "" && chat.blind && n.gpus.have()
 	hb.RunsWithoutGPU = chat.model != "" && chat.blind && !chat.pooled && n.gpus.lost()
 	if n.gpus.troubleChanged() {

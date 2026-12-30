@@ -157,7 +157,7 @@ func (c *Controller) nodeVision(id string) bool {
 		return false
 	}
 	m := c.models[hb.LoadedModel]
-	return m != nil && m.hasVision()
+	return m != nil && m.hasVision() && !c.noPicturesLocked(id, hb.LoadedModel)
 }
 
 // checkPlannerVision says why a planner cannot take images, or nil if it can.

@@ -30,6 +30,17 @@ func runFakeLlamaServer(args []string) {
 			port = args[i+1]
 		}
 	}
+	// $OUTPOST_FAKE_BROKEN: "mmproj" ends as llama-server does when it cannot read the projector it is given, "model" as
+	// with a model it does not know (model_needs_test.go).
+	switch broken := os.Getenv("OUTPOST_FAKE_BROKEN"); {
+	case broken == "mmproj" && slices.Contains(args, "--mmproj"):
+		fmt.Fprintln(os.Stderr, "E mtmd_init_from_file: error: unknown projector type: muse-glimmer-1.5")
+		fmt.Fprintln(os.Stderr, "E srv load_model: failed to load multimodal model, 'mmproj-a.gguf'")
+		os.Exit(1)
+	case broken == "model":
+		fmt.Fprintln(os.Stderr, "E llama_model_load: error loading model: unknown model architecture")
+		os.Exit(1)
+	}
 	if i := slices.Index(args, "--rpc"); i >= 0 && i+1 < len(args) { // as llama.cpp: it asks each helper, and goes on without one that does not answer
 		for _, addr := range strings.Split(args[i+1], ",") {
 			if c, err := net.Dial("tcp", addr); err == nil {

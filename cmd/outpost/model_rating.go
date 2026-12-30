@@ -24,6 +24,7 @@ func speedRating(tps float64) int {
 // rateFitsLocked fills Rating and TPS in fits, the estimates for one model. name is "" for a file that is
 // not in the library or catalog yet. It returns fits. c.mu must be held.
 func (c *Controller) rateFitsLocked(fits []NodeFit, name string, bytes int64, ctx int, shape *ModelShape) []NodeFit {
+	c.noteBuildsLocked(fits, name)
 	for i := range fits {
 		f := &fits[i]
 		n := c.nodes[f.NodeID]

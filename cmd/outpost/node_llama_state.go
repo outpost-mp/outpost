@@ -48,6 +48,7 @@ type llamaView struct {
 	model   string // the model that runs, or is to be loaded again (llamaCold); "" for the other states
 	pooled  bool   // it runs, pooled
 	blind   bool   // that model was loaded while no graphics card was found
+	noPics  bool   // that model runs without its picture part (node_pictures.go)
 	busy    int
 	lastErr string
 }
@@ -60,9 +61,10 @@ func (l *llamaMgr) look() llamaView {
 	v := llamaView{state: l.stateLocked(), blind: l.blind, busy: l.busy, lastErr: l.lastErr}
 	switch {
 	case v.state.running():
-		v.model, v.pooled = l.model, l.opts.pooled()
+		v.model, v.pooled, v.noPics = l.model, l.opts.pooled(), l.opts.noPictures
 	case v.state == llamaCold:
 		v.model = l.cold.Name
+		v.noPics = l.opts.Name == v.model && l.opts.noPictures
 	}
 	return v
 }

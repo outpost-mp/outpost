@@ -31,9 +31,10 @@ function openPick(name, isCatalog) {
   setHTML('pick-list', fits.length ? [...fits].sort(bestFirst).map((f) => {
     const n = state.nodes.find((x) => x.id === f.node_id), cur = n && n.heartbeat && n.heartbeat.loaded_model;
     const rec = (models.recommended || {})[f.node_id];
-    const why = !f.online ? 'offline' : !f.can_load ? 'busy' : f.fit === 'no' ? 'too big for this node' : '';
+    const old = f.fit === 'no' && f.build_note;
+    const why = old ? f.build_note : !f.online ? 'offline' : !f.can_load ? 'busy' : f.fit === 'no' ? 'too big for this node' : '';
     return `<div class="pick-row"><div class="grow"><b>${esc(f.name)}</b> <span class="rate-mark">${rateMark(f.rating)}</span>${rec && rec.name === name ? ' <span class="pill st-ready">Recommended</span>' : ''}
-      <div class="sub wrap u22">${FIT_TEXT[f.fit]} · needs about ${bytes(f.need_bytes)}${cur && cur !== name ? ` · replaces ${esc(cur)}` : ''}${why ? ' · ' + why : ''}</div></div>
+      <div class="sub wrap u22">${old ? '' : `${FIT_TEXT[f.fit]} · `}needs about ${bytes(f.need_bytes)}${cur && cur !== name ? ` · replaces ${esc(cur)}` : ''}${why ? ' · ' + esc(why) : ''}${f.build_note && !old ? ' · ' + esc(f.build_note) : ''}</div></div>
       <button class="small primary" data-pick-node="${f.node_id}" ${why ? 'disabled' : ''}>Load</button></div>`;
   }).join('') : '<div class="empty">No nodes yet.</div>');
   $('pick-list').onclick = async (e) => {
@@ -70,17 +71,20 @@ function rateCell(fits, opts = {}) {
   if (!fits || !fits.length) return '<span class="muted">—</span>';
   const online = fits.filter((f) => f.online), pool = [...(online.length ? online : fits)].sort(bestFirst);
   const top = pool[0], fast = pool.filter((f) => f.rating === 5).length;
-  const where = !online.length ? 'no nodes online' : !top.rating ? 'fits no node' : fast > 1 ? `fast on ${fast} of ${online.length} nodes` : pool.length > 1 ? `best on ${top.name}` : `on ${top.name}`;
-  const fit = [...fits].sort(bestFirst).filter((f) => f.rating), big = fits.filter((f) => !f.rating);
+  const old = fits.filter((f) => f.fit === 'no' && f.build_note); // its llama.cpp cannot load it, whatever its memory
+  let where = !online.length ? 'no nodes online' : !top.rating ? (pool.every((f) => old.includes(f)) ? 'needs a newer llama.cpp' : 'fits no node') : fast > 1 ? `fast on ${fast} of ${online.length} nodes` : pool.length > 1 ? `best on ${top.name}` : `on ${top.name}`;
+  if (top.rating && top.build_note) where += ' · no pictures there';
+  const fit = [...fits].sort(bestFirst).filter((f) => f.rating), big = fits.filter((f) => !f.rating && !old.includes(f));
   const rec = (models && models.recommended) || {};
   const rows = fit.map((f) => {
     const why = !f.online ? 'offline' : !f.can_load ? 'busy' : '';
     const best = opts.model && rec[f.node_id] && rec[f.node_id].name === opts.model ? ' · recommended for it' : '';
     const load = opts.model && opts.load !== false ? `<button class="small" data-act="rate-load" data-node="${esc(f.node_id)}" data-name="${esc(opts.model)}"${opts.catalog ? ' data-catalog="1"' : ''} aria-label="Load on ${esc(f.name)}" ${why ? 'disabled' : ''}>Load</button>` : '';
-    return `<div class="rate-row"><b>${esc(f.name)}</b><span class="rate-mark">${rateMark(f.rating)}</span><span class="rate-how">${f.tps ? `${f.tps > 200 ? 'over 200' : `about ${Math.max(1, Math.round(f.tps))}`} tokens/s · ` : ''}${FIT_TEXT[f.fit]}${why ? ' · ' + why : ''}${best}</span>${load}</div>`;
+    return `<div class="rate-row"><b>${esc(f.name)}</b><span class="rate-mark">${rateMark(f.rating)}</span><span class="rate-how">${f.tps ? `${f.tps > 200 ? 'over 200' : `about ${Math.max(1, Math.round(f.tps))}`} tokens/s · ` : ''}${FIT_TEXT[f.fit]}${why ? ' · ' + why : ''}${best}${f.build_note ? ' · ' + esc(f.build_note) : ''}</span>${load}</div>`;
   }).join('');
   const tooBig = big.length ? `<div class="rate-none">Too big for ${countOf(big.length, 'node')}: ${esc(big.map((f) => f.name).join(', '))}</div>` : '';
-  return `<details class="rate-pop" data-keep="${esc(opts.key || '')}"><summary title="How well it runs on each node">${rateMark(top.rating)}</summary><div class="rate-list">${opts.title ? `<div class="rate-title">${esc(opts.title)} <span class="muted">needs about ${bytes(fits[0].need_bytes)}</span></div>` : ''}${rows}${tooBig}</div></details><div class="rate-where">${esc(where)}</div>`;
+  const tooOld = old.map((f) => `<div class="rate-none">${esc(f.name)}: ${esc(f.build_note)}</div>`).join('');
+  return `<details class="rate-pop" data-keep="${esc(opts.key || '')}"><summary title="How well it runs on each node">${rateMark(top.rating)}</summary><div class="rate-list">${opts.title ? `<div class="rate-title">${esc(opts.title)} <span class="muted">needs about ${bytes(fits[0].need_bytes)}</span></div>` : ''}${rows}${tooBig}${tooOld}</div></details><div class="rate-where">${esc(where)}</div>`;
 }
 // lastUsedCell is when a node last had the model loaded (model_use.go): "now" while one has, grey once it is a week old.
 function lastUsedCell(m) {

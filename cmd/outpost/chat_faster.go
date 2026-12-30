@@ -43,7 +43,7 @@ func (c *Controller) fasterNodes(need, slow string, aff chatAff, ids []string) [
 			continue // unreliable this week (node_health.go)
 		}
 		// Never for a weaker model, one that cannot do the work, or over a model a person chose for this kind of message.
-		if c.modelTierLocked(m, c.loadedModelBytesLocked(id)) < tier || !c.modelMayServeLocked(need, m) ||
+		if c.modelTierLocked(m, c.loadedModelBytesLocked(id)) < tier || !c.modelMayServeLocked(need, m) || need == needVision && c.noPicturesLocked(id, m) ||
 			need != needGeneral && chosen(model) && !chosen(m) {
 			continue
 		}

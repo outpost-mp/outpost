@@ -17,6 +17,7 @@ type advisorNode struct {
 	RAM     int64
 	CanGPU  bool // a graphics card could be added or swapped (false for Apple Silicon, where memory is shared)
 	HasCard bool // the node has a GPU that is already counted in VRAM
+	Build   int  // the newest llama.cpp build it can get, when that is limited (model_needs.go); 0 is any
 }
 
 // Advice is one model the cluster cannot run well and the cheapest change that would help.
@@ -50,6 +51,7 @@ func adviceFor(catalog []CatalogEntry, shapes map[string]*ModelShape, nodes []ad
 		e    CatalogEntry
 		need memNeed
 		fit  string
+		able []advisorNode
 	}
 	var cands []cand
 	anyGPU := false
@@ -63,16 +65,25 @@ func adviceFor(catalog []CatalogEntry, shapes map[string]*ModelShape, nodes []ad
 		}
 		need := needOf(e.ID, e.Bytes, e.Ctx, shapes[e.ID])
 		best := fitNo
+		var able []advisorNode // the nodes whose llama.cpp can load it
 		for _, n := range nodes {
+			top := llamaCeiling{n: n.Build}
+			if top.lacks(e.MinBuild) || shapes[e.ID] != nil && top.lacks(archBuilds[shapes[e.ID].Arch]) {
+				continue
+			}
+			able = append(able, n)
 			if f := fitOnNode(need, n.VRAM, n.RAM); fitRank(f) < fitRank(best) {
 				best = f
 			}
+		}
+		if len(able) == 0 && len(nodes) > 0 {
+			continue // no node can get a llama.cpp for it: more memory would not help
 		}
 		if best == fitVRAM || (!anyGPU && best != fitNo) {
 			fastBytes = max(fastBytes, e.Bytes)
 			continue
 		}
-		cands = append(cands, cand{e, need, best})
+		cands = append(cands, cand{e, need, best, able})
 	}
 	var out []Advice
 	sort.SliceStable(cands, func(i, j int) bool { return cands[i].e.Bytes < cands[j].e.Bytes })
@@ -83,7 +94,7 @@ func adviceFor(catalog []CatalogEntry, shapes map[string]*ModelShape, nodes []ad
 		a := Advice{ID: c.e.ID, Label: c.e.Label, Bytes: c.e.Bytes, Fit: c.fit}
 		// cheapest extra RAM that lets it run at all, and cheapest GPU memory that makes it fast
 		bestRAM, bestVRAM := int64(-1), int64(-1)
-		for _, n := range nodes {
+		for _, n := range c.able {
 			if c.fit == fitNo {
 				var add int64
 				if n.VRAM > 0 {
@@ -106,7 +117,7 @@ func adviceFor(catalog []CatalogEntry, shapes map[string]*ModelShape, nodes []ad
 			}
 		}
 		if c.fit != fitNo {
-			a.Node = bestNodeFor(c.need, nodes)
+			a.Node = bestNodeFor(c.need, c.able)
 		}
 		if bestRAM > 0 {
 			a.AddRAM = ceilGB(bestRAM)
@@ -172,7 +183,7 @@ func (c *Controller) advisorNodesLocked() []advisorNode {
 		}
 		// The advice is rough: the reserve is taken off the totals before the usual share is applied.
 		vram, ram = max(vram-n.keepFreeVRAM(), 0), max(ram-n.keepFreeRAM(), 0)
-		out = append(out, advisorNode{Name: displayName(n), VRAM: vram, RAM: ram, CanGPU: !unified, HasCard: vram > 0})
+		out = append(out, advisorNode{Name: displayName(n), VRAM: vram, RAM: ram, CanGPU: !unified, HasCard: vram > 0, Build: c.llamaCeilingLocked(n).n})
 	}
 	sort.Slice(out, func(i, j int) bool { return strings.ToLower(out[i].Name) < strings.ToLower(out[j].Name) })
 	return out

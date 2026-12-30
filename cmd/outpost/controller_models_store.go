@@ -495,6 +495,12 @@ func (c *Controller) handleReleaseModel(w http.ResponseWriter, r *http.Request) 
 		writeJSON(w, 409, map[string]string{"error": err.Error()})
 		return
 	}
+	if push {
+		if err := c.buildRefusal(id, name); err != nil {
+			writeJSON(w, 409, map[string]string{"error": err.Error()})
+			return
+		}
+	}
 	c.mu.Lock()
 	nc := c.peekLiveLocked(id).conn
 	nodeName := id

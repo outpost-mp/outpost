@@ -877,6 +877,27 @@ func (l *llamaMgr) loadWith(ml ModelLoad, want int, waiting bool) bool {
 		}
 		err = terr
 	}
+	// Only the picture part did not load: the model runs without it, and the person is told.
+	if why := l.picturesFailed(ml, err); why != "" {
+		if verr := l.n.verifyAfterFailure(ml.Name); verr != nil { // a damaged file is not a model without pictures
+			l.forgetProof(rt, ml)
+			if _, ok := l.stopOwn(epoch); !ok {
+				return false
+			}
+			fail("model %s did not start because its file on this node is damaged: %v. Load it again to copy a good one", ml.Name, verr)
+			return true
+		}
+		log.Printf("load %s: the picture part did not load (%s); loading without pictures", ml.Name, why)
+		if epoch, ok = l.stopOwn(epoch); !ok {
+			return false
+		}
+		ml.MMProj, ml.noPictures = "", true
+		err = l.startAndWait(rt, ml, modelPath, op, epoch)
+		if errors.Is(err, errSuperseded) {
+			return false
+		}
+		note = joinNotes(note, noPicturesNote(rt.Build, why))
+	}
 	if err == nil && ml.pooled() {
 		done := l.beginCheck()
 		terr := l.testPool(rt, ml, op, epoch)

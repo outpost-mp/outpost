@@ -56,7 +56,8 @@ func (c *Controller) needSuits(ctx context.Context, want func(string) bool) func
 		}
 		c.mu.Lock()
 		defer c.mu.Unlock()
-		return c.pickedForNeedLocked(cfg, need, c.chatNodeModelLocked(id))
+		m := c.chatNodeModelLocked(id)
+		return c.pickedForNeedLocked(cfg, need, m) && !(need == needVision && c.noPicturesLocked(id, m))
 	}
 }
 

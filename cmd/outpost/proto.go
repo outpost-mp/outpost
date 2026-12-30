@@ -340,6 +340,7 @@ type Heartbeat struct {
 	LoadedPooled      bool        `json:"loaded_pooled,omitempty"`       // LoadedModel runs with the memory of helpers (nodes with featSaysPooled say so)
 	IdleUnloaded      bool        `json:"idle_unloaded,omitempty"`       // LoadedModel was stopped for idleness; the next request loads it again
 	LoadedWithoutGPU  bool        `json:"loaded_without_gpu,omitempty"`  // LoadedModel was loaded while no graphics card was found, and there is one now (node_gpulook.go)
+	NoPictures        bool        `json:"no_pictures,omitempty"`         // LoadedModel runs without its picture part, which did not load (node_pictures.go)
 	RunsWithoutGPU    bool        `json:"runs_without_gpu,omitempty"`    // LoadedModel was loaded while the node's graphics card could not be found or used, and it still cannot
 	Storage           *StorageUse `json:"storage,omitempty"`             // disk Outpost uses on this node (node_storage.go)
 	OOMKills          uint64      `json:"oom_kills,omitempty"`           // programs the system killed for lack of memory since the machine started (Linux)
@@ -618,6 +619,8 @@ type ModelLoad struct {
 	// a pool token, via a loopback forwarder (node_rpc_forward.go). RPC lists the plain ones only.
 	RPCPeers []RPCPeer `json:"rpc_peers,omitempty"`
 	MMProj   string    `json:"mmproj,omitempty"` // set by the node: vision projector file of the model, passed as --mmproj
+	// noPictures: set by the node when the projector did not load and the model runs without it (node_pictures.go).
+	noPictures bool
 	// CacheType quantises the KV cache: "" (16-bit), "q8_0", "f8_e4m3" (8-bit floating point, llama.cpp 1.0 and
 	// later; a node whose build lacks it uses q8_0) or "q4_0".
 	CacheType string `json:"cache_type,omitempty"`
