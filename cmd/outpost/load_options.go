@@ -111,7 +111,7 @@ func (c *Controller) loadOptionsTarget(id string, maxRecommended int, target flo
 		opts = append(opts, o)
 	}
 	for _, m := range c.models {
-		if !c.canLoadOnLocked(m, id) || m.Embedding || m.Speech || m.Rerank || isAuxName(m.Name) {
+		if !c.canLoadOnLocked(m, id) || notChatModel(m) {
 			continue // embedding models are not chat models (embed.go)
 		}
 		if m.Format != "" {

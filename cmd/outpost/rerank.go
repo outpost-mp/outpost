@@ -35,7 +35,7 @@ func (c *Controller) rerankModelLocked() *ModelRec {
 	}
 	var names []string
 	for _, m := range c.models {
-		if m.Status == "ready" && isRerankName(m.Name) {
+		if m.Status == "ready" && m.kind() == kindRerank {
 			names = append(names, m.Name)
 		}
 	}

@@ -26,6 +26,7 @@ func (c *Controller) handleListModels(w http.ResponseWriter, r *http.Request) {
 	models := make([]*ModelRec, 0, len(c.models))
 	for _, m := range c.models {
 		m.TierGuess = tierName(guessTier(m.Name, m.BytesTotal))
+		m.KindGuess = nameKind(m.Name)
 		models = append(models, m)
 	}
 	rts := make([]*RuntimeRec, 0, len(c.runtimes))

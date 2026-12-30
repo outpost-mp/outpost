@@ -21,7 +21,7 @@ func (c *Controller) readyEmbeddingModels() []string {
 	defer c.mu.Unlock()
 	var out []string
 	for _, m := range c.models {
-		if m.Status == "ready" && isEmbeddingName(m.Name) {
+		if m.Status == "ready" && m.kind() == kindEmbedding {
 			out = append(out, m.Name)
 		}
 	}

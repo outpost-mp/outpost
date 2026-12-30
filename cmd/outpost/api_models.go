@@ -125,7 +125,7 @@ func nodeHasModel(n *NodeRec, name string) bool {
 
 // notChatModel: embedding, speech, reranker and decision models never answer a chat request.
 func notChatModel(m *ModelRec) bool {
-	return m.Embedding || m.Speech || m.Rerank || m.Decision || isAuxName(m.Name)
+	return m.kind() != kindChat
 }
 
 // modelServedLocked reports whether a node has the model, or has it again
