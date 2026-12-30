@@ -506,6 +506,14 @@ func (ct *clusterTools) exec(ctx context.Context, name string, a map[string]any)
 		if k := intArg(a, "limit"); k > 0 {
 			n = min(k, 50)
 		}
+		// In a project's chat or thread the model took other projects' tasks for this project's work, so it gets only
+		// this project's. A typed /tasks is the person asking, and lists them all.
+		if ch := c.getChat(ct.chatID); ch != nil && !ct.asked {
+			if pid := ch.projectID(); pid != "" {
+				ct.note("Listed this project's tasks")
+				return c.listProjectTasks(n, ct.uid, pid), true
+			}
+		}
 		ct.note("Listed your tasks")
 		return c.listTasksFor(n, ct.uid, false), true
 	case "task_status":
