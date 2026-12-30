@@ -77,35 +77,52 @@ func (c *Controller) pickedForNeedLocked(cfg RoleCfg, need, loaded string) bool 
 
 // acquireChatNode is acquireNodeWhere that first tries the nodes whose model suits the message, and of
 // those the node that answered this chat last (only for Auto or a model choice, never over a pinned node).
+// A slow node gives way in all of it to a much faster one that is free (chat_faster.go).
 func (c *Controller) acquireChatNode(ctx context.Context, chatID, pref string, want func(string) bool, noneErr error, wait time.Duration) (string, error) {
 	spot := c.line.join(lineUser(ctx))
 	defer c.leaveLine(spot)
+	var order func([]string) []string
 	if pref == "" || pref == "auto" || strings.HasPrefix(pref, chatModelPref) {
+		need, _ := ctx.Value(chatNeedKey{}).(string)
+		var aff chatAff
+		if ch := c.getChat(chatID); ch != nil {
+			ch.mu.Lock()
+			aff = ch.aff
+			ch.mu.Unlock()
+		}
+		order = func(ids []string) []string { return c.fastFirst(need, aff, ids) }
+		among := want // the nodes a slow one may give way to
+		if m, ok := strings.CutPrefix(pref, chatModelPref); ok {
+			among = func(id string) bool { return c.chatNodeModel(id) == m && (want == nil || want(id)) }
+		}
+		keep := func(id string) bool { return !c.givesWay(need, id, aff, among) }
 		by := time.Now().Add(chatAffinityWait) // one short wait for all of it
 		if suits := c.needSuits(ctx, want); suits != nil {
-			if id, ok := c.trySuited(ctx, spot, chatID, pref, suits, by); ok {
+			if id, ok := c.trySuited(ctx, spot, pref, aff, suits, keep, order, by); ok {
 				return id, nil
 			}
 		}
-		if id, ok := c.tryAffinity(ctx, spot, chatID, pref, want, by); ok {
+		if id, ok := c.tryAffinity(ctx, spot, pref, aff, want, keep, by); ok {
 			return id, nil
 		}
 	}
-	return c.acquireInLine(ctx, spot, pref, want, noneErr, wait)
+	return c.acquireInLine(ctx, spot, pref, want, noneErr, wait, order)
 }
 
 // trySuited reserves a ready node that passes suits, the chat's last one first. While all of them are busy it waits
-// until by; with none ready it gives up at once, and any node may answer.
-func (c *Controller) trySuited(ctx context.Context, spot *lineSpot, chatID, pref string, suits func(string) bool, by time.Time) (string, bool) {
-	if id, ok := c.tryAffinity(ctx, spot, chatID, pref, suits, by); ok {
+// until by; with none ready, or only slow ones beside a much faster free node, it gives up at once, and any node may
+// answer.
+func (c *Controller) trySuited(ctx context.Context, spot *lineSpot, pref string, aff chatAff, suits, keep func(string) bool, order func([]string) []string, by time.Time) (string, bool) {
+	if id, ok := c.tryAffinity(ctx, spot, pref, aff, suits, keep, by); ok {
 		return id, true
 	}
 	for {
 		woke := c.nodeWake.wait()
-		ids := slices.DeleteFunc(c.workerNodes(), func(id string) bool { return !suits(id) })
+		ids := slices.DeleteFunc(c.workerNodes(), func(id string) bool { return !suits(id) || !keep(id) })
 		if len(ids) == 0 {
 			return "", false
 		}
+		ids = order(ids)
 		c.wantNodes(spot, ids)
 		for _, id := range ids {
 			if c.takeSlot(spot, id) {
@@ -125,15 +142,9 @@ func (c *Controller) trySuited(ctx context.Context, spot *lineSpot, chatID, pref
 }
 
 // tryAffinity reserves the chat's last node if it is ready with the same
-// model loaded, waiting until by when it is busy and the prompt is big.
-func (c *Controller) tryAffinity(ctx context.Context, spot *lineSpot, chatID, pref string, want func(string) bool, by time.Time) (string, bool) {
-	ch := c.getChat(chatID)
-	if ch == nil {
-		return "", false
-	}
-	ch.mu.Lock()
-	aff := ch.aff
-	ch.mu.Unlock()
+// model loaded, waiting until by when it is busy and the prompt is big. keep
+// says no when a much faster node is free.
+func (c *Controller) tryAffinity(ctx context.Context, spot *lineSpot, pref string, aff chatAff, want, keep func(string) bool, by time.Time) (string, bool) {
 	if aff.node == "" || (want != nil && !want(aff.node)) {
 		return "", false
 	}
@@ -146,7 +157,7 @@ func (c *Controller) tryAffinity(ctx context.Context, spot *lineSpot, chatID, pr
 	}
 	for {
 		woke := c.nodeWake.wait() // the chat's node finishing its call wakes this at once (releaseNode)
-		if !c.affinityReady(aff) {
+		if !c.affinityReady(aff) || !keep(aff.node) {
 			return "", false
 		}
 		c.line.want(spot, []string{aff.node})

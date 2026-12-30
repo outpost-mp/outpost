@@ -1802,12 +1802,13 @@ func (c *Controller) nodeMayBecomeReady(pref string, want func(string) bool) boo
 func (c *Controller) acquireNodeWhere(ctx context.Context, pref string, want func(string) bool, noneErr error, wait time.Duration) (string, error) {
 	spot := c.line.join(lineUser(ctx))
 	defer c.leaveLine(spot)
-	return c.acquireInLine(ctx, spot, pref, want, noneErr, wait)
+	return c.acquireInLine(ctx, spot, pref, want, noneErr, wait, nil)
 }
 
 // acquireInLine is acquireNodeWhere for a call that already has its place in the line (fairline.go). It gives up when
-// the line has not moved for wait, or in any case after lineLongest(wait).
-func (c *Controller) acquireInLine(ctx context.Context, spot *lineSpot, pref string, want func(string) bool, noneErr error, wait time.Duration) (string, error) {
+// the line has not moved for wait, or in any case after lineLongest(wait). order, when given, says which free node is
+// taken first.
+func (c *Controller) acquireInLine(ctx context.Context, spot *lineSpot, pref string, want func(string) bool, noneErr error, wait time.Duration, order func([]string) []string) (string, error) {
 	model, byModel := strings.CutPrefix(pref, chatModelPref)
 	also := want // what is left to ask of a node that has the model
 	if byModel {
@@ -1832,6 +1833,9 @@ func (c *Controller) acquireInLine(ctx context.Context, spot *lineSpot, pref str
 				continue
 			}
 			cands = append(cands, id)
+		}
+		if order != nil {
+			cands = order(cands)
 		}
 		c.wantNodes(spot, cands)
 		for _, id := range cands {
