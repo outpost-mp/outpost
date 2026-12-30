@@ -82,7 +82,8 @@ function chatHelpShow() {
   const actions = [
     ['＋ menu', 'Attach images or documents, turn on Run code, search Artifacts, or start an image or 3D model' + (inProject ? ' (image and 3D are in plain chats)' : '')],
     ['Model cards', 'Choose Auto or one node to answer; Auto loads a model by what the message needs'],
-    ...(inProject ? [['Ask | Task | Research', 'The switch above the box: Ask answers, Task starts a task from the message, Research reads the web and your files for a report']] : []),
+    inProject ? ['Start as a task, Research', 'In the ＋ menu, for one message: a task is planned, built and tested; Research reads the web and your files for a report']
+      : ['Ask | Task | Research', 'The switch above the box: Ask answers, Task starts a task from the message, Research reads the web and your files for a report'],
   ].map((r) => row(`<b>${r[0]}</b>`, r[1])).join('');
   const keys = [
     [key(send), 'send'], [key(nl), 'new line'], [`${key('↑')} in an empty box`, 'bring back your last message'],

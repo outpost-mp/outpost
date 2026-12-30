@@ -307,6 +307,7 @@ function swapHTML(el, html, parts) {
   if (scroll.some((x) => x)) el.querySelectorAll('.table-wrap').forEach((w, i) => { if (scroll[i]) w.scrollLeft = scroll[i]; });
   if (open.length) el.querySelectorAll('details[data-keep]').forEach((d) => { if (open.includes(d.dataset.keep)) d.open = true; });
   focusBack(el, mark);
+  if (el._after) el._after(); // what a caller sets on the new elements, also when the drawing was held back until now
 }
 // Resizable columns: a table with data-resize="<name>" gets a grip on each header's right edge. Widths are kept per
 // browser (localStorage outpost.cols.<name>); double-click a grip to go back to automatic widths.
@@ -785,7 +786,8 @@ $('recovered-banner').addEventListener('click', async (e) => {
 
 // Chats that have only their second copy left (lost_chats.go). Each person is asked about their own.
 let lostAll = false, lostBusy = false;
-const lostLater = () => sessionStorage.getItem('lost-later') || '';
+let lostLaterHere = ''; // for a browser where this tab's storage is blocked or full: renderAll() must not stop here
+const lostLater = () => { try { return lostLaterHere || sessionStorage.getItem('lost-later') || ''; } catch (e) { return lostLaterHere; } };
 function renderLost() {
   const all = (state && state.lost_chats) || [];
   const later = lostLater().split(' ');
@@ -813,7 +815,11 @@ $('lost-banner').addEventListener('click', async (e) => {
   if (!b || lostBusy) return;
   const action = b.dataset.lost, list = (state && state.lost_chats) || [];
   if (action === 'show') { lostAll = !lostAll; renderLost(); return; }
-  if (action === 'later') { sessionStorage.setItem('lost-later', list.map((l) => l.id).join(' ')); renderLost(); return; }
+  if (action === 'later') {
+    lostLaterHere = list.map((l) => l.id).join(' ');
+    try { sessionStorage.setItem('lost-later', lostLaterHere); } catch (x) { /* kept for as long as the page is */ }
+    renderLost(); return;
+  }
   const ids = list.filter((l) => (b.dataset.id ? l.id === b.dataset.id : action === 'delete' || l.restore)).map((l) => l.id);
   if (!ids.length) return;
   if (action === 'delete') {
