@@ -1156,7 +1156,7 @@ func (s *msgSess) answer(r msgRef, text string) {
 // ---- tasks ----
 
 var msgStatusWords = map[string]string{"planning": "planning", "awaiting_answers": "has questions for you", "awaiting_approval": "plan waits for you",
-	"running": "running", "testing": "testing", "building": "building", "fixing": "fixing", "paused_cap": "paused at the spending cap", "done": "done",
+	"running": "running", "testing": "testing", "building": "building", "fixing": "fixing", "paused_cap": "paused", "done": "done",
 	"failed": "failed", "cancelled": "stopped", "interrupted": "interrupted"}
 
 func msgTaskWorks(status string) bool {

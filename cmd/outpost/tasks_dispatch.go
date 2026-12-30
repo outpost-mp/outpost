@@ -94,6 +94,9 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 	t.mu.Lock()
 	t.settleSubtasksLocked() // rows an earlier run left as being written would be passed over below
 	for _, st := range t.Subtasks {
+		if st.Status == "pending" {
+			t.Looked = false // files are about to be written: the screenshots get a new review
+		}
 		if sp, ok := specs[st.ID]; ok && st.RedoNote != "" && st.Status == "pending" {
 			sp.Instructions += "\n\nNote from the user for this redo: " + st.RedoNote
 			specs[st.ID] = sp

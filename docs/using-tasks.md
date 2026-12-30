@@ -160,6 +160,16 @@ Each task is a conversation:
    price for what was sent and what had arrived. Some providers behind OpenRouter keep writing (and
    billing) after a stop, which the estimate does not include. Calls of a task that is still writing hold their estimate under the caps, so calls made side by side cannot pass a cap together; when a cap leaves room for only one of them, the others wait for it rather than pausing the task. Notes sent while it waits at the spending cap reach it the
    same way once the cap is raised.
+
+   **When Claude is unavailable**, the task pauses instead of failing and keeps everything already
+   done. This goes for planning, fix rounds and every other paid call of a task, on OpenRouter too.
+   With **no credit left** (or a spending limit reached at Anthropic or OpenRouter) it waits for you:
+   add credit and press **Resume**. When the service is **not answering** (busy, failing or
+   unreachable) it tries again by itself, after 2 minutes and then less often, up to every 30
+   minutes; **Resume** tries at once. After an answer that broke off part way it waits for your
+   **Resume**, because asking again is paid again. In each case you can instead **Finish with this
+   local planner**. Resume sends only the call that failed. A wrong or revoked key still fails the
+   task: correct it in Settings, then **Try again**.
 5. **The result card** lists the files, the test outcome, and has **Download .zip** and **Show changes** buttons. If the
    plan has a **build command** (for example `sh build.sh`) and **artifact patterns** (for example
    `dist/*`), the build runs on a node that allows commands after the tests pass and its outputs appear on the card.
@@ -926,7 +936,7 @@ itself when the controller returns. Finished subtasks are kept. Work a node was 
 the old controller is cancelled when it reconnects, since nobody is waiting for that result, so
 the resumed task does not queue behind it. If the node does not come back within 10 minutes, the
 task waits for your Resume click. Tasks planned with Claude or OpenRouter, and tasks stopped at the
-spending cap, always wait for your Resume click so a restart never spends money. Turn automatic
+spending cap or because Claude was unavailable, always wait for your Resume click so a restart never spends money. Turn automatic
 resuming off under Settings → Tasks → Running tasks.
 
 ### A project's spending cap

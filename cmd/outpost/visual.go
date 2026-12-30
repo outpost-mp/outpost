@@ -513,8 +513,11 @@ func (c *Controller) visualCheck(ctx context.Context, t *Task) {
 	}
 	c.shotMessage(t, "shots", "What it looks like at desktop (1280 px) and phone (390 px) width.", shots)
 	t.mu.Lock()
-	planner, orModel := t.Planner, t.ORModel
+	planner, orModel, looked := t.Planner, t.ORModel, t.Looked
 	t.mu.Unlock()
+	if looked {
+		return // a run that goes on after a pause or a restart: the review of these files is done and paid for
+	}
 	if err := c.checkPlannerVision(planner, orModel); err != nil {
 		t.logf("info", "Visual review skipped: the planner cannot read images (%v)", err)
 		return
@@ -529,6 +532,7 @@ func (c *Controller) visualCheck(ctx context.Context, t *Task) {
 			return
 		}
 		if len(changed) == 0 {
+			t.setLooked()
 			t.logf("info", "Visual review: %s", note)
 			t.addMsg(TaskMessage{Role: "event", Kind: "event", Text: "Visual review: " + note})
 			return
@@ -546,6 +550,14 @@ func (c *Controller) visualCheck(ctx context.Context, t *Task) {
 		}
 		c.shotMessage(t, "shots", fmt.Sprintf("After visual fix %d.", round), shots)
 	}
+	t.setLooked()
+}
+
+func (t *Task) setLooked() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.Looked = true
+	t.saveLocked()
 }
 
 const visualSystem = `You are the lead engineer checking how a web page that your team just built actually looks. You are given screenshots of each page, a desktop one (1280 px wide) then a phone one (390 px wide), in that order, plus the request and the page source.

@@ -984,6 +984,8 @@ function statusWord(t) {
   if (t.status === 'done' && (t.held || t.needs_you)) return 'Look at the result';
   if (t.status === 'done' && t.test_status === 'failing') return 'Done, tests fail';
   if (t.file_wait) return 'Waiting for another task';
+  if (t.status === 'paused_cap' && t.cap_kind === 'credit') return 'Paused: no credit';
+  if (t.status === 'paused_cap' && t.cap_kind === 'down') return 'Paused: not answering';
   return STATUS_WORDS[t.status] || label(t.status);
 }
 function taskTone(t) {
