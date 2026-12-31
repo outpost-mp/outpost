@@ -35,7 +35,7 @@ const (
 // prRemark is one thing that Outpost found in its own pull request.
 type prRemark struct {
 	File    string `json:"file,omitempty"` // "" when something of the request is missing
-	Kind    string `json:"kind,omitempty"` // remarkNoTest, or "" for a model's
+	Kind    string `json:"kind,omitempty"` // remarkNoTest and the like, or "" for a model's
 	Quote   string `json:"quote"`          // a line of the change, or words of the request
 	Problem string `json:"problem"`
 	State   string `json:"state"`         // remarkOpen, remarkFixed or remarkDismissed
@@ -395,8 +395,6 @@ var asksTest = regexp.MustCompile(`(?im)\b(add|write|include|extend|create)\b[^.
 
 var asksNoTest = regexp.MustCompile(`(?i)\b(no|not|don't|without|never|skip|remove|delete)\b`)
 
-const remarkNoTest = "test" // prRemark.Kind: found by looking at the files, not by a model
-
 // missingTest is the remark that a test was asked for and none of the tests beside the changed code was touched. Local
 // models took a browser script as the answer, also when they were told not to, so no model decides it.
 func missingTest(repo string, files []pullFile, ask string) (prRemark, bool) {
@@ -576,9 +574,11 @@ func (c *Controller) secondReader(t *Task) (node string, release func()) {
 
 // checkRemark looks at one remark a second time. more is what the author says about it, if anything.
 func (c *Controller) checkRemark(ctx context.Context, t *Task, files []pullFile, ask string, r prRemark, more string) (real bool, why string, err error) {
-	if r.Kind == remarkNoTest && more == "" {
-		_, real = missingTest(t.repoDir(), files, ask)
-		return real, "The files of the change were compared with the tests beside them.", nil
+	if r.Kind != "" && more == "" {
+		real = slices.ContainsFunc(lookedUp(t.repoDir(), files, files, ask), func(o prRemark) bool {
+			return o.Kind == r.Kind && o.File == r.File && (o.Kind != remarkNoElement || o.Problem == r.Problem)
+		})
+		return real, "Outpost looked at the files again.", nil
 	}
 	node, release := c.secondReader(t)
 	real, why, err = c.checkRemarkOn(ctx, t, node, files, ask, r, more)
@@ -731,12 +731,9 @@ func (c *Controller) readPull(ctx context.Context, t *Task, files, fresh []pullF
 			}
 		}
 	}
-	found = append(found, lateRefusals(fresh, ask)...)
-	found = append(found, missingElements(t.repoDir(), fresh)...)
-	noTest, asked := missingTest(t.repoDir(), files, ask)
-	if asked {
-		found = append(found, noTest)
-	}
+	facts := lookedUp(t.repoDir(), files, fresh, ask)
+	found = append(found, facts...)
+	asked := slices.ContainsFunc(facts, func(r prRemark) bool { return r.Kind == remarkNoTest })
 	// Is something missing? The whole change, not only what is new, answers that.
 	var names, tests []string
 	for _, f := range files {

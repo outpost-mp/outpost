@@ -105,3 +105,40 @@ func TestLateRefusals(t *testing.T) {
 		}
 	}
 }
+
+// What the files show needs no model, until the fixer says why it left it.
+func TestLookedUpRemarks(t *testing.T) {
+	c := testController(t)
+	c.settings.AgentOff = true
+	c.nodes = map[string]*NodeRec{"n": {ID: "n", LoadPrefs: &ModelLoad{Name: "m", Ctx: 32768}}}
+	c.lives = hbLives(map[string]*Heartbeat{"n": {LoadedModel: "m", InferenceRdy: true}})
+	tk := &Task{ID: "t1", dir: t.TempDir(), Planner: "node:n", Status: "fixing"}
+	tk.repo = t.TempDir()
+	c.tasks["t1"] = tk
+	writeAt(t, filepath.Join(tk.repoDir(), "apply_test.go"), "x")
+	writeAt(t, filepath.Join(tk.repoDir(), "page.js"), "id=known-one")
+	asked := 0
+	c.inferStub = func(_ context.Context, _ string, _ InferenceSpec) (*InferenceOutput, error) {
+		asked++
+		return &InferenceOutput{Text: `{"why":"in memory only","real":false}`}, nil
+	}
+	const ask = "Refuse it, and the project stays as it was. Add a test."
+	late := pullFile{Path: "apply.go", Text: "@@ -1 +1 @@\n func f(p *P) error {\n \tp.A = 1\n+\treturn errors.New(\"no\")\n"}
+	page := pullFile{Path: "e2e/b.py", Text: "@@ -1 +1 @@\n+click('#known-one'); click('#made-up')\n"}
+	list := lookedUp(tk.repoDir(), []pullFile{late, page}, []pullFile{late, page}, ask)
+	if len(list) != 3 {
+		t.Fatalf("%+v", list)
+	}
+	for _, r := range list {
+		if real, _, err := c.checkRemark(t.Context(), tk, []pullFile{late, page}, ask, r, ""); !real || err != nil || asked != 0 {
+			t.Errorf("%s: %v %v, %d asked", r.Kind, real, err, asked)
+		}
+		fixed := []pullFile{{Path: "apply_test.go", Text: "+x"}, {Path: "apply.go", Text: "+y"}}
+		if real, _, _ := c.checkRemark(t.Context(), tk, fixed, ask, r, ""); real || asked != 0 {
+			t.Errorf("%s stays after the fix", r.Kind)
+		}
+	}
+	if real, _, err := c.checkRemark(t.Context(), tk, []pullFile{late, page}, ask, list[0], "It is a new object."); real || err != nil || asked != 1 {
+		t.Errorf("the fixer's reasons: %v %v, %d asked", real, err, asked)
+	}
+}

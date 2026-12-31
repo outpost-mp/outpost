@@ -305,11 +305,16 @@ func TestDownloadPiecesStopBeforeTheDiskIsFull(t *testing.T) {
 		return 0
 	}
 	s := newRangeSource(t, data, func(n int, w http.ResponseWriter, r *http.Request) bool {
-		wait := 30 * time.Millisecond // the room is looked at 50 times a second
-		if n > 3 {
-			wait = 500 * time.Millisecond // the last pieces are still on the way when it is
+		var from int64
+		fmt.Sscanf(r.Header.Get("Range"), "bytes=%d-", &from)
+		if from >= 3*rangeChunk { // the last pieces come when the first ones are on the disk, however slow that is
+			for end := time.Now().Add(testPatience); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+				if st, err := os.Stat(dst + ".part"); err != nil || st.Size() > rangeChunk {
+					break
+				}
+			}
 		}
-		time.Sleep(wait)
+		time.Sleep(30 * time.Millisecond) // the room is looked at 50 times a second
 		return false
 	})
 	_, err := downloadResumable(context.Background(), s.Client(), s.URL, "", dst, int64(len(data)), func(int64) {})

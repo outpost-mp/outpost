@@ -35,6 +35,22 @@ var (
 
 var inTestDir = regexp.MustCompile(`(?i)(^|/)(tests?|testing|e2e|specs?|fixtures)/`)
 
+// What Outpost finds by looking at the files, prRemark.Kind. A local model talked itself out of right ones ("in memory only"),
+// so they stand while the files say so. When the fixer changes nothing, a model reads its reasons.
+const (
+	remarkNoTest    = "test"
+	remarkNoElement = "element"
+	remarkLate      = "late"
+)
+
+func lookedUp(repo string, files, fresh []pullFile, ask string) []prRemark {
+	list := append(lateRefusals(fresh, ask), missingElements(repo, fresh)...)
+	if r, ok := missingTest(repo, files, ask); ok {
+		list = append(list, r)
+	}
+	return list
+}
+
 // newName is a name in the change that the repository has nowhere else.
 type newName struct {
 	File, Name, Line string
@@ -153,7 +169,7 @@ func missingElements(repo string, files []pullFile) []prRemark {
 						continue
 					}
 					names = append(names, m[1])
-					found = append(found, prRemark{File: f.Path, Quote: clip(plainLine(l), 300), State: remarkOpen,
+					found = append(found, prRemark{Kind: remarkNoElement, File: f.Path, Quote: clip(plainLine(l), 300), State: remarkOpen,
 						Problem: fmt.Sprintf("The test looks for %q, and no page or program file of the repository has that name, so the test can only fail. Search for what the element is really called.", m[1])})
 				}
 			}
@@ -241,7 +257,7 @@ func lateRefusals(files []pullFile, ask string) []prRemark {
 				continue
 			}
 			slices.Reverse(set)
-			out = append(out, prRemark{File: f.Path, Quote: clip(plainLine(l), 300), State: remarkOpen,
+			out = append(out, prRemark{Kind: remarkLate, File: f.Path, Quote: clip(plainLine(l), 300), State: remarkOpen,
 				Problem: "This refusal comes after the same function may have set " + fewOf(set) + ". Those stay changed in memory when it refuses, also when nothing is saved, and the request says that it must stay as it was. The check belongs before anything is set."})
 			break // one for a file: moving the check settles them together
 		}
