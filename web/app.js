@@ -919,13 +919,19 @@ function announceTaskChanges() {
   lastStatuses = now;
 }
 // A page left open across an update keeps running the old interface: only the tab that pressed
-// Update reloads itself. Every page remembers the version it loaded with and reloads once the
-// controller reports another, as soon as nothing is being typed, unsaved or open in a dialog.
-let bootVersion = '';
+// Update reloads itself. Every page knows the version its files came from and reloads once the
+// controller reports another, as soon as nothing is being typed, unsaved or open in a dialog. Until
+// then a bar says so: an old page lacks what the new version shows, and nothing else would tell.
+// static.go writes the version into index.html. The first state read is no substitute: a browser that
+// restores a tab from its cache runs old files and reads the new controller's version first.
+let bootVersion = ((document.querySelector('meta[name="outpost-version"]') || {}).content || '').replace('OUTPOST_VERSION', '');
 function versionWatch() {
   if (!state || !state.version) return;
-  if (!bootVersion) { bootVersion = state.version; return; }
-  if (state.version === bootVersion) return;
+  if (!bootVersion) bootVersion = state.version;
+  const stale = state.version !== bootVersion;
+  $('stale-banner').classList.toggle('hidden', !stale);
+  if (!stale) return;
+  $('stale-banner').firstElementChild.textContent = `The controller now runs v${state.version}, and this page is from v${bootVersion}. Copy anything you have not sent, then reload.`;
   const el = document.activeElement;
   const typing = el && /^(TEXTAREA|INPUT)$/.test(el.tagName) && el.type !== 'checkbox' && el.value;
   // A picture prompt stays in its box when it was sent, and counts only while no picture of the list was made from it.
@@ -934,9 +940,11 @@ function versionWatch() {
   const unsent = (doc) => { try { return [...doc.querySelectorAll('#chat-text, #chat-edit-text, #tm-text, #nt-text, .mem-sug-input, #img-prompt, #cad-prompt, #cad-ask-text, #sh-paste-text, #np-goal')].some((t) => t.value && t.value.trim() && !drawn(t)) || !!doc.querySelector('#chat-imgs > *, #tm-imgs > *'); } catch (_) { return true; } };
   const frames = [...document.querySelectorAll('iframe:not([sandbox])')].some((f) => { try { return f.contentDocument && unsent(f.contentDocument); } catch (_) { return false; } });
   if (typing || unsent(document) || frames || Guard.pending() || document.querySelector('.overlay:not(.hidden)')) return;
-  bootVersion = state.version;
+  // Once per version: a reload that brought the old files again must not repeat for ever.
+  try { if (sessionStorage.getItem('reloadedFor') === state.version) return; sessionStorage.setItem('reloadedFor', state.version); } catch (_) {}
   location.reload();
 }
+$('stale-banner').querySelector('button').onclick = () => location.reload();
 function renderAll() {
   versionWatch();
   announceTaskChanges();
