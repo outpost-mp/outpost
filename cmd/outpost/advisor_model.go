@@ -72,12 +72,6 @@ func advisorPaid(choice string) bool {
 	return strings.HasPrefix(choice, advisorClaude) || strings.HasPrefix(choice, advisorOR)
 }
 
-func (c *Controller) advisorChoice() string {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.settings.Advisor
-}
-
 // advisorFor is who is asked about an answer that writer wrote: the chosen advisor, or under Auto the model
 // picked for it. "" when Auto finds none.
 func (c *Controller) advisorFor(writer string) string {
