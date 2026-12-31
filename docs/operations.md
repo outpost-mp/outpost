@@ -565,7 +565,7 @@ Whoever has the bot's token can read and write as the bot, so revoke it at @BotF
 addresses in an answer. The **Open in Outpost** button appears only when *Address used in links* is filled in, because the button gives that address to Telegram.
 Local-only mode stops the bot. Links, codes and their use are in the audit log (`messaging.link`, `task.approve` "from Telegram: …").
 
-**Untested:** the real Telegram servers and apps; everything was tried against a stand-in.
+**Tested:** connecting and basic use with the real Telegram. Everything else was tried against a stand-in only.
 
 ## Discord
 
@@ -595,7 +595,7 @@ what ends a link are as under [Telegram](#telegram); both can be connected at on
 **Know before you connect it.** The same text passes through Discord's servers and stays in that chat, and messages to bots are not end-to-end
 encrypted.
 
-**Untested:** the real Discord servers and apps; everything was tried against a stand-in.
+**Tested:** connecting and basic use with the real Discord. Everything else was tried against a stand-in only.
 
 ## Where things live
 
