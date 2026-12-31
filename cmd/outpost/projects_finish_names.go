@@ -24,7 +24,7 @@ Compare the new name with them: does it start with the same kind of group, is it
 
 ` + reviewRules + `
 
-Answer with JSON only. In "notes" say for each new name who defines it and how the names beside it are built, in at most 200 words. Then the names that are most likely wrong: {"notes":"...","findings":[{"file":"path","line":"the line that uses it, copied exactly","problem":"why the name is likely wrong, and what it is likely called"}]}
+Answer with JSON only. In "notes" say for each new name who defines it and how the names beside it are built, in at most 200 words. Then the names that are most likely wrong: {"notes":"...","findings":[{"file":"path","line":"the line that uses it, copied exactly","problem":"why the name is likely wrong, without a guess at the right one"}]}
 When none is: {"notes":"...","findings":[]}`
 
 var (

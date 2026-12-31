@@ -725,7 +725,8 @@ func (c *Controller) readPull(ctx context.Context, t *Task, files, fresh []pullF
 		for i := range found[from:] { // the second look and the fixer see what it was compared with
 			for _, n := range names {
 				if r := &found[from+i]; strings.Contains(r.Quote, n.Name) {
-					r.Problem += " Used in the same place elsewhere: " + clip(strings.Join(n.Like, ", "), 500)
+					r.Problem += " Used in the same place elsewhere: " + clip(strings.Join(n.Like, ", "), 500) +
+						". Take the right name from where it is defined or documented; another guess is as likely to be wrong."
 				}
 			}
 		}
