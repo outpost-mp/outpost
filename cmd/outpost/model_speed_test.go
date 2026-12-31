@@ -27,7 +27,7 @@ func TestMeterCountsAndKeepsTheEgressWarning(t *testing.T) {
 		t.Fatalf("warning not kept: %q", note.shown())
 	}
 	d.at = time.Now().Add(-4 * time.Second)
-	if s := d.speed(); s < 200 || s > 260 {
+	if s, ok := d.speed(); !ok || s < 200 || s > 260 {
 		t.Fatalf("speed %d, want about 250 B/s", s)
 	}
 	note.see(&http.Response{StatusCode: http.StatusPaymentRequired, Header: http.Header{}})

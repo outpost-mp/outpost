@@ -397,9 +397,9 @@ type ModelRec struct {
 	TierGuess  string      `json:"tier_guess,omitempty"` // filled in for the UI
 	Shape      *ModelShape `json:"shape,omitempty"`      // from the GGUF header, for the context-size estimate
 	Check      *ModelCheck `json:"check,omitempty"`      // the last background check of its files (model_check.go)
+	meter      *dlMeter    // of the running download (model_speed.go)
 	// Format is "" (GGUF files, run by llama.cpp) or "hf" (a Hugging Face folder: config, tokenizer,
 	// safetensors), which only a node with vLLM installed can load (controller_vllm.go).
-	meter    *dlMeter // of the running download (model_speed.go)
 	Format   string   `json:"format,omitempty"`
 	MaxCtx   int      `json:"max_ctx,omitempty"`  // folder models: the longest context the model's config allows; a load never asks vLLM for more
 	Sampling *Sampler `json:"sampling,omitempty"` // admin-set sampler defaults for this model (model_sampler.go)
@@ -782,7 +782,7 @@ func (c *Controller) downloadModel(ctx context.Context, m *ModelRec, gen int) {
 	c.mu.Lock()
 	urlSrc, urls, allowLocal, wantOne := m.Source == "url", append([]string{}, m.SourceURLs...), m.AllowLocal, m.WantSHA
 	note := &c.hfNote
-	if urlSrc {
+	if urlSrc || c.settings.ModelSource != "" { // a mirror's answers say nothing about the Hugging Face account
 		note = nil
 	}
 	m.meter = newDLMeter(note)
@@ -900,7 +900,7 @@ func (c *Controller) downloadModel(ctx context.Context, m *ModelRec, gen int) {
 			return
 		}
 		resp.Body.Close()
-		if !urlSrc {
+		if !urlSrc && base == hfBase() {
 			c.hfNote.see(resp)
 			if resp.StatusCode == http.StatusPaymentRequired {
 				fail(errors.New(hfLimitSpent))

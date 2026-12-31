@@ -47,7 +47,7 @@ function setLibSort(key, desc) {
 
 function libRow(m, holders) {
       const pct = m.bytes_total ? 100 * m.bytes_done / m.bytes_total : 0;
-      const status = m.status === 'downloading' ? `<div class="prog"><span>downloading to ${m.share ? 'network folder' : 'controller'} ${bytes(m.bytes_done)} of ${bytes(m.bytes_total)}${(models.speeds || {})[m.name] ? ` · ${bytes(models.speeds[m.name])}/s` : ''}</span>${bar(pct, 'good')}</div>`
+      const status = m.status === 'downloading' ? `<div class="prog"><span>downloading to ${m.share ? 'network folder' : 'controller'} ${bytes(m.bytes_done)} of ${bytes(m.bytes_total)}${(models.speeds || {})[m.name] !== undefined ? ` · ${bytes(models.speeds[m.name])}/s` : ''}</span>${bar(pct, 'good')}</div>`
         : m.status === 'paused' ? `<div class="prog"><span>${pill('paused', 'paused')} at ${bytes(m.bytes_done)} of ${bytes(m.bytes_total)}</span>${bar(pct, 'good')}${m.error ? `<span class="muted">${esc(m.error)}</span>` : ''}</div>`
         : m.status === 'uploading' && m.source === 'disk' ? pill('loading', 'checking files')
         : m.status === 'uploading' && m.source === 'share' ? `<div class="prog"><span>${pill('loading', 'checking files')} ${m.hashing && m.bytes_done ? bytes(m.bytes_done) + ' of ' + bytes(m.bytes_total) : '<span class="muted">waiting for its turn</span>'}</span>${bar(pct, 'good')}</div>`
@@ -146,9 +146,10 @@ function renderModelStores() {
   if (libSpeedsOf !== models) { libSpeedsOf = models; libSpeeds = going.length ? [...libSpeeds, speed].slice(-32) : []; }
   if (going.length) {
     const left = going.reduce((n, m) => n + Math.max(0, (m.bytes_total || 0) - (m.bytes_done || 0)), 0), max = Math.max(1, ...libSpeeds);
+    const measured = going.some((m) => (models.speeds || {})[m.name] !== undefined);
     const mins = speed ? Math.ceil(left / speed / 60) : 0;
     const eta = !mins ? '' : ` · about ${mins < 90 ? `${mins} min` : mins < 2880 ? `${Math.round(mins / 60)} h` : `${Math.round(mins / 1440)} days`}`;
-    lines.push(`<div class="stline"><b>Downloading ${going.length}</b><span class="dlspeed"><span class="dlbars" aria-hidden="true">${libSpeeds.map((v) => `<i class="h${Math.max(1, Math.round(9 * v / max))}"></i>`).join('')}</span><b>${speed ? `${bytes(speed)}/s` : 'measuring…'}</b></span><span class="muted">${bytes(left)} left${eta}</span></div>`);
+    lines.push(`<div class="stline"><b>Downloading ${going.length}</b><span class="dlspeed"><span class="dlbars" aria-hidden="true">${libSpeeds.map((v) => `<i class="h${Math.max(1, Math.round(9 * v / max))}"></i>`).join('')}</span><b>${measured ? `${bytes(speed)}/s` : 'measuring…'}</b></span><span class="muted">${bytes(left)} left${eta}</span></div>`);
   }
   if (models.hf_note) lines.push(`<div class="stnote st-warn">${esc(models.hf_note)}</div>`);
   setHTML('models-storage', lines.length ? `<div class="card stbox">${lines.join('')}</div>` : '');

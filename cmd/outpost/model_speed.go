@@ -22,12 +22,15 @@ type dlMeter struct {
 	at   time.Time
 	last int64
 	rate float64
+
+	measured bool
 }
 
 func newDLMeter(note *hfNote) *dlMeter { return &dlMeter{note: note, at: time.Now()} }
 
 // speed is bytes a second, measured over at least two seconds, so that two people looking do not disturb it.
-func (d *dlMeter) speed() int64 {
+// ok is false until the first two seconds have passed: a speed of 0 after that is a download that stands still.
+func (d *dlMeter) speed() (bps int64, ok bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if t := time.Since(d.at); t >= 2*time.Second {
@@ -36,9 +39,9 @@ func (d *dlMeter) speed() int64 {
 		if d.rate > 0 && t < 30*time.Second {
 			now = (d.rate + now) / 2
 		}
-		d.rate, d.last, d.at = now, got, time.Now()
+		d.rate, d.last, d.at, d.measured = now, got, time.Now(), true
 	}
-	return int64(d.rate)
+	return int64(d.rate), d.measured
 }
 
 type meterKey struct{}
