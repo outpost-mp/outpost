@@ -24,6 +24,7 @@ type finishHub struct {
 	strict   bool              // a branch must have all of its base
 	comments string            // JSON list of line comments
 	reviews  string            // JSON list of reviews
+	running  bool              // every check is
 	refuse   int               // merges to refuse first
 	faults   int               // merges and new pull requests to answer with a server error first
 	broken   string            // the commit whose checks cannot be read
@@ -133,6 +134,9 @@ func (h *finishHub) serve(w http.ResponseWriter, r *http.Request) {
 	case strings.HasSuffix(p, "/check-runs"):
 		sha := strings.Split(p, "/")[2]
 		c, known := h.checks[sha]
+		if h.running {
+			c, known = "", true
+		}
 		if sha == h.broken {
 			w.WriteHeader(502)
 			return
@@ -255,6 +259,9 @@ func TestFinishIsOffUnlessTheOwnerTurnedItOn(t *testing.T) {
 
 // Everything that has to keep a pull request for a person.
 func TestFinishHolds(t *testing.T) {
+	wait := ciNoChecks
+	ciNoChecks = 20 * time.Millisecond
+	t.Cleanup(func() { ciNoChecks = wait })
 	c, p, h := finishFixture(t)
 	red := func(tk *Task) { h.checks[gitT(t, h.bare, "rev-parse", tk.GitBranch)] = "cancelled" }
 	for i, x := range []struct {
@@ -283,21 +290,19 @@ func TestFinishHolds(t *testing.T) {
 		{name: "draft or rule", want: "a rule of the repository", after: func(*Task) { h.state = "blocked" }},
 	} {
 		t.Run(x.name, func(t *testing.T) {
-			ciNoChecks = 20 * time.Millisecond
 			h.set(func() { h.comments, h.reviews, h.state, h.checks = "", "", "", map[string]string{} })
 			tk := finishedTask(t, c, p, fmt.Sprintf("task_%06d", i), firstNonEmpty(x.file, fmt.Sprintf("f%d.txt", i)))
 			if x.before != nil {
 				x.before(tk)
 			}
-			was := ciPoll
-			ciPoll = 300 * time.Millisecond // time for after
+			h.set(func() { h.running = true }) // time for after
 			c.exportRound(tk, p)
-			if x.after != nil {
-				h.set(func() { x.after(tk) })
-			}
-			ciPoll = was
+			h.set(func() {
+				if h.running = false; x.after != nil {
+					x.after(tk)
+				}
+			})
 			waitEvent(t, tk, "Not merged: ")
-			ciNoChecks = 5 * time.Minute
 			if !hasEvent(tk, x.want) || tk.FinishStopped == "" {
 				t.Errorf("want %q:\n%s", x.want, taskEvents(tk))
 			}
