@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -393,5 +394,139 @@ func TestCIMoreNeedsTheCheckedFiles(t *testing.T) {
 	time.Sleep(300 * time.Millisecond)
 	if v, _ := ciWatching.Load(task.ID); v != "newer" {
 		t.Fatalf("watching %v", v)
+	}
+}
+
+// An attempt that changes nothing is followed by the next one, which is told about it, up to the limit.
+func TestCIFixGoesOnAfterAnAttemptThatChangedNothing(t *testing.T) {
+	c := chatController(t)
+	c.projects, c.tasks = map[string]*Project{}, map[string]*Task{}
+	enc, _ := c.encrypt("tok")
+	p := &Project{ID: "p1", Name: "demo", GitURL: "https://github.com/o/r.git", GitTokenEnc: enc, CIFixLimit: 3, slot: make(chan struct{}, 1), dir: t.TempDir()}
+	c.projects[p.ID] = p
+	os.MkdirAll(p.repoDir(), 0o755)
+	os.WriteFile(filepath.Join(p.repoDir(), "a.go"), []byte("package a\n\nfunc unused() {}\n"), 0o644)
+	git := func(args ...string) string {
+		cmd := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@example.local"}, args...)...)
+		cmd.Dir = p.repoDir()
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%v %s", err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	git("init", "-q")
+	git("add", "-A")
+	git("commit", "-q", "-m", "x")
+	sha := git("rev-parse", "HEAD")
+	var mu sync.Mutex
+	var prompts []string
+	c.inferStub = func(_ context.Context, _ string, spec InferenceSpec) (*InferenceOutput, error) {
+		b, _ := json.Marshal(spec)
+		mu.Lock()
+		prompts = append(prompts, string(b))
+		mu.Unlock()
+		return &InferenceOutput{Text: "I found nothing to change."}, nil
+	}
+	task := &Task{ID: "t1", dir: t.TempDir(), repo: p.repoDir(), ProjectID: p.ID, Round: 1, Planner: "node:n", Plan: &Plan{Title: "x"}, Status: "done"}
+	c.tasks[task.ID] = task
+	c.ciFailed(task, p, sha, 1, "staticcheck", "a.go:3:6: func unused is unused (U1000)", nil, func(string, string, ...any) {})
+	eventually(t, "the fixing stops", func() bool {
+		task.mu.Lock()
+		defer task.mu.Unlock()
+		return task.CIStopped == sha
+	})
+	stopTaskAndWait(task)
+	task.mu.Lock()
+	n, tried := task.CIFixes, len(task.CITried)
+	task.mu.Unlock()
+	if n != 3 || tried != 3 {
+		t.Fatalf("%d attempts, %d remembered", n, tried)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	last := prompts[len(prompts)-1]
+	for _, want := range []string{"Earlier fix rounds", "attempt 1 changed nothing", "3\\tfunc unused() {}", "meant to be used"} {
+		if !strings.Contains(last, want) {
+			t.Errorf("the last prompt lacks %q:\n%s", want, last)
+		}
+	}
+}
+
+func TestCIPlacesAndOwnChange(t *testing.T) {
+	files := []string{"cmd/app/a.go", "cmd/app/sub/a.go", "web/x.js", "t.py"}
+	got := ciPlacesIn("##[error]/home/runner/work/r/r/cmd/app/a.go:90:6: unused\nweb/x.js(12,3): error\n  File \"/tmp/w/t.py\", line 7\nother.go:3\na.go:500: which one?", files)
+	if want := []ciPlace{{"cmd/app/a.go", 90}, {"web/x.js", 12}, {"t.py", 7}}; !slices.Equal(got, want) {
+		t.Fatalf("places = %v", got)
+	}
+	c, p, _ := ciProject(t)
+	p.dir = t.TempDir()
+	os.MkdirAll(p.repoDir(), 0o755)
+	git := func(args ...string) {
+		cmd := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@example.local"}, args...)...)
+		cmd.Dir = p.repoDir()
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%v %s", err, out)
+		}
+	}
+	write := func(name, text string) { os.WriteFile(filepath.Join(p.repoDir(), name), []byte(text), 0o644) }
+	git("init", "-q")
+	write("a.txt", "one\n")
+	write(".outpostignore", "hidden.txt\n")
+	git("add", "-A")
+	git("commit", "-q", "-m", "x")
+	git("update-ref", "refs/remotes/origin/main", "HEAD")
+	write("a.txt", "two\n")
+	write("hidden.txt", "private\n")
+	git("add", "-A", "-f")
+	git("commit", "-q", "-m", "y")
+	task := &Task{ID: "t1", dir: t.TempDir(), repo: p.repoDir(), ProjectID: p.ID, GitBase: "main"}
+	brief := c.ciBrief(context.Background(), p, task, "a.txt:1: wrong", 20000)
+	if !strings.Contains(brief, "+two") || !strings.Contains(brief, "1\ttwo") || strings.Contains(brief, "private") {
+		t.Fatalf("brief:\n%s", brief)
+	}
+}
+
+// A task that an earlier version left without a way on gets the button.
+func TestCIOffersStuckTask(t *testing.T) {
+	c, p, _ := ciProject(t)
+	p.dir = t.TempDir()
+	os.MkdirAll(p.repoDir(), 0o755)
+	os.WriteFile(filepath.Join(p.repoDir(), "a.txt"), []byte("x\n"), 0o644)
+	git := func(args ...string) string {
+		cmd := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@example.local", "-c", "core.autocrlf=false"}, args...)...)
+		cmd.Dir = p.repoDir()
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%v %s", err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	git("init", "-q")
+	git("add", "-A")
+	git("commit", "-q", "-m", "x")
+	sha := git("rev-parse", "HEAD")
+	task := &Task{ID: "t1", dir: t.TempDir(), repo: p.repoDir(), ProjectID: p.ID, Round: 1, CIRound: 1, CIFixes: 1, Status: "done", GitBranch: "outpost-x",
+		Messages: []TaskMessage{{Kind: "event", Text: "CI fix failed: the fix round ended before changing a file"}}}
+	// A task with a branch of its own works in a worktree named after it, and is read through that record (taskGit).
+	tree := filepath.Join(t.TempDir(), "t1")
+	git("worktree", "add", "-q", "-b", "outpost-x", tree)
+	task.repo = tree
+	c.offerStuckCI(context.Background(), task)
+	if task.CIStopped != sha || task.Messages[len(task.Messages)-1].CIMore != sha {
+		t.Fatalf("stopped %q: %+v", task.CIStopped, task.Messages)
+	}
+	// Checks that passed after a fix leave no button.
+	passed := &Task{ID: "t2", dir: t.TempDir(), repo: p.repoDir(), ProjectID: p.ID, Round: 1, CIRound: 1, CIFixes: 1, Status: "done", GitBranch: "outpost-y",
+		Messages: []TaskMessage{{Kind: "event", Text: "CI fix failed: x"}, {Kind: "event", Text: "CI: the checks on abc passed."}}}
+	c.offerStuckCI(context.Background(), passed)
+	shared := &Task{ID: "t1", dir: t.TempDir(), repo: p.repoDir(), ProjectID: p.ID, Round: 1, CIRound: 1, CIFixes: 1, Status: "done",
+		Messages: []TaskMessage{{Kind: "event", Text: "CI fix failed: x"}}}
+	c.offerStuckCI(context.Background(), shared)
+	if shared.CIStopped != "" {
+		t.Fatal("a button on a shared branch, whose newest commit may be another task's")
+	}
+	if passed.CIStopped != "" {
+		t.Fatal("a button after checks that passed")
 	}
 }

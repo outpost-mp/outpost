@@ -407,6 +407,8 @@ func (c *Controller) baseGaveUp(t *Task, round int, b *baseWatch, why string) {
 	c.notifyTask(t, "failed", msg)
 }
 
+const baseFixTries = 3 // of one repair, while the model ends without a change
+
 // baseFixRun is one repair: the branch starts over from the newest base branch, then it is a fix like any other, which
 // is tested, pushed and gets a pull request.
 func (c *Controller) baseFixRun(ctx context.Context, t *Task, p *Project, b baseWatch, round int, plan *Plan, names, text, asked string) {
@@ -465,7 +467,21 @@ func (c *Controller) baseFixRun(ctx context.Context, t *Task, p *Project, b base
 		"The checks failed on the branch %s after this task's change was merged into it. The files are those of the newest %s, with the change in them. "+
 		"Find out what the merged change broke there and fix that, with as small a change as you can; do not take a check away or make it weaker.",
 		text, clipText(change, 2500), clipText(asked, 800), b.Branch, b.Branch)
-	changed, err := c.fixOnce(ctx, t, plan, "checks on "+b.Branch+": "+names, out, nil, 0)
+	brief := c.ciBrief(ctx, p, t, text, min(24000, max(2000, c.plannerBudget(t)/3)))
+	defer t.setFixAid(fixAid{})
+	var changed []string
+	var err error
+	var tried []string
+	for try := range baseFixTries { // a model that got nowhere is asked again, the other way
+		t.setFixAid(fixAid{brief: brief, plain: try%2 == 1})
+		changed, err = c.fixOnce(ctx, t, plan, "checks on "+b.Branch+": "+names, out, tried, try)
+		if !errors.Is(err, errFixUnfinished) || ctx.Err() != nil {
+			break
+		}
+		tried = append(tried, fmt.Sprintf("attempt %d changed nothing: it was stopped or cut off first. Change the file early", try+1))
+		t.logf("warn", "Repairing %s: %v; trying again.", b.Branch, err)
+	}
+	t.setFixAid(fixAid{})
 	switch {
 	case errors.Is(err, errCancelled) || ctx.Err() != nil:
 		return

@@ -968,10 +968,14 @@ commit with no checks at all is dropped after 5 minutes. Events in the thread sa
 passed, and when they failed. When a check fails, the task goes on fixing until the checks pass, up to **10 fix attempts per request**: the planner reads
 the failing logs (the end of each, GitHub Actions job logs where they can be read), fixes the files, the tests run again,
 and the result is committed and pushed, which starts a new watch. The number is **Project settings → Checks → Fix attempts
-after failed CI checks** (1 to 50). Each attempt with a paid planner costs money, and the spending caps still apply. If the planner finds
-nothing to change, the check may have failed at random: with GitHub Actions the failed jobs are then run again, which
-counts as an attempt (the token needs *Actions* read and write). When the fixing stops, the thread says why and offers
-**Try again**, which gives a fresh set of attempts, and **Change the limit**. A follow-up also starts a fresh count. Checks that were cancelled count as neither passed nor failed: the thread
+after failed CI checks** (1 to 50). Each attempt with a paid planner costs money, and the spending caps still apply. Besides the logs, a fix reads the code around the lines
+the checks name and the task's own change, and for something reported as unused it first asks whether it was meant to be
+used. Each attempt is told what the earlier ones did. An attempt that ends without a change counts, and the next one
+follows: after one that was stopped or cut off it answers in one request without tools. If the planner finds
+nothing to change, the check may have failed at random: with GitHub Actions the failed jobs are first run again (the
+token needs *Actions* read and write). When the fixing stops, the thread says why and offers **Try again**, which gives a
+fresh set of attempts, and **Change the limit**. A follow-up also starts a fresh count. A lint step of the repository can
+be run before the push by naming it as the project's **format or lint check** (project settings). Checks that were cancelled count as neither passed nor failed: the thread
 names them and the watch ends. A saved task that runs next, triggers and the project chat follow the end of the request itself, not the end of a CI fix, with one exception: when the next saved task did not start only because the tests failed, it starts once a CI fix makes them pass. The fix is skipped if you started a follow-up or the branch moved on. The
 watch is noted on the controller, so it carries on after a restart. On GitLab a job that may fail does not count, nor one that waits for a person to start it. The logs of failed jobs come from GitHub Actions, GitLab and Gitea 1.25 or newer; from Forgejo and older Gitea the fix gets only the check's name and its one-line description. Not used for projects without a token, or on servers whose checks Outpost does not follow ([table](#git-servers)).
 

@@ -983,7 +983,18 @@ func (c *Controller) reviewRun(ctx context.Context, t *Task, p *Project, sha str
 	t.FixNote, t.mayChangeNothing = "", true
 	t.CIBack = nil // the fixer writes as it goes: from here on a pause holds the task like any other, and what it wrote is tested and pushed
 	t.mu.Unlock()
-	changed, err := c.fixOnce(ctx, t, plan, "none: this is a review of the change, its tests passed", remarksToFix(open), nil, rv.Fixes-1)
+	defer t.setFixAid(fixAid{})
+	var changed, tried []string
+	for try := range baseFixTries { // a model that got nowhere is asked again, the other way
+		t.setFixAid(fixAid{plain: try%2 == 1})
+		changed, err = c.fixOnce(ctx, t, plan, "none: this is a review of the change, its tests passed", remarksToFix(open), tried, rv.Fixes-1+try)
+		if !errors.Is(err, errFixUnfinished) || ctx.Err() != nil {
+			break
+		}
+		tried = append(tried, fmt.Sprintf("attempt %d changed nothing: it was stopped or cut off first. Change the file early", try+1))
+		t.logf("warn", "Fixing what the review found: %v; trying again.", err)
+	}
+	t.setFixAid(fixAid{})
 	t.mu.Lock()
 	said := t.FixNote
 	t.FixNote, t.mayChangeNothing = "", false
