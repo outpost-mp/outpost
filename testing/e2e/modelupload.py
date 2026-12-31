@@ -91,13 +91,11 @@ async def main():
             case_collision_dir = tempfile.mkdtemp()
             fake(case_collision_dir + "/TestModel.gguf", 1 << 20)
             fake(case_collision_dir + "/testmodel.gguf", 1 << 20)
-            model_json_content = '{"name": "case-collision-test", "files": ["TestModel.gguf", "testmodel.gguf"]}'
-            with open(case_collision_dir + "/model.json", "w") as f:
-                f.write(model_json_content)
+            # Both names go up together: the controller needs the pair to see the collision.
             
             # Upload the case-colliding model
             await pg.click("#madd-t-up")
-            await pg.set_input_files("#up-files", case_collision_dir + "/TestModel.gguf")
+            await pg.set_input_files("#up-files", [case_collision_dir + "/TestModel.gguf", case_collision_dir + "/testmodel.gguf"])
             await pg.click("#up-start")
             # Wait for error response
             await pg.wait_for_selector("#up-status >> text=case-colliding", timeout=20000)
