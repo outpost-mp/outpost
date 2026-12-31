@@ -239,6 +239,9 @@ func (c *Controller) msgTell(l msgLink, o msgOut) {
 
 type msgUserKey struct{}
 
+// msgViaKey names the app a request made by msgCall came from.
+type msgViaKey struct{}
+
 // inAppUserLocked is the active account a request made by msgCall is for. The key is this file's own, so nothing that
 // comes over the network can carry it. c.mu must be held.
 func (c *Controller) inAppUserLocked(r *http.Request) *User {
@@ -258,7 +261,7 @@ func (s *msgSess) msgCall(method, path string, body, out any) (int, string) {
 	})
 	b, _ := json.Marshal(body)
 	req := httptest.NewRequest(method, path, bytes.NewReader(b))
-	req = req.WithContext(context.WithValue(context.Background(), msgUserKey{}, s.u.ID))
+	req = req.WithContext(context.WithValue(context.WithValue(context.Background(), msgUserKey{}, s.u.ID), msgViaKey{}, s.link.App))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 	m.mux.ServeHTTP(rec, req)
@@ -311,7 +314,8 @@ func (c *Controller) openBtn(page string) []msgBtn {
 // msgClusterEvents go to every linked admin. Other events without a task belong to one person.
 var msgClusterEvents = map[string]bool{"node_offline": true, "backup_failed": true, "disk_low": true, "update_failed": true, "model_failed": true}
 
-// msgAlert sends a notification to the people it is for (deliverNotificationTo has checked that the event is on).
+// msgAlert sends a notification to the people it is for (deliverNotificationTo has checked that the event is on) and
+// who want it on their phone (msgWanted).
 func (c *Controller) msgAlert(owner, event, title, text, taskID, page string) {
 	m := &c.msgr
 	m.mu.Lock()
@@ -322,15 +326,31 @@ func (c *Controller) msgAlert(owner, event, title, text, taskID, page string) {
 		}
 	}
 	m.mu.Unlock()
+	via := c.taskVia(taskID, page)
 	for _, l := range links {
 		u := c.currentUser(l.User)
-		if u == nil {
+		if u == nil || !msgWanted(l.Send, event, via == l.App) {
 			continue
 		}
 		if owns(l.User, owner) || taskID == "" && owner == "" && msgClusterEvents[event] && u.isAdmin() {
 			c.msgSendAlert(msgLate{link: l, event: event, title: title, text: text, tasks: taskID, page: page, at: time.Now()}, false)
 		}
 	}
+}
+
+// taskVia is the app the notification's task was started in, "" for none. A notification without a task id may still
+// name one in its page.
+func (c *Controller) taskVia(taskID, page string) string {
+	if id, ok := strings.CutPrefix(page, "tasks/"); ok && taskID == "" {
+		taskID = id
+	}
+	t := c.getTask(taskID)
+	if t == nil {
+		return ""
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.Via
 }
 
 // msgSendAlert sends one alert, or keeps it when the app cannot be reached. What a task's alert says is made from the

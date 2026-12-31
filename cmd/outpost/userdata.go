@@ -98,7 +98,7 @@ var userAny = map[string]bool{
 	// in, or opening their invite link, where another did before.
 	"POST /api/login": true, "GET /api/setup": true, "POST /api/setup": true, "GET /api/invite/{token}": true, "POST /api/invite/{token}": true,
 	// Messaging apps: a person's own link; connecting a bot and ending someone else's link are checked in the handlers.
-	"GET /api/messaging": true, "POST /api/messaging/{app}/link": true, "POST /api/messaging/{app}/confirm": true, "POST /api/messaging/{app}/unlink": true, "POST /api/messaging/{app}/test": true,
+	"GET /api/messaging": true, "POST /api/messaging/{app}/link": true, "POST /api/messaging/{app}/confirm": true, "POST /api/messaging/{app}/unlink": true, "POST /api/messaging/{app}/test": true, "POST /api/messaging/{app}/send": true,
 	"GET /api/apps/{app}": true, "POST /api/apps/{app}/restart": true, // their own copy only (sealed.go, view)
 	"GET /api/me": true, "POST /api/setting-offer": true, "GET /api/me/connectors": true, "POST /api/me/prefs": true, "GET /api/users/names": true, "GET /api/state": true, "GET /api/state/events": true, "POST /api/logout": true,
 	"GET /api/sessions": true, "GET /api/tls/authority.crt": true, // the authority's certificate is public: each person adds it to their own devices

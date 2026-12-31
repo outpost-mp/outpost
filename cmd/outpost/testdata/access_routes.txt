@@ -118,6 +118,7 @@ admin                    GET /api/nodes/{id}/tune
 account/session          GET /api/messaging  # a person's own link; the list of everyone's for admins only
 account/session          POST /api/messaging/{app}/confirm  # own link only
 account/session          POST /api/messaging/{app}/link  # own link only
+account/session          POST /api/messaging/{app}/send  # what the person's own link is sent unasked
 account/session          POST /api/messaging/{app}/test  # to the person's own app account
 account/session          POST /api/messaging/{app}/unlink  # own link; an admin may end anyone's, checked by the handler
 admin/session            POST /api/messaging/{app}/bot  # the bot's token

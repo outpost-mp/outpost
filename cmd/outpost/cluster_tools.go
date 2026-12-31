@@ -553,7 +553,7 @@ func (ct *clusterTools) exec(ctx context.Context, name string, a map[string]any)
 		if !ct.confirm(ctx, actStartTask, "Start a task?", "", prompt, "Planner: a local model (Auto). The plan still waits for your approval before nodes write anything.") {
 			return actionDeclined, false
 		}
-		opt := createOpts{Owner: ct.uid}
+		opt := createOpts{Owner: ct.uid, Via: c.msgr.viaOfChat(ct.chatID, ct.uid)}
 		if !ct.asked { // a typed /start is the person's own text
 			opt.Written, opt.Known = true, ct.known()
 			if ct.isTainted() {

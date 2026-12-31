@@ -118,6 +118,15 @@ async def main():
         await shot("linked")
         n = len(sent)
         await card.get_by_role("button", name="Send test").click(); await hear("Test message", n)
+        # the choice of what is sent unasked: the default, then saved, and still there after the card is drawn again
+        choose = card.get_by_label("Send me")
+        assert await choose.input_value() == "needs"
+        await choose.select_option("replies")
+        await card.get_by_text("Nothing else.").wait_for()
+        assert (await pg.evaluate("api('/api/messaging')"))["apps"][0]["me"]["send"] == "replies"
+        await shot("only-replies")
+        await choose.select_option("needs")
+        await pg.get_by_text("only questions, plans to approve").wait_for()
         # 3. a task from the phone: the question, the plan, the approval, the zip
         n = len(sent); say("/task Build a word counter CLI. ask me first about the details.")
         await hear("The planner is working on it", n)

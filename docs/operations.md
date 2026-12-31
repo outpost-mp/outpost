@@ -530,8 +530,16 @@ person selects **Link my account**, sends the code to the bot (the **Open Telegr
 shown is theirs. A code works once, for 10 minutes. Ordinary accounts can link too. One bot serves one controller: a second program using
 the same bot takes its messages away, and Outpost then says so.
 
-**What the phone gets.** The events selected under Notifications, about the person's own tasks; linked admins also get the ones about nodes,
-models, backups and updates. There is no separate list.
+**What the phone gets.** Replies to what you send always come. What else is sent is your own choice, **Send me** under **Your account** on the
+card:
+
+- **Replies plus what needs me** (the default, also for links made earlier): everything about tasks you start on the phone (`/task`, or a task
+  a phone chat starts). For your other tasks only questions, plans to approve, pauses, stalls and failures. Finished tasks and summaries are
+  left out. Linked admins also get the failures about nodes, models, backups and updates.
+- **Only replies:** answers to what you send, and everything about tasks you start on the phone. Nothing else.
+- **Everything:** every event selected under Notifications, about your own tasks; admins also get the ones about nodes, models, backups and updates.
+
+Only events selected under Notifications are ever sent.
 
 - **A plan** comes with its steps, files, commands, deletions and spending cap, and **Approve** and **Change it**. Approving works for exactly
   the plan that was shown and keeps the task's cap and models. A plan **held for a click** is announced but can only be approved in Outpost;
