@@ -293,6 +293,16 @@ func (s *msgSess) msgTask(id string) *Task {
 	return t
 }
 
+// follow sends the task's updates to this app from now on: the person acted on it here, and is told that more comes.
+func (s *msgSess) follow(t *Task) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.Via != s.link.App {
+		t.Via = s.link.App
+		t.saveLocked()
+	}
+}
+
 func (s *msgSess) audit(action, detail string) {
 	s.c.auditAs(s.u.ID, s.u.Name, "", action, "from "+msgAppName(s.link.App)+": "+detail)
 }
@@ -415,7 +425,8 @@ func (c *Controller) msgSendLate(app string) {
 	})
 	m.mu.Unlock()
 	for _, a := range list {
-		if time.Since(a.at) < lateNoteAge {
+		now, _, ok := m.linkNow(a.link) // the choice may have changed while it waited
+		if time.Since(a.at) < lateNoteAge && ok && (a.event == "cut" || msgWanted(now.Send, a.event, c.taskVia(a.tasks, a.page) == app)) {
 			c.msgSendAlert(a, true)
 		}
 	}
@@ -760,6 +771,7 @@ func (s *msgSess) nextQuestion(t *Task, qs []Question, full string, i int) {
 	}
 	delete(m.asks, s.askKey(t.ID))
 	m.mu.Unlock()
+	s.follow(t)
 	answers := map[string][]string{}
 	for n, q := range qs {
 		if a := ask.answers[n]; len(a) > 0 {
@@ -909,6 +921,7 @@ func (s *msgSess) approve(in msgIn, taskID, fp string) {
 		s.say(msgGone)
 		return
 	}
+	s.follow(t)
 	t.actMu.Lock() // as taskAct: not beside a click in the web UI
 	code, _ := s.c.approvePlan(t, approveOpts{HeldBlocked: true, SameModels: true, OnlyPlan: full, Via: "from " + msgAppName(s.link.App)})
 	t.actMu.Unlock()
@@ -931,6 +944,7 @@ func (s *msgSess) zip(taskID string) {
 	done := t.Status == "done"
 	t.mu.Unlock()
 	if !done {
+		s.follow(t)
 		s.say("That task is being worked on again. Its files come when it is done.")
 		return
 	}
@@ -1150,6 +1164,7 @@ func (s *msgSess) answer(r msgRef, text string) {
 			}
 		}
 		t.mu.Unlock()
+		s.follow(t)
 		if code, why := s.msgCall("POST", "/api/tasks/"+t.ID+"/replan", map[string]string{"feedback": text, "seen": seen}, nil); code != 200 {
 			s.say("The planner did not get it: " + advised(why))
 			return

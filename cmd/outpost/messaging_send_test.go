@@ -54,3 +54,20 @@ func TestMessagingSendChoiceIsSavedAndApplied(t *testing.T) {
 		t.Fatalf("a task started on the phone sent %d messages", n-before)
 	}
 }
+
+func TestMessagingFollowsATaskActedOnThere(t *testing.T) {
+	c, s := msgRig(t)
+	task := waitingPlan(c, "task_1")
+	if w := c.appCall(c.handleMsgSend, adminID, `{"send":"replies"}`); w.Code != 200 {
+		t.Fatal(w.Code, w.Body)
+	}
+	c.msgr.mu.Lock()
+	link, cl := *c.msgr.st.Links[0], c.msgr.live["telegram"]
+	c.msgr.mu.Unlock()
+	(&msgSess{c: c, cl: cl, link: link, u: c.currentUser(adminID)}).follow(task)
+	before := s.count()
+	c.msgAlert(adminID, "failed", "Dice roller", "It broke.", task.ID, "")
+	if n := s.count(); n != before+1 {
+		t.Fatalf("a task acted on from the phone sent %d messages", n-before)
+	}
+}

@@ -525,7 +525,7 @@ Two minutes after an update has confined an older install, a check run by system
 them, also away from home. The controller only connects out to `api.telegram.org`; nothing connects in, so it needs no VPN, open port or
 public address.
 
-**Setting it up.** An admin makes a bot (in Telegram, open **@BotFather**, send `/newbot`, copy the token) and pastes the token. Then each
+**Setting it up.** An admin makes a bot (in the Telegram app, search for [**@BotFather**](https://t.me/BotFather), the chat with the blue check mark, send it `/newbot`, choose a name and a username ending in `bot`, and copy the token) and pastes the token. Then each
 person selects **Link my account**, sends the code to the bot (the **Open Telegram** button does it), and confirms in Outpost that the name
 shown is theirs. A code works once, for 10 minutes. Ordinary accounts can link too. One bot serves one controller: a second program using
 the same bot takes its messages away, and Outpost then says so.
@@ -534,9 +534,9 @@ the same bot takes its messages away, and Outpost then says so.
 card:
 
 - **Replies plus what needs me** (the default, also for links made earlier): everything about tasks you start on the phone (`/task`, or a task
-  a phone chat starts). For your other tasks only questions, plans to approve, pauses, stalls and failures. Finished tasks and summaries are
+  a phone chat starts) or act on there (approve or change a plan, answer a question). For your other tasks only questions, plans to approve, pauses, stalls and failures. Finished tasks and summaries are
   left out. Linked admins also get the failures about nodes, models, backups and updates.
-- **Only replies:** answers to what you send, and everything about tasks you start on the phone. Nothing else.
+- **Only replies:** answers to what you send, and everything about tasks you start or act on there. Nothing else.
 - **Everything:** every event selected under Notifications, about your own tasks; admins also get the ones about nodes, models, backups and updates.
 
 Only events selected under Notifications are ever sent.
@@ -575,7 +575,7 @@ what ends a link are as under [Telegram](#telegram); both can be connected at on
 
 **Setting it up.**
 
-1. An admin opens the [Discord developer portal](https://discord.com/developers/applications), selects **New Application**, opens its **Bot** page,
+1. In a web browser (not the Discord app), an admin opens the [Discord developer portal](https://discord.com/developers/applications), selects **New Application**, opens its **Bot** page,
    selects **Reset Token**, copies the token and pastes it into Outpost. No "privileged intent" is needed.
 2. Discord lets people write to a bot only when they share a server with it. Select **Add the bot to a server** in Outpost; a private server
    of your own is enough. The bot asks for no rights there and reads nothing but its direct messages.

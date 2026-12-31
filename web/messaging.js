@@ -7,20 +7,20 @@ let mgTimer = 0;
 let mgFresh = 0; // when a bot was just connected: look again soon, until it says whether it works
 const mgHow = {
   telegram: {
-    steps: 'In Telegram, open <b>@BotFather</b>, send <code>/newbot</code>, choose a name, and copy the token it gives you.',
+    steps: 'In the Telegram app, search for <a href="https://t.me/BotFather" target="_blank" rel="noopener noreferrer">@BotFather</a> and open that chat. It has a blue check mark; look-alikes without one are fakes. Send it <code>/newbot</code>, choose a name and then a username ending in <b>bot</b>, and copy the token it gives you.',
     place: '123456789:AA…', open: 'Open Telegram', cmd: '/start ', at: '@',
     sees: 'Task titles, plan steps, questions, your messages, the answers and every file you ask for pass through Telegram\'s servers and stay in that chat there. Bot chats are not end-to-end encrypted. Deleting a task or a chat in Outpost does not delete what was already sent.',
   },
   discord: {
-    steps: 'Open the <a href="https://discord.com/developers/applications" target="_blank" rel="noopener noreferrer">Discord developer portal</a>, select <b>New Application</b>, open its <b>Bot</b> page, select <b>Reset Token</b> and copy the token. Nothing else there needs changing.',
+    steps: 'In a web browser, not the Discord app, open the <a href="https://discord.com/developers/applications" target="_blank" rel="noopener noreferrer">Discord developer portal</a>, select <b>New Application</b>, open its <b>Bot</b> page, select <b>Reset Token</b> and copy the token. Nothing else there needs changing.',
     place: 'MTIz….Gabc….…', open: 'Open the bot in Discord', cmd: '', at: '',
     sees: 'Task titles, plan steps, questions, your messages, the answers and every file you ask for pass through Discord\'s servers and stay in that chat there. Messages to bots are not end-to-end encrypted. Deleting a task or a chat in Outpost does not delete what was already sent.',
   },
 };
 // What is sent without being asked for (msgLink.Send).
 const mgSend = [
-  ['needs', 'Replies plus what needs me', 'Everything about tasks you start there. For anything else, only questions, plans to approve, pauses and failures.'],
-  ['replies', 'Only replies', 'Answers to what you send there, and everything about tasks you start there. Nothing else.'],
+  ['needs', 'Replies plus what needs me', 'Everything about tasks you start or answer there. For anything else, only questions, plans to approve, pauses and failures.'],
+  ['replies', 'Only replies', 'Answers to what you send there, and everything about tasks you start or answer there. Nothing else.'],
   ['all', 'Everything', 'Every event selected under Notifications.'],
 ];
 const mgWho = (l) => `<b>${esc(l.name)}</b>${l.handle ? ` <span class="muted">(@${esc(l.handle)})</span>` : ''}`;
