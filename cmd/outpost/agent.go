@@ -766,7 +766,12 @@ func (a *agentRun) ask(ctx context.Context, question string, options []string) (
 	}
 	if a.c != nil && !again { // else it was told before the restart
 		go func() {
-			if !a.c.answerTaskKnown(t) {
+			// answerTaskKnown and threadTaskNeeds read the task's owner and project under c.mu; the test that
+			// starts this loop may still be building the controller, so take the lock here first.
+			a.c.mu.Lock()
+			ready := a.c != nil // the lock above is what makes the controller's fields visible here
+			a.c.mu.Unlock()
+			if ready && !a.c.answerTaskKnown(t) {
 				a.c.threadTaskNeeds(t)
 			}
 			t.askTold(id)
