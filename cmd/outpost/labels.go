@@ -7,6 +7,7 @@ package main
 // server that runs the tests rarely carries the GPU label the writers need.
 
 import (
+	"slices"
 	"sort"
 	"strings"
 
@@ -72,12 +73,16 @@ func (c *Controller) workersWithLabel(ids []string, label string) []string {
 	return out
 }
 
-// taskWorkers are the nodes that may do a task's model work, strongest first.
+// taskWorkers are the nodes that may do a task's model work, strongest first. One whose model has to be picked by name
+// is among them only when a person picked it as the planner (namedWorkers).
 func (c *Controller) taskWorkers(t *Task) []string {
 	t.mu.Lock()
 	label := t.NodeLabel
 	t.mu.Unlock()
-	return c.workersWithLabel(c.workerNodes(), label)
+	named, _ := c.namedWorkers(t)
+	may := append(c.autoNodes(), named...)
+	ids := slices.DeleteFunc(c.workerNodes(), func(id string) bool { return !slices.Contains(may, id) })
+	return c.workersWithLabel(ids, label)
 }
 
 // allLabels lists every label in use, for the UI's pickers.

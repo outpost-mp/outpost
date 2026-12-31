@@ -652,6 +652,7 @@ func (c *Controller) controllerRoutes() *http.ServeMux {
 	mux.HandleFunc("POST /api/model-shares/{id}", c.auth(c.handleShareUpdate))
 	mux.HandleFunc("POST /api/model-shares/{id}/test", c.auth(c.handleShareTest))
 	mux.HandleFunc("POST /api/models/{name}/pin", c.auth(c.handlePinModel))
+	mux.HandleFunc("POST /api/models/{name}/manual", c.auth(c.handleModelManual))
 	mux.HandleFunc("POST /api/models/upload", c.auth(c.handleUploadStart))
 	mux.HandleFunc("PUT /api/models/{name}/upload/{index}", c.auth(c.handleUploadChunk))
 	mux.HandleFunc("DELETE /api/models/{name}", c.auth(c.handleDeleteModel))

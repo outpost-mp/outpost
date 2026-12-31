@@ -743,9 +743,11 @@ func (c *Controller) findReadyModel(name string) (*ModelRec, string) {
 func (c *Controller) listReadyModels() string {
 	c.mu.Lock()
 	var ready []*ModelRec
+	manual := map[string]bool{}
 	for _, m := range c.models {
 		if m.Status == "ready" && !m.Embedding && !m.Speech && !m.Rerank && !m.Decision && !m.Picture {
 			ready = append(ready, m)
+			manual[m.Name] = m.manualOnly()
 		}
 	}
 	on := map[string][]string{} // model file -> nodes that have it loaded
@@ -773,6 +775,9 @@ func (c *Controller) listReadyModels() string {
 		}
 		if m.Vision {
 			sb.WriteString(", reads images")
+		}
+		if manual[m.Name] {
+			sb.WriteString(", only loaded when a person asks for it")
 		}
 		if n := on[m.Name]; len(n) > 0 {
 			sort.Strings(n)

@@ -23,7 +23,7 @@ import (
 type apiModel struct {
 	ID     string
 	Label  string // empty when the library does not know the model
-	Loaded bool   // ready on a node now ("auto": some model is)
+	Loaded bool   // ready on a node now ("auto": some model that Auto may use is)
 	Vision bool
 	Ctx    int // the context a request would get it loaded with; 0 when loaded or not known
 	Bytes  int64
@@ -60,7 +60,7 @@ func (c *Controller) apiModels() []apiModel {
 		out = append(out, am)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
-	return append([]apiModel{{ID: "auto", Loaded: len(loaded) > 0}}, out...)
+	return append([]apiModel{{ID: "auto", Loaded: c.autoReadyLocked(loaded)}}, out...)
 }
 
 // unloadedCtxLocked is the context a model that no node has ready now comes back with: what a node's own saved
@@ -86,7 +86,7 @@ func (c *Controller) unloadedCtxLocked(model string) int {
 // a node is busy or short of disk space right now is not looked at. c.mu must be held.
 func (c *Controller) apiLoadableLocked(name string) bool {
 	m := c.models[name]
-	if placementMode(c.settings) != placeAuto || m == nil || m.Status != "ready" && !m.filesKnown() || notChatModel(m) || m.Format != "" {
+	if placementMode(c.settings) != placeAuto || m == nil || m.Status != "ready" && !m.filesKnown() || notChatModel(m) || m.Format != "" || m.manualOnly() {
 		return false
 	}
 	limit := placementAutoBytes(c.settings)
@@ -369,6 +369,8 @@ func (c *Controller) planNamedModelLocked(model string, mayRemove bool) (*chatLo
 		return refuse(503, "it is still being added to the library")
 	case m.Format != "":
 		return refuse(404, "a vLLM model is only loaded by hand, on the Models page")
+	case m.manualOnly():
+		return refuse(404, manualOnlyWhy+", so only a person loads it, on the Models page")
 	case placementMode(c.settings) != placeAuto:
 		return refuse(404, "Placement is not set to Automatic (Models, Ready models)")
 	}

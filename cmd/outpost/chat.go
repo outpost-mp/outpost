@@ -1838,6 +1838,10 @@ func (c *Controller) acquireInLine(ctx context.Context, spot *lineSpot, pref str
 		inner := want
 		want = func(id string) bool { return c.chatNodeModel(id) == model && (inner == nil || inner(id)) }
 	}
+	asked := want // before what Auto adds to it
+	if !byModel {
+		also, want = c.autoWant(pref, also), c.autoWant(pref, want)
+	}
 	start, tell, told := time.Now(), linePlaceFrom(ctx), -1
 	for {
 		woke := c.nodeWake.wait() // before the look, so a heartbeat or a released slot in between still wakes us
@@ -1873,14 +1877,19 @@ func (c *Controller) acquireInLine(ctx context.Context, spot *lineSpot, pref str
 			if err := c.pickedNodeAway(pref); err != nil {
 				return "", err
 			}
-			if want != nil && noneErr != nil {
+			if !byModel && prefAuto(pref) && noneErr != errNoOtherNode {
+				if err := c.onlyByHand(asked); err != nil {
+					return "", err
+				}
+			}
+			if asked != nil && noneErr != nil {
 				return "", noneErr
 			}
 			return "", errNoNodeOnline
 		}
 		if now := time.Now(); now.Sub(c.line.movedAt(spot)) > wait || now.Sub(start) > lineLongest(wait) {
 			switch {
-			case len(cands) == 0 && want != nil: // one was expected all along (nodeMayBecomeReady)
+			case len(cands) == 0 && asked != nil: // one was expected all along (nodeMayBecomeReady)
 				return "", &askAgainErr{noneErr, retryLoading}
 			case len(cands) == 0 && pref != "" && pref != "auto":
 				return "", errors.New("that node is offline, paused or has no model ready: check it on the Nodes page, or pick another")

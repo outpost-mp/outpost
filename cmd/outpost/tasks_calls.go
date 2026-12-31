@@ -678,11 +678,18 @@ func (c *Controller) nodeKnown(id string) bool {
 // failed with "node is offline". Now the node Auto would pick takes over, and with none ready the task says so at once.
 func (c *Controller) plannerNode(t *Task, planner string) (string, error) {
 	id := strings.TrimPrefix(planner, "node:")
-	if c.nodeKnown(id) {
+	known := c.nodeKnown(id)
+	t.mu.Lock()
+	byAuto := t.AutoPlanner && t.Planner == planner
+	t.mu.Unlock()
+	if known && !(byAuto && c.nodeByHand(id)) {
 		return id, nil
 	}
 	next, err := c.autoPlanner()
 	if err != nil {
+		if known {
+			return "", err // somebody loaded a model there that Auto does not use, and no other is ready
+		}
 		return "", errors.New("the node that planned this task was removed from the cluster, and no other node has a model ready: load a model on a node, then send your message again")
 	}
 	t.mu.Lock()
@@ -690,10 +697,14 @@ func (c *Controller) plannerNode(t *Task, planner string) (string, error) {
 		t.mu.Unlock()
 		return "", errPlannerMoved
 	}
-	t.Planner = next
+	t.Planner, t.AutoPlanner = next, true
 	t.saveLocked()
 	t.mu.Unlock()
 	next = strings.TrimPrefix(next, "node:")
+	if known {
+		t.logf("info", "%s now runs a model that is only used when it is picked by name, so %s plans from now on.", c.nodeLabel(id), c.nodeLabel(next))
+		return next, nil
+	}
 	t.logf("info", "The node that planned this task was removed from the cluster, so %s plans from now on.", c.nodeLabel(next))
 	return next, nil
 }

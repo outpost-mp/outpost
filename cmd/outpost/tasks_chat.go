@@ -491,7 +491,7 @@ func (c *Controller) startFollowUpMsg(t *Task, m TaskMessage, note string) {
 	next, local := c.localAfter(t) // stopped before its node took over: the follow-up is not paid for either
 	t.mu.Lock()
 	if local {
-		t.Planner, t.AfterPlan, t.EstimateUSD = next, "", 0
+		t.Planner, t.AutoPlanner, t.AfterPlan, t.EstimateUSD = next, t.AfterPlan == "auto", "", 0
 	}
 	t.Round++
 	t.Asked, t.Steering, t.Touched = false, nil, nil

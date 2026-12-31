@@ -188,14 +188,17 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 			return
 		}
 		workers := c.taskWorkers(t)
-		if len(workers) == 0 && len(ready) > 0 && running == 0 {
+		_, named := c.namedWorkers(t) // only for the subtasks a person sent there
+		if len(workers)+len(named) == 0 && len(ready) > 0 && running == 0 {
 			if !waitingLogged {
 				waitingSince = time.Now()
 			}
 			c.wakeForWork(t.NodeLabel, waitingSince) // on every pass: each node at most once in 10 minutes
 		}
-		if len(workers) == 0 && len(ready) > 0 && running == 0 && !waitingLogged {
-			if t.NodeLabel != "" {
+		if len(workers)+len(named) == 0 && len(ready) > 0 && running == 0 && !waitingLogged {
+			if err := c.onlyByHand(nil); err != nil {
+				t.logf("warn", "Waiting for a node with a loaded model: %v.", err)
+			} else if t.NodeLabel != "" {
 				t.logf("warn", "Waiting for a node labelled %q with a loaded model.", t.NodeLabel)
 			} else {
 				t.logf("warn", "Waiting for a node with a loaded model. Load one on the Nodes page.")
@@ -217,8 +220,8 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 			lang = t.Plan.Language
 		}
 		t.mu.Unlock()
-		everyone := c.scoreNodesLang(workers, lang)
-		scores := withoutTiny(everyone)
+		everyone := c.scoreNodesLang(append(slices.Clone(workers), named...), lang)
+		scores := withoutTiny(slices.DeleteFunc(slices.Clone(everyone), func(n nodeScore) bool { return slices.Contains(named, n.ID) }))
 		placed := 0
 		var waiting []func(node string) bool // for each subtask left without a node: would it take this one?
 		var held []func(node string) bool    // for each subtask that left a free node alone to wait for a better one: would it take this one?

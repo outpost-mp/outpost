@@ -92,18 +92,19 @@ func (c *Controller) acquireChatNode(ctx context.Context, chatID, pref string, w
 			ch.mu.Unlock()
 		}
 		order = func(ids []string) []string { return c.fastFirst(need, aff, ids) }
-		among := want // the nodes a slow one may give way to
+		nodes := c.autoWant(pref, want)
+		among := nodes // the nodes a slow one may give way to
 		if m, ok := strings.CutPrefix(pref, chatModelPref); ok {
 			among = func(id string) bool { return c.chatNodeModel(id) == m && (want == nil || want(id)) }
 		}
 		keep := func(id string) bool { return !c.givesWay(need, id, aff, among) }
 		by := time.Now().Add(chatAffinityWait) // one short wait for all of it
-		if suits := c.needSuits(ctx, want); suits != nil {
+		if suits := c.needSuits(ctx, nodes); suits != nil {
 			if id, ok := c.trySuited(ctx, spot, pref, aff, suits, keep, order, by); ok {
 				return id, nil
 			}
 		}
-		if id, ok := c.tryAffinity(ctx, spot, pref, aff, want, keep, by); ok {
+		if id, ok := c.tryAffinity(ctx, spot, pref, aff, nodes, keep, by); ok {
 			return id, nil
 		}
 	}

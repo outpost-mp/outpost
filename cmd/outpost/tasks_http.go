@@ -227,7 +227,7 @@ func (c *Controller) createTask(req createReq, files []attachedFile, opt createO
 			req.Planner = "auto" // the project's own default was a node that has been removed: another node, never a paid default
 		}
 	}
-	askedPlanner := req.Planner != ""
+	askedPlanner, byAuto := req.Planner != "", false
 	if req.Planner == "" {
 		req.Planner = set.DefaultPlanner
 		if c.plannerGone(req.Planner) {
@@ -250,7 +250,7 @@ func (c *Controller) createTask(req createReq, files []attachedFile, opt createO
 		if err != nil {
 			return nil, 409, err
 		}
-		req.Planner = p
+		req.Planner, byAuto = p, true
 	}
 	if req.ClaudeModel == "" {
 		req.ClaudeModel = set.claudeFor(proj.claudeModel())
@@ -283,7 +283,7 @@ func (c *Controller) createTask(req createReq, files []attachedFile, opt createO
 	var imgNames []string
 	var t *Task
 	review := req.Review == nil || *req.Review
-	t = &Task{Owner: owner, ProjectID: req.Project, ID: newID("task"), Prompt: strings.TrimSpace(req.Prompt), Planner: req.Planner, AfterPlan: req.AfterPlan, ClaudeModel: req.ClaudeModel, ORModel: req.ORModel, Review: review,
+	t = &Task{Owner: owner, ProjectID: req.Project, ID: newID("task"), Prompt: strings.TrimSpace(req.Prompt), Planner: req.Planner, AutoPlanner: byAuto, AfterPlan: req.AfterPlan, ClaudeModel: req.ClaudeModel, ORModel: req.ORModel, Review: review,
 		Instructions: joinInstructions(set.Instructions, projectInstructions(proj)), Mockup: req.Mockup, TestFirst: req.TestFirst, MaxFix: clampFixRounds(req.FixRounds), TestMinutes: clampTestMinutes(req.TestMinutes), CapUSD: req.CapUSD, Status: "planning", Created: time.Now(), Subtasks: []*SubtaskState{}, Events: []TaskEvent{}, Round: 1,
 		NodeLabel: normLabel(req.NodeLabel), Unattended: opt.Unattended, Template: opt.Template, FromChat: opt.FromChat, HoldReason: opt.HoldReason, PlanOnly: opt.PlanOnly, PlanMarked: opt.PlanMarked, OpenAsk: opt.OpenAsk.why, OpenAskPlans: opt.OpenAsk.plans, OpenAskOf: opt.OpenAsk.asked, ChatID: opt.ChatID, Chain: opt.Chain}
 	t.dir = filepath.Join(c.tasksDir(), t.ID)
@@ -406,8 +406,11 @@ func (t *Task) makeDirs() error {
 // loaded model (the same order workers use), so the choice is stored on the
 // task as a concrete node.
 func (c *Controller) autoPlanner() (string, error) {
-	if w := c.workerNodes(); len(w) > 0 {
+	if w := c.autoNodes(); len(w) > 0 {
 		return "node:" + c.calmest(w), nil
+	}
+	if err := c.onlyByHand(nil); err != nil {
+		return "", err
 	}
 	return "", errors.New("Auto found no node with a model ready; load a model on a node or pick another planner")
 }
@@ -945,6 +948,7 @@ func (c *Controller) handleReplanTask(w http.ResponseWriter, r *http.Request) {
 	t.mu.Lock()
 	orModel, owner := t.ORModel, t.Owner
 	t.mu.Unlock()
+	byAuto := false
 	if req.Planner != "" {
 		c.mu.Lock()
 		set := c.settings
@@ -956,7 +960,7 @@ func (c *Controller) handleReplanTask(w http.ResponseWriter, r *http.Request) {
 				writeJSON(w, 409, map[string]string{"error": err.Error()})
 				return
 			}
-			req.Planner = p
+			req.Planner, byAuto = p, true
 		}
 		// The same rules as a new task: permission first, for the person asking and for the task's owner.
 		if isCloudPlanner(req.Planner) && !(c.userMayPay(c.me(r).ID) && c.userMayPay(owner)) {
@@ -994,7 +998,7 @@ func (c *Controller) handleReplanTask(w http.ResponseWriter, r *http.Request) {
 	t.Feedback = strings.TrimSpace(req.Feedback)
 	note := "Revising the plan: " + firstLine(req.Feedback, 200)
 	if req.Planner != "" {
-		t.Planner, t.AfterPlan, t.ORModel = req.Planner, req.AfterPlan, orModel
+		t.Planner, t.AutoPlanner, t.AfterPlan, t.ORModel = req.Planner, byAuto, req.AfterPlan, orModel
 		if req.ClaudeModel != "" {
 			t.ClaudeModel = req.ClaudeModel
 		}
@@ -1238,7 +1242,7 @@ func (c *Controller) handleResumeTask(w http.ResponseWriter, r *http.Request) {
 			t.CapUSD = req.CapUSD
 		}
 		if req.Planner != "" {
-			if t.Planner = req.Planner; !isCloudPlanner(req.Planner) {
+			if t.Planner, t.AutoPlanner = req.Planner, false; !isCloudPlanner(req.Planner) {
 				t.AfterPlan = ""
 			}
 			if req.Planner == "openrouter" && t.ORModel == "" {

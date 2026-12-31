@@ -401,7 +401,7 @@ func (c *Controller) wakeForTyping(pref string) {
 		if byModel && hb.LoadedModel != model {
 			continue
 		}
-		if !byModel && pref != "" && pref != "auto" && id != pref {
+		if !byModel && pref != "" && pref != "auto" && id != pref || prefAuto(pref) && c.nodeByHandLocked(id) {
 			continue
 		}
 		served = true
@@ -409,6 +409,6 @@ func (c *Controller) wakeForTyping(pref string) {
 	}
 	c.mu.Unlock()
 	if !served {
-		c.wakeSleepersFor(pref, nil)
+		c.wakeSleepersFor(pref, c.autoWant(pref, nil))
 	}
 }
