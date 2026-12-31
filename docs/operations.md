@@ -30,7 +30,7 @@ page does the same once, on request. After a rollback, automatic install skips t
 (and older ones) until a newer release appears. Nothing but the version check and the downloads goes to
 that server. Checks and updates from GitHub are in daily use on a real cluster (Linux, macOS and Windows nodes); GitLab and Gitea have only been tested against stub servers.
 
-**Open pages follow the update.** Every open Outpost page, in any tab or browser, reloads itself once the controller reports a new version, so nobody keeps using the old interface. It waits while you are typing, have unsaved changes or have a dialog open, and reloads as soon as that is over.
+**Open pages follow the update.** Every open Outpost page, in any tab or browser, reloads itself once the controller reports a new version, so nobody keeps using the old interface. It waits while you are typing, have unsent text or a picture, have unsaved changes or have a dialog open, and reloads as soon as that is over; until then a bar at the top says which version the page is from, with a **Reload** button. This also covers a page that a browser brought back from its cache.
 
 **Update everything.** The Nodes page has an update bar under the cluster summary: it says what is available and has one primary button (there is no separate Updates tab any more; old `#/updates` links open Nodes). **Details** on the bar unfolds the controller and machine table, where updates come from, and uploads. A node that can update shows a small chip by its name; in the node's details that chip is a button that updates just this node. The button is **Update everything**. It updates one node of each system first and checks it (a model
 reload and a test command where the node has them, run side by side); if that node fails it is rolled back and nothing else is touched,
@@ -144,7 +144,7 @@ and an *Update failed* notification says why. The other nodes get exactly the bu
 - `install`, `uninstall`, `reset-password`, `share` and `version` always run the installed program.
 - A newer copy is used only if nobody but you and root can change it (the file and every folder above it), and never while it is still on trial after an update.
 - A Linux machine that also has the controller installed keeps its installed program, whatever the node runs as: the controller's service starts from the same file.
-- **An installed program from before this change** can neither pass a command on nor say that it is old. The Nodes page then shows **Old command** on that node with the command to paste there once; for the controller it is in the update bar's **Details**. The command downloads that version, checks it against `SHA256SUMS` and installs it; nothing restarts.
+- **An installed program from before this change** can neither pass a command on nor say that it is old. The Nodes page then shows **Old command** on that node, in the list and in its details, where the command to paste there once is; for the controller it is in the update bar's **Details**. The command downloads that version, checks it against `SHA256SUMS` and installs it; nothing restarts.
 
 ### Updating in waves
 

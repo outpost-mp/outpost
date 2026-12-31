@@ -10,6 +10,16 @@ import (
 	"testing"
 )
 
+// The page compares the version its files came from with the controller's (app.js versionWatch).
+func TestIndexCarriesVersion(t *testing.T) {
+	static, _ := fs.Sub(webFS, "web")
+	w := httptest.NewRecorder()
+	staticHandler(static).ServeHTTP(w, httptest.NewRequest("GET", "/", nil))
+	if want := `<meta name="outpost-version" content="` + Version + `">`; !strings.Contains(w.Body.String(), want) {
+		t.Errorf("index.html lacks %s", want)
+	}
+}
+
 func TestStaticHandlerETagAndGzip(t *testing.T) {
 	static, _ := fs.Sub(webFS, "web")
 	h := staticHandler(static)

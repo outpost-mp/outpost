@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta name="outpost-version" content="OUTPOST_VERSION">
 <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
 <title>Outpost</title>
 <meta name="theme-color" content="#2f6fdb">
@@ -150,6 +151,7 @@
   <div id="recovered-banner" class="note warn hidden recovered-banner" role="status"></div>
   <div id="disk-banner" class="note bad hidden recovered-banner" role="status"></div>
   <div id="clock-banner" class="note bad hidden recovered-banner" role="status"></div>
+  <div id="stale-banner" class="note warn hidden recovered-banner" role="status"><span></span> <button type="button" class="small">Reload</button></div>
   <div id="offline-banner" class="note bad hidden u1"><b>Can't reach the controller.</b> Showing the last data received; trying again until it answers. If this lasts, check <code>sudo systemctl status outpost-controller</code> on the controller.</div>
 
     <!-- NEW IMAGE -->
@@ -1284,13 +1286,14 @@
     </div>
     <label for="load-model">Model</label>
     <select id="load-model"></select>
+    <p id="load-build-note" class="note warn hidden" role="status"></p>
     <div id="load-fit" class="note hidden"></div>
     <div class="row2">
       <div><label for="load-ctx-range">Context size (tokens)</label>
         <div class="ctx-slider"><input id="load-ctx-range" type="range" min="0" max="6" step="1" aria-label="Context size"><input id="load-ctx" type="number" min="512" step="1024" aria-label="Exact context size in tokens"></div>
         <div class="ctx-ticks" aria-hidden="true"><span>2K</span><button type="button" class="small llama-only" id="load-ctx-fit" title="Set the biggest context that fits this node's memory, leaving 10% spare">Largest that fits</button><span id="load-ctx-max">128K</span></div></div>
       <div class="llama-only"><label for="load-tps-r">Target speed (tokens/s)</label>
-        <div class="tps-slider"><input id="load-tps-r" type="range" min="0" max="7" step="1" aria-label="Target speed"><input id="load-tps-n" type="number" min="1" max="100" step="1" aria-label="Exact target speed in tokens per second"></div>
+        <div class="tps-slider"><input id="load-tps-r" autocomplete="off" type="range" min="0" max="7" step="1" aria-label="Target speed"><input id="load-tps-n" autocomplete="off" type="number" min="1" max="100" step="1" aria-label="Exact target speed in tokens per second"></div>
         <div class="tps-ticks" aria-hidden="true"><span>2</span><button type="button" class="small" id="load-tps-reset" title="Back to the default of 8 tokens/s">Default (8)</button><span>32+</span></div></div>
     </div>
     <p id="load-tps-hint" class="hint u6 llama-only"></p>
@@ -1562,7 +1565,7 @@
   <div class="modal best-modal">
     <h3>Best model for <span id="best-node"></span></h3>
     <p class="hint" id="best-hint"></p>
-    <div class="tps-bar"><label for="best-tps-r">Target speed</label><div class="grow"><div class="tps-slider"><input id="best-tps-r" type="range" min="0" max="7" step="1" aria-label="Target speed"><input id="best-tps-n" type="number" min="1" max="100" step="1" aria-label="Exact target speed in tokens per second"></div>
+    <div class="tps-bar"><label for="best-tps-r">Target speed</label><div class="grow"><div class="tps-slider"><input id="best-tps-r" autocomplete="off" type="range" min="0" max="7" step="1" aria-label="Target speed"><input id="best-tps-n" autocomplete="off" type="number" min="1" max="100" step="1" aria-label="Exact target speed in tokens per second"></div>
         <div class="tps-ticks" aria-hidden="true"><span>2</span><button type="button" class="small" id="best-tps-reset" title="Back to the default of 8 tokens/s">Default (8)</button><span>32+</span></div></div></div>
     <p class="hint" id="best-tps-hint"></p>
     <div id="best-list"></div>
