@@ -336,6 +336,9 @@ func (c *Controller) msgAlert(owner, event, title, text, taskID, page string) {
 		}
 	}
 	m.mu.Unlock()
+	if len(links) == 0 {
+		return
+	}
 	via := c.taskVia(taskID, page)
 	for _, l := range links {
 		u := c.currentUser(l.User)
