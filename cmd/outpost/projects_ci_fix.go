@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // fixAid is what a fix of failing checks adds to the prompts of fixOnce, for as long as it runs. t.mu guards it.
@@ -178,11 +179,13 @@ func (c *Controller) ciOwnChange(ctx context.Context, p *Project, t *Task, files
 	return out
 }
 
+const ciStuckMaxAge = 14 * 24 * time.Hour
+
 // ciStuckRe are the events an earlier version ended its fixing with, without a way to go on.
 var ciStuckRe = regexp.MustCompile(`^(CI fix failed: |CI fix: the planner proposed no change|CI still fails )`)
 
-// offerStuckCI gives a task whose fixing ended so the Try again button (handleCIMore), when its files are still those
-// that were pushed.
+// offerStuckCI gives a task whose fixing ended so the Try again button (handleCIMore), when its copy holds nothing that
+// is not committed.
 func (c *Controller) offerStuckCI(ctx context.Context, t *Task) {
 	p := c.getProject(t.ProjectID)
 	if p == nil || !t.idle() {
@@ -190,7 +193,11 @@ func (c *Controller) offerStuckCI(ctx context.Context, t *Task) {
 	}
 	t.mu.Lock()
 	round := t.Round
-	stuck := t.Status == "done" && t.CIStopped == "" && t.CIFixRun == 0 && t.CIRound == round && t.CIFixes > 0 && !t.deleted
+	// Only a task with a branch of its own: on a shared branch the newest commit may be another task's. A pull request
+	// that was merged, or a task left alone for long, is finished business.
+	stuck := t.Status == "done" && t.CIStopped == "" && t.CIFixRun == 0 && t.CIRound == round && t.CIFixes > 0 && !t.deleted &&
+		t.GitBranch != "" && t.MergedSHA == "" && (t.PR == "" || t.TreeMerged != t.PR) &&
+		(t.Ended == nil || time.Since(*t.Ended) < ciStuckMaxAge)
 	if stuck {
 		stuck = false
 		for i := len(t.Messages) - 1; i >= 0; i-- {

@@ -294,6 +294,21 @@ func (c *Controller) unchangedSince(ctx context.Context, p *Project, t *Task, sh
 	return err == nil && strings.TrimSpace(st) == ""
 }
 
+// unsavedFiles are the files of the task's copy that differ from its last commit, nil when that cannot be told.
+func (c *Controller) unsavedFiles(ctx context.Context, p *Project, t *Task) []string {
+	st, err := c.taskGit(ctx, p, t, "status", "--porcelain", "--no-renames", "-z")
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, e := range strings.Split(st, "\x00") {
+		if len(e) > 3 {
+			out = append(out, e[3:])
+		}
+	}
+	return out
+}
+
 // ciRuns are the runs to start again so that every failed check runs again, or nil when one of them cannot.
 func ciRuns(f []ciFailure) []int64 {
 	var runs []int64
@@ -749,9 +764,9 @@ func (c *Controller) ciFixRun(ctx context.Context, t *Task, p *Project, sha stri
 			return
 		}
 	}
-	if head, err := c.taskGit(ctx, p, t, "rev-parse", "HEAD"); err != nil || strings.TrimSpace(head) != sha {
+	if !c.unchangedSince(ctx, p, t, sha) {
 		if ctx.Err() == nil {
-			done("CI fix skipped: the branch has changed since the checks ran.")
+			done("CI fix skipped: the branch or its files have changed since the checks ran.")
 		}
 		return
 	}
@@ -770,6 +785,12 @@ func (c *Controller) ciFixRun(ctx context.Context, t *Task, p *Project, sha stri
 		changed, err = c.fixOnce(ctx, t, plan, "checks: "+names, out, t.ciTried(), attempt)
 		if errors.Is(err, errCancelled) || ctx.Err() != nil {
 			return
+		}
+		if len(changed) == 0 && (err == nil || errors.Is(err, errFixUnfinished)) {
+			// An agent cut off by its node may have written files that its repeat then found in order.
+			if written := c.unsavedFiles(ctx, p, t); len(written) > 0 {
+				changed, err = written, nil
+			}
 		}
 		unfinished := errors.Is(err, errFixUnfinished)
 		switch {

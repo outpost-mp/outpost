@@ -506,16 +506,26 @@ func TestCIOffersStuckTask(t *testing.T) {
 	git("add", "-A")
 	git("commit", "-q", "-m", "x")
 	sha := git("rev-parse", "HEAD")
-	task := &Task{ID: "t1", dir: t.TempDir(), repo: p.repoDir(), ProjectID: p.ID, Round: 1, CIRound: 1, CIFixes: 1, Status: "done",
+	task := &Task{ID: "t1", dir: t.TempDir(), repo: p.repoDir(), ProjectID: p.ID, Round: 1, CIRound: 1, CIFixes: 1, Status: "done", GitBranch: "outpost-x",
 		Messages: []TaskMessage{{Kind: "event", Text: "CI fix failed: the fix round ended before changing a file"}}}
+	// A task with a branch of its own works in a worktree named after it, and is read through that record (taskGit).
+	tree := filepath.Join(t.TempDir(), "t1")
+	git("worktree", "add", "-q", "-b", "outpost-x", tree)
+	task.repo = tree
 	c.offerStuckCI(context.Background(), task)
 	if task.CIStopped != sha || task.Messages[len(task.Messages)-1].CIMore != sha {
 		t.Fatalf("stopped %q: %+v", task.CIStopped, task.Messages)
 	}
 	// Checks that passed after a fix leave no button.
-	passed := &Task{ID: "t2", dir: t.TempDir(), repo: p.repoDir(), ProjectID: p.ID, Round: 1, CIRound: 1, CIFixes: 1, Status: "done",
+	passed := &Task{ID: "t2", dir: t.TempDir(), repo: p.repoDir(), ProjectID: p.ID, Round: 1, CIRound: 1, CIFixes: 1, Status: "done", GitBranch: "outpost-y",
 		Messages: []TaskMessage{{Kind: "event", Text: "CI fix failed: x"}, {Kind: "event", Text: "CI: the checks on abc passed."}}}
 	c.offerStuckCI(context.Background(), passed)
+	shared := &Task{ID: "t1", dir: t.TempDir(), repo: p.repoDir(), ProjectID: p.ID, Round: 1, CIRound: 1, CIFixes: 1, Status: "done",
+		Messages: []TaskMessage{{Kind: "event", Text: "CI fix failed: x"}}}
+	c.offerStuckCI(context.Background(), shared)
+	if shared.CIStopped != "" {
+		t.Fatal("a button on a shared branch, whose newest commit may be another task's")
+	}
 	if passed.CIStopped != "" {
 		t.Fatal("a button after checks that passed")
 	}
