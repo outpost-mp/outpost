@@ -549,12 +549,9 @@ func (c *Controller) exportRound(t *Task, p *Project) (watching bool) {
 			p.mu.Unlock()
 			_ = p.save()
 			note("info", "Pull request: %s", u)
-			if c.finishes(t, p) {
-				t.logf("info", "Outpost merges the pull request by itself once it is clean.")
-				t.addMsg(TaskMessage{Role: "event", Kind: "event", Finish: finishOnMsg, Text: "Outpost merges it into " + base + " by itself once its checks are green."})
-			}
 		}
 	}
+	c.finishSay(t, p)
 	return watching
 }
 

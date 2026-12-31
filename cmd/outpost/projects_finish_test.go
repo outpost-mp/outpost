@@ -199,14 +199,15 @@ func TestFinishIsOffUnlessTheOwnerTurnedItOn(t *testing.T) {
 		"other base":    func() { p.Finish.Base = "main" },
 		"other remote":  func() { p.Finish.Remote = "https://github.com/o/other.git" },
 		"another owner": func() { p.Finish.By = "u_other" },
+		"no pushing":    func() { p.GitPush = false },
 		"no branches":   func() { p.GitTasks = false },
 	} {
-		was, tasks := *p.Finish, p.GitTasks
+		was, tasks, push := *p.Finish, p.GitTasks, p.GitPush
 		change()
 		if p.finishOn() {
 			t.Errorf("%s: still on", name)
 		}
-		p.Finish, p.GitTasks = &was, tasks
+		p.Finish, p.GitTasks, p.GitPush = &was, tasks, push
 	}
 	p.Finish = nil
 	a := finishedTask(t, c, p, "task_aaaaaa", "a.txt")
@@ -314,5 +315,58 @@ func TestLeaveThisPullRequestToMe(t *testing.T) {
 	w := httptest.NewRecorder()
 	if c.handleProjectFinish(w, r); w.Code != 403 || p.Finish != nil {
 		t.Fatalf("turned on without a session: %d", w.Code)
+	}
+}
+
+// A task from before the base branch changed still has a pull request into the old one, which the owner's yes does not cover.
+func TestFinishCoversOneBaseBranch(t *testing.T) {
+	c, p, h := finishFixture(t)
+	a := finishedTask(t, c, p, "task_aaaaaa", "a.txt")
+	gitT(t, h.seed, "fetch", "-q", "origin")
+	gitT(t, h.seed, "push", "-q", "origin", "origin/dev:refs/heads/next")
+	p.GitBase, p.Finish.Base = "next", "next"
+	c.exportRound(a, p)
+	waitEvent(t, a, "passed")
+	if n, _ := h.count(); n != 0 || !p.finishOn() || hasEvent(a, "by itself") {
+		t.Fatalf("%d merges\n%s", n, taskEvents(a))
+	}
+}
+
+// Merged by a person while Outpost was on it, then a stop that a follow-up gets past, and a paused project.
+func TestFinishAroundPeople(t *testing.T) {
+	c, p, h := finishFixture(t)
+	a := finishedTask(t, c, p, "task_aaaaaa", "a.txt")
+	p.paused.Store(true)
+	c.exportRound(a, p)
+	time.Sleep(200 * time.Millisecond)
+	if n, _ := h.count(); n != 0 {
+		t.Fatal("merged in a paused project")
+	}
+	h.set(func() {
+		h.pulls[0].merged, h.pulls[0].sha = true, gitT(t, h.bare, "rev-parse", a.GitBranch)
+	})
+	p.paused.Store(false)
+	waitEvent(t, a, "merged outside this task")
+	if a.MergedSHA == "" {
+		t.Fatal("not noted as merged")
+	}
+
+	b := finishedTask(t, c, p, "task_bbbbbb", "b.txt")
+	b.TestStatus = "failing"
+	c.exportRound(b, p)
+	waitEvent(t, b, "Not merged")
+	b.nextRound(2)
+	b.TestStatus = "passed"
+	writeAt(t, filepath.Join(b.repoDir(), "b.txt"), "better\n")
+	c.exportRound(b, p)
+	waitEvent(t, b, "is in dev")
+	says := 0
+	for _, m := range b.Messages {
+		if m.Finish == finishOnMsg {
+			says++
+		}
+	}
+	if says != 2 {
+		t.Errorf("said %d times that it merges by itself, want 2\n%s", says, taskEvents(b))
 	}
 }

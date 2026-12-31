@@ -145,10 +145,10 @@ func (c *Controller) handleTaskFinish(w http.ResponseWriter, r *http.Request) {
 	}
 	t.mu.Lock()
 	t.FinishOff, t.FinishStopped = false, ""
-	round := t.Round
+	round, link := t.Round, t.PR
 	t.saveLocked()
 	t.mu.Unlock()
-	t.addMsg(TaskMessage{Role: "event", Kind: "event", Finish: finishOnMsg, Text: "Looking at the pull request again. Outpost merges it once its checks are green."})
+	t.addMsg(TaskMessage{Role: "event", Kind: "event", Finish: finishOnMsg, FinishPR: link, Text: "Looking at the pull request again. Outpost merges it once its checks are green."})
 	sha := strings.TrimSpace(head)
 	if v, ok := ciWatching.Load(t.ID); !ok || v != sha { // else the watch that runs sees the change
 		c.rewatchCI(t, p, sha, round, 0)
@@ -163,12 +163,38 @@ const (
 
 // finishes reports whether this task's pull request is one that Outpost merges by itself.
 func (c *Controller) finishes(t *Task, p *Project) bool {
-	if t.GitBranch == "" || !p.finishOn() {
+	p.mu.Lock()
+	on := t.GitBranch != "" && p.finishOnLocked() && p.Finish.Base == t.GitBase // a task from before the base changed has the old one
+	p.mu.Unlock()
+	if !on {
 		return false
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return !t.FinishOff && t.PR != "" && owns(t.Owner, p.Owner)
+}
+
+// finishSay tells the thread, after a push, that the pull request will be merged by itself: once, and again after Outpost
+// had stopped at an earlier commit.
+func (c *Controller) finishSay(t *Task, p *Project) {
+	if !c.finishes(t, p) {
+		return
+	}
+	t.mu.Lock()
+	said := ""
+	for _, m := range t.Messages {
+		if m.Finish != "" && !m.Superseded {
+			said = m.Finish + " " + m.FinishPR
+		}
+	}
+	pr := t.PR
+	t.FinishStopped = ""
+	t.saveLocked()
+	t.mu.Unlock()
+	if said == finishOnMsg+" "+pr {
+		return
+	}
+	t.addMsg(TaskMessage{Role: "event", Kind: "event", Finish: finishOnMsg, FinishPR: pr, Text: "Outpost merges it into " + t.GitBase + " by itself once its checks are green."})
 }
 
 // finishStopped says why Outpost does not merge the pull request, with the button that has it look again.
@@ -199,6 +225,8 @@ func (c *Controller) finishHeld(ctx context.Context, p *Project, t *Task, sha st
 		why = "the task may hold text from outside (" + t.HoldReason + "), so a person decides"
 	case t.MCPSteered:
 		why = "a program connected over MCP answered or changed this task, so a person decides"
+	case t.LinkAnswered:
+		why = "its questions were answered through a notification link, which needs no sign-in, so a person decides"
 	case t.GitOthers:
 		why = "it has commits that somebody else pushed to the branch"
 	case len(t.Losses) > 0:
@@ -329,7 +357,8 @@ type finisher struct {
 	greens  int       // looks in a row that found the checks green
 	since   time.Time // when wait was first said
 	wait    string
-	refused int // merges the host refused
+	first   time.Time // when it first had to wait, whatever for
+	refused int       // merges the host refused
 }
 
 // finish goes on with a pull request whose checks were just seen to pass. True: the watch on this commit is over.
@@ -338,11 +367,15 @@ func (c *Controller) finish(h codeHost, p *Project, t *Task, sha string, round i
 	if f.greens++; f.greens < 2 {
 		return false
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	if c.projectPaused(p.ID) { // nothing is merged, and the server is not asked more than whether the checks are green
+		*f = finisher{greens: f.greens, refused: f.refused}
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	l := c.lookToFinish(ctx, h, p, t, sha)
-	if l.wait == "" && l.stop == "" && !l.merged && !l.behind {
-		l = c.finishMerge(ctx, h, p, t, sha, round, f)
+	if l.wait == "" && l.stop == "" && !l.behind {
+		l = c.finishMerge(h, p, t, sha, round, f)
 	}
 	if l.behind && c.finishes(t, p) {
 		pushed, why := c.finishUpdate(p, t, round)
@@ -364,7 +397,10 @@ func (c *Controller) finish(h codeHost, p *Project, t *Task, sha string, round i
 			f.wait, f.since = l.wait, time.Now()
 			t.logf("info", "Merging waits: %s.", l.wait)
 		}
-		if time.Since(f.since) >= l.patience {
+		if f.first.IsZero() {
+			f.first = time.Now()
+		}
+		if time.Since(f.since) >= l.patience || time.Since(f.first) >= ciDeadline {
 			c.finishStopped(t, round, sha, l.wait)
 			return true
 		}
@@ -373,10 +409,12 @@ func (c *Controller) finish(h codeHost, p *Project, t *Task, sha string, round i
 	return true
 }
 
-// finishMerge looks once more with every action of a person held off, and merges.
-func (c *Controller) finishMerge(ctx context.Context, h codeHost, p *Project, t *Task, sha string, round int, f *finisher) finishLook {
+// finishMerge looks once more with every action of a person held off, for a few seconds as a rule, and merges.
+func (c *Controller) finishMerge(h codeHost, p *Project, t *Task, sha string, round int, f *finisher) finishLook {
 	t.actMu.Lock()
 	defer t.actMu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
 	t.mu.Lock()
 	moved := t.Round != round || t.deleted
 	t.mu.Unlock()
@@ -392,7 +430,7 @@ func (c *Controller) finishMerge(ctx context.Context, h codeHost, p *Project, t 
 		return finishLook{stop: "the project's settings changed"}
 	}
 	if c.projectPaused(p.ID) {
-		return finishLook{wait: "the project is paused", patience: 1 << 62}
+		return finishLook{wait: "the project is paused", patience: ciDeadline}
 	}
 	by := "It was merged outside this task"
 	if !l.merged {
@@ -447,7 +485,7 @@ func (c *Controller) finishUpdate(p *Project, t *Task, round int) (pushed bool, 
 	}
 	slot <- struct{}{} // the task is idle and actMu is held: at most a run that is just ending has it
 	defer func() { <-slot }()
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute) // a person's action on the task waits for it
 	defer cancel()
 	brought, err := func() (int, error) {
 		p.gitMu.Lock()
