@@ -982,7 +982,7 @@ task's thread says so when the pull request opens, with **Leave it to me** to ke
 The thread says *Not merged*, with the reason and **Look again**, and you are notified, when
 - the checks failed for good, were cancelled, could not all be read (see *Watching CI* for tokens), or there are none;
 - the task's own tests or build fail, a command it wanted was not approved, or it left files gone;
-- it changes files that say what the checks do (`.github/`, `.gitea/`, `.gitlab-ci.yml` and the like), because those could turn the checks green;
+- it changes files that say what the checks do (`.github/`, `.gitea/`, GitLab's CI file and the like), because those could turn the checks green;
 - somebody else pushed to its branch, a reviewer asks for changes or left an unresolved comment on a line, or a rule of the repository (a required review) is not met;
 - the task read web pages, quotes a review comment, or was steered by a program over MCP, so its work may follow somebody else's words;
 - it has conflicts with the base branch. Where the repository merges only up-to-date branches, Outpost brings the branch up to date itself, up to 5 times, and waits for the checks again.
