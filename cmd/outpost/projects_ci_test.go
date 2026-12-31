@@ -151,10 +151,13 @@ func TestCIFixCap(t *testing.T) {
 		stopTaskAndWait(task) // it still writes into the test's folder, and the next run would replace it unwaited
 		task.setStatus("done")
 	}
-	c.ciFailed(task, p, "abc", 1, "build", "log", note)
-	stop()
-	c.ciFailed(task, p, "abc", 1, "build", "log", note)
-	stop()
+	if p.ciLimit() != 10 {
+		t.Fatalf("default limit = %d", p.ciLimit())
+	}
+	for range maxCIFixes {
+		c.ciFailed(task, p, "abc", 1, "build", "log", note)
+		stop()
+	}
 	task.mu.Lock()
 	n := task.CIFixes
 	task.mu.Unlock()
@@ -164,7 +167,20 @@ func TestCIFixCap(t *testing.T) {
 	var msg string
 	c.ciFailed(task, p, "abc", 1, "build", "log", func(_, f string, a ...any) { msg = fmt.Sprintf(f, a...) })
 	if !strings.Contains(msg, "stopped") {
-		t.Fatalf("third failure should stop: %q", msg)
+		t.Fatalf("the failure after the last attempt should stop: %q", msg)
+	}
+	// The project can allow more, or fewer.
+	more := maxCIFixes + 1
+	if err := c.applyProjectReq(p, projectReq{CIFixLimit: &more}); err != nil {
+		t.Fatal(err)
+	}
+	c.ciFailed(task, p, "abc", 1, "build", "log", note)
+	stop()
+	task.mu.Lock()
+	n = task.CIFixes
+	task.mu.Unlock()
+	if n != more {
+		t.Fatalf("after raising the limit, CIFixes = %d", n)
 	}
 	// A new round starts the count again.
 	task.mu.Lock()
@@ -274,7 +290,7 @@ func TestCIFixDoesNotRunTheChainAgain(t *testing.T) {
 		t.Fatalf("after the round the next saved task ran %d times", n)
 	}
 	tk.CIFixRun = 1 // as ciFailed sets it
-	c.ciFixRun(context.Background(), tk, p, sha, 1, "build", "log", 0)
+	c.ciFixRun(context.Background(), tk, p, sha, 1, "build", "log", 0, maxCIFixes)
 	if textAt(filepath.Join(p.repoDir(), "a.txt")) != "fixed\n" || tk.Status != "done" || tk.CIFixRun != 0 {
 		t.Fatalf("the fix did not run: a.txt %q, status %s, mark %d", textAt(filepath.Join(p.repoDir(), "a.txt")), tk.Status, tk.CIFixRun)
 	}

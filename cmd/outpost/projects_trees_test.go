@@ -285,7 +285,7 @@ func TestCIFixAfterTheFilesWereParked(t *testing.T) {
 	if p.GitParked == "" || readAt(t, filepath.Join(p.repoDir(), "old.txt")) != "missing" {
 		t.Fatal("the files were not parked")
 	}
-	c.ciFixRun(context.Background(), old, p, sha, old.Round, "build", "log", 0)
+	c.ciFixRun(context.Background(), old, p, sha, old.Round, "build", "log", 0, maxCIFixes)
 	if hasEvent(old, "CI fix skipped") || p.GitParked != "" || gitT(t, bare, "show", defaultGitBranch+":old.txt") != "fixed" {
 		t.Fatalf("no fix: status %s, events %+v, parked %q, file %q", old.Status, old.Messages, p.GitParked, readAt(t, filepath.Join(p.repoDir(), "old.txt")))
 	}

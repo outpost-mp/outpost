@@ -963,10 +963,12 @@ Actions and commit statuses (a fine-grained token: Actions and Commit statuses r
 gives fine-grained tokens no access to *check runs*, so with one, on a private repository, Outpost reads the GitHub Actions runs
 instead and says that checks from other apps could not be read; a classic token with `repo` access reads everything. A
 commit with no checks at all is dropped after 5 minutes. Events in the thread say when it is watching, when the checks
-passed, and when they failed. When a check fails, the task takes up to **2 fix attempts per request**: the planner reads
+passed, and when they failed. When a check fails, the task goes on fixing until the checks pass, up to **10 fix attempts per request**: the planner reads
 the failing logs (the end of each, GitHub Actions job logs where they can be read), fixes the files, the tests run again,
-and the result is committed and pushed, which starts a new watch. Local models read CI logs poorly, hence the cap; after
-it the thread says the pull request needs a look. Checks that were cancelled count as neither passed nor failed: the thread
+and the result is committed and pushed, which starts a new watch. The number is **Project settings → Checks → Fix attempts
+after failed CI checks** (1 to 50). Each attempt with a paid planner costs money, and the spending caps still apply. When the
+attempts are used up, the thread says the pull request needs a look; send a follow-up to start again with a fresh count. An
+attempt where the planner changes no file, or cannot finish, also ends the fixing. Checks that were cancelled count as neither passed nor failed: the thread
 names them and the watch ends. A saved task that runs next, triggers and the project chat follow the end of the request itself, not the end of a CI fix, with one exception: when the next saved task did not start only because the tests failed, it starts once a CI fix makes them pass. The fix is skipped if you started a follow-up or the branch moved on. The
 watch is noted on the controller, so it carries on after a restart. On GitLab a job that may fail does not count, nor one that waits for a person to start it. The logs of failed jobs come from GitHub Actions, GitLab and Gitea 1.25 or newer; from Forgejo and older Gitea the fix gets only the check's name and its one-line description. Not used for projects without a token, or on servers whose checks Outpost does not follow ([table](#git-servers)).
 

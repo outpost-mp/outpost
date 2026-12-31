@@ -73,6 +73,7 @@ type Project struct {
 	AgentCommands string `json:"agent_commands,omitempty"`
 	FixRounds     int    `json:"fix_rounds,omitempty"`   // fix rounds after failing tests; 0 = default (3)
 	TestMinutes   int    `json:"test_minutes,omitempty"` // time limit for one test run; 0 = default (10)
+	CIFixLimit    int    `json:"ci_fix_limit,omitempty"` // fix attempts after failing CI checks; 0 = maxCIFixes
 	NodeLabel     string `json:"node_label,omitempty"`   // tasks run only on nodes with this label; "" = any node
 	// Instructions are this project's standing rules, added after the ones in
 	// Settings for every task started in the project.
@@ -369,6 +370,7 @@ type projectView struct {
 	AgentCommands string              `json:"agent_commands"`
 	FixRounds     int                 `json:"fix_rounds"`
 	TestMinutes   int                 `json:"test_minutes"`
+	CIFixLimit    int                 `json:"ci_fix_limit"`
 	NodeLabel     string              `json:"node_label"`
 	Instr         string              `json:"instructions"`
 	Suggest       []ProjectSuggestion `json:"suggestions"`
@@ -434,7 +436,7 @@ func (c *Controller) projectViews(uid string) []projectView {
 		}
 		p.mu.Lock()
 		out = append(out, projectView{ID: p.ID, Name: p.Name, Created: p.Created, Planner: p.Planner, ClaudeModel: p.ClaudeModel, MonthlyCapUSD: p.MonthlyCapUSD, Review: p.Review,
-			SetupCommand: p.SetupCommand, TestCommand: p.TestCommand, FormatCommand: p.FormatCommand, AgentCommands: p.AgentCommands, FixRounds: p.FixRounds, TestMinutes: p.TestMinutes, NodeLabel: p.NodeLabel, Instr: p.Instructions, Suggest: append([]ProjectSuggestion(nil), p.Suggestions...), GitURL: p.GitURL, GitBranch: p.GitBranch, GitBase: p.GitBase, GitUser: p.GitUser,
+			SetupCommand: p.SetupCommand, TestCommand: p.TestCommand, FormatCommand: p.FormatCommand, AgentCommands: p.AgentCommands, FixRounds: p.FixRounds, TestMinutes: p.TestMinutes, CIFixLimit: p.CIFixLimit, NodeLabel: p.NodeLabel, Instr: p.Instructions, Suggest: append([]ProjectSuggestion(nil), p.Suggestions...), GitURL: p.GitURL, GitBranch: p.GitBranch, GitBase: p.GitBase, GitUser: p.GitUser,
 			GitToken: p.GitTokenEnc != "", GitKey: p.GitKeyEnc != "", GitPush: p.GitPush, GitPR: p.GitPR, GitTasks: p.GitTasks,
 			LastPush: p.LastPush, LastPR: p.LastPR, Pinned: p.Pinned, PausedAt: p.PausedAt, PausedBy: p.PausedBy, Tasks: counts[p.ID], Role: role, SharedWith: len(p.Members)})
 		if role != "owner" { // the owner's git credentials and settings are not the member's to see
@@ -506,6 +508,7 @@ type projectReq struct {
 	AgentCommands *string  `json:"agent_commands"`
 	FixRounds     *int     `json:"fix_rounds"`
 	TestMinutes   *int     `json:"test_minutes"`
+	CIFixLimit    *int     `json:"ci_fix_limit"`
 	NodeLabel     *string  `json:"node_label"`
 	Instr         *string  `json:"instructions"`
 	WasInstr      *string  `json:"was_instructions"` // the text the person started from (writeTextChanged)
@@ -557,6 +560,9 @@ func (c *Controller) applyProjectReq(p *Project, req projectReq) error {
 	}
 	if req.FixRounds != nil {
 		p.FixRounds = clampFixRounds(*req.FixRounds)
+	}
+	if req.CIFixLimit != nil {
+		p.CIFixLimit = clampCIFixes(*req.CIFixLimit)
 	}
 	if req.TestMinutes != nil {
 		p.TestMinutes = clampTestMinutes(*req.TestMinutes)
@@ -1000,7 +1006,7 @@ func (c *Controller) handleDuplicateProject(w http.ResponseWriter, r *http.Reque
 	p.mu.Lock()
 	cp := &Project{Schema: projectSchema, Owner: c.me(r).ID, ID: newID("proj"), Created: time.Now(), slot: make(chan struct{}, 1),
 		Name: copyName(p.Name), Planner: p.Planner, ClaudeModel: p.ClaudeModel, MonthlyCapUSD: p.MonthlyCapUSD, SetupCommand: p.SetupCommand, TestCommand: p.TestCommand, FormatCommand: p.FormatCommand, AgentCommands: p.AgentCommands, FixRounds: p.FixRounds,
-		TestMinutes: p.TestMinutes, NodeLabel: p.NodeLabel, Instructions: p.Instructions, InstrOthers: p.InstrOthers,
+		TestMinutes: p.TestMinutes, CIFixLimit: p.CIFixLimit, NodeLabel: p.NodeLabel, Instructions: p.Instructions, InstrOthers: p.InstrOthers,
 		GitURL: p.GitURL, GitBranch: p.GitBranch, GitBase: p.GitBase, GitParked: p.GitParked, GitUser: p.GitUser, GitTokenEnc: p.GitTokenEnc, GitKeyEnc: p.GitKeyEnc}
 	if p.Review != nil {
 		v := *p.Review
