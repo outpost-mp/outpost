@@ -123,9 +123,10 @@ type Task struct {
 	ciPending  *ciPending // a CI fix that has changed nothing yet (projects_ci.go)
 	// ProjectPaused: while interrupted, because its project is paused (project_pause.go).
 	ProjectPaused bool             `json:"project_paused,omitempty"`
-	CapKind       string           `json:"cap_kind,omitempty"`   // while paused_cap: "" = this task's cap, "monthly" = the monthly cap (spend.go), "project" = the project's (project_cap.go); "credit" or "down" = no cap: the paid service cannot be used (llm.Away)
-	PausedWhy     string           `json:"paused_why,omitempty"` // then: why it waits and what to do, for the person
-	Looked        bool             `json:"looked,omitempty"`     // the screenshots of the files as they are have been reviewed (visual.go)
+	CapKind       string           `json:"cap_kind,omitempty"`    // while paused_cap: "" = this task's cap, "monthly" = the monthly cap (spend.go), "project" = the project's (project_cap.go); "credit" or "down" = no cap: the paid service cannot be used (llm.Away)
+	PausedWhy     string           `json:"paused_why,omitempty"`  // then: why it waits and what to do, for the person
+	PausedSaid    string           `json:"paused_said,omitempty"` // what the person was told when it last stopped at a cap or for a restart
+	Looked        bool             `json:"looked,omitempty"`      // the screenshots of the files as they are have been reviewed (visual.go)
 	awaySaid      string           // the last such sentence notified, until a call works again
 	awayNotes     map[int]awayNote // why each call waiting for such a service does (by its number in capWaiting)
 	awayTries     int              // how often in a row the task has asked a service that was down
@@ -482,6 +483,7 @@ func (t *Task) setStatus(s string) {
 func (c *Controller) loadTasks() {
 	c.tasks = map[string]*Task{}
 	entries, _ := os.ReadDir(c.tasksDir())
+	var stopped []*Task // by this start, and waiting for a click on Resume
 	for _, e := range entries {
 		if !e.IsDir() || e.Name() == damagedDir || beingRemoved(e.Name()) {
 			continue
@@ -534,7 +536,7 @@ func (c *Controller) loadTasks() {
 			t.PausedFrom = t.Status
 			t.Status = "interrupted"
 			t.settleSubtasksLocked()
-			msg := "The controller restarted while this task was active. Click Resume to continue where it stopped."
+			msg := restartStopped
 			t.AutoResume = autoResumeEligible(t) && !c.settings.AutoResumeOff
 			if t.AutoResume {
 				msg = "The controller restarted while this task was active. It resumes on its own once a node with a loaded model is back."
@@ -542,6 +544,8 @@ func (c *Controller) loadTasks() {
 			if t.PausedWhy != "" { // the card is gone with the run; the thread keeps why it waited
 				msg += " Before that it was paused: " + t.PausedWhy
 				t.PausedWhy = ""
+			} else if t.PausedFrom == "paused_cap" && t.PausedSaid != "" {
+				msg += " Before that: " + t.PausedSaid // Resume alone would stop at the same cap
 			}
 			// A task that waited at a cap keeps its own Resume.
 			if p := c.projects[t.ProjectID]; p != nil && p.paused.Load() && t.PausedFrom != "paused_cap" {
@@ -549,6 +553,10 @@ func (c *Controller) loadTasks() {
 				msg = "The controller restarted. The project is paused, so this task goes on when the project is resumed."
 			}
 			t.Events = append(t.Events, TaskEvent{Time: time.Now(), Level: "warn", Text: msg})
+			if t.PausedSaid = ""; !t.AutoResume && !t.ProjectPaused {
+				t.PausedSaid = msg
+				stopped = append(stopped, t)
+			}
 			t.saveLocked()
 		case "interrupted":
 			// A restart between a Resume and the task's own start left it marked: it is an interrupted task.
@@ -560,7 +568,8 @@ func (c *Controller) loadTasks() {
 			// Interrupted by an earlier restart and still waiting: keep waiting
 			// only if it may resume on its own.
 			if t.AutoResume && (!autoResumeEligible(t) || c.settings.AutoResumeOff) {
-				t.AutoResume = false
+				t.AutoResume, t.PausedSaid = false, restartStopped
+				stopped = append(stopped, t)
 				t.saveLocked()
 			}
 		default:
@@ -582,4 +591,7 @@ func (c *Controller) loadTasks() {
 		t.migrateMessages()
 		c.tasks[t.ID] = t
 	}
+	c.stoppedAtStart = stopped
 }
+
+const restartStopped = "The controller restarted while this task was active. Click Resume to continue where it stopped."

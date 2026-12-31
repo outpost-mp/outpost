@@ -714,6 +714,8 @@ func threadReportText(items []threadReport) (label, text string) {
 	per := 6000 / len(items)
 	for _, it := range items {
 		switch {
+		case it.task != nil && it.needs:
+			fmt.Fprintf(&sb, "\nTask %q (%s) stopped and waits for the owner.\n", it.title, it.id)
 		case it.task != nil:
 			body := strings.TrimSuffix(strings.TrimSpace(it.text), continueAsk)
 			body = strings.TrimPrefix(strings.TrimSpace(body), "[From Outpost, not the owner] ")

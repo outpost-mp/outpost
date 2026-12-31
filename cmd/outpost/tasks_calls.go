@@ -228,19 +228,25 @@ func (c *Controller) pauseForCap(ctx context.Context, t *Task, est float64, kind
 
 // sayCapPause tells the person which cap a task has paused at.
 func (c *Controller) sayCapPause(t *Task, est float64, kind string, cost, cap float64) {
+	var short, said string
 	switch kind {
 	case "monthly":
 		limit, spent := c.monthlyCap()
-		c.notifyTask(t, "cap", fmt.Sprintf("Paused at the monthly cap: %s of %s spent this month. Raise it on the Usage page or switch to a local planner.", fmtUSD(spent), fmtUSD(limit)))
-		t.logf("warn", "Paused: the next cloud model call (about %s) would pass the %s monthly cap (spent %s this month). Raise it on the Usage page, switch to a local planner, or wait for next month.", fmtUSD(est), fmtUSD(limit), fmtUSD(spent))
+		short = fmt.Sprintf("Paused at the monthly cap: %s of %s spent this month. Raise it on the Usage page or switch to a local planner.", fmtUSD(spent), fmtUSD(limit))
+		said = fmt.Sprintf("Paused: the next cloud model call (about %s) would pass the %s monthly cap (spent %s this month). Raise it on the Usage page, switch to a local planner, or wait for next month.", fmtUSD(est), fmtUSD(limit), fmtUSD(spent))
 	case "project":
 		// No amounts: the task may belong to a member of a shared project, and the cap is the owner's to see.
-		c.notifyTask(t, "cap", "Paused at the project's monthly cap. The project's owner can raise it in the project's settings; or switch to a local planner.")
-		t.logf("warn", "Paused: the next cloud model call (about %s) would pass the project's monthly cap. The project's owner can raise it in the project's settings; or switch to a local planner, or wait for next month.", fmtUSD(est))
+		short = "Paused at the project's monthly cap. The project's owner can raise it in the project's settings; or switch to a local planner."
+		said = fmt.Sprintf("Paused: the next cloud model call (about %s) would pass the project's monthly cap. The project's owner can raise it in the project's settings; or switch to a local planner, or wait for next month.", fmtUSD(est))
 	default:
-		c.notifyTask(t, "cap", fmt.Sprintf("Paused at %s of the %s cap. Raise the cap or switch planner to continue.", fmtUSD(cost), fmtUSD(cap)))
-		t.logf("warn", "Paused: the next cloud model call (about %s) would pass the %s cap (spent %s). Raise the cap or switch to a local planner to continue.", fmtUSD(est), fmtUSD(cap), fmtUSD(cost))
+		short = fmt.Sprintf("Paused at %s of the %s cap. Raise the cap or switch planner to continue.", fmtUSD(cost), fmtUSD(cap))
+		said = fmt.Sprintf("Paused: the next cloud model call (about %s) would pass the %s cap (spent %s). Raise the cap or switch to a local planner to continue.", fmtUSD(est), fmtUSD(cap), fmtUSD(cost))
 	}
+	t.mu.Lock()
+	t.PausedSaid = said // before the notification, which puts it in the project chat
+	t.mu.Unlock()
+	c.notifyTask(t, "cap", short)
+	t.logf("warn", "%s", said)
 }
 
 // pauseAndWait holds one call of a task shown as paused until a Resume wakes it. A monthly cap also lifts when the next

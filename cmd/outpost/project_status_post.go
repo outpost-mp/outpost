@@ -148,6 +148,9 @@ func (c *Controller) statusPostFor(parent string, items []threadReport) *StatusP
 	}
 	for _, it := range items {
 		in[it.id] = true
+		if it.needs && it.task != nil && c.getTask(it.id) == nil {
+			continue // deleted since: its title does not come back
+		}
 		post.outside = post.outside || it.outside || works[it.id].outside
 		if it.task != nil {
 			post.outside = post.outside || c.taskOutside(it.task)
@@ -325,6 +328,13 @@ func taskStatusItem(t *Task) StatusItem {
 	case s.NeedsYou:
 		si.State, si.Ask = "needs", askOfTaskLocked(t)
 		switch t.Status {
+		case "paused_cap", "interrupted": // why it stopped and what to do, as the task itself says it
+			si.Line = "It is waiting on you."
+			if t.PausedWhy != "" {
+				si.Line = "Paused. " + t.PausedWhy
+			} else if t.PausedSaid != "" {
+				si.Line = t.PausedSaid
+			}
 		case "queued": // for a pull request (projects_samefiles.go)
 			si.Line = "It is waiting on you."
 			if t.FileWait != nil {
