@@ -422,9 +422,17 @@
     <section data-page="models" class="hidden">
       <div class="note ro-banner" role="note">You can see the cluster here. An admin changes nodes and models.</div>
       <div class="section-head page-head"><h2 aria-level="1">Models</h2><span class="sub u2">What your nodes run, and where it comes from</span><span class="spacer"></span><button class="primary" id="model-add-btn" title="Pick a suggested model, name one on Hugging Face, paste a link or upload a file">＋ Add model</button></div>
+      <div id="models-storage"></div>
       <div id="placement-card"></div>
-      <div class="section-head"><h2>Model library</h2><span class="sub u2" id="models-disk"></span><span class="spacer"></span><button class="small hidden" id="store-all" data-act="model-store-all">Store all on controller</button><button class="small" id="clean-all-open" title="Free disk space: delete copies of models no node has loaded for a while, after a preview">Clean up…</button><button class="small" id="try-open" title="Replay your recent chat questions on a model that is loaded now and read its answers beside the old ones">Try a model on my chats…</button></div>
+      <div class="section-head"><h2>Model library</h2><span class="spacer"></span><button class="small hidden" id="store-all" data-act="model-store-all">Store all on controller</button><button class="small" id="clean-all-open" title="Free disk space: delete copies of models no node has loaded for a while, after a preview">Clean up…</button><button class="small" id="try-open" title="Replay your recent chat questions on a model that is loaded now and read its answers beside the old ones">Try a model on my chats…</button></div>
+      <div id="lib-tools" class="lib-tools hidden">
+        <input id="lib-search" type="search" aria-label="Search the model library" placeholder="Search the library" autocomplete="off" spellcheck="false">
+        <div id="lib-chips" class="lib-chips"></div>
+        <select id="lib-type" aria-label="Model type"></select>
+        <select id="lib-sort" aria-label="Sort by"></select>
+      </div>
       <div id="models-list"></div>
+      <div id="lib-pager" class="lib-pager"></div>
       <div id="found-models"></div>
       <div id="advisor-card"></div>
       <div class="section-head" id="model-add"><h2>Add a model</h2><span class="spacer"></span>
@@ -1800,6 +1808,7 @@
 <script src="node-actions.js"></script>
 <script src="nodesettings.js"></script>
 <script src="models.js"></script>
+<script src="models-library.js"></script>
 <script src="model-cleanup.js"></script>
 <script src="tryout.js"></script>
 <script src="placement.js"></script>

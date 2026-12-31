@@ -84,7 +84,7 @@ function rateCell(fits, opts = {}) {
   }).join('');
   const tooBig = big.length ? `<div class="rate-none">Too big for ${countOf(big.length, 'node')}: ${esc(big.map((f) => f.name).join(', '))}</div>` : '';
   const tooOld = old.map((f) => `<div class="rate-none">${esc(f.name)}: ${esc(f.build_note)}</div>`).join('');
-  return `<details class="rate-pop" data-keep="${esc(opts.key || '')}"><summary title="How well it runs on each node">${rateMark(top.rating)}</summary><div class="rate-list">${opts.title ? `<div class="rate-title">${esc(opts.title)} <span class="muted">needs about ${bytes(fits[0].need_bytes)}</span></div>` : ''}${rows}${tooBig}${tooOld}</div></details><div class="rate-where">${esc(where)}</div>`;
+  return `<details class="rate-pop" data-keep="${esc(opts.key || '')}"><summary title="${esc(where.charAt(0).toUpperCase() + where.slice(1))}. Press for every node">${rateMark(top.rating)}</summary><div class="rate-list">${opts.title ? `<div class="rate-title">${esc(opts.title)} <span class="muted">needs about ${bytes(fits[0].need_bytes)}</span></div>` : ''}${rows}${tooBig}${tooOld}</div></details><div class="rate-where">${esc(where)}</div>`;
 }
 // lastUsedCell is when a node last had the model loaded (model_use.go): "now" while one has, grey once it is a week old.
 function lastUsedCell(m) {
@@ -115,73 +115,17 @@ const kindPick = (id) => `<label class="muted">Type <select id="${id}">${kindOpt
 function renderModels() {
   if (!models) return;
   if (typeof loadPlacement === 'function') loadPlacement();
-  setHTML('models-disk', `${bytes(models.disk_free)} free on the controller`);
-  const holders = (name) => state.nodes.filter((n) => n.hello && (n.hello.models || []).some((m) => m.name === name)).map(nodeName);
-  const list = models.models;
-  const toStore = storeAllList(), dl = models.download_share ? ((models.share_names || {})[models.download_share] || 'a network folder') : '';
-  $('store-all').classList.toggle('hidden', !toStore.length);
-  $('store-all').title = toStore.length ? `Download the ${toStore.length} model${toStore.length > 1 ? 's' : ''} that nodes now fetch from Hugging Face ${dl ? 'into ' + dl : 'to the controller'} once, so nodes copy them over your network` : '';
-  setHTML('models-list', !list.length ? `<div class="empty">No models yet. Pick one below.</div>` :
-    `<div class="table-wrap"><table class="lib" data-resize="models"><thead><tr><th>Model</th><th>Runs</th><th>Size</th><th>Last used</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>${list.map((m) => {
-      const pct = m.bytes_total ? 100 * m.bytes_done / m.bytes_total : 0;
-      const status = m.status === 'downloading' ? `<div class="prog"><span>downloading to ${m.share ? 'network folder' : 'controller'} ${bytes(m.bytes_done)} of ${bytes(m.bytes_total)}</span>${bar(pct, 'good')}</div>`
-        : m.status === 'paused' ? `<div class="prog"><span>${pill('paused', 'paused')} at ${bytes(m.bytes_done)} of ${bytes(m.bytes_total)}</span>${bar(pct, 'good')}${m.error ? `<span class="muted">${esc(m.error)}</span>` : ''}</div>`
-        : m.status === 'uploading' && m.source === 'disk' ? pill('loading', 'checking files')
-        : m.status === 'uploading' && m.source === 'share' ? `<div class="prog"><span>${pill('loading', 'checking files')} ${m.hashing && m.bytes_done ? bytes(m.bytes_done) + ' of ' + bytes(m.bytes_total) : '<span class="muted">waiting for its turn</span>'}</span>${bar(pct, 'good')}</div>`
-        : m.status === 'uploading' ? `<div class="prog"><span>${pill('uploading', 'uploading')} ${bytes(m.bytes_done)} of ${bytes(m.bytes_total)}${m.hashing ? ' <span class="muted">· checking the file…</span>' : uploadRunning === m.name ? '' : ' <span class="muted">· not running: choose the same file again under Add a model, Upload, to continue</span>'}</span>${bar(pct, 'good')}</div>`
-        : m.status === 'resolving' ? pill('loading', 'checking Hugging Face')
-        : m.status === 'failed' ? `${pill('failed')} <span class="muted">${esc(m.error)}</span>`
-        : m.offline ? `<span class="st-warn" title="The network folder that holds it is not responding. Nodes that already have a copy keep running it.">folder not responding</span>` : pill('ready');
-      const h = holders(m.name), nm = esc(m.name);
-      const main = [], rest = [], hf = !!m.format; // hf: a Hugging Face folder model, run by vLLM and loaded from a node's Change… dialog
-      const chat = !(m.embedding || m.rerank || m.decision || m.speech || m.picture);
-      if (m.status === 'downloading') main.push(`<button class="small" data-act="model-pause" data-name="${nm}" title="Stop downloading and keep what has arrived; Resume continues from there">Pause</button>`);
-      if (m.status === 'paused') main.push(`<button class="small primary" data-act="model-resume" data-name="${nm}">Resume</button>`);
-      if (m.status === 'failed' && m.source === 'share') main.push(`<button class="small primary" data-act="model-retry" data-name="${nm}" title="Read the files in the network folder again and check them">Check again</button>`);
-      else if (m.status === 'failed' && m.source !== 'upload') main.push(`<button class="small" data-act="model-retry" data-name="${nm}">Retry</button>`);
-      if (m.status === 'ready' && chat && !hf) main.push(`<button class="small" data-act="pick-model" data-name="${nm}">Load…</button>`);
-      const vf = ((models.fits || {})[m.name] || []).filter((f) => f.fit === 'vram' && f.can_load);
-      if (m.status === 'ready' && vf.length && chat && !hf) rest.push(`<button class="small" data-act="model-load-fit" data-name="${nm}" title="Loads it on: ${esc(vf.map((f) => f.name).join(', '))}. Replaces any model those nodes have loaded.">Load on ${vf.length} node${vf.length > 1 ? 's' : ''} it fits</button>`);
-      if (isDirect(m) && m.status === 'ready' && !hf) rest.push(`<button class="small" data-act="model-store" data-name="${nm}" title="Download it to the controller too, so nodes copy it over your network instead of from the internet">Store on controller</button>`);
-      // The controller's copy stays while a node copies it or a release of it runs (model_release_guard.go): the buttons say why.
-      const held = (models.transfers || {})[m.name], relTo = (models.releasing || {})[m.name], heldDis = held ? ` disabled title="${esc(held.charAt(0).toUpperCase() + held.slice(1))}"` : '';
-      if (!isDirect(m) && !m.source && !m.share && m.status === 'ready') rest.push(`<button class="small" data-act="model-release" data-name="${nm}"${heldDis || ` title="Copy it to the node with the most free disk, then free ${bytes(m.bytes_total)} on the controller. Other nodes copy it from that node."`}>Release to a node</button>`);
-      if (!isDirect(m) && !m.source && !m.share && m.status !== 'failed') rest.push(`<button class="small" data-act="model-unstore" data-name="${nm}"${heldDis || ` title="Free ${bytes(m.bytes_total)} on the controller; nodes download it from Hugging Face instead"`}>Free controller space</button>`);
-      const ce = models.catalog.find((c) => c.id === m.name);
-      if (!ce && !hf && !m.picture) rest.push(`<label class="menu-field" title="What the model does. Only chat models can be picked for chats and tasks">Type <select class="small" data-kind="${nm}" aria-label="Model type">${kindOptions(m.kind, 'Auto (' + ((KINDS.find((k) => k[0] === m.kind_guess) || KINDS[0])[1]) + ')')}</select></label>`);
-      if ((chat || m.sampling) && !hf && !m.picture) rest.push(`<button class="small" data-act="model-sampling" data-name="${nm}" title="Temperature, top-p, top-k and min-p used when a request sends none">Sampler settings…</button>`);
-      if (!m.embedding && !m.picture) rest.push(`<label class="menu-field" title="Used to route hard subtasks to the strongest model">Strength <select class="small" data-tier="${nm}" aria-label="Model strength">${[['', 'auto (' + (m.tier_guess || 'medium') + ')'], ['small', 'Small'], ['medium', 'Medium'], ['large', 'Large']].map(([v, l]) => `<option value="${v}" ${(m.tier || '') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>`);
-      if (chat) rest.push(`<label class="menu-field" title="On: Outpost never loads or chooses this model by itself. It answers when somebody loads it and picks it by name. On from the start for abliterated and uncensored models">Only load manually <input type="checkbox" data-manual="${nm}" ${m.manual_only ? 'checked' : ''}></label>`);
-      rest.push(`<button class="small" data-act="model-pin" data-name="${nm}" data-pinned="${m.pinned ? '' : '1'}" title="${m.pinned ? 'Unpin: a node may remove it to make room when its disk is full' : 'Pin: never removed from a node to make room'}">${m.pinned ? 'Unpin' : 'Pin'}</button>`);
-      rest.push(`<button class="small danger" data-act="model-delete" data-name="${nm}">${['downloading', 'paused', 'uploading'].includes(m.status) ? 'Cancel' : 'Remove'}</button>`);
-      if (m.repo) rest.push(`<div class="menu-note">${esc(m.repo)}</div>`);
-      if (ce && ce.license) rest.push(`<div class="menu-note">License: ${esc(ce.license)}</div>`);
-      const tag = (text, title) => ` <span class="mtag" title="${title}">${text}</span>`;
-      const tags = (m.vision ? tag('Vision', 'Reads images: loaded with its vision projector') : '')
-        + (hf ? tag('vLLM', 'A Hugging Face folder model. vLLM runs it, on nodes where vLLM is installed. Load it from such a node\'s Change… dialog on the Nodes page.') : '')
-        + (m.embedding ? tag('Embedding', 'Turns text into vectors for search; not a chat model. Used by /v1/embeddings and knowledge bases') : '')
-        + (m.rerank ? tag('Reranker', 'Re-orders search results by how well they answer the question; not a chat model. Used automatically once a node has it') : '')
-        + (m.decision ? tag('Routing', 'Checks which thread a project chat message belongs to; not a chat model. Used automatically once a node has it') : '')
-        + (m.speech ? tag('Speech', 'Turns speech into text; not a chat model. Used by the microphone button and for audio files') : '')
-        + (m.picture ? tag('Pictures', 'Makes pictures or video; not a chat model. Used on the New image page, where nodes copy it from here') : '')
-        + (chat && m.manual_only ? tag('Manual', 'Only loaded manually: Outpost never loads or chooses it by itself. Change it in the ⋯ menu.') : '')
-        + (m.pinned ? tag('Pinned', 'Never removed from a node to make room. Unpin it from the ⋯ menu.') : '')
-        + (m.source === 'url' ? tag('From URL', 'Downloaded from a web address') : m.source === 'upload' ? tag('Uploaded', 'Uploaded from your computer') : '')
-        + (m.sampling ? tag('Custom sampling', 'Custom sampler settings are set for this model') : '')
-        + (m.offline ? ' <span class="mtag st-failed" title="The network folder is not responding">Folder offline</span>' : '');
-      const note = relTo ? `releasing to ${esc(relTo)}; the controller's copy is freed when it arrives` : held ? esc(held.split(';')[0]) : '';
-      const under = (m.status !== 'ready' || m.offline ? status : '') + (note ? ` <span class="muted">${note}</span>` : '');
-      const on = !h.length ? '<span class="muted">no copy on a node</span>' : h.length === 1 ? `<span class="holder1" title="${esc(h[0])}">copy on ${esc(h[0])}</span>` : `<details class="holders" data-keep="holders:${nm}"><summary>copies on ${h.length} nodes</summary><div class="holders-list">${h.map(esc).join('<br>')}</div></details>`;
-      return `<tr><td><b title="${esc(m.repo || '')}">${esc(m.label || m.name)}</b>${tags}${checkBadge(m)}${under ? `<div class="mstat">${under}</div>` : ''}</td><td class="mrate">${m.status === 'ready' && chat ? rateCell((models.fits || {})[m.name], { key: 'rate:' + m.name, model: m.name, load: !hf, title: m.label || m.name }) : '<span class="muted">—</span>'}</td><td class="msize">${m.bytes_total ? bytes(m.bytes_total) : '—'}<div class="mstore">${storageLabel(m)}</div></td><td class="mlu">${lastUsedCell(m)}<div class="mon">${on}</div></td><td class="r"><div class="btns u24 macts">${rowActs(main, rest, 'menu:' + nm)}</div></td></tr>`;
-    }).join('')}</tbody></table></div>`);
+  renderModelStores();
+  renderLibrary();
   const found = models.found || [];
   const shareFinds = {}; found.filter((f) => f.where === 'share').forEach((f) => { (shareFinds[f.share] = shareFinds[f.share] || []).push(f); });
   const whereText = (f) => f.where === 'controller' ? 'On the controller' : f.where === 'share' ? `In network folder ${esc(f.share_name)}${f.dir ? ` <span class="muted">· ${esc(f.dir)}/</span>` : ''}` : 'On ' + esc(f.node_name);
-  setHTML('found-models', !found.length ? '' : `<details class="card" open><summary><b>Found on a disk, not in the library</b> <span class="sub">${found.length} model${found.length > 1 ? 's' : ''}</span></summary>
+  // A short list is open; hundreds of finds (a new network folder) stay folded so the page stays short.
+  setHTML('found-models', !found.length ? '' : `<details class="card" data-keep="found"${found.length > 5 ? '' : ' open'}><summary><b>Found on a disk, not in the library</b> <span class="sub">${found.length} model${found.length > 1 ? 's' : ''}</span></summary>
     <p class="hint">GGUF files in the controller's or a node's models folder, or in a network folder from Settings → Models. <b>Add to library</b> checks the files once (a large model in a network folder takes a few minutes). Nothing is copied or deleted: a model in a network folder stays there, and nodes copy it when they need it. Models found on the controller or a node are kept pinned, so they are never removed to make room.</p>
     ${Object.values(shareFinds).filter((l) => l.length > 1).map((l) => `<button class="small" data-act="model-adopt-all" data-share="${esc(l[0].share)}">Add all ${l.length} from ${esc(l[0].share_name)}</button>`).join(' ')}
     <div class="table-wrap"><table><tbody>${found.map((f) => `<tr><td class="mono">${esc(f.name)}${f.files.length > 1 ? ` <span class="muted">(${f.files.length} files)</span>` : ''}</td><td>${whereText(f)}</td><td>${bytes(f.bytes)}</td><td class="r"><button class="small primary" data-act="model-adopt" data-where="${esc(f.where)}" data-node="${esc(f.node || '')}" data-share="${esc(f.share || '')}" data-dir="${esc(f.dir || '')}" data-name="${esc(f.name)}">Add to library</button></td></tr>`).join('')}</tbody></table></div></details>`);
-  const have = {}; list.forEach((m) => { have[m.name] = m; });
+  const have = {}; models.models.forEach((m) => { have[m.name] = m; });
   // Discover: one compact row per catalog model; suggested ones first. Per-node fit
   // lives in the "Add and load on…" picker; the row says how many online nodes it fits.
   const onlineN = state.nodes.filter((n) => n.online).length;

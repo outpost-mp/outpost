@@ -69,8 +69,11 @@ such model at once, after a confirm that shows the total size and the controller
 marked *Download here* they go into that folder instead. vLLM folder models and models from a web address or an upload
 are left as they are.
 
-Each library row shows the model, how well it **Runs**, its size and where it is stored, when it was last used and
-which nodes hold a copy. **Load…** is the one button; everything else is under **⋯**, including **Strength** (used to send
+At the top, a box shows where models are kept: the controller's disk and each network folder, with the number and size of the models there, the free space, and a bar (blue for these models, gray for other files). **Nodes download** counts the models that are not stored here. While something downloads, it also shows the total speed with a short history, what is left and about how long it takes. If Hugging Face warns that the account is near or past its 30-day download limit, or refuses with *egress limit reached*, the box says so for a day (downloads by the controller only, not those a node makes).
+
+The library lists 25 models a page. Search it, pick **Downloading**, **Network folder**, **Controller**, **Nodes download** or **Problems**, or one type. Click a column heading to sort; the choice is kept in this browser. Sorted by **Model**, downloads and failed models come first.
+
+Each row shows the model, how well it **Runs**, its size, where it is stored and which nodes hold a copy, and when it was last used. **Load…** is the one button; everything else is under **⋯**, including **Strength** (used to send
 hard subtasks to the strongest model) and the model's repository (and, for a model from the catalog, its license). Drag the edge of a column heading to resize it; the
 widths are kept in this browser, and double-clicking an edge goes back to automatic widths.
 

@@ -28,6 +28,12 @@ async def main():
             await pg.wait_for_timeout(500)
         cells = await pg.locator("#models-list td.mlu").all_inner_texts()
         assert any(c.startswith("now") for c in cells), cells
+        # The library sorts by a column, searches, and says so when nothing matches; the storage box is above it.
+        await pg.wait_for_selector("#models-storage >> text=Controller disk")
+        await pg.click("#models-list [data-lib-sort=size]")
+        assert await pg.get_attribute("#models-list th[aria-sort=descending] button", "data-lib-sort") == "size"
+        await pg.fill("#lib-search", "no-such-model"); await pg.wait_for_selector("#models-list >> text=No model in the library matches")
+        await pg.fill("#lib-search", ""); await pg.wait_for_selector("#models-list table")
         # Stub model files are not GGUFs: the background check flags them without stopping the model.
         await pg.wait_for_selector("details.chk summary", timeout=20000)
         await pg.click("details.chk summary >> nth=0")
