@@ -442,6 +442,7 @@ var droppedReads = map[string]struct {
 	"projects_chat.go":          {1, "the project conversation of versions before 1.0, copied into a chat once"},
 	"safemode.go":               {1, "start times for the crash-loop check: a damaged file counts as no history"},
 	"scorecard.go":              {1, "the model scorecard, filled again by tasks"},
+	"projects_ci_resume.go":     {1, "the note of a watch, removed unless it is another watch's"},
 	"sessions.go":               {1, "sign-ins of an older version, moved once"},
 	"share_mount.go":            {2, "copies a system file aside before replacing it (the read that the new text is built from is checked), and /proc/self/mounts"},
 	"stash.go":                  {2, "the search index of an Artifacts folder, built again from its files"},

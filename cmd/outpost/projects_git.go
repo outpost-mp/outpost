@@ -421,9 +421,12 @@ func (c *Controller) exportRound(t *Task, p *Project) (watching bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer func() { cancel() }()
 	t.mu.Lock()
-	round, id := t.Round, t.ID
+	round, id, fixFor := t.Round, t.ID, t.FixFor
 	t.mu.Unlock()
 	req := roundRequest(t)
+	if fixFor != "" {
+		req = fixFor + "\n\nThe task it belongs to: " + req
+	}
 	msg := strings.ToValidUTF8(firstLine(req, 72), "") // the cut may fall inside a letter
 	if len(req) > len(msg) {
 		body := req
@@ -511,17 +514,22 @@ func (c *Controller) exportRound(t *Task, p *Project) (watching bool) {
 		note("info", "Committed %s to branch %s (push is off for this project).", sha, branch)
 		return false
 	}
-	if err := c.pushRound(ctx, p, t, branch); err != nil {
-		note("warn", "Committed %s but the push failed: %v", sha, err)
+	if err := t.tryAgain(ctx, "take the push", func(err error) bool { return gitMayPass.MatchString(err.Error()) }, func() error { return c.pushRound(ctx, p, t, branch) }); err != nil {
+		t.gitFailed("push", "Committed %s but the push failed: %v", sha, err)
 		return false
 	}
+	t.setGitRetry("")
 	p.mu.Lock()
 	p.LastPush = time.Now().UTC().Format(time.RFC3339)
 	p.mu.Unlock()
 	_ = p.save()
 	note("info", "Committed %s and pushed it to branch %s.", sha, branch)
 	if full, err := run("rev-parse", "HEAD"); err == nil && pr {
-		defer func(sha string) { go c.watchCI(t, p, sha, round) }(strings.TrimSpace(full))
+		defer func(sha string) {
+			if v, _ := ciWatching.Load(t.ID); v != sha { // else it is only the pull request that was missing
+				go c.watchCI(t, p, sha, round)
+			}
+		}(strings.TrimSpace(full))
 		watching = true
 	}
 	if pr {
@@ -534,13 +542,13 @@ func (c *Controller) exportRound(t *Task, p *Project) (watching bool) {
 			open = p.LastPR
 			p.mu.Unlock()
 		}
-		if u, err := c.openPullRequest(ctx, p, pullRequest{Head: branch, Base: base, Title: firstNonEmpty(title, firstLine(req, 100)), Body: pullRequestBody(t, req)}); err != nil {
-			note("warn", "Pull request: %v", err)
+		if u, err := c.openPull(ctx, p, t, pullRequest{Head: branch, Base: base, Title: firstNonEmpty(fixFor, title, firstLine(req, 100)), Body: pullRequestBody(t, req)}); err != nil {
+			t.gitFailed("pull", "Pull request: %v", err)
 		} else if u != "" && u != open {
 			if t.GitBranch != "" {
 				t.mu.Lock()
 				t.PR = u
-				t.MergedSHA = ""
+				t.MergedSHA, t.BaseWatch = "", nil
 				t.saveLocked()
 				t.mu.Unlock()
 			}
@@ -584,7 +592,9 @@ func pullRequestBody(t *Task, request string) string {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	var b strings.Builder
-	if t.Plan != nil {
+	if t.FixFor != "" {
+		b.WriteString(t.FixFor + ". They failed once that pull request was merged.\n\n")
+	} else if t.Plan != nil {
 		if s := strings.TrimSpace(firstNonEmpty(t.Plan.Note, t.Plan.Summary)); s != "" {
 			b.WriteString(clip(s, 3000) + "\n\n")
 		}

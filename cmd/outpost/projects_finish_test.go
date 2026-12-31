@@ -24,10 +24,16 @@ type finishHub struct {
 	strict   bool              // a branch must have all of its base
 	comments string            // JSON list of line comments
 	reviews  string            // JSON list of reviews
+	running  bool              // every check is
 	refuse   int               // merges to refuse first
+	faults   int               // merges and new pull requests to answer with a server error first
+	broken   string            // the commit whose checks cannot be read
+	lost     bool              // those were made nevertheless
 	merges   []map[string]string
 	pulls    []*hubPull
 	asked    []string // POSTs other than those
+	// mergeChecks are what the check says on the commits the next merges make; green after those.
+	mergeChecks []string
 }
 
 type hubPull struct {
@@ -50,7 +56,26 @@ func (h *finishHub) serve(w http.ResponseWriter, r *http.Request) {
 	p := strings.TrimPrefix(r.URL.Path, "/repos/o/r")
 	var n int
 	_, _ = fmt.Sscanf(p, "/pulls/%d", &n)
+	if h.faults > 0 && (p == "/pulls" && r.Method == "POST" || strings.HasSuffix(p, "/merge")) {
+		h.faults--
+		if h.lost && p == "/pulls" {
+			var m map[string]string
+			_ = json.NewDecoder(r.Body).Decode(&m)
+			h.pulls = append(h.pulls, &hubPull{head: m["head"], base: m["base"], title: m["title"], body: m["body"]})
+		}
+		w.WriteHeader(500)
+		return
+	}
 	switch {
+	case p == "/pulls" && r.Method == "GET":
+		var open []map[string]any
+		for i, pr := range h.pulls {
+			if !pr.merged && r.URL.Query().Get("head") == "o:"+pr.head {
+				open = append(open, map[string]any{"number": i + 1})
+			}
+		}
+		b, _ := json.Marshal(open)
+		_, _ = w.Write(b)
 	case p == "/user":
 		io.WriteString(w, `{"login":"ann","id":7}`)
 	case p == "":
@@ -82,6 +107,9 @@ func (h *finishHub) serve(w http.ResponseWriter, r *http.Request) {
 		gitT(h.t, h.seed, "commit", "-q", "--allow-empty", "-m", pr.title)
 		gitT(h.t, h.seed, "push", "-q", "origin", "merging:"+pr.base)
 		pr.merged, pr.sha, pr.mergeSHA = true, m["sha"], gitT(h.t, h.seed, "rev-parse", "HEAD")
+		if len(h.mergeChecks) > 0 {
+			h.checks[pr.mergeSHA], h.mergeChecks = h.mergeChecks[0], h.mergeChecks[1:]
+		}
 		io.WriteString(w, `{"merged":true}`)
 	case strings.HasPrefix(p, "/pulls/") && strings.HasSuffix(p, "/comments"):
 		io.WriteString(w, firstNonEmpty(h.comments, "[]"))
@@ -106,6 +134,13 @@ func (h *finishHub) serve(w http.ResponseWriter, r *http.Request) {
 	case strings.HasSuffix(p, "/check-runs"):
 		sha := strings.Split(p, "/")[2]
 		c, known := h.checks[sha]
+		if h.running {
+			c, known = "", true
+		}
+		if sha == h.broken {
+			w.WriteHeader(502)
+			return
+		}
 		switch {
 		case !known:
 			c = "success"
@@ -119,6 +154,8 @@ func (h *finishHub) serve(w http.ResponseWriter, r *http.Request) {
 		io.WriteString(w, `{"statuses":[]}`)
 	case strings.HasSuffix(p, "/logs"):
 		io.WriteString(w, "undefined: Foo\n")
+	case p == "/graphql":
+		w.WriteHeader(404)
 	case r.Method == "POST":
 		h.asked = append(h.asked, p)
 		w.WriteHeader(201)
@@ -131,7 +168,9 @@ func (h *finishHub) serve(w http.ResponseWriter, r *http.Request) {
 func finishFixture(t *testing.T) (*Controller, *Project, *finishHub) {
 	t.Helper()
 	ciPoll = 5 * time.Millisecond
-	t.Cleanup(func() { ciPoll = 30 * time.Second })
+	waits := hostWaits
+	hostWaits = []time.Duration{time.Millisecond, 2 * time.Millisecond, 3 * time.Millisecond}
+	t.Cleanup(func() { ciPoll, hostWaits = 30*time.Second, waits })
 	c := testController(t)
 	p, bare, seed := treeProject(t, c)
 	h := &finishHub{t: t, bare: bare, seed: seed, checks: map[string]string{}}
@@ -220,6 +259,9 @@ func TestFinishIsOffUnlessTheOwnerTurnedItOn(t *testing.T) {
 
 // Everything that has to keep a pull request for a person.
 func TestFinishHolds(t *testing.T) {
+	wait := ciNoChecks
+	ciNoChecks = 20 * time.Millisecond
+	t.Cleanup(func() { ciNoChecks = wait })
 	c, p, h := finishFixture(t)
 	red := func(tk *Task) { h.checks[gitT(t, h.bare, "rev-parse", tk.GitBranch)] = "cancelled" }
 	for i, x := range []struct {
@@ -248,21 +290,19 @@ func TestFinishHolds(t *testing.T) {
 		{name: "draft or rule", want: "a rule of the repository", after: func(*Task) { h.state = "blocked" }},
 	} {
 		t.Run(x.name, func(t *testing.T) {
-			ciNoChecks = 20 * time.Millisecond
 			h.set(func() { h.comments, h.reviews, h.state, h.checks = "", "", "", map[string]string{} })
 			tk := finishedTask(t, c, p, fmt.Sprintf("task_%06d", i), firstNonEmpty(x.file, fmt.Sprintf("f%d.txt", i)))
 			if x.before != nil {
 				x.before(tk)
 			}
-			was := ciPoll
-			ciPoll = 300 * time.Millisecond // time for after
+			h.set(func() { h.running = true }) // time for after
 			c.exportRound(tk, p)
-			if x.after != nil {
-				h.set(func() { x.after(tk) })
-			}
-			ciPoll = was
+			h.set(func() {
+				if h.running = false; x.after != nil {
+					x.after(tk)
+				}
+			})
 			waitEvent(t, tk, "Not merged: ")
-			ciNoChecks = 5 * time.Minute
 			if !hasEvent(tk, x.want) || tk.FinishStopped == "" {
 				t.Errorf("want %q:\n%s", x.want, taskEvents(tk))
 			}
@@ -343,12 +383,15 @@ func TestFinishAroundPeople(t *testing.T) {
 		t.Fatal("merged in a paused project")
 	}
 	h.set(func() {
-		h.pulls[0].merged, h.pulls[0].sha = true, gitT(t, h.bare, "rev-parse", a.GitBranch)
+		h.pulls[0].merged, h.pulls[0].sha, h.pulls[0].mergeSHA = true, gitT(t, h.bare, "rev-parse", a.GitBranch), gitT(t, h.bare, "rev-parse", "dev")
 	})
 	p.paused.Store(false)
 	waitEvent(t, a, "merged outside this task")
 	if a.MergedSHA == "" {
 		t.Fatal("not noted as merged")
+	}
+	if a.BaseWatch != nil || hasEvent(a, "Outpost now watches") {
+		t.Error("it looks after what a person merged")
 	}
 
 	b := finishedTask(t, c, p, "task_bbbbbb", "b.txt")
@@ -362,7 +405,7 @@ func TestFinishAroundPeople(t *testing.T) {
 	waitEvent(t, b, "is in dev")
 	says := 0
 	for _, m := range b.Messages {
-		if m.Finish == finishOnMsg {
+		if m.Finish == finishOnMsg && strings.HasPrefix(m.Text, "Outpost merges it") {
 			says++
 		}
 	}

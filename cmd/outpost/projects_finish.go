@@ -108,9 +108,12 @@ func (c *Controller) handleTaskFinish(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	t.mu.Lock()
-	merged := t.MergedSHA != ""
+	merged, base := t.MergedSHA != "", t.BaseWatch
+	if base != nil && (base.Round != t.Round || !merged && t.PR != "") {
+		base = nil // a repair with a pull request of its own went on from there
+	}
 	t.mu.Unlock()
-	if merged {
+	if merged && base == nil {
 		writeJSON(w, 409, map[string]string{"error": "its pull request is merged already"})
 		return
 	}
@@ -121,7 +124,11 @@ func (c *Controller) handleTaskFinish(w http.ResponseWriter, r *http.Request) {
 		t.saveLocked()
 		t.mu.Unlock()
 		if !was {
-			t.addMsg(TaskMessage{Role: "event", Kind: "event", Finish: finishStoppedMsg, Text: "Outpost leaves this pull request to you: it does not merge it by itself."})
+			text := "Outpost leaves this pull request to you: it does not merge it by itself."
+			if base != nil {
+				text = "Outpost leaves " + base.Base.Branch + " to you: this task no longer watches or repairs it."
+			}
+			t.addMsg(TaskMessage{Role: "event", Kind: "event", Finish: finishStoppedMsg, Text: text})
 		}
 		writeJSON(w, 200, map[string]bool{"ok": true})
 		return
@@ -136,6 +143,24 @@ func (c *Controller) handleTaskFinish(w http.ResponseWriter, r *http.Request) {
 	}
 	if !t.idle() {
 		writeJSON(w, 409, map[string]string{"error": "this task is still working: its pull request is looked at when it has finished"})
+		return
+	}
+	if base != nil {
+		b := *base.Base
+		if v, _ := ciWatching.Load(t.ID); v == b.key() {
+			writeJSON(w, 200, map[string]bool{"ok": true}) // it is looking
+			return
+		}
+		b.Asked = true
+		b.Reran, b.Moves, b.Red = false, 0, time.Time{}
+		t.mu.Lock()
+		t.FinishOff, t.FinishStopped, t.BaseFixes = false, "", 0
+		round := t.Round
+		t.saveLocked()
+		t.mu.Unlock()
+		t.addMsg(TaskMessage{Role: "event", Kind: "event", Finish: finishOnMsg, Text: "Looking at the checks on " + b.Branch + " again."})
+		c.rewatch(t, p, ciWatch{SHA: firstNonEmpty(c.newestBase(p, b.Branch), b.Merge), Round: round, Base: &b}, 0)
+		writeJSON(w, 200, map[string]bool{"ok": true})
 		return
 	}
 	head, err := c.taskGit(r.Context(), p, t, "rev-parse", "HEAD")
@@ -359,6 +384,8 @@ type finisher struct {
 	wait    string
 	first   time.Time // when it first had to wait, whatever for
 	refused int       // merges the host refused
+	faults  int       // merges that failed because the host did not answer properly
+	next    time.Time // not merged before this
 }
 
 // finish goes on with a pull request whose checks were just seen to pass. True: the watch on this commit is over.
@@ -368,14 +395,21 @@ func (c *Controller) finish(h codeHost, p *Project, t *Task, sha string, round i
 		return false
 	}
 	if c.projectPaused(p.ID) { // nothing is merged, and the server is not asked more than whether the checks are green
-		*f = finisher{greens: f.greens, refused: f.refused}
+		*f = finisher{greens: f.greens, refused: f.refused, faults: f.faults, next: f.next}
+		return false
+	}
+	if time.Now().Before(f.next) {
 		return false
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	l := c.lookToFinish(ctx, h, p, t, sha)
 	if l.wait == "" && l.stop == "" && !l.behind {
-		l = c.finishMerge(h, p, t, sha, round, f)
+		before := ""
+		if !l.merged && h.MergeMethod(ctx) == "rebase" { // else the merge is one commit, which knows what was before it
+			before = c.newestBase(p, t.GitBase) // here, because it may wait for other tasks' git commands
+		}
+		l = c.finishMerge(h, p, t, sha, before, round, f)
 	}
 	if l.behind && c.finishes(t, p) {
 		pushed, why := c.finishUpdate(p, t, round)
@@ -410,7 +444,7 @@ func (c *Controller) finish(h codeHost, p *Project, t *Task, sha string, round i
 }
 
 // finishMerge looks once more with every action of a person held off, for a few seconds as a rule, and merges.
-func (c *Controller) finishMerge(h codeHost, p *Project, t *Task, sha string, round int, f *finisher) finishLook {
+func (c *Controller) finishMerge(h codeHost, p *Project, t *Task, sha, before string, round int, f *finisher) finishLook {
 	t.actMu.Lock()
 	defer t.actMu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
@@ -437,6 +471,11 @@ func (c *Controller) finishMerge(h codeHost, p *Project, t *Task, sha string, ro
 		if err := h.Merge(ctx, l.pr.Number, sha, method); err != nil {
 			// The answer may have been lost after the merge was made, and a host refuses for a moment while its base
 			// branch moves: the next look tells.
+			if mayPass(err) && f.faults < len(hostWaits) {
+				f.next = time.Now().Add(hostWaits[f.faults])
+				f.faults++
+				return finishLook{wait: "the server had trouble with the merge: " + err.Error(), patience: ciDeadline}
+			}
 			if f.refused++; f.refused >= 3 {
 				return finishLook{stop: err.Error()}
 			}
@@ -446,14 +485,30 @@ func (c *Controller) finishMerge(h codeHost, p *Project, t *Task, sha string, ro
 		if u := c.currentUser(p.Owner); u != nil {
 			c.auditAs(u.ID, u.Name, "", "pull.merge", clipText(fmt.Sprintf("%s #%d into %s at %s by itself (project setting), task %s", h.Repo(), l.pr.Number, l.pr.Base, shortSHA(sha), t.ID), 400))
 		}
-	} else if f.refused > 0 {
+	} else if f.refused+f.faults > 0 {
 		by = "Merged by itself"
 	}
+	ours := !l.merged || f.refused+f.faults > 0
 	t.mu.Lock()
-	t.MergedSHA, t.FinishStopped = sha, ""
+	t.MergedSHA, t.FinishStopped, t.BaseWatch = sha, "", nil
+	link := t.PR
+	if t.BaseFixes > 0 && t.BaseFixIn == t.Round {
+		before = t.BaseBefore // a repair: the branch was red just before it, because of this task
+	}
 	t.saveLocked()
 	t.mu.Unlock()
-	t.gitNote("info", "Pull request #%d is in %s. %s: its checks were green on %s.", l.pr.Number, l.pr.Base, by, shortSHA(sha))
+	msg := fmt.Sprintf("Pull request #%d is in %s. %s: its checks were green on %s.", l.pr.Number, l.pr.Base, by, shortSHA(sha))
+	if ours { // what a person merged is theirs to look after
+		msg += " Outpost now watches the checks on " + l.pr.Base + "."
+		w := ciWatch{Round: round, Since: time.Now(), Base: &baseWatch{Branch: l.pr.Base, Pull: l.pr.Number, PR: link, Head: sha, Before: before}}
+		t.mu.Lock()
+		t.BaseWatch = &w // before the button that ends it is shown
+		t.saveLocked()
+		t.mu.Unlock()
+		c.rewatch(t, p, w, 0)
+	}
+	t.logf("info", "%s", msg)
+	t.addMsg(TaskMessage{Role: "event", Kind: "event", Text: msg, Finish: finishOnMsg})
 	c.projectEvent(p, "git", fmt.Sprintf("Merged pull request #%d into %s: %s", l.pr.Number, l.pr.Base, clip(oneLine(t.Title), 100)))
 	return l
 }

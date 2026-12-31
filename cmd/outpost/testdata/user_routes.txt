@@ -208,6 +208,7 @@ POST /api/tasks/{id}/meta
 POST /api/tasks/{id}/pick
 POST /api/tasks/{id}/plan/edit
 POST /api/tasks/{id}/project
+POST /api/tasks/{id}/push
 POST /api/tasks/{id}/replan
 POST /api/tasks/{id}/rerun
 POST /api/tasks/{id}/resume

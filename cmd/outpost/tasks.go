@@ -120,7 +120,6 @@ type Task struct {
 	KeepOpen   bool       `json:"keep_open,omitempty"`   // reopened by hand: the 24 h auto-resolve of successful tasks leaves it alone
 	Status     string     `json:"status"`
 	PausedFrom string     `json:"paused_from,omitempty"`
-	ciPending  *ciPending // a CI fix that has changed nothing yet (projects_ci.go)
 	// ProjectPaused: while interrupted, because its project is paused (project_pause.go).
 	ProjectPaused bool             `json:"project_paused,omitempty"`
 	CapKind       string           `json:"cap_kind,omitempty"`    // while paused_cap: "" = this task's cap, "monthly" = the monthly cap (spend.go), "project" = the project's (project_cap.go); "credit" or "down" = no cap: the paid service cannot be used (llm.Away)
@@ -177,6 +176,8 @@ type Task struct {
 	CIRound        int      `json:"ci_round,omitempty"`
 	CIFixRun       int      `json:"ci_fix_run,omitempty"` // the round a CI fix runs for, until it ends (firstEnd)
 	CIStopped      string   `json:"ci_stopped,omitempty"` // the commit whose failing checks are no longer being fixed (handleCIMore)
+	CIBack         *ciWatch `json:"ci_back,omitempty"`    // while a fix after failing checks has changed nothing yet: the watch to go back to (takeBackLocked)
+	GitRetry       string   `json:"git_retry,omitempty"`  // "push" or "pull": what did not reach the git server (projects_git_retry.go)
 	// Merging by itself (projects_finish.go).
 	FinishOff       bool          `json:"finish_off,omitempty"`     // the person keeps this pull request
 	FinishStopped   string        `json:"finish_stopped,omitempty"` // the commit Outpost stopped at
@@ -184,7 +185,12 @@ type Task struct {
 	FinishUpdatesIn int           `json:"finish_updates_in,omitempty"`
 	MergedSHA       string        `json:"merged_sha,omitempty"` // the head of its pull request when it was merged; "" once a new one begins
 	GitOthers       bool          `json:"git_others,omitempty"` // the branch has commits that others pushed to it
-	ChainHeld       int           `json:"chain_held,omitempty"` // the round whose next saved task did not start only because its tests failed (chains.go)
+	BaseWatch       *ciWatch      `json:"base_watch,omitempty"` // it looks after the base branch since its merge, or stopped there (projects_finish_base.go)
+	BaseFixes       int           `json:"base_fixes,omitempty"` // repairs of the base branch in a row; BaseFixIn is the round of the last one
+	BaseFixIn       int           `json:"base_fix_in,omitempty"`
+	BaseBefore      string        `json:"base_before,omitempty"` // the base branch's newest commit before the merge that needed the first of them
+	FixFor          string        `json:"fix_for,omitempty"`     // what this round's pull request is for, when no person asked for the round
+	ChainHeld       int           `json:"chain_held,omitempty"`  // the round whose next saved task did not start only because its tests failed (chains.go)
 	Error           string        `json:"error,omitempty"`
 	ResultBytes     int64         `json:"result_bytes"`
 	Created         time.Time     `json:"created"`
@@ -538,6 +544,12 @@ func (c *Controller) loadTasks() {
 			}
 		} else {
 			t.ProjectID = "" // its project is gone; the task keeps its conversation only
+		}
+		switch t.Status { // a fix after failing checks that changed nothing yet starts again from its watch (resumeCIWatches)
+		case "queued", "fixing", "interrupted":
+			if t.takeBackLocked() != nil {
+				t.saveLocked()
+			}
 		}
 		switch t.Status {
 		case "queued", "planning", "running", "testing", "building", "fixing", "paused_cap":
