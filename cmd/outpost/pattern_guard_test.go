@@ -403,6 +403,7 @@ var droppedReads = map[string]struct {
 }{
 	"admin.go":                  {1, "the password record of versions before accounts; users.json is read by loadUsers"},
 	"agent.go":                  {1, "a project file the agent shows to the model"},
+	"tasks_exact.go":            {1, "a test file looked at before a fix round: one that cannot be read is left out, and nothing is saved over it"},
 	"typed_command_unix.go":     {1, "the Mac service's definition: without it there is no installed node"},
 	"node_toolinstall.go":       {1, "apt-get's output, for an error message"},
 	"cad.go":                    {1, "shows a model's code; an empty answer when it is gone"},
