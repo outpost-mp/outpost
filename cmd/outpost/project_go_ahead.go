@@ -53,6 +53,9 @@ func (c *Controller) askAgain(chatID, text string) *nextAsk {
 	if ids, _, tasks, _ := c.earlierWork(chatID); len(ids)+len(tasks) > 0 { // Regenerate starts no work a second time
 		return nil
 	}
+	if next := c.askForCall(chatID, owner, text); next != nil { // project_bare_call.go
+		return next
+	}
 	if claimsStart(text) {
 		return &nextAsk{sayStartAgain, func(text, again string) (string, string) { return c.startOwnWords(chatID, text, again) }}
 	}

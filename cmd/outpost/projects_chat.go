@@ -845,6 +845,7 @@ func (c *Controller) projectBlocks(p *Project, chatID, text string, scope offerS
 		}
 	}
 	reply, offer := c.takeOffer(reply, scope)
+	reply, unrun := stripCalls(reply) // never shown (project_bare_call.go)
 	msg := ProjectChatMsg{Text: reply, Offer: offer, Note: joinNotes(joinNotes(routed, saidStart), apart), Schedules: cards}
 	if rq != "" {
 		if c.projectWebOn() {
@@ -979,6 +980,9 @@ func (c *Controller) projectBlocks(p *Project, chatID, text string, scope offerS
 	nothing := msg.Error == "" && msg.research == "" && len(msg.Tasks)+len(msg.Threads)+len(scheds) == 0
 	if ch := c.getChat(chatID); ch != nil && owner != "" && msg.Text != "" && msg.Offer == nil && nothing {
 		said = c.notPassedOn(p, ch, owner, pick)
+	}
+	if unrun && nothing && msg.Offer == nil && len(msg.Text) <= bareCallProse {
+		said = joinParagraphs(said, noLookupsNote)
 	}
 	if copied > 0 && nothing {
 		said = joinParagraphs(said, templateBlockNote)
