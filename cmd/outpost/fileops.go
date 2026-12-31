@@ -286,6 +286,9 @@ func (c *Controller) applyFileOps(t *Task, plan *Plan) error {
 	for _, r := range renames {
 		t.Touched = appendUnique(t.Touched, r.To)
 	}
+	t.Dropped = slices.DeleteFunc(t.Dropped, func(f string) bool { // the plan says so too, and that was approved
+		return slices.ContainsFunc(deletes, func(d string) bool { return shortRel(d) == f })
+	})
 	t.FileOpsFor, t.FileOpsRound = approved, max(t.Round, 1)
 	t.saveLocked()
 	t.mu.Unlock()
