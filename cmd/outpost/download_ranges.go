@@ -313,6 +313,7 @@ func (g *rangedFetch) once(ctx context.Context, p *rangePiece) (again bool, err 
 	if err != nil {
 		return true, why(err)
 	}
+	meterResponse(ctx, resp)
 	defer resp.Body.Close()
 	if resp.StatusCode >= 400 {
 		g.refused.Store(true)

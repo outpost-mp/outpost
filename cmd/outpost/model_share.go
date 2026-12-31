@@ -78,6 +78,7 @@ type shareStatus struct {
 	Error     string      `json:"error,omitempty"`
 	Checked   time.Time   `json:"checked"`
 	Free      uint64      `json:"free,omitempty"`
+	Total     uint64      `json:"total,omitempty"`
 	Models    int         `json:"models"`
 	Truncated bool        `json:"truncated,omitempty"`
 	Offline   int         `json:"offline_models,omitempty"` // library models from this folder that cannot be read now
@@ -385,9 +386,9 @@ func (c *Controller) scanShare(sh ModelShare) {
 	if err == nil && shareAwaitsMount(sh.Path) {
 		err = errShareAwaitsMount
 	}
-	var free uint64
+	var free, total uint64
 	if err == nil {
-		free = diskFree(sh.Path)
+		free, total = diskFree(sh.Path), diskTotal(sh.Path)
 		adoptShareRootMark(sh)
 	}
 	s := &c.modelShares
@@ -404,7 +405,7 @@ func (c *Controller) scanShare(sh ModelShare) {
 				marks[k], f.moving = f.mark, st.marks[k] != f.mark
 			}
 			st.marks = marks
-			st.State, st.finds, st.sizes, st.unread, st.Free, st.Models, st.scanned = "ok", finds, sizes, unread, free, len(finds), began
+			st.State, st.finds, st.sizes, st.unread, st.Free, st.Total, st.Models, st.scanned = "ok", finds, sizes, unread, free, total, len(finds), began
 		case errors.Is(err, errShareAwaitsMount):
 			st.State, st.finds, st.sizes, st.Models, st.Error = "missing", nil, nil, 0, err.Error()
 		case errors.Is(err, fs.ErrNotExist):
