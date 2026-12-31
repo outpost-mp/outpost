@@ -237,7 +237,11 @@ func TestAgentAskUser(t *testing.T) {
 	if id == "" {
 		t.Fatal("no question was posted")
 	}
-	if !tk.hasPendingAsk() || !tk.summaryLocked().NeedsYou {
+	// the project chat is told of the question on its own time and marks it so (askTold): read under the lock
+	tk.mu.Lock()
+	needs := tk.hasPendingAsk() && tk.summaryLocked().NeedsYou
+	tk.mu.Unlock()
+	if !needs {
 		t.Fatal("a pending question should need the user")
 	}
 	select {
