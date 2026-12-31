@@ -37,11 +37,12 @@ func planWaits(name string, marked bool) string {
 
 // askLook is what openAsk's reason has become.
 type askLook struct {
-	was   string       // the reason that was looked at
-	why   string       // the reason now, "" when nothing is left to wait for
-	plans []string     // the plans it still waits for
-	asked *heldAsk     // the question it still waits for
-	again *TaskMessage // the owner's answer, which the plan has to be made again with
+	was      string       // the reason that was looked at
+	why      string       // the reason now, "" when nothing is left to wait for
+	plans    []string     // the plans it still waits for
+	byAnswer bool         // what ended it was an answer
+	asked    *heldAsk     // the question it still waits for
+	again    *TaskMessage // the owner's answer, which the plan has to be made again with
 }
 
 // lookAgain looks at the plans that a task waits for. ok is false when it waits for none. The caller holds no lock.

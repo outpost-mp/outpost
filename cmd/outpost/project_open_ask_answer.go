@@ -39,6 +39,8 @@ type heldAsk struct {
 	Task  string    `json:"task,omitempty"`
 	First string    `json:"first,omitempty"`
 	At    time.Time `json:"at,omitzero"`
+	// Outside: it may hold words from outside, so it never gets into a request.
+	Outside bool `json:"outside,omitempty"`
 }
 
 // ownerAnswer is what the owner answered to a question.
@@ -50,7 +52,7 @@ type ownerAnswer struct {
 }
 
 func (l askLook) settled() string {
-	if strings.HasPrefix(l.was, notAnsweredStart) || strings.HasPrefix(l.was, "you wrote ") {
+	if l.byAnswer {
 		return "you answered"
 	}
 	return "you approved the plan"
@@ -82,16 +84,23 @@ func (c *Controller) lookAtAnswer(t *Task, l askLook, asked *heldAsk) (askLook, 
 	l.why, l.asked = l.was, asked
 	var got []ownerAnswer
 	var state int
+	open := "" // a later question that waits, when the first was answered
 	switch {
 	case asked.Task != "":
-		got, state = c.taskAnswer(asked)
+		got, open, state = c.taskAnswer(asked)
 	case asked.First != "":
 		got, state = answersAfter(all, asked, about)
 	default:
-		got, state = chatAnswer(all, asked)
+		got, open, state = chatAnswer(all, asked, mainID, about)
+	}
+	if state == askAnswered && asked.Outside {
+		state = askOver
 	}
 	switch state {
 	case askWaits:
+		if open != "" && !asked.Outside {
+			l.why = notAnswered(open)
+		}
 		return l, true
 	case askGone:
 		l.why, l.asked = askGoneHold, nil
@@ -121,7 +130,7 @@ func (c *Controller) lookAtAnswer(t *Task, l askLook, asked *heldAsk) (askLook, 
 		l.why, l.asked = why, nil
 		return l, true
 	}
-	l.why, l.asked = "", nil
+	l.why, l.asked, l.byAnswer = "", nil, true
 	if !slices.ContainsFunc(got, func(a ownerAnswer) bool { return !a.fits(about) }) {
 		return l, true
 	}
@@ -157,26 +166,44 @@ func askByWords(all []convo, why string, created time.Time) *heldAsk {
 	return nil
 }
 
-// chatAnswer looks for the answer to a question of a conversation.
-func chatAnswer(all []convo, asked *heldAsk) ([]ownerAnswer, int) {
+// chatAnswer looks for the answer to a question of a conversation, and to those that followed it there: "let me think"
+// may have led to the same one again. In the project chat, which speaks of other work too, only those about this work.
+func chatAnswer(all []convo, asked *heldAsk, mainID, about string) (got []ownerAnswer, open string, state int) {
 	i := slices.IndexFunc(all, func(v convo) bool { return v.id == asked.Chat })
 	if i < 0 {
-		return nil, askGone
+		return nil, "", askGone
 	}
-	j := slices.IndexFunc(all[i].msgs, func(m ChatMsg) bool { return m.ID == asked.Msg })
+	v := all[i]
+	j := slices.IndexFunc(v.msgs, func(m ChatMsg) bool { return m.ID == asked.Msg })
 	if j < 0 {
-		return nil, askGone
+		return nil, "", askGone
 	}
-	a, ok := answerTo(all, all[i], all[i].msgs[j])
+	work := workWords(about + "\n" + questionText(v.msgs[j]))
+	for k, m := range v.msgs[j:] {
+		if k > 0 {
+			q := lastQuestion(m.Text)
+			if m.Role != "assistant" || m.Error != "" || !asksBack(m.Text) || offerRe.MatchString(q) && !leaveAskRe.MatchString(q) ||
+				v.id == mainID && sharedWords(work, workWords(questionText(m))) == 0 {
+				continue
+			}
+		}
+		a, ok := answerTo(all, v, m)
+		switch {
+		case ok:
+			got, open = append(got, a), ""
+		default:
+			open = lastQuestion(m.Text)
+		}
+	}
 	switch {
-	case ok && all[i].outside:
-		return nil, askOver
-	case ok:
-		return []ownerAnswer{a}, askAnswered
-	case all[i].resolved:
-		return nil, askOver
+	case (open != "" || len(got) == 0) && v.resolved:
+		return nil, "", askOver
+	case open != "" || len(got) == 0:
+		return nil, open, askWaits
+	case v.outside:
+		return nil, "", askOver
 	}
-	return nil, askWaits
+	return got, "", askAnswered
 }
 
 // answersAfter looks for the questions that were asked after the owner said to be asked first. All about the work, or
@@ -266,43 +293,51 @@ func answerTo(all []convo, v convo, m ChatMsg) (a ownerAnswer, ok bool) {
 	return a, false
 }
 
-// taskAnswer looks for the answer to the questions of another task.
-func (c *Controller) taskAnswer(asked *heldAsk) ([]ownerAnswer, int) {
+// taskAnswer looks for the answers to the questions of another task, which may ask more than once.
+func (c *Controller) taskAnswer(asked *heldAsk) (got []ownerAnswer, open string, state int) {
 	o := c.getTask(asked.Task)
 	if o == nil {
-		return nil, askGone
+		return nil, "", askGone
 	}
 	out := c.taskOutside(o)
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	var q *TaskMessage
+	seen := false
 	for i := range o.Messages {
 		m := &o.Messages[i]
+		seen = seen || m.ID == asked.Msg
 		switch {
-		case m.ID == asked.Msg:
+		case !seen:
+		case len(m.Questions) > 0:
 			q = m
-		case q == nil:
-		case m.Kind == "answers" && !m.ByHand || m.Kind == "agent_answer" || m.Kind == "answers" && out:
-			return nil, askOver // a program, a link, or an agent's question: who answered is not known
-		case m.Kind == "answers":
+		case m.Kind == "answers" && !m.ByHand || m.Kind == "agent_answer":
+			return nil, "", askOver // a program, a link, or an agent's question: who answered is not known
+		case m.Kind == "answers" && q != nil:
 			var names []string
 			for _, x := range q.Questions {
 				names = append(names, oneLine(x.Question))
 			}
-			return []ownerAnswer{{q: Question{Question: strings.Join(names, " / ")}, text: m.Text, at: m.Time}}, askAnswered
+			got = append(got, ownerAnswer{q: Question{Question: strings.Join(names, " / ")}, text: m.Text, at: m.Time})
+			q = nil
 		}
 	}
-	if q == nil {
-		return nil, askGone
+	switch {
+	case !seen:
+		return nil, "", askGone
+	case q != nil && !q.Superseded && !taskEnded(o.Status) && (o.Status == "awaiting_answers" || q.Pending):
+		if len(q.Questions) > 0 && !out {
+			open = clip(oneLine(q.Questions[0].Question), statusLineLen)
+		}
+		return nil, open, askWaits
+	case len(got) == 0 || out || q != nil:
+		return nil, "", askOver
 	}
-	if q.Superseded || taskEnded(o.Status) || o.Status != "awaiting_answers" && !q.Pending {
-		return nil, askOver
-	}
-	return nil, askWaits
+	return got, "", askAnswered
 }
 
 // refusesRe: an answer that may mean that the work is not wanted, or not now. Whether it does takes a person.
-var refusesRe = regexp.MustCompile(`(?i)\b(?:not|no|nope|don['’]?t|never|neither|none|nothing|nevermind|stop|cancel|skip|leave|later|wait|hold|forget|drop)\b`)
+var refusesRe = regexp.MustCompile(`(?i)\b(?:not|no|nope|don['’]?t|never|neither|none|nothing|nevermind|stop|cancel|skip|leave|later|wait|hold|forget|drop|think|unsure|maybe|explain|difference|what|why|how)\b`)
 
 // fits reports whether a request says what the owner answered already: the answer is one choice and nothing more, and the
 // request names that one and none of the others.
@@ -404,17 +439,4 @@ func (c *Controller) planWithAnswer(t *Task, plan *Plan, l askLook) {
 	t.addMsgLocked(*l.again)
 	t.mu.Unlock()
 	c.replan(t, "Planning again with your answer from the project's chat.")
-}
-
-// answeredByHand marks the newest answers as the signed-in person's own.
-func (t *Task) answeredByHand() {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	for i := len(t.Messages) - 1; i >= 0; i-- {
-		if m := &t.Messages[i]; m.Kind == "answers" {
-			m.ByHand = true
-			t.saveLocked()
-			return
-		}
-	}
 }

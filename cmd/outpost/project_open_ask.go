@@ -164,7 +164,7 @@ func (c *Controller) openHoldOf(p *Project, chatID, title, request string) (hold
 			switch {
 			case !about || ordered(m):
 			case v.outside || works[v.id].outside:
-				return openHold{why: "a question in one of its threads is not answered yet", asked: &heldAsk{Chat: v.id, Msg: m.ID}}
+				return openHold{why: "a question in one of its threads is not answered yet", asked: &heldAsk{Chat: v.id, Msg: m.ID, Outside: true}}
 			default:
 				return openHold{why: notAnswered(q), asked: &heldAsk{Chat: v.id, Msg: m.ID}}
 			}
@@ -190,7 +190,7 @@ func (c *Controller) openHoldOf(p *Project, chatID, title, request string) (hold
 				}
 			}
 		case out:
-			return openHold{why: planWaitsOut, asked: &heldAsk{Task: t.ID, Msg: card.Msg}}
+			return openHold{why: planWaitsOut, asked: &heldAsk{Task: t.ID, Msg: card.Msg, Outside: true}}
 		default:
 			return openHold{why: notAnswered(clip(oneLine(q), statusLineLen)), asked: &heldAsk{Task: t.ID, Msg: card.Msg}}
 		}

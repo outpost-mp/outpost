@@ -31,6 +31,9 @@ func TestHeldTaskAfterTheOwnerAnswered(t *testing.T) {
 		"more than the choice":    {"Build a command line", []ChatMsg{u("JSON, sorted by name")}, nil, nil, "planning", "sorted by name"},
 		"in the project chat":     {"Build a command line", nil, []ChatMsg{u("CSV please")}, nil, "planning", "CSV please"},
 		"no":                      {"Build a command line", []ChatMsg{u("No, not now")}, nil, nil, "awaiting_approval", "decide whether it still fits"},
+		"asked again":             {"Build a command line", []ChatMsg{u("CSV"), a("Which separator should the CSV have?")}, nil, nil, "awaiting_approval", `not answered "Which separator`},
+		"both answered":           {"Build a command line", []ChatMsg{u("CSV"), a("Which separator should the CSV have?"), u("A semicolon")}, nil, nil, "planning", "→ A semicolon"},
+		"thinks about it":         {"Build a command line", []ChatMsg{u("hmm, let me think")}, nil, nil, "awaiting_approval", "decide whether it still fits"},
 		"asked first, answered":   {askMeFirst, []ChatMsg{card("CSV"), a("Good.")}, nil, nil, "planning", "→ CSV"},
 		"asked first, not yet":    {askMeFirst, nil, nil, nil, "awaiting_approval", "Before you start, ask me"},
 		"the thread still writes": {"Build a command line", []ChatMsg{card("CSV")}, nil, func(c *Controller, _ *Project, held *Task) { c.getChat(held.ChatID).Busy = "waiting" }, "awaiting_approval", "you have not answered"},
@@ -113,20 +116,25 @@ func TestHeldTaskAfterAnotherTasksQuestion(t *testing.T) {
 	q := &Task{ID: "q", Status: "awaiting_answers", Round: 1, Messages: []TaskMessage{{ID: "m1", Kind: "questions", Questions: []Question{{ID: "q", Question: "JSON or CSV?"}}}}}
 	c.tasks[q.ID] = q
 	asked := &heldAsk{Task: q.ID, Msg: "m1"}
-	if _, st := c.taskAnswer(asked); st != askWaits {
+	if _, _, st := c.taskAnswer(asked); st != askWaits {
 		t.Errorf("open: %d", st)
 	}
 	q.Status = "planning"
 	q.Messages = append(q.Messages, TaskMessage{ID: "m2", Role: "user", Kind: "answers", Text: "JSON or CSV? → CSV", Time: time.Now()})
-	if _, st := c.taskAnswer(asked); st != askOver {
+	if _, _, st := c.taskAnswer(asked); st != askOver {
 		t.Errorf("by a program: %d", st)
 	}
 	q.Messages[1].ByHand = true
-	if got, st := c.taskAnswer(asked); st != askAnswered || !strings.Contains(got[0].text, "CSV") {
+	if got, _, st := c.taskAnswer(asked); st != askAnswered || !strings.Contains(got[0].text, "CSV") {
 		t.Errorf("by hand: %d %+v", st, got)
 	}
+	q.Status = "awaiting_answers"
+	q.Messages = append(q.Messages, TaskMessage{ID: "m3", Kind: "questions", Questions: []Question{{ID: "q", Question: "Which separator?"}}})
+	if _, open, st := c.taskAnswer(asked); st != askWaits || open != "Which separator?" {
+		t.Errorf("asked again: %d %q", st, open)
+	}
 	delete(c.tasks, q.ID)
-	if _, st := c.taskAnswer(asked); st != askGone {
+	if _, _, st := c.taskAnswer(asked); st != askGone {
 		t.Errorf("deleted: %d", st)
 	}
 }
