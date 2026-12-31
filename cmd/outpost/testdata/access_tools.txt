@@ -66,6 +66,7 @@ task    tool     search_docs
 task    tool     write_file
 task    tool     edit_file
 task    tool     append_file
+task    tool     delete_file
 task    tool     run                # on exec nodes chosen by the task's owner and its project's members
 task    tool     browse
 task    tool     ask_user
