@@ -95,7 +95,8 @@ A finished task says whether the tests passed and offers **Open pull request**, 
 files as a zip. To change something, write it in the task's own box: the follow-up lands on the same pull request.
 
 On GitHub, GitLab, Gitea and Forgejo, Outpost then watches the pull request's checks. When one fails it reads the log
-(or, on some servers, only the check's name) and tries a fix, up to 10 times per request.
+(or, on some servers, only the check's name) and tries a fix, up to 10 times per request. When the pull request conflicts
+with its base branch, Outpost solves that the same way ([how](using-tasks.md#conflicts)).
 With **Merge it when its checks are green** ticked in the project's settings, it then reviews the pull request, fixes what it finds, merges it by itself,
 watches the checks of the base branch, and repairs what its change broke there ([what that covers](using-tasks.md#merge-by-itself)).
 
@@ -125,7 +126,7 @@ one, also with a card first ([start the checks](using-tasks.md#projects-attachme
 | *Finished with failing tests* | Open **Last test output**. A missing program or package belongs in the setup command; then reply with what is wrong |
 | Tests are skipped | No node allows commands. Turn it on, then press **Run the tests** on the finished task |
 | *Paused at the project's monthly cap* | Raise it in the project's **Settings**, **Models & spending**, or finish with a model on a node |
-| A pull request has conflicts | Another change touched the same lines. Resolve it on the server, or close it and ask for the task again |
+| A pull request has conflicts | Another change touched the same lines. While Outpost watches the checks it solves this itself; when the watch is over, press **Review it** ([how](using-tasks.md#conflicts)). If it cannot, the thread says why: merge the base branch into the task's branch by hand |
 
 Outpost never force-pushes. Commits others push to a task's branch are kept and merged in.
 
