@@ -392,7 +392,7 @@ A saved task can be marked **Headless**: every run is unattended (no questions, 
 - **Draft from the files:** a button in the project's Instructions dialog asks the project's planner to read the file list and key files (README, manifests, existing instruction file) and write a first set of rules into the box; nothing is saved until the owner presses Save.
 - **Rewind to request N:** in the Changes dialog of an earlier request, **Rewind to after this request** (files and thread) or **Rewind files only** (`POST /api/tasks/{id}/rewind`), built on the existing `rounds/<n>/` copies.
 - **Format or lint check:** an optional per-project command (`format_command`) put in front of the test command in the same exec job; a non-zero exit fails the run and feeds the fix rounds. One command, no hooks.
-- **CI watch:** after a push with *open PR* on, Outpost polls the commit's GitHub checks with the stored token and runs up to 2 fix attempts per request on failures (`projects_ci.go`); the watch is not resumed after a controller restart. Full hooks stay rejected (2026-11-22); effort levels dropped.
+- **CI watch:** after a push with *open PR* on, Outpost polls the commit's GitHub checks with the stored token and runs fix attempts on failures (up to 10 per request, see [ci-fix-until-passing](roadmap/ci-fix-until-passing.md)) (`projects_ci.go`); the watch is not resumed after a controller restart. Full hooks stay rejected (2026-11-22); effort levels dropped.
 
 ### 42. Built-in node on the controller
 

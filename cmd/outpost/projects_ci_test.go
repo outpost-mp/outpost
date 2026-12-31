@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -71,7 +72,7 @@ func TestCIChecks(t *testing.T) {
 }
 
 func TestCIOutputClips(t *testing.T) {
-	names, text := ciOutput([]ciFailure{{"a", strings.Repeat("x", 9000)}, {"b", "boom"}})
+	names, text := ciOutput([]ciFailure{{Name: "a", Text: strings.Repeat("x", 9000)}, {Name: "b", Text: "boom"}})
 	if names != "a, b" || !strings.Contains(text, "=== Failing check: b ===") || len(text) > 12100 {
 		t.Fatalf("names=%q len=%d", names, len(text))
 	}
@@ -151,26 +152,41 @@ func TestCIFixCap(t *testing.T) {
 		stopTaskAndWait(task) // it still writes into the test's folder, and the next run would replace it unwaited
 		task.setStatus("done")
 	}
-	c.ciFailed(task, p, "abc", 1, "build", "log", note)
-	stop()
-	c.ciFailed(task, p, "abc", 1, "build", "log", note)
-	stop()
+	if p.ciLimit() != 10 {
+		t.Fatalf("default limit = %d", p.ciLimit())
+	}
+	for range maxCIFixes {
+		c.ciFailed(task, p, "abc", 1, "build", "log", nil, note)
+		stop()
+	}
 	task.mu.Lock()
 	n := task.CIFixes
 	task.mu.Unlock()
 	if n != maxCIFixes {
 		t.Fatalf("CIFixes = %d", n)
 	}
-	var msg string
-	c.ciFailed(task, p, "abc", 1, "build", "log", func(_, f string, a ...any) { msg = fmt.Sprintf(f, a...) })
-	if !strings.Contains(msg, "stopped") {
-		t.Fatalf("third failure should stop: %q", msg)
+	c.ciFailed(task, p, "abc", 1, "build", "log", nil, note)
+	if !hasEvent(task, "stopped") || task.CIStopped != "abc" {
+		t.Fatalf("the failure after the last attempt should stop: %+v", task.Messages)
+	}
+	// The project can allow more, or fewer.
+	more := maxCIFixes + 1
+	if err := c.applyProjectReq(p, projectReq{CIFixLimit: &more}); err != nil {
+		t.Fatal(err)
+	}
+	c.ciFailed(task, p, "abc", 1, "build", "log", nil, note)
+	stop()
+	task.mu.Lock()
+	n = task.CIFixes
+	task.mu.Unlock()
+	if n != more {
+		t.Fatalf("after raising the limit, CIFixes = %d", n)
 	}
 	// A new round starts the count again.
 	task.mu.Lock()
 	task.Round = 2
 	task.mu.Unlock()
-	c.ciFailed(task, p, "abc", 2, "build", "log", note)
+	c.ciFailed(task, p, "abc", 2, "build", "log", nil, note)
 	stop()
 	task.mu.Lock()
 	n = task.CIFixes
@@ -274,7 +290,7 @@ func TestCIFixDoesNotRunTheChainAgain(t *testing.T) {
 		t.Fatalf("after the round the next saved task ran %d times", n)
 	}
 	tk.CIFixRun = 1 // as ciFailed sets it
-	c.ciFixRun(context.Background(), tk, p, sha, 1, "build", "log", 0)
+	c.ciFixRun(context.Background(), tk, p, sha, 1, "build", "log", 0, maxCIFixes, nil)
 	if textAt(filepath.Join(p.repoDir(), "a.txt")) != "fixed\n" || tk.Status != "done" || tk.CIFixRun != 0 {
 		t.Fatalf("the fix did not run: a.txt %q, status %s, mark %d", textAt(filepath.Join(p.repoDir(), "a.txt")), tk.Status, tk.CIFixRun)
 	}
@@ -302,5 +318,80 @@ func TestCancelledChecksAreNoResult(t *testing.T) {
 	c.watchCI(task, p, "abc", 1)
 	if hasEvent(task, "passed") || !hasEvent(task, "were cancelled, so there is no result for them: build") || task.CIFixes != 0 {
 		t.Errorf("events: %+v", task.Messages)
+	}
+}
+
+// A check that the planner finds nothing to fix in is run again, and only when every failure can be.
+func TestCIRerunAndTryMore(t *testing.T) {
+	if got := ciRuns([]ciFailure{{Name: "a", Run: 7}, {Name: "b", Run: 7}, {Name: "c", Run: 9}}); !slices.Equal(got, []int64{7, 9}) {
+		t.Fatalf("runs = %v", got)
+	}
+	if got := ciRuns([]ciFailure{{Name: "a", Run: 7}, {Name: "status"}}); got != nil {
+		t.Fatalf("a status cannot be run again: %v", got)
+	}
+	if actionsRunID("https://github.com/o/r/actions/runs/12/job/3") != 12 || actionsRunID("https://example.local/build/1") != 0 {
+		t.Fatal("run of an address")
+	}
+	var asked atomic.Value
+	asked.Store("")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked.Store(r.Method + " " + r.URL.Path)
+		w.WriteHeader(201)
+	}))
+	t.Cleanup(srv.Close)
+	t.Setenv("OUTPOST_GITHUB_API", srv.URL)
+	c, p, task := ciProject(t)
+	if err := c.ciRerun(context.Background(), p, []int64{7}); err != nil || asked.Load() != "POST /repos/o/r/actions/runs/7/rerun-failed-jobs" {
+		t.Fatalf("rerun: %v, %v", err, asked.Load())
+	}
+	c.ciGaveUp(task, 1, "abc", "stopped")
+	task.mu.Lock()
+	sha := task.CIStopped
+	task.mu.Unlock()
+	if sha != "abc" {
+		t.Fatalf("stopped on %q", sha)
+	}
+}
+
+// Try again goes on only while the files are still those the checks ran on, and a restart during the wait keeps the watch.
+func TestCIMoreNeedsTheCheckedFiles(t *testing.T) {
+	c, p, _ := ciProject(t)
+	p.dir = t.TempDir()
+	os.MkdirAll(p.repoDir(), 0o755)
+	os.WriteFile(filepath.Join(p.repoDir(), "a.txt"), []byte("pushed\n"), 0o644)
+	git := func(args ...string) string {
+		cmd := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@example.local"}, args...)...)
+		cmd.Dir = p.repoDir()
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%v %s", err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	git("init", "-q")
+	git("add", "-A")
+	git("commit", "-q", "-m", "x")
+	sha := git("rev-parse", "HEAD")
+	task := &Task{ID: "t1", dir: t.TempDir(), repo: p.repoDir(), ProjectID: p.ID, Round: 1, CIRound: 1, CIFixes: 10, CIStopped: sha, Status: "done"}
+	if !c.unchangedSince(context.Background(), p, task, sha) {
+		t.Fatal("a clean copy counts as changed")
+	}
+	os.WriteFile(filepath.Join(p.repoDir(), "a.txt"), []byte("undone\n"), 0o644)
+	c.tasks = map[string]*Task{task.ID: task}
+	r := httptest.NewRequest("POST", "/api/tasks/t1/ci-more", nil)
+	r.SetPathValue("id", "t1")
+	w := httptest.NewRecorder()
+	c.handleCIMore(w, r)
+	if w.Code != 409 || task.CIStopped != sha || task.CIFixes != 10 {
+		t.Fatalf("changed files: %d %s", w.Code, w.Body)
+	}
+	// A follow-up that started during the wait keeps its own watch.
+	ciWatching.Store(task.ID, "newer")
+	t.Cleanup(func() { ciWatching.Delete(task.ID) })
+	c.rewatchCI(task, p, sha, 1, 50*time.Millisecond)
+	eventually(t, "the wait is noted on disk", func() bool { _, err := os.Stat(ciWatchFile(task)); return err == nil })
+	time.Sleep(300 * time.Millisecond)
+	if v, _ := ciWatching.Load(task.ID); v != "newer" {
+		t.Fatalf("watching %v", v)
 	}
 }

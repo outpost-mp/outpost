@@ -1120,10 +1120,10 @@ function pjModelOptions(own) {
 let pjSetWas = null; // what the settings dialog showed when it was opened
 // The sections of the dialog, and which section each field sits in (for the dot that marks unsaved changes).
 const PJ_SECS = [['general', 'General'], ['repo', 'Repository'], ['models', 'Models &amp; spending'], ['checks', 'Checks'], ['skills', 'Skills'], ['nodes', 'Nodes &amp; permissions']];
-const PJ_SEC_OF = { name: 'general', instructions: 'general', git_push: 'repo', git_pr: 'repo', git_tasks: 'repo', git_base: 'repo', git_token: 'repo', git_ssh_key: 'repo', ci_api: 'repo', ci_repo: 'repo', planner: 'models', claude_model: 'models', monthly_cap_usd: 'models', setup_command: 'checks', format_command: 'checks', test_command: 'checks', fix_rounds: 'checks', test_minutes: 'checks', review: 'checks', node_label: 'nodes', agent_commands: 'nodes' };
+const PJ_SEC_OF = { name: 'general', instructions: 'general', git_push: 'repo', git_pr: 'repo', git_tasks: 'repo', git_base: 'repo', git_token: 'repo', git_ssh_key: 'repo', ci_api: 'repo', ci_repo: 'repo', planner: 'models', claude_model: 'models', monthly_cap_usd: 'models', setup_command: 'checks', format_command: 'checks', test_command: 'checks', fix_rounds: 'checks', test_minutes: 'checks', ci_fix_limit: 'checks', review: 'checks', node_label: 'nodes', agent_commands: 'nodes' };
 function pjSetFields(id) {
   const f = (k) => $('pj-set-body').querySelector(`[data-pf=${k}]`);
-  const o = { instructions: $('pj-edit-instr').value, review: f('review').checked, fix_rounds: +f('fix_rounds').value, test_minutes: +f('test_minutes').value, node_label: f('node_label').value };
+  const o = { instructions: $('pj-edit-instr').value, review: f('review').checked, fix_rounds: +f('fix_rounds').value, test_minutes: +f('test_minutes').value, ci_fix_limit: +f('ci_fix_limit').value, node_label: f('node_label').value };
   if (f('git_push')) { o.git_push = f('git_push').checked; o.git_pr = f('git_pr').checked; o.git_tasks = f('git_tasks').checked; o.git_base = f('git_base').value.trim(); o.git_token = f('git_token').value.trim(); }
   if (f('git_ssh_key')) o.git_ssh_key = f('git_ssh_key').value.trim();
   if (f('ci_api')) { o.ci_api = f('ci_api').value; o.ci_repo = f('ci_repo').value.trim(); } // drawn once the controller has answered (ciserver.js)
@@ -1240,6 +1240,7 @@ function openPjSettings(id = pageArg, focus, section) {
     ${cmd('format_command', 'Format or lint check', p.format_command, 'none, for example ruff check .', '<p class="hint">Passes when it exits 0. For gofmt use <code>test -z "$(gofmt -l .)"</code></p>')}
     ${cmd('test_command', 'Test command', p.test_command, 'none, for example go test ./...', '<p class="hint">Runs on a node. Empty: the planner picks one for each task.</p><p class="hint hidden" id="pj-set-suggest"></p>')}
     <div class="row2"><div><label for="pj-set-fix_rounds">Fix rounds</label>${sel('fix_rounds', [0, 1, 2, 3, 5, 8], p.fix_rounds, (v) => v, (state && state.default_fix_rounds) || 3)}</div><div><label for="pj-set-test_minutes">Test time limit</label>${sel('test_minutes', [0, 5, 10, 30, 60], p.test_minutes, (v) => v + ' min', (state && state.default_test_minutes) || 10)}</div></div>
+    <label for="pj-set-ci_fix_limit">Fix attempts after failed CI checks</label>${sel('ci_fix_limit', [...new Set([0, 1, 2, 3, 5, 20, 50, p.ci_fix_limit || 0])].sort((a, b) => a - b), p.ci_fix_limit, (v) => v, 10)}<p class="hint">With pull requests on, a task goes on fixing until the repository's checks pass, or this many tries. Spending caps still apply.</p>
     ${tick('review', p.review !== false, 'Peer review', 'Another node checks each finished part and fixes its mistakes, when one is free.')}`;
   const nodes = `<label for="pj-set-label">Node label</label><input id="pj-set-label" data-pf="node_label" data-id="${pid}" value="${esc(p.node_label || '')}" placeholder="any node"><p class="hint">Tasks run only on nodes with this label. Empty means any node.</p>
     <label for="pj-set-agent">Commands the agent runs</label>

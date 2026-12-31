@@ -36,6 +36,7 @@ type TaskMessage struct {
 	For       string      `json:"for,omitempty"`     // agent_answer: the question it answers
 	Subtask   string      `json:"subtask,omitempty"` // agent messages: which subtask they belong to
 	Stats     *roundStats `json:"stats,omitempty"`   // result: the one-line summary (stats.go)
+	CIMore    string      `json:"ci_more,omitempty"` // event: CI fixing stopped on this commit (projects_ci.go)
 	// Editing a message (see tasks_edit.go) keeps the old branch: everything from the
 	// edited message on is marked Superseded and left in the thread, dimmed, and the
 	// edited text is appended as a new message with Edited set.

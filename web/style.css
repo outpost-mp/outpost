@@ -394,6 +394,7 @@ button.rv-text.open { display: block; }
 @keyframes blink { 0%, 80%, 100% { opacity: .25; } 40% { opacity: 1; } }
 .event-row { text-align: center; font-size: 12px; color: var(--muted); }
 .event-row.event-bad { color: var(--warn); }
+.event-acts { display: flex; justify-content: center; align-items: center; gap: 12px; margin-top: 6px; }
 .card-msg { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
 .card-msg p { margin: 6px 0; }
 .card-msg .ask-text { white-space: pre-wrap; overflow-wrap: anywhere; } /* a command to approve: all of it above the buttons, no inner scrolling that hides the end */
