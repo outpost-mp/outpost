@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/url"
 	"regexp"
 	"slices"
@@ -51,6 +52,25 @@ const chatRunSystem = "\n\nYou can run code with the run_code tool on one of the
 // lastRoundAsk goes with the request that offers no tools any more. Without it a model that wanted one more look-up wrote
 // the call as its answer.
 const lastRoundAsk = "[Outpost: no more tool calls are possible for this answer. Answer the question now from what you have, without calling a tool. Say what you could not find out.]"
+
+// projectRoundsAsk is lastRoundAsk in a project, where work that needs more reading goes to a task or a thread;
+// projectLastAsk asks again after a call written all the same.
+const (
+	projectRoundsAsk = "[Outpost: no more tool calls are possible for this answer, so do not write one. " +
+		"If the owner asked for work to be done, start it now with the block for that, as your instructions describe: " +
+		"it can read and change the files. Otherwise answer from what you have and say what you could not find out.]"
+	projectLastAsk = "[Outpost: that tool call did not run.] " + projectRoundsAsk
+)
+
+// unreadCallAsk answers a call nothing could read while tools are still on offer.
+const unreadCallAsk = "[Outpost: your last reply held a tool call that could not be read, so nothing ran. " +
+	"If you still need it, call the tool through the tool-call field, not as text. Otherwise answer now.]"
+
+// unreadCall reports whether text, outside code fences and quoted lines, still holds the tags of a tool call.
+func unreadCall(text string) bool {
+	masked, _ := maskQuoted(text)
+	return toolTagLineRe.MatchString(masked)
+}
 
 // citeAsk ends every look-up: the same ask in the system message alone was forgotten in most answers.
 const citeAsk = "\n[If you answer from this, write the address of the page that says it.]"
@@ -699,7 +719,14 @@ func (c *Controller) chatWithToolset(ctx context.Context, infer inferFn, hist []
 	}
 	parseFails, badCalls := 0, 0
 	faked, askedAgain, runsBefore := false, false, 0
-	askedPlain := false
+	// A final answer that is, or holds, a call is asked for once more; so is, once, a call nothing can read
+	// while tools are still on offer. kept is the answer from before, for when the second try is no better.
+	var kept *InferenceOutput
+	askedLast := false
+	askedUnread, lastAsk := false, lastRoundAsk
+	if ts.project != nil {
+		lastAsk = projectRoundsAsk
+	}
 	if ts.run != nil {
 		runsBefore = len(ts.run.done())
 	}
@@ -734,9 +761,24 @@ func (c *Controller) chatWithToolset(ctx context.Context, infer inferFn, hist []
 		if !final {
 			spec.Tools = defs
 		} else if round > 0 {
-			spec.Messages = append(slices.Clip(msgs), ChatMessage{Role: "user", Content: lastRoundAsk})
+			spec.Messages = append(slices.Clip(msgs), ChatMessage{Role: "user", Content: lastAsk})
 		}
 		out, err := infer(ctx, spec)
+		if prev := kept; prev != nil && ctx.Err() == nil {
+			kept = nil
+			if err != nil {
+				log.Printf("chat: the model was not asked again: %v", explainErr(err))
+			}
+			// Failed, empty, or a call once more: the first answer stays, and nothing of it runs.
+			worse := err != nil
+			if !worse && len(out.ToolCalls) == 0 {
+				tc, _ := textToolCalls(out.Text, tools)
+				worse = strings.TrimSpace(out.Text) == "" || len(tc) > 0 && final || len(tc) == 0 && unreadCall(out.Text)
+			}
+			if worse {
+				out, err, final, askedLast = prev, nil, true, true
+			}
+		}
 		if err != nil {
 			switch {
 			case round == parseFails && (toolsUnsupported(err) || toolCallParseError(err)) && !(round == 0 && droppedToolCall(err)): // nothing but dropped calls so far
@@ -759,6 +801,17 @@ func (c *Controller) chatWithToolset(ctx context.Context, infer inferFn, hist []
 				out.ToolCalls, out.Text = wireCalls(tc), rest
 			}
 		}
+		if len(out.ToolCalls) == 0 && !final && !askedUnread && round+1 < rounds && unreadCall(out.Text) {
+			// Only a call that reads as none, and never after outside text: asking for it in the tool-call field
+			// would turn an echoed call into a real one.
+			tainted := st.tainted() || projectCtxFrom(ctx).tainted() || (ts.cluster != nil && ts.cluster.isTainted())
+			if tc, _ := textToolCalls(out.Text, tools); len(tc) == 0 && !tainted {
+				askedUnread, kept = true, out
+				msgs = append(msgs, ChatMessage{Role: "assistant", Content: out.Text},
+					ChatMessage{Role: "user", Content: unreadCallAsk})
+				continue
+			}
+		}
 		if len(out.ToolCalls) == 0 && !final && round+1 < rounds && ts.run != nil && !faked && strings.Contains(out.Text, runsSummaryHead) && len(ts.run.done()) == runsBefore {
 			// The model copied an earlier turn's run summary instead of running anything (live lab run,
 			// 2026-12-12): that block claims a run that did not happen. Ask once for a real call.
@@ -778,9 +831,14 @@ func (c *Controller) chatWithToolset(ctx context.Context, infer inferFn, hist []
 			}
 		}
 		if len(out.ToolCalls) == 0 || final {
-			if final && round > 0 && !askedPlain && ctx.Err() == nil {
-				if tc, rest := textToolCalls(out.Text, tools); len(tc) > 0 && strings.TrimSpace(rest) == "" {
-					askedPlain = true // the answer is only a call that nothing will run: ask once more
+			if final && round > 0 && !askedLast && ctx.Err() == nil && !(ts.project != nil && holdsStart("", out.Text)) {
+				// No tools are offered now, so a model that wants one more writes it as text, often after a
+				// sentence about what it will do. Nothing runs it: ask again, so the request is not lost.
+				if tc, _ := textToolCalls(out.Text, tools); len(tc) > 0 || unreadCall(out.Text) {
+					askedLast, kept = true, out
+					if ts.project != nil {
+						lastAsk = projectLastAsk
+					}
 					msgs = append(msgs, ChatMessage{Role: "assistant", Content: out.Text})
 					continue
 				}

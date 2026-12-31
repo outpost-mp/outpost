@@ -172,32 +172,39 @@ type Task struct {
 	TryRound    int       `json:"try_round,omitempty"`
 	TestsEdited []string  `json:"tests_edited,omitempty"`
 	// TestsRewritten are test files a fix round left expecting something else than before it (tasks_exact.go).
-	TestsRewritten []string      `json:"tests_rewritten,omitempty"`
-	CIFixes        int           `json:"ci_fixes,omitempty"` // fix attempts made after failing checks in CIRound (projects_ci.go)
-	CIRound        int           `json:"ci_round,omitempty"`
-	CIFixRun       int           `json:"ci_fix_run,omitempty"` // the round a CI fix runs for, until it ends (firstEnd)
-	CIStopped      string        `json:"ci_stopped,omitempty"` // the commit whose failing checks are no longer being fixed (handleCIMore)
-	ChainHeld      int           `json:"chain_held,omitempty"` // the round whose next saved task did not start only because its tests failed (chains.go)
-	Error          string        `json:"error,omitempty"`
-	ResultBytes    int64         `json:"result_bytes"`
-	Created        time.Time     `json:"created"`
-	Approved       *time.Time    `json:"approved,omitempty"`
-	Ended          *time.Time    `json:"ended,omitempty"`
-	Messages       []TaskMessage `json:"messages"`
-	Round          int           `json:"round"`                  // 1 for the first request, +1 per follow-up
-	Queued         []QueuedNote  `json:"queued,omitempty"`       // notes sent while the planner is answering, not yet given to it
-	Steering       []string      `json:"steering,omitempty"`     // notes the user sent while this round ran
-	Asked          bool          `json:"asked,omitempty"`        // the planner already asked questions this round
-	Touched        []string      `json:"touched,omitempty"`      // files written this round
-	Instructions   string        `json:"instructions,omitempty"` // standing rules copied from settings when the task was created
-	ProjectID      string        `json:"project_id,omitempty"`   // "" = unfiled; see projects.go
-	ChatID         string        `json:"chat_id,omitempty"`      // the conversation that started it (chat_project.go)
-	Seeded         bool          `json:"seeded,omitempty"`       // the repo started with files (project or attached zip)
-	Attachments    []Attachment  `json:"attachments,omitempty"`
-	Mockup         bool          `json:"mockup,omitempty"`         // plan 2 or 3 design variants first (visual.go)
-	TestFirst      bool          `json:"test_first,omitempty"`     // the plan starts with a subtask that writes the tests (tasks_testfirst.go)
-	MaxFix         int           `json:"max_fix_rounds,omitempty"` // fix rounds after failing tests; 0 = maxFixRounds
-	TestMinutes    int           `json:"test_minutes,omitempty"`   // time limit for one test run; 0 = testTimeout
+	TestsRewritten []string `json:"tests_rewritten,omitempty"`
+	CIFixes        int      `json:"ci_fixes,omitempty"` // fix attempts made after failing checks in CIRound (projects_ci.go)
+	CIRound        int      `json:"ci_round,omitempty"`
+	CIFixRun       int      `json:"ci_fix_run,omitempty"` // the round a CI fix runs for, until it ends (firstEnd)
+	CIStopped      string   `json:"ci_stopped,omitempty"` // the commit whose failing checks are no longer being fixed (handleCIMore)
+	// Merging by itself (projects_finish.go).
+	FinishOff       bool          `json:"finish_off,omitempty"`     // the person keeps this pull request
+	FinishStopped   string        `json:"finish_stopped,omitempty"` // the commit Outpost stopped at
+	FinishUpdates   int           `json:"finish_updates,omitempty"` // times the base was merged in, in round FinishUpdatesIn
+	FinishUpdatesIn int           `json:"finish_updates_in,omitempty"`
+	MergedSHA       string        `json:"merged_sha,omitempty"` // the head of its pull request when it was merged; "" once a new one begins
+	GitOthers       bool          `json:"git_others,omitempty"` // the branch has commits that others pushed to it
+	ChainHeld       int           `json:"chain_held,omitempty"` // the round whose next saved task did not start only because its tests failed (chains.go)
+	Error           string        `json:"error,omitempty"`
+	ResultBytes     int64         `json:"result_bytes"`
+	Created         time.Time     `json:"created"`
+	Approved        *time.Time    `json:"approved,omitempty"`
+	Ended           *time.Time    `json:"ended,omitempty"`
+	Messages        []TaskMessage `json:"messages"`
+	Round           int           `json:"round"`                  // 1 for the first request, +1 per follow-up
+	Queued          []QueuedNote  `json:"queued,omitempty"`       // notes sent while the planner is answering, not yet given to it
+	Steering        []string      `json:"steering,omitempty"`     // notes the user sent while this round ran
+	Asked           bool          `json:"asked,omitempty"`        // the planner already asked questions this round
+	Touched         []string      `json:"touched,omitempty"`      // files written this round
+	Instructions    string        `json:"instructions,omitempty"` // standing rules copied from settings when the task was created
+	ProjectID       string        `json:"project_id,omitempty"`   // "" = unfiled; see projects.go
+	ChatID          string        `json:"chat_id,omitempty"`      // the conversation that started it (chat_project.go)
+	Seeded          bool          `json:"seeded,omitempty"`       // the repo started with files (project or attached zip)
+	Attachments     []Attachment  `json:"attachments,omitempty"`
+	Mockup          bool          `json:"mockup,omitempty"`         // plan 2 or 3 design variants first (visual.go)
+	TestFirst       bool          `json:"test_first,omitempty"`     // the plan starts with a subtask that writes the tests (tasks_testfirst.go)
+	MaxFix          int           `json:"max_fix_rounds,omitempty"` // fix rounds after failing tests; 0 = maxFixRounds
+	TestMinutes     int           `json:"test_minutes,omitempty"`   // time limit for one test run; 0 = testTimeout
 	// AutoResume: interrupted by a restart and waiting to resume on its own
 	// (local planner only). Saved so a second restart keeps it, and shown in the
 	// UI as "Resuming" instead of the Resume card.

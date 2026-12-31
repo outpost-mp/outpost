@@ -203,7 +203,7 @@ func TestHowManyToolRounds(t *testing.T) {
 			n++
 			return callsOf(toolCallOf(fmt.Sprint(n), name, fmt.Sprintf(`{"query":"q%d","path":""}`, n))), nil
 		}, hist("q"), 32768, 1024, tc.ts)
-		if err != nil || out.Text != "done" || n != tc.want || lastText(seen[n]) != lastRoundAsk {
+		if err != nil || out.Text != "done" || n != tc.want || lastText(seen[n]) != map[bool]string{false: lastRoundAsk, true: projectRoundsAsk}[tc.ts.project != nil] {
 			t.Errorf("%s: %v, %d rounds with tools, want %d", what, err, n, tc.want)
 		}
 		if st.otherTools != (tc.ts.project != nil) {
@@ -240,8 +240,76 @@ func TestLastAnswerIsOnlyACall(t *testing.T) {
 	if got, seen = run(call, call, "too late"); got != call || len(seen) != 2 {
 		t.Errorf("asked again and again: %q after %d requests", got, len(seen))
 	}
-	if got, seen = run("I found this. "+call, "no"); len(seen) != 1 || !strings.HasPrefix(got, "I found this.") {
+	if got, seen = run("I found this. "+call, "All of it."); got != "All of it." || len(seen) != 2 {
 		t.Errorf("an answer with a call at its end: %q after %d requests", got, len(seen))
+	}
+}
+
+// The project chat on a local model read files until it had no rounds left, then wrote one more call as
+// text after a sentence about its plan. Nothing read it, so the request was lost (2026-12-30).
+func TestProjectCallAfterTheLastRound(t *testing.T) {
+	c := &Controller{}
+	const written = "Now I can fix it. Let me look at the test first:\n\n<tool_call>\n<function=read_file>\n<parameter=path>\na_test.go\n</parameter>\n<parameter=start_line>\n1\n</parameter>\n</function>\n</tool_call>"
+	const block = "[start task]\nFix it\n[/start task]"
+	reading := func(seen *[]InferenceSpec, end ...*InferenceOutput) inferFn {
+		var outs []*InferenceOutput
+		for i := range maxProjectToolRounds {
+			outs = append(outs, callsOf(toolCallOf(fmt.Sprint(i), "list_files", `{}`)))
+		}
+		return roundsModel(seen, append(outs, end...)...)
+	}
+	run := func(end ...*InferenceOutput) (string, []InferenceSpec) {
+		t.Helper()
+		var seen []InferenceSpec
+		out, _, err := c.chatWithToolset(t.Context(), reading(&seen, end...), hist("fix it"), 32768, 1024, chatToolset{project: newProjectReads(t.TempDir())})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out.Text, seen[maxProjectToolRounds:]
+	}
+	got, seen := run(&InferenceOutput{Text: written}, &InferenceOutput{Text: block})
+	if got != block || len(seen) != 2 || len(seen[1].Tools) != 0 || lastText(seen[0]) != projectRoundsAsk || lastText(seen[1]) != projectLastAsk {
+		t.Errorf("%q after %d requests", got, len(seen))
+	}
+	if got, seen = run(&InferenceOutput{Text: written}, &InferenceOutput{Text: written}, &InferenceOutput{Text: "too late"}); got != written || len(seen) != 2 {
+		t.Errorf("asked again and again: %q after %d requests", got, len(seen))
+	}
+	// A call quoted in a code fence is part of the answer, not one that did not run.
+	quoted := "It writes this:\n```\n<tool_call>\n```"
+	if got, seen = run(&InferenceOutput{Text: quoted}); got != quoted || len(seen) != 1 {
+		t.Errorf("a quoted call: %q after %d requests", got, len(seen))
+	}
+	// A second try that is empty, or a call again, leaves the first answer.
+	if got, _ = run(&InferenceOutput{Text: written}, &InferenceOutput{}); got != written {
+		t.Errorf("empty second try: %q", got)
+	}
+	// An answer that already starts the work is not asked again.
+	if got, seen = run(&InferenceOutput{Text: block + "\n\n" + written}); len(seen) != 1 {
+		t.Errorf("block and call: %q after %d requests", got, len(seen))
+	}
+	// A second try that fails leaves the first answer.
+	var reqs []InferenceSpec
+	model := reading(&reqs, &InferenceOutput{Text: written})
+	out, _, err := c.chatWithToolset(t.Context(), func(ctx context.Context, spec InferenceSpec) (*InferenceOutput, error) {
+		if len(reqs) > maxProjectToolRounds {
+			return nil, errors.New("node went away")
+		}
+		return model(ctx, spec)
+	}, hist("fix it"), 32768, 1024, chatToolset{project: newProjectReads(t.TempDir())})
+	if err != nil || out.Text != written {
+		t.Errorf("failed second try: %v %+v", err, out)
+	}
+}
+
+// A call nothing can read, while tools are still on offer, is asked for once more.
+func TestUnreadableCallIsAskedAgain(t *testing.T) {
+	c := &Controller{}
+	const broken = "<tool_call>\n<function=read_file>\n<parameter=path>\na.go"
+	var seen []InferenceSpec
+	out, _, err := c.chatWithToolset(t.Context(), roundsModel(&seen, &InferenceOutput{Text: broken}, &InferenceOutput{Text: broken}, &InferenceOutput{Text: "too late"}),
+		hist("q"), 32768, 1024, chatToolset{project: newProjectReads(t.TempDir())})
+	if err != nil || out.Text != broken || len(seen) != 2 || lastText(seen[1]) != unreadCallAsk {
+		t.Errorf("%v %+v after %d requests", err, out, len(seen))
 	}
 }
 
@@ -493,5 +561,17 @@ func TestOneSearchForTheNewestQuestion(t *testing.T) {
 	}
 	if n := chatChars(seen[0].Messages); n > (4096-1024)*3 || !strings.HasPrefix(lastText(seen[0]), "newest") || len(seen[0].Messages) < 4 {
 		t.Errorf("%d characters in %d messages", n, len(seen[0].Messages))
+	}
+}
+
+// After outside text a broken call is left alone: asking for it in the tool-call field would make an echo real.
+func TestUnreadableCallAfterOutsideTextIsNotAsked(t *testing.T) {
+	c := &Controller{}
+	const broken = "<tool_call>\n<function=read_file>\n<parameter=path>\na.go"
+	var seen []InferenceSpec
+	out, _, err := c.chatWithToolset(withPage(t.Context()), roundsModel(&seen, &InferenceOutput{Text: broken}, &InferenceOutput{Text: "too late"}),
+		hist("q"), 32768, 1024, chatToolset{project: newProjectReads(t.TempDir())})
+	if err != nil || out.Text != broken || len(seen) != 1 {
+		t.Errorf("%v %+v after %d requests", err, out, len(seen))
 	}
 }

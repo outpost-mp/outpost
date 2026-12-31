@@ -8,7 +8,7 @@ node back first) and start it again: models with a result are skipped.
 
   OUTPOST_LAB_URL=... OUTPOST_LAB_TOKEN=... OUTPOST_LAB_FINGERPRINT=... python3 testing/model_library.py LIST.json
 
-LIST.json is a list of models, checked in this order (model_library_all.json and model_library_first_batch.json are two):
+LIST.json is a list of models, checked in this order (model_library_*.json: first_batch is a part of all; more and later add to it):
   {"name": "qwen3.5-0.8b-q8_0", "type": "Chat", "gb": 0.9, "repo": "owner/name", "files": ["x.gguf"], "mmproj": "mmproj.gguf"}
 "catalog_id" may stand in place of repo, files and mmproj. "check": false downloads a model without loading it. Types:
 Chat, Code, Vision, Translation, Embedding, Reranker, "Speech to text", Decision, Picture, Video. A model that is not in the catalog is added to Outpost with the type given here. For
@@ -705,7 +705,10 @@ class Library:
         import lab_pool
         lab = self.lab
         now = lab_pool._find(lab_pool._state(lab), node["name"]) or {}
-        if had != name and lab_pool._loaded(now) == name:
+        op = lab_pool._op(lab_pool._state(lab), node["id"])
+        # Stopped while the model was still being copied or started: Outpost refuses the node's own model until that load is ended.
+        starting = op.get("op") == "model.load" and op.get("target") == name and op.get("state") not in ("ready", "failed")
+        if had != name and (starting or lab_pool._loaded(now) == name):
             try:
                 lab_bench._unload(lab, node, 300)
             except lab_bench.Failed as e:
