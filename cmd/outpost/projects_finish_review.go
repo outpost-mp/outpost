@@ -726,7 +726,7 @@ func (c *Controller) readPull(ctx context.Context, t *Task, files, fresh []pullF
 			for _, n := range names {
 				if r := &found[from+i]; strings.Contains(r.Quote, n.Name) {
 					r.Problem += " Used in the same place elsewhere: " + clip(strings.Join(n.Like, ", "), 500) +
-						". Take the right name from where it is defined or documented; another guess is as likely to be wrong."
+						". A wrong name goes wrong silently: what is there under the right one is never found, and a default or an empty value hides that. So the remark is right when the name is not the real one, also when nothing fails. Take the right name from where it is defined or documented; another guess is as likely to be wrong."
 				}
 			}
 		}
