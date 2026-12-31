@@ -1,6 +1,9 @@
 package main
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // A project's own cap: only the owner sets it, what its tasks and chat cost is counted under it (also after a task is
 // gone), and a task's call that would pass it pauses for the project while a task outside goes on.
@@ -50,5 +53,30 @@ func TestProjectSpendingCap(t *testing.T) {
 	first()
 	if len(c.holds.proj) != 0 {
 		t.Errorf("still held: %v", c.holds.proj)
+	}
+}
+
+func TestProjectNegativeCapRefused(t *testing.T) {
+	c, call := shareFixture(t)
+	p := c.projects["pA"]
+	// A negative cap is refused with a 400 error.
+	code, body := call("A", "POST", "/api/projects/pA", `{"monthly_cap_usd":-1}`)
+	if code != 400 {
+		t.Fatalf("expected 400, got %d: %s", code, body)
+	}
+	if !strings.Contains(body, "cannot be negative") {
+		t.Errorf("expected 'cannot be negative' in error, got: %s", body)
+	}
+	// The project's cap is unchanged.
+	if p.MonthlyCapUSD != 0 {
+		t.Errorf("cap changed to %v, expected 0", p.MonthlyCapUSD)
+	}
+	// Other fields set in the same request are also not applied.
+	code, body = call("A", "POST", "/api/projects/pA", `{"name":"New Name","monthly_cap_usd":-1}`)
+	if code != 400 {
+		t.Fatalf("expected 400, got %d: %s", code, body)
+	}
+	if p.Name != "Shared" {
+		t.Errorf("name changed to %q, expected Shared", p.Name)
 	}
 }
