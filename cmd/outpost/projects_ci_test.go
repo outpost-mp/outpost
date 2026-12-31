@@ -494,7 +494,7 @@ func TestCIOffersStuckTask(t *testing.T) {
 	os.MkdirAll(p.repoDir(), 0o755)
 	os.WriteFile(filepath.Join(p.repoDir(), "a.txt"), []byte("x\n"), 0o644)
 	git := func(args ...string) string {
-		cmd := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@example.local"}, args...)...)
+		cmd := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@example.local", "-c", "core.autocrlf=false"}, args...)...)
 		cmd.Dir = p.repoDir()
 		out, err := cmd.CombinedOutput()
 		if err != nil {
