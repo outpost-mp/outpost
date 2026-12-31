@@ -48,7 +48,7 @@ func (c *Controller) testAndFix(ctx context.Context, t *Task) {
 	}
 	t.mu.Lock()
 	plan := t.Plan
-	t.Tries, t.TryBest, t.TestsEdited, t.testedBefore = nil, 0, nil, nil
+	t.Tries, t.TryBest, t.TestsEdited, t.TestsRewritten, t.testedBefore = nil, 0, nil, nil, nil
 	t.mu.Unlock()
 	tests, unread := t.roundTests() // before a fix round changes them
 	end, err := c.testRounds(ctx, t, plan, nil)
@@ -108,6 +108,7 @@ func (c *Controller) testRounds(ctx context.Context, t *Task, plan *Plan, ref *r
 	}
 	var history []string
 	nodeRetries, plannerRetries := 0, 0
+	challenged := false // one fix round was told to think again about the tests it changed
 	// notRun is the status when the tests cannot be run now: tests that already failed stay failing.
 	failed := false
 	notRun := func() {
@@ -341,6 +342,11 @@ func (c *Controller) testRounds(ctx context.Context, t *Task, plan *Plan, ref *r
 		t.mu.Lock()
 		t.roundSaid = ""
 		t.mu.Unlock()
+		var testsWere map[string]string
+		request := roundRequestText(t)
+		if ref == nil && !askedTestsRe.MatchString(request) { // a later try's tests are the referee's to hold
+			testsWere = t.testFilesNow()
+		}
 		changed, err := c.fixOnce(ctx, t, plan, withFormatNote(cmd, fmtCmd), output, history, round)
 		if err != nil {
 			switch {
@@ -392,6 +398,31 @@ func (c *Controller) testRounds(ctx context.Context, t *Task, plan *Plan, ref *r
 		if tests := changedTests(changed); len(tests) > 0 {
 			t.logf("warn", "Fix round %d also changed tests (%s). Check that they still expect what you asked for.", round+1, strings.Join(tests, ", "))
 		}
+		rewritten, what := t.rewrittenTests(testsWere, changed, request)
+		if len(rewritten) == 0 {
+			continue
+		}
+		// A weak model bends the tests to fit its code. They are put back once, on a free planner only: a paid one's round
+		// costs money. The same change made again stands, as a test can be wrong.
+		if !challenged && !t.cloudPlanner() {
+			challenged = true
+			for _, f := range rewritten {
+				if err := t.writeFile(f, testsWere[f]); err != nil {
+					return endBroken, err
+				}
+			}
+			history[len(history)-1] += fmt.Sprintf(". It also changed what the tests expect (%s). Those tests were put back. Fix the code, not the tests. Change an expected value only if what the user asked for shows that the old one is wrong", what)
+			t.logf("warn", "Fix round %d changed what the tests expect (%s). They are put back, to see whether the code can be fixed instead.", round+1, someOf(rewritten))
+			round-- // the round does not count; this happens once
+			continue
+		}
+		t.mu.Lock()
+		for _, f := range rewritten {
+			if !slices.Contains(t.TestsRewritten, f) {
+				t.TestsRewritten = append(t.TestsRewritten, f)
+			}
+		}
+		t.mu.Unlock()
 	}
 }
 
@@ -412,7 +443,7 @@ func fixRequest(t *Task, budget int) string {
 		return ""
 	}
 	return fmt.Sprintf("\nWhat the user asked for, in their own words. The code must still do all of this after your fix, and a test that expects something else is wrong:\n%s\n",
-		clipText(req, min(6000, max(1000, budget/6)))) + quotedBlock(t, min(6000, max(1000, budget/6)))
+		clipText(req, min(6000, max(1000, budget/6)))) + examplesBlock(req) + quotedBlock(t, min(6000, max(1000, budget/6)))
 }
 
 // testNameRe finds tests that isTestFilePath leaves out, such as test.sh, but not latest.py or inspector.py.
