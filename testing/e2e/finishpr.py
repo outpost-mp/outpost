@@ -1,7 +1,7 @@
 # Outpost finishes its own pull requests, against the stand-in GitHub (mock_github.py): the owner ticks "Merge it when its
 # checks are green", a task's pull request waits while its checks run and is then merged without a click. Another task's is
-# left to the person with its button, and reviewed, fixed and merged after "Merge it when green". The checks on main then fail, so the task repairs it with a second pull request.
-# Takes about eight minutes: the checks are looked at every 30 seconds.
+# left to the person with its button, reviewed and fixed without a merge after "Review it", and merged after "Merge it when green". The checks on main then fail, so the task repairs it with a second pull request.
+# Takes about ten minutes: the checks are looked at every 30 seconds.
 import asyncio, os, shutil, subprocess
 from playwright.async_api import async_playwright
 from pwlaunch import launch, console_noise
@@ -90,8 +90,13 @@ async def main():
             if any("passed" in m.get("text", "") for m in t["messages"]): break
             await pg.wait_for_timeout(500)
         assert not t.get("merged_sha") and git(REPO, "ls-tree", "--name-only", "main") == "README.md", t["messages"][-3:]
-        await pg.click("[data-act=task-finish-on]")
+        # Reviewed and fixed on request, and not merged.
+        await pg.click(".event-row:has-text('Pull request: ') >> text=Review it")
         await pg.wait_for_selector(".review-remarks >> text=was reviewed", timeout=120000); await shot("review")
+        await pg.wait_for_selector("text=It is not merged: that is up to you", timeout=240000); await shot("review-only")
+        t = await call("GET", "/api/tasks/" + one)
+        assert not t.get("merged_sha") and not t.get("review_only") and git(REPO, "ls-tree", "--name-only", "main") == "README.md", t["messages"][-3:]
+        await pg.click("[data-act=task-finish-on]")
         await pg.wait_for_selector("text=is in main. Merged by itself", timeout=240000); await shot("merged")
         assert "wordcount" in git(REPO, "ls-tree", "--name-only", "main")
         assert "# reviewed" in git(REPO, "show", "main:wordcount/core.py")

@@ -443,14 +443,20 @@ func (c *Controller) watchCI(t *Task, p *Project, sha string, round int) {
 func (c *Controller) watchCIFrom(t *Task, p *Project, sha string, round int, start time.Time) {
 	h, err := c.host(context.Background(), p)
 	if errors.Is(err, errNoHost) {
+		c.reviewNext(t, p, sha, round)
 		return
 	}
 	ciWatching.Store(t.ID, sha)
 	saveCIWatch(t, ciWatch{SHA: sha, Round: round, Since: start})
 	// The note goes when the watch ends, but not when a newer push has written its own.
 	defer func() {
+		if r := recover(); r != nil {
+			defer crashAfterCleanup("the watch on a task's checks", r)()
+		}
+		c.waitToReview(t, p, sha, round)
 		if ciWatching.CompareAndDelete(t.ID, sha) {
 			dropCIWatch(t, sha)
+			c.reviewNext(t, p, sha, round)
 		}
 	}()
 	note := func(level, f string, a ...any) {

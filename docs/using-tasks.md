@@ -990,6 +990,11 @@ local models: a remark counts only when it quotes a line of the change or words 
 it does not hold, and a dropped one is not raised again. It is still a model's review: a small model misses faults. Changed documents are read once more alone. When you asked for a test and there are tests beside the changed code, Outpost itself looks whether one of them was changed or added. Names that are nowhere else in the repository (a key in a file format, a header) are compared with the ones used in the same place, because models make such names up. It also looks for browser tests that wait for an element no page has, and, when you wrote that something stays as it was, for a refusal that comes after it was changed. Generated files (`vendor/`, lock files, minified code) are not read.
 Bringing the branch up to date does not start a new review. With a paid planner, the review counts toward the task's spending cap.
 
+<a id="review-it"></a>**Review it, without a merge.** A finished task's pull request also has **Review it** beside its address, whether merging by itself is on or off. The task then does the same review and the
+same rounds of fixes on its own branch, and stops there: it never merges, even when merging is turned on meanwhile. It starts at once, or when the checks that are still running are through; it does not
+need green checks. Each click reads the whole change again. The thread ends with *found nothing to fix. It is not merged* or with the reason why the review stopped. Anyone who may work on the task can use it, also a
+script with an API token: `POST /api/tasks/{id}/review`. While Outpost is already on its way to merge the pull request, the button is not there, because it reviews it anyway; **Leave it to me** brings it back.
+
 The thread says *Not merged*, with the reason and **Look again**, and you are notified, when
 - the review could not be used, still finds a fault after 3 rounds, or the fix for one changed nothing;
 - the checks failed for good, were cancelled, could not all be read (see *Watching CI* for tokens), or there are none;
