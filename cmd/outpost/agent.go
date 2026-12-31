@@ -1167,6 +1167,7 @@ func (c *Controller) agentFix(ctx context.Context, t *Task, plan *Plan, cmd, out
 		shown = withFocus(output, shown)
 	}
 	fmt.Fprintf(&b, "\nTest output:\n%s%s\n", shown, old)
+	b.WriteString(t.theFixAid().brief)
 	if len(history) > 0 {
 		b.WriteString("\nEarlier fix rounds (the tests still failed after each):\n")
 		for _, h := range history {
