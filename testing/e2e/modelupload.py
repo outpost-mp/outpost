@@ -86,6 +86,26 @@ async def main():
                 if "strayrig" in t and "Pinned" in t and "checking files" not in t: break
                 await pg.wait_for_timeout(500)
             assert "Pinned" in await pg.inner_text("#models-list"), "adopted model is pinned"
+            
+            # Test case collision rejection
+            case_collision_dir = tempfile.mkdtemp()
+            fake(case_collision_dir + "/TestModel.gguf", 1 << 20)
+            fake(case_collision_dir + "/testmodel.gguf", 1 << 20)
+            model_json_content = '{"name": "case-collision-test", "files": ["TestModel.gguf", "testmodel.gguf"]}'
+            with open(case_collision_dir + "/model.json", "w") as f:
+                f.write(model_json_content)
+            
+            # Upload the case-colliding model
+            await pg.click("#madd-t-up")
+            await pg.set_input_files("#up-files", case_collision_dir + "/TestModel.gguf")
+            await pg.click("#up-start")
+            # Wait for error response
+            await pg.wait_for_selector("#up-status >> text=case-colliding", timeout=20000)
+            
+            # Verify the error message is present
+            error_text = await pg.inner_text("#up-status")
+            assert "case-colliding" in error_text.lower() or "capitalization" in error_text.lower(), f"Expected case-colliding error, got: {error_text}"
+            
             for n in ("uploaded-test", "from-url-test", "strayrig"):
                 await pg.evaluate("n => fetch('/api/models/' + n, {method: 'DELETE'})", n)
             assert not errs, errs

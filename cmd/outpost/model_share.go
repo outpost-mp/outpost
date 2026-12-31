@@ -957,6 +957,10 @@ func (c *Controller) autoAddShares() {
 		}
 		seen[f.Name] = true
 		f := f
+		if hasCaseCollision(f.Files) {
+			log.Printf("skipping share model %s: case-colliding filenames", f.Name)
+			continue
+		}
 		if msg := c.adoptFromShare(&f); msg == "" {
 			log.Printf("added %s from network folder %s", f.Name, f.ShareName)
 		}

@@ -18,6 +18,7 @@ import (
 	"regexp"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -137,6 +138,14 @@ func (c *Controller) handleUploadStart(w http.ResponseWriter, r *http.Request) {
 	files, msg := checkUploadFiles(req.Files)
 	if msg != "" {
 		writeJSON(w, 400, map[string]string{"error": msg})
+		return
+	}
+	modelFiles := make([]ModelFile, len(files))
+	for i, f := range files {
+		modelFiles[i] = ModelFile{Path: f.Name}
+	}
+	if hasCaseCollision(modelFiles) {
+		writeJSON(w, 400, map[string]string{"error": "Model rejected: file names differ only in capitalization (e.g. Model.gguf and model.gguf). This causes silent overwrites on case-insensitive filesystems like macOS."})
 		return
 	}
 	name := req.Name
@@ -449,6 +458,24 @@ func (c *Controller) finishUploadProgress(m *ModelRec, name string) bool {
 	ready := m.Status == "ready"
 	c.mu.Unlock()
 	return ready
+}
+
+// hasCaseCollision reports whether any two file names in the list differ
+// only in capitalization. It is case-insensitive comparison of basenames.
+func hasCaseCollision(files []ModelFile) bool {
+	lower := make(map[string]int, len(files))
+	for i, f := range files {
+		key := strings.ToLower(filepath.Base(f.Path))
+		if prev, ok := lower[key]; ok {
+			// Found a collision: check they are actually different files
+			if f.Path != files[prev].Path {
+				return true
+			}
+		} else {
+			lower[key] = i
+		}
+	}
+	return false
 }
 
 func isGGUFFile(p string) bool {
