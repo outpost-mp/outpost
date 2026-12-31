@@ -268,7 +268,8 @@ func TestProjectCallAfterTheLastRound(t *testing.T) {
 		return out.Text, seen[maxProjectToolRounds:]
 	}
 	got, seen := run(&InferenceOutput{Text: written}, &InferenceOutput{Text: block})
-	if got != block || len(seen) != 2 || len(seen[1].Tools) != 0 || lastText(seen[0]) != projectRoundsAsk || lastText(seen[1]) != projectLastAsk {
+	if got != block || len(seen) != 2 || len(seen[1].Tools) != 0 || lastText(seen[0]) != projectRoundsAsk || !strings.HasSuffix(lastText(seen[1]), projectLastAsk) ||
+		slices.ContainsFunc(seen[1].Messages, func(m ChatMessage) bool { return m.Role == "tool" || len(m.ToolCalls) > 0 }) {
 		t.Errorf("%q after %d requests", got, len(seen))
 	}
 	if got, seen = run(&InferenceOutput{Text: written}, &InferenceOutput{Text: written}, &InferenceOutput{Text: "too late"}); got != written || len(seen) != 2 {

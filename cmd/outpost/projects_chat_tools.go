@@ -271,12 +271,7 @@ func projectToolLoop(ctx context.Context, step projectStep, system, user string,
 			}
 			if tc, rest := textToolCalls(resp.Text, textTools); len(tc) > 0 {
 				if final {
-					// No more reading allowed: never show raw call syntax as the answer.
-					if rest == "" {
-						rest = "I could not look at the project files for this one. Ask again, or name the file you mean."
-					}
-					resp.Text = rest
-					return resp, nil
+					return resp, nil // nothing runs: projectBlocks takes the call out (project_bare_call.go)
 				}
 				resp.Calls, resp.Text = tc, rest
 			}
