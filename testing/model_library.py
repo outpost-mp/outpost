@@ -711,11 +711,12 @@ class Library:
         # beside the node's own, so its copy takes nothing away.
         over = {"model.load": ("ready", "failed"), "model.push": ("failed",)}.get(op.get("op"))
         starting = not helper and over is not None and op.get("target") == name and op.get("state") not in over
+        slow = ""
         if had != name and (starting or lab_pool._loaded(now) == name):
             try:
                 lab_bench._unload(lab, node, 300)
             except lab_bench.Failed as e:
-                lab.fail(f"{node['name']}: {e}")
+                slow = str(e)  # the answer may only have been late: what counts is how the node ends up
         if not was_there:
             self.left[node["id"] + "/" + name] = time.time()
             self.save_left()
@@ -735,6 +736,13 @@ class Library:
             lab_pool._reload(lab, node, prefs, node["name"], own)
         elif not own and asked == name:
             self.ok("POST", f"/api/nodes/{node['id']}/unload", {})
+        if slow:
+            now = lab_pool._find(lab_pool._state(lab), node["name"]) or {}
+            back = now.get("online") and lab_pool._loaded(now) != name and (now.get("load_prefs") or {}).get("name") != name
+            if back:
+                lab.say("warn", f"{node['name']}: {slow}; it is back as it was")
+            else:
+                lab.fail(f"{node['name']}: {slow}")
 
     def save_left(self):
         with open(self.left_path + ".tmp", "w", encoding="utf-8") as f:

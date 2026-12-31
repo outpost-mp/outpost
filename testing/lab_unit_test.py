@@ -1330,6 +1330,30 @@ class ModelLibrary(unittest.TestCase):
             lib.put_back({"id": "a", "name": "a"}, "m", "own", {"name": "own"}, True)
         self.assertEqual((lab.failures, state["loaded"], state["asked"]), ([], "own", "own"))
 
+    def test_unload_that_answers_late(self):
+        """Only a node that did not get its own model back counts as a failure, which ends the run."""
+        for works in (True, False):
+            with self.subTest(works=works):
+                state = {"loaded": "m", "asked": "m"}
+
+                def call(method, path, body=None, timeout=30):
+                    if path.endswith("/unload"):
+                        if works:
+                            state.update(loaded="", asked="")
+                        return 0, {"error": "timed out"}
+                    if path.endswith("/load"):
+                        if not works:
+                            return 0, {"error": "timed out"}
+                        state.update(loaded=body["name"], asked=body["name"])
+                    return 200, {"nodes": [self.node("a", heartbeat={"loaded_model": state["loaded"], "inference_ready": True},
+                                                     load_prefs={"name": state["asked"]} if state["asked"] else None)]}
+                lab = types.SimpleNamespace(call=call, failures=[], say=lambda *a: None)
+                lab.fail = lab.failures.append
+                lib = model_library.Library(lab, [], os.path.join(tempfile.mkdtemp(), "r.json"))
+                with unittest.mock.patch.object(time, "sleep"):
+                    lib.put_back({"id": "a", "name": "a"}, "m", "own", {"name": "own"}, True)
+                self.assertEqual((state["loaded"], bool(lab.failures)), ("own", False) if works else ("m", True))
+
     def test_helper_copy_leaves_the_own_model_alone(self):
         own = self.node("a", heartbeat={"loaded_model": "own", "inference_ready": True}, load_prefs={"name": "own"})
         posts = []
