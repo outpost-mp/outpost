@@ -275,6 +275,9 @@ func (c *Controller) resolveModel(ctx context.Context, m *ModelRec, known bool) 
 			files = append(files, mf)
 			total += mf.Bytes
 		}
+		if msg := caseCollision(modelFileNames(files)); err == nil && msg != "" {
+			err = errors.New(msg)
+		}
 	}
 	wait := ctx.Err() == nil && c.worthWaiting(err, false)
 	c.mu.Lock()

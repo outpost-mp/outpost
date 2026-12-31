@@ -14,3 +14,7 @@ A second round after the full run: in a project thread with the pane open, the t
 squeezed to nothing by the project's name (seen in WebKit with the wider fonts GitHub's machines have); it now keeps
 room and the project's name is cut first. finishpr.py no longer assumes pull request numbers, and one Go test read a
 task without its lock.
+
+A third round after the checks on dev went red: TestPullRequestThatFailedGetsAButton took the last message of a task for
+the failure, while the watch of the pushed commit may already have written below it. The browser steps for a negative
+spending cap and for file names that differ only in capital letters could not pass as they were written.

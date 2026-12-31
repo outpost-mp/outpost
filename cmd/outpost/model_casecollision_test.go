@@ -1,33 +1,51 @@
 package main
 
-import "testing"
+import (
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
 
-// Two files whose names differ only in capitalisation would overwrite each other on a case-insensitive
-// filesystem (macOS, Windows), so a model holding them is refused wherever it is added.
-func TestHasCaseCollision(t *testing.T) {
-	if collide, msg := hasCaseCollision([]string{"TestModel.gguf", "testmodel.gguf"}); !collide || msg == "" {
-		t.Fatalf("a collision was not found: %v %q", collide, msg)
+const caseSays = "differ only in capital letters"
+
+// Two files whose names differ only in capital letters would replace each other on a Mac or Windows, so a model that
+// holds them is refused wherever it is added.
+func TestCaseCollision(t *testing.T) {
+	for _, tc := range []struct {
+		names string
+		want  bool
+	}{{"TestModel.gguf testmodel.gguf", true}, {"a.gguf b.gguf A.GGUF", true}, {"TestModel-Q4.gguf TestModel-Q8.gguf", false}, {"a.gguf", false}, {"", false}} {
+		if msg := caseCollision(strings.Fields(tc.names)); strings.Contains(msg, caseSays) != tc.want || (msg != "") != tc.want {
+			t.Errorf("%q: %q", tc.names, msg)
+		}
 	}
-	if collide, _ := hasCaseCollision([]string{"TestModel-Q4.gguf", "TestModel-Q8.gguf"}); collide {
-		t.Fatal("names that differ in more than case were called a collision")
-	}
-	if collide, _ := hasCaseCollision([]string{"TestModel.gguf"}); collide {
-		t.Fatal("one file cannot collide with itself")
-	}
-	if collide, _ := hasCaseCollision(nil); collide {
-		t.Fatal("no files: collision")
+	// Before the rule that several files must be parts of one split model, which would hide the reason.
+	if _, msg := checkUploadFiles([]uploadFile{{Name: "Model.gguf", Size: 10}, {Name: "model.gguf", Size: 10}}); !strings.Contains(msg, caseSays) {
+		t.Errorf("upload: %q", msg)
 	}
 }
 
-// The refusal comes before anything is copied to a node: on a case-insensitive filesystem the two files
-// would have overwritten each other by the time an error was returned, so the check must run first.
+// From Hugging Face the files may be in different folders of the repo: on disk they are together.
+func TestAddModelRefusesCaseCollision(t *testing.T) {
+	c := chatController(t)
+	w := httptest.NewRecorder()
+	c.handleAddModel(w, httptest.NewRequest("POST", "/api/models", strings.NewReader(`{"repo":"some/repo","files":["Model.gguf","old/model.gguf"],"name":"two"}`)))
+	if w.Code != 400 || !strings.Contains(w.Body.String(), caseSays) {
+		t.Errorf("%d %s", w.Code, w.Body)
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.models["two"] != nil {
+		t.Error("the model is in the library")
+	}
+}
+
+// A model that is in the library already is refused before anything is copied to a node.
 func TestEnsureModelOnNodeRefusesCaseCollisionBeforeCopying(t *testing.T) {
 	c := chatController(t)
-	_, want := hasCaseCollision([]string{"TestModel.gguf", "testmodel.gguf"})
 	m := &ModelRec{Name: "collide", Storage: "controller", Status: "ready",
 		Files: []ModelFile{{Path: "TestModel.gguf", Bytes: 10}, {Path: "testmodel.gguf", Bytes: 10}}}
-	err := c.ensureModelOnNode(t.Context(), "nobody", m)
-	if err == nil || err.Error() != want {
-		t.Fatalf("ensureModelOnNode returned %v, want the collision refusal %q", err, want)
+	if err := c.ensureModelOnNode(t.Context(), "nobody", m); err == nil || !strings.Contains(err.Error(), caseSays) {
+		t.Fatal(err)
 	}
 }
