@@ -126,7 +126,7 @@ one, also with a card first ([start the checks](using-tasks.md#projects-attachme
 | *Finished with failing tests* | Open **Last test output**. A missing program or package belongs in the setup command; then reply with what is wrong |
 | Tests are skipped | No node allows commands. Turn it on, then press **Run the tests** on the finished task |
 | *Paused at the project's monthly cap* | Raise it in the project's **Settings**, **Models & spending**, or finish with a model on a node |
-| A pull request has conflicts | Another change touched the same lines. While Outpost watches the checks it solves this itself; when the watch is over, press **Review it** ([how](using-tasks.md#conflicts)). If it cannot, the thread says why: merge the base branch into the task's branch by hand |
+| A pull request has conflicts | Another change touched the same lines. Outpost solves this itself; with a paid planner and a finished watch, press **Try again** in the task ([how](using-tasks.md#conflicts)). If it cannot, the thread says why: merge the base branch into the task's branch by hand |
 
 Outpost never force-pushes. Commits others push to a task's branch are kept and merged in.
 

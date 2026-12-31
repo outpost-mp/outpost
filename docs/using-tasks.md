@@ -1016,7 +1016,8 @@ the server whether the pull request still merges. When it does not, the task tak
 as usual. A commit of a conflicting pull request is never taken as green or as "has no checks". Each time counts as one of the fix attempts after failing checks, and a paid planner's calls count toward the spending caps.
 An answer that drops one side's lines is asked for again; where both sides only added lines and the planner still drops some, Outpost keeps both, one after the other. It gives up, leaves the branch as it was and says why in the
 thread when a file was deleted on one side and changed on the other, is binary, too large, hidden from models or set not to be merged line by line, when there are more than 10 such files or 30 places, or when the planner's answer cannot be used.
-When the watch is already over (the checks were green and the base branch moved on later), **Review it** solves the conflict first and then reviews.
+A conflict can also come later, when the checks were green and the base branch moved on while the pull request waited. Outpost looks for that every half hour, for tasks finished in the last 30 days. With a planner on a node it solves it by itself.
+With a paid planner nothing is spent unasked: the thread says that the pull request now conflicts, with **Try again** to have it solved.
 
 **After the merge** the task watches the checks of the base branch. When one fails there that did not fail before the merge, Outpost has it run once more, in case
 it was chance (on GitHub, with a token that has *Actions* write). If it still fails, the planner reads its log and the merged change, and repairs it in the same task: a new pull request from the newest
