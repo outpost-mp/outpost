@@ -525,13 +525,21 @@ Two minutes after an update has confined an older install, a check run by system
 them, also away from home. The controller only connects out to `api.telegram.org`; nothing connects in, so it needs no VPN, open port or
 public address.
 
-**Setting it up.** An admin makes a bot (in Telegram, open **@BotFather**, send `/newbot`, copy the token) and pastes the token. Then each
+**Setting it up.** An admin makes a bot (in the Telegram app, search for [**@BotFather**](https://t.me/BotFather), the chat with the blue check mark, send it `/newbot`, choose a name and a username ending in `bot`, and copy the token) and pastes the token. Then each
 person selects **Link my account**, sends the code to the bot (the **Open Telegram** button does it), and confirms in Outpost that the name
 shown is theirs. A code works once, for 10 minutes. Ordinary accounts can link too. One bot serves one controller: a second program using
 the same bot takes its messages away, and Outpost then says so.
 
-**What the phone gets.** The events selected under Notifications, about the person's own tasks; linked admins also get the ones about nodes,
-models, backups and updates. There is no separate list.
+**What the phone gets.** Replies to what you send always come. What else is sent is your own choice, **Send me** under **Your account** on the
+card:
+
+- **Replies plus what needs me** (the default, also for links made earlier): everything about tasks you start on the phone (`/task`, or a task
+  a phone chat starts) or act on there (approve or change a plan, answer a question). For your other tasks only questions, plans to approve, pauses, stalls and failures. Finished tasks and summaries are
+  left out. Linked admins also get the failures about nodes, models, backups and updates.
+- **Only replies:** answers to what you send, and everything about tasks you start or act on there. Nothing else.
+- **Everything:** every event selected under Notifications, about your own tasks; admins also get the ones about nodes, models, backups and updates.
+
+Only events selected under Notifications are ever sent.
 
 - **A plan** comes with its steps, files, commands, deletions and spending cap, and **Approve** and **Change it**. Approving works for exactly
   the plan that was shown and keeps the task's cap and models. A plan **held for a click** is announced but can only be approved in Outpost;
@@ -557,7 +565,7 @@ Whoever has the bot's token can read and write as the bot, so revoke it at @BotF
 addresses in an answer. The **Open in Outpost** button appears only when *Address used in links* is filled in, because the button gives that address to Telegram.
 Local-only mode stops the bot. Links, codes and their use are in the audit log (`messaging.link`, `task.approve` "from Telegram: …").
 
-**Untested:** the real Telegram servers and apps; everything was tried against a stand-in.
+**Tested:** connecting and basic use with the real Telegram. Everything else was tried against a stand-in only.
 
 ## Discord
 
@@ -567,7 +575,7 @@ what ends a link are as under [Telegram](#telegram); both can be connected at on
 
 **Setting it up.**
 
-1. An admin opens the [Discord developer portal](https://discord.com/developers/applications), selects **New Application**, opens its **Bot** page,
+1. In a web browser (not the Discord app), an admin opens the [Discord developer portal](https://discord.com/developers/applications), selects **New Application**, opens its **Bot** page,
    selects **Reset Token**, copies the token and pastes it into Outpost. No "privileged intent" is needed.
 2. Discord lets people write to a bot only when they share a server with it. Select **Add the bot to a server** in Outpost; a private server
    of your own is enough. The bot asks for no rights there and reads nothing but its direct messages.
@@ -587,7 +595,7 @@ what ends a link are as under [Telegram](#telegram); both can be connected at on
 **Know before you connect it.** The same text passes through Discord's servers and stays in that chat, and messages to bots are not end-to-end
 encrypted.
 
-**Untested:** the real Discord servers and apps; everything was tried against a stand-in.
+**Tested:** connecting and basic use with the real Discord. Everything else was tried against a stand-in only.
 
 ## Where things live
 

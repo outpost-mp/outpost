@@ -156,6 +156,7 @@ func (c *Controller) handleCreateTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	opt := createOpts{Owner: c.me(r).ID}
+	opt.Via, _ = r.Context().Value(msgViaKey{}).(string)
 	if viaMCP(r.Context()) {
 		opt.Written = true // an MCP client's model wrote the request: its links are not read before the plan is approved
 	}
@@ -179,6 +180,7 @@ type createOpts struct {
 	PlanMarked bool     // only the model says that they did (Task.PlanMarked)
 	OpenAsk    openHold // the owner still owes an answer (Task.OpenAsk)
 	ChatID     string   // the conversation that started it
+	Via        string   // the messaging app it was started in (Task.Via)
 	Chain      []string // saved tasks already run in this chain (chains.go)
 	// Written: a model wrote the request, not the person. Planning then reads only the addresses in it that
 	// Known accepts (the person's own, or a search result of that answer); with no Known, none.
@@ -285,7 +287,7 @@ func (c *Controller) createTask(req createReq, files []attachedFile, opt createO
 	review := req.Review == nil || *req.Review
 	t = &Task{Owner: owner, ProjectID: req.Project, ID: newID("task"), Prompt: strings.TrimSpace(req.Prompt), Planner: req.Planner, AutoPlanner: byAuto, AfterPlan: req.AfterPlan, ClaudeModel: req.ClaudeModel, ORModel: req.ORModel, Review: review,
 		Instructions: joinInstructions(set.Instructions, projectInstructions(proj)), Mockup: req.Mockup, TestFirst: req.TestFirst, MaxFix: clampFixRounds(req.FixRounds), TestMinutes: clampTestMinutes(req.TestMinutes), CapUSD: req.CapUSD, Status: "planning", Created: time.Now(), Subtasks: []*SubtaskState{}, Events: []TaskEvent{}, Round: 1,
-		NodeLabel: normLabel(req.NodeLabel), Unattended: opt.Unattended, Template: opt.Template, FromChat: opt.FromChat, HoldReason: opt.HoldReason, PlanOnly: opt.PlanOnly, PlanMarked: opt.PlanMarked, OpenAsk: opt.OpenAsk.why, OpenAskPlans: opt.OpenAsk.plans, OpenAskOf: opt.OpenAsk.asked, ChatID: opt.ChatID, Chain: opt.Chain}
+		NodeLabel: normLabel(req.NodeLabel), Unattended: opt.Unattended, Template: opt.Template, FromChat: opt.FromChat, HoldReason: opt.HoldReason, PlanOnly: opt.PlanOnly, PlanMarked: opt.PlanMarked, OpenAsk: opt.OpenAsk.why, OpenAskPlans: opt.OpenAsk.plans, OpenAskOf: opt.OpenAsk.asked, ChatID: opt.ChatID, Via: opt.Via, Chain: opt.Chain}
 	t.dir = filepath.Join(c.tasksDir(), t.ID)
 	if proj != nil {
 		t.repo = proj.repoDir()
