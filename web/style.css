@@ -2934,7 +2934,9 @@ section[data-page="projects"] > .hint { margin-bottom: 12px; }
 /* A task in a narrow pane: its name keeps room; the cost stays and the meter and the cap give way (both are in its tooltip) */
 .page-task.in-pane .task-bar { container: taskbar / inline-size; }
 @container taskbar (max-width: 700px) { .task-bar-tools .spend-bar, .task-bar-tools .spend-cap { display: none; } }
+@container taskbar (max-width: 540px) { .task-bar-tools [data-act=task-activity] { display: none; } } /* it is in the ⋯ menu too */
 @container taskbar (max-width: 460px) { .task-bar-tools .tb-full { display: none; } } /* they are in the ⋯ menu too */
+.task-bar-tools .tb { white-space: nowrap; }
 
 /* Nodes list: a long name gives way with "…" before the update chip beside it does (2026-12-23) */
 .nv-row.dn > b:has(> .upd-chip) { display: flex; align-items: center; }
@@ -3259,7 +3261,7 @@ mark.rk-odd { background: color-mix(in srgb, var(--warn) 45%, transparent); colo
 .lib-tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 8px; }
 .lib-tools input { flex: 0 1 240px; width: auto; } .lib-tools select { width: auto; }
 .lib-chips { display: flex; flex-wrap: wrap; gap: 6px; }
-.lib-chips .chip b { font-weight: 400; opacity: .7; }
+.lib-chips .chip b { font-weight: 400; }
 #lib-sort { display: none; }
 .lib-pager { display: flex; justify-content: flex-end; gap: 8px; align-items: center; margin: 8px 0; } .lib-pager:empty { display: none; }
 .th-sort { all: unset; cursor: pointer; font: inherit; text-transform: inherit; letter-spacing: inherit; color: inherit; white-space: nowrap; }

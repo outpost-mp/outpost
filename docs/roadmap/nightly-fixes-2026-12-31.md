@@ -1,0 +1,11 @@
+---
+title: Fixes from the Dec 31 nightly browser tests
+status: Built (this PR); Firefox checked for one script, WebKit not run
+size: S
+e2e: taskbranches.py, robotfinds.py, a11y.py, panextras.py, projresearch.py
+---
+Three faults of the web UI: a task's **Download .zip** wrapped onto two lines in a pane about 480 pixels wide (below
+540 pixels the **Activity** button now leaves the top row; it stays in the ⋯ menu), the counts on the Models page's
+filter chips were too faint to read, and a task's Files window stayed open when Ctrl+K led to another page, where
+picking a file asked for no task at all. The other failures were tests still expecting a one-row task bar, or not
+waiting for what they looked at.

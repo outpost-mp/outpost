@@ -26,9 +26,10 @@ async def main():
         await pg.evaluate(POST, ["/api/tasks", {"prompt": "Write a dice roller CLI in Python", "project": pid}])
         await pg.goto(U + "/#/projects/" + pid)
         await pg.wait_for_selector("#pj-name")
-        if not await pg.locator("#pj-wrap.panel-open").count():
-            await pg.click("#pj-threads-btn")
-        await pg.wait_for_selector(".pj-row")
+        # A project with a task opens its panel by itself, now or when the news of the task arrives: a click on the button
+        # here could land just after that and close it again.
+        await pg.wait_for_selector("#pj-wrap.panel-open")
+        await pg.wait_for_selector("#pj-threads .pj-row")
         # a task made after this browser first looked shows the dot, until it is opened
         assert await pg.locator("#pj-find-in").is_visible()
         await pg.fill("#pj-find-in", "zzz-no-match")
