@@ -212,3 +212,35 @@ func laterConflict(t *testing.T, paid bool) {
 		t.Error("it went on unasked", taskEvents(tk))
 	}
 }
+
+// What was given up on is not tried again when the base moves on, and what was left to a person is not merged.
+func TestLaterConflictKeepsToWhatWasSaid(t *testing.T) {
+	c, p, h, tk := clashFixture(t, "I cannot.")
+	c.exportRound(tk, p)
+	waitEvent(t, tk, "Outpost did not solve it")
+	before := taskEvents(tk)
+	commitTo(t, h.seed, "dev", "other.txt", "x\n")
+	c.clashSweep(t.Context(), time.Now())
+	waitWatchEnds(t, tk)
+	if taskEvents(tk) != before {
+		t.Error("tried again:", taskEvents(tk))
+	}
+
+	h.say = func(system, _ string) string {
+		if system == conflictSystem {
+			return solved("theirs\nnew")
+		}
+		return ""
+	}
+	head := gitT(t, h.bare, "rev-parse", tk.GitBranch)
+	tk.mu.Lock()
+	tk.CIStopped, tk.FinishStopped = "", head // left to a person for another reason
+	tk.mu.Unlock()
+	commitTo(t, h.seed, "dev", "more.txt", "x\n")
+	c.clashSweep(t.Context(), time.Now())
+	eventually(t, "the push", func() bool { return gitT(t, h.bare, "rev-parse", tk.GitBranch) != head && tk.idle() })
+	waitWatchEnds(t, tk)
+	if m, _ := h.count(); m != 0 || !tk.FinishOff {
+		t.Error("merged, or not left to the person:", taskEvents(tk))
+	}
+}

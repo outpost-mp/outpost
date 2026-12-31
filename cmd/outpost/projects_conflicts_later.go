@@ -100,24 +100,38 @@ func (c *Controller) clashLook(ctx context.Context, t *Task, now time.Time, base
 		return
 	}
 	looked()
-	if !t.cloudPlanner() {
-		c.rewatchCI(t, p, head, round, 0)
+	t.actMu.Lock() // nothing of a person's comes in between, and a push meanwhile has a watch of its own
+	defer t.actMu.Unlock()
+	if _, watched := ciWatching.Load(t.ID); watched {
 		return
 	}
-	t.actMu.Lock()
-	defer t.actMu.Unlock()
+	paid := t.cloudPlanner()
 	t.mu.Lock()
-	if t.Round != round || t.Status != "done" || t.CIFixRun != 0 {
+	if t.Round != round || t.Status != "done" || t.CIFixRun != 0 || t.deleted {
 		t.mu.Unlock()
 		return
 	}
-	if t.CIRound != round {
-		t.CIRound, t.CIFixes, t.CITried = round, 0, nil
+	// What Outpost had left to a person stays theirs to merge.
+	left := t.FinishStopped == head
+	if left {
+		t.FinishOff, t.FinishStopped = true, ""
 	}
-	t.CIStopped = head // Try again (handleCIMore) watches the commit, and the watch solves it
+	if paid {
+		if t.CIRound != round {
+			t.CIRound, t.CIFixes, t.CITried = round, 0, nil
+		}
+		t.CIStopped = head // Try again (handleCIMore) watches the commit, and the watch solves it
+	}
 	link := t.PR
 	t.saveLocked()
 	t.mu.Unlock()
+	if left {
+		t.addMsg(TaskMessage{Role: "event", Kind: "event", Finish: finishStoppedMsg, Text: "The merge of this pull request stays with you, as it was not merged before."})
+	}
+	if !paid {
+		c.rewatchCI(t, p, head, round, 0)
+		return
+	}
 	msg := fmt.Sprintf("Pull request #%d now conflicts with %s. Your planner is a paid one, so nothing is spent unasked: press Try again and Outpost solves it.", pullNumberOf(link), base)
 	t.logf("warn", "%s", msg)
 	t.addMsg(TaskMessage{Role: "event", Kind: "event", Text: msg, CIMore: head})
