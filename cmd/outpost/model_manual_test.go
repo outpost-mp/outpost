@@ -211,6 +211,11 @@ func TestAutoDoesNotUseAManualModel(t *testing.T) {
 	if p, err := c.autoPlanner(); err == nil {
 		t.Errorf("Auto plans on %q", p)
 	}
+	c.mu.Lock()
+	if got := c.advisorCandidatesLocked(); len(got) != 0 {
+		t.Errorf("Auto asks for advice: %+v", got)
+	}
+	c.mu.Unlock()
 	if got := c.loadedFallback(); got != "" {
 		t.Errorf("the model that answers instead: %q", got)
 	}
