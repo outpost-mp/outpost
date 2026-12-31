@@ -1121,7 +1121,7 @@ class ModelLibrary(unittest.TestCase):
         lib.record(todo[0], "works", node="n")
         with open(lib.path[:-5] + ".md", encoding="utf-8") as f:
             page = f.read()
-        for want in ("1 of 3 downloaded", "1 work, 0 fail", "2 waiting", "- Downloading: b", "| a | Chat | 2 | works | n |", "| c | Chat | 2 | waiting |"):
+        for want in ("1 of 3 downloaded", "1 work, 0 run but answer weakly, 0 fail", "2 waiting", "- Downloading: b", "| a | Chat | 2 | works | n |", "| c | Chat | 2 | waiting |"):
             self.assertIn(want, page)
 
     def test_hours(self):
@@ -1172,6 +1172,38 @@ class ModelLibrary(unittest.TestCase):
         self.assertEqual(self.run_with({"a": "v1.2.0", "b": "b100", "c": "b200", "d": "b200"}), ("fails", ["a", "b", "c", "d"]))
         # Nodes that may not be used now can still show that it works: no result yet, and the run ends by itself.
         self.assertEqual(self.run_with({"a": "v1.2.0", "b": "b200"}, {"OUTPOST_LIBRARY_NODES": "a"}), (None, ["a"]))
+
+    def test_weak_or_failing(self):
+        """A model that runs but misses some answers is weak, not failing, and still gets its other checks and a speed."""
+        right = {"17 + 26": "43", "capital": "Canberra", "larger": "9.11", "train": "16:55", "garage": "Red"}
+
+        def lib(answers, tools=True):
+            asked = []
+
+            def ask(name, content, max_tokens=3000, **more):
+                asked.append(content)
+                if more.get("tools"):
+                    return "", {"tool_calls": [{"function": {"name": "get_weather", "arguments": '{"city": "Oslo"}'}}]} if tools else {"content": "{}"}, 0
+                return next((a for w, a in answers.items() if w in str(content)), "x"), {}, 30 if content == model_library.SPEED_ASK else 0
+            got = model_library.Library(types.SimpleNamespace(call=None, failures=[], say=lambda *a: None), [], os.path.join(tempfile.mkdtemp(), "r.json"))
+            got.ask, got.run_code = ask, lambda code: "function passes its tests"
+            return got, asked
+        m = {"name": "m", "type": "Code"}
+        good, _ = lib({**right, "larger": "9.9"})
+        self.assertEqual(good.check_loaded(m)[1], 30)
+        weak, asked = lib(right, tools=False)
+        with self.assertRaises(model_library.Weak) as e:
+            weak.check_loaded(m)
+        for want in ("3 of 5 right", "function passes", "no proper tool call"):
+            self.assertIn(want, str(e.exception))
+        self.assertIn(model_library.SPEED_ASK, asked)
+        bad, _ = lib({"17 + 26": "43"})
+        with self.assertRaises(model_library.Failed) as e:
+            bad.check_loaded(m)
+        self.assertNotIsInstance(e.exception, model_library.Weak)
+        # A model with a picture file is asked about pictures even when it is listed as chat.
+        seeing, asked = lib({**right, "larger": "9.9", "number is written": "7294", "How many": "3", "square": "blue"})
+        self.assertIn("pictures 3 of 3", seeing.check_loaded({"name": "m", "type": "Chat"}, sees=True)[0])
 
     def test_picture_nodes(self):
         def view(*nodes):

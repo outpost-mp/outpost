@@ -561,7 +561,8 @@ folder ticked **Download here** two downloads at a time, and for each model load
 with known answers for its type (chat, code with a tool call, pictures, translation, embedding, reranker, speech, decision; a picture or clip
 from picture and video models), unloads it, deletes the node's copy and loads the node's own model back. It never starts without such a folder, never copies a model that
 would push a node over its storage limit (Outpost would delete the owner's models to make room), and stops when a node could not be
-put back. Results go to a JSON file and a progress page, which `OUTPOST_LIBRARY_PROJECT` also puts into a project's Artifacts; models with a result are skipped on the next start. A coding model's test
+put back. A model that runs but answers too much wrong is recorded as weak, one that
+does not start or answers mostly nonsense as failing. Results go to a JSON file and a progress page, which `OUTPOST_LIBRARY_PROJECT` also puts into a project's Artifacts; models with a result are skipped on the next start. A coding model's test
 function runs as a command on a Linux node that allows commands, in its sandbox. The header lists the variables and the format of the list.
 
 **Stage `chaos`** (`testing/lab_chaos.py`) **breaks one node, and the controller when you let it**, each time in the middle of a long chat
