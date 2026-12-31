@@ -3127,6 +3127,8 @@ button.upd-chip:hover { background: color-mix(in srgb, var(--accent) 24%, var(--
 .pj-wl-n { margin-left: auto; flex: none; font-variant-numeric: tabular-nums; }
 .pj-wl:hover .pj-wl-t { color: var(--ink); }
 .pj-up { white-space: nowrap; flex: none; font-size: 13.5px; }
+/* With the pane open a thread's name and the project's share a narrow bar: the thread's keeps room, the project's is cut first. */
+.pj-bar.in-thread > .chat-top { flex-basis: 220px; }
 @media (max-width: 899px) {
   .pj-bar.in-thread .pj-title, .pj-bar.in-thread #chat-new { display: none; }
   .pj-bar.in-thread > .task-bar-main { flex: none; }
