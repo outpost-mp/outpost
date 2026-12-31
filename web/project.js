@@ -835,7 +835,7 @@ function setPjPanel(open) {
   if (open && !pjWide()) $('pj-panel-close').focus();
 }
 // The project pane has one width, whether it lists the threads or shows one of them or a task.
-const pjResizer = sideResizer({ wrap: $('pj-wrap'), panel: $('pj-panel'), cssVar: '--pj-panel-w', key: 'outpost.pjPanelW', def: 480, min: 340, max: 1200, label: 'Resize the project pane' });
+const pjResizer = sideResizer({ wrap: $('pj-wrap'), panel: $('pj-panel'), cssVar: '--pj-panel-w', key: 'outpost.pjPanelW', def: 480, min: 380, max: 1200, label: 'Resize the project pane' });
 
 // ---------- the pane's tabs and a task inside it ----------
 const pjTabNow = () => pjTab;

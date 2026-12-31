@@ -90,14 +90,14 @@ async def main():
             top = min(1200, await pw(pg, "#pj-wrap") - 420)
             assert abs(await pw(pg, "#pj-panel") - top) < 2, (await pw(pg, "#pj-panel"), top)
             await drag(pg, h, 900)
-            assert abs(await pw(pg, "#pj-panel") - 340) < 2, await pw(pg, "#pj-panel")
+            assert abs(await pw(pg, "#pj-panel") - 380) < 2, await pw(pg, "#pj-panel")
             await pg.mouse.move(700, 400)
             await pg.screenshot(path=OUT + f"after-narrow-{scheme}.png")
             # keyboard: arrows on the focused handle, Enter resets
             await h.focus()
             await pg.keyboard.press("ArrowLeft"); await pg.keyboard.press("Shift+ArrowLeft")
-            assert abs(await pw(pg, "#pj-panel") - (340 + 16 + 64)) < 2
-            assert await h.get_attribute("aria-valuenow") == "420"
+            assert abs(await pw(pg, "#pj-panel") - (380 + 16 + 64)) < 2
+            assert await h.get_attribute("aria-valuenow") == "460"
             await pg.keyboard.press("Enter")
             assert abs(await pw(pg, "#pj-panel") - 480) < 2
             # remembered after a reload; double-click resets
