@@ -51,6 +51,11 @@ type TaskMessage struct {
 	Own   string `json:"own,omitempty"`
 	// Known: the project chat gave this answer for the owner, from what they had said (project_known.go).
 	Known *KnownAnswer `json:"known,omitempty"`
+	// ByHand: answers given at the web UI by the signed-in person, not by a program or through a link.
+	ByHand bool `json:"by_hand,omitempty"`
+	// Remade: a plan that Outpost had made again with the owner's answer, before they said anything about it. It does not
+	// count as one that they saw (planShownLocked).
+	Remade bool `json:"remade,omitempty"`
 	// Quotes: review comments by other people that this request quotes (review_fix.go); Own is the app's line above them.
 	Quotes []reviewQuote `json:"quotes,omitempty"`
 }
@@ -534,7 +539,8 @@ func (c *Controller) handleTaskAnswers(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 409, map[string]string{"error": msgAskChanged})
 		return
 	}
-	code, msg := c.answerQuestions(t, req.Answers, req.Note, "", viaMCP(r.Context()))
+	mcp := viaMCP(r.Context())
+	code, msg := c.answerQuestions(t, req.Answers, req.Note, "", mcp, !mcp && !c.viaTokenOnly(r))
 	if code != 200 {
 		writeJSON(w, code, map[string]string{"error": msg})
 		return
@@ -545,13 +551,13 @@ func (c *Controller) handleTaskAnswers(w http.ResponseWriter, r *http.Request) {
 // answerQuestions records the answers to the planner's waiting questions and plans again. onlyAsk, when set,
 // refuses unless the waiting questions still have that fingerprint (notify_actions.go). The answers are
 // recorded and the status moves on under one hold of the lock, so two answers cannot both be taken.
-func (c *Controller) answerQuestions(t *Task, answers map[string][]string, note, onlyAsk string, mcp ...bool) (int, string) {
-	return c.answerQuestionsFor(t, answers, note, onlyAsk, nil, mcp...)
+func (c *Controller) answerQuestions(t *Task, answers map[string][]string, note, onlyAsk string, by ...bool) (int, string) {
+	return c.answerQuestionsFor(t, answers, note, onlyAsk, nil, by...)
 }
 
 // answerQuestionsFor is answerQuestions; known are the answers the project chat gave for the owner, in the order of the
-// questions (project_known.go).
-func (c *Controller) answerQuestionsFor(t *Task, answers map[string][]string, note, onlyAsk string, known []*KnownAnswer, mcp ...bool) (int, string) {
+// questions (project_known.go). by: the answers came over MCP; the signed-in person gave them at the web UI.
+func (c *Controller) answerQuestionsFor(t *Task, answers map[string][]string, note, onlyAsk string, known []*KnownAnswer, by ...bool) (int, string) {
 	t.mu.Lock()
 	if t.Status != "awaiting_answers" {
 		t.mu.Unlock()
@@ -583,7 +589,7 @@ func (c *Controller) answerQuestionsFor(t *Task, answers map[string][]string, no
 	if onlyAsk != "" {
 		t.LinkAnswered = true // the plan that follows waits for approval (autoApproveHold)
 	}
-	if len(mcp) > 0 && mcp[0] {
+	if len(by) > 0 && by[0] {
 		t.MCPSteered = true
 	}
 	var first *KnownAnswer
@@ -598,7 +604,7 @@ func (c *Controller) answerQuestionsFor(t *Task, answers map[string][]string, no
 		}
 	}
 	// The questions are the planner's words: only links in what the person chose or wrote are read (roundURLs).
-	t.addMsgLocked(TaskMessage{Role: "user", Kind: "answers", Text: strings.Join(lines, "\n"), LimitURLs: true, AskURLs: extractURLs(strings.Join(own, "\n")), Own: strings.Join(own, "\n"), Known: first})
+	t.addMsgLocked(TaskMessage{Role: "user", Kind: "answers", Text: strings.Join(lines, "\n"), LimitURLs: true, AskURLs: extractURLs(strings.Join(own, "\n")), Own: strings.Join(own, "\n"), Known: first, ByHand: len(by) > 1 && by[1]})
 	t.Status = "planning" // replan sets it again; set here so a second answer is refused
 	t.mu.Unlock()
 	c.replan(t, "Planning with your answers.")

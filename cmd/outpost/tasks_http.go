@@ -285,7 +285,7 @@ func (c *Controller) createTask(req createReq, files []attachedFile, opt createO
 	review := req.Review == nil || *req.Review
 	t = &Task{Owner: owner, ProjectID: req.Project, ID: newID("task"), Prompt: strings.TrimSpace(req.Prompt), Planner: req.Planner, AfterPlan: req.AfterPlan, ClaudeModel: req.ClaudeModel, ORModel: req.ORModel, Review: review,
 		Instructions: joinInstructions(set.Instructions, projectInstructions(proj)), Mockup: req.Mockup, TestFirst: req.TestFirst, MaxFix: clampFixRounds(req.FixRounds), TestMinutes: clampTestMinutes(req.TestMinutes), CapUSD: req.CapUSD, Status: "planning", Created: time.Now(), Subtasks: []*SubtaskState{}, Events: []TaskEvent{}, Round: 1,
-		NodeLabel: normLabel(req.NodeLabel), Unattended: opt.Unattended, Template: opt.Template, FromChat: opt.FromChat, HoldReason: opt.HoldReason, PlanOnly: opt.PlanOnly, PlanMarked: opt.PlanMarked, OpenAsk: opt.OpenAsk.why, OpenAskPlans: opt.OpenAsk.plans, ChatID: opt.ChatID, Chain: opt.Chain}
+		NodeLabel: normLabel(req.NodeLabel), Unattended: opt.Unattended, Template: opt.Template, FromChat: opt.FromChat, HoldReason: opt.HoldReason, PlanOnly: opt.PlanOnly, PlanMarked: opt.PlanMarked, OpenAsk: opt.OpenAsk.why, OpenAskPlans: opt.OpenAsk.plans, OpenAskOf: opt.OpenAsk.asked, ChatID: opt.ChatID, Chain: opt.Chain}
 	t.dir = filepath.Join(c.tasksDir(), t.ID)
 	if proj != nil {
 		t.repo = proj.repoDir()

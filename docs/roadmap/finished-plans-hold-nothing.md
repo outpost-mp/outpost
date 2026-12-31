@@ -25,5 +25,4 @@ Tasks saved by an older version, which kept only the sentence, are matched by th
 before the update, only their reason is corrected: they may have waited for days, so a click starts them. A sentence that
 names no plan (its words came from outside) stays as it was saved.
 
-Limits: only plans are looked at again. A task that waits for an answer to a question still waits for a click after the
-answer, because its plan was made before it and may not fit; its reason keeps naming the question.
+What waits for an answer is looked at again too: [answered-questions-release](answered-questions-release.md).
