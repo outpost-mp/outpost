@@ -1814,6 +1814,7 @@ details.holders summary::after { content: " ▾"; color: var(--muted); }
 details.holders { position: relative; }
 .holders-list, .menu-list { position: absolute; z-index: 5; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 28px rgba(0, 0, 0, .25); padding: 8px 12px; max-height: 260px; overflow-y: auto; font-size: 12.5px; white-space: nowrap; }
 details.holders.chk { display: inline-block; vertical-align: middle; }
+@media (max-width: 600px) { #models-list details.holders[open] > .holders-list { position: fixed; left: 12px; right: 12px; width: auto; white-space: normal; } } /* a phone: the list beside its button ran off the screen */
 details.chk .holders-list { white-space: normal; width: min(420px, 80vw); line-height: 1.45; }
 details.chk summary.st-warn { border-color: var(--warn); color: var(--warn); }
 details.menu { position: relative; }
@@ -3127,8 +3128,9 @@ button.upd-chip:hover { background: color-mix(in srgb, var(--accent) 24%, var(--
 .pj-wl-n { margin-left: auto; flex: none; font-variant-numeric: tabular-nums; }
 .pj-wl:hover .pj-wl-t { color: var(--ink); }
 .pj-up { white-space: nowrap; flex: none; font-size: 13.5px; }
-/* With the pane open a thread's name and the project's share a narrow bar: the thread's keeps room, the project's is cut first. */
-.pj-bar.in-thread > .chat-top { flex-basis: 220px; }
+/* With the pane open a thread's bar is narrow. The project's name goes, as on a phone ("‹ Project chat" leads back to
+   it), or a wide system font squeezes the thread's own name to nothing. */
+@container pjbar (max-width: 600px) { .pj-bar.in-thread .pj-title { display: none; } }
 @media (max-width: 899px) {
   .pj-bar.in-thread .pj-title, .pj-bar.in-thread #chat-new { display: none; }
   .pj-bar.in-thread > .task-bar-main { flex: none; }

@@ -15,6 +15,11 @@ squeezed to nothing by the project's name (seen in WebKit with the wider fonts G
 room and the project's name is cut first. finishpr.py no longer assumes pull request numbers, and one Go test read a
 task without its lock.
 
-A third round after the checks on dev went red: TestPullRequestThatFailedGetsAButton took the last message of a task for
+Meanwhile, after the checks on dev went red: TestPullRequestThatFailedGetsAButton took the last message of a task for
 the failure, while the watch of the pushed commit may already have written below it. The browser steps for a negative
 spending cap and for file names that differ only in capital letters could not pass as they were written.
+
+A third round: in a narrow bar a project thread now hides the project's name, as a phone does, so the thread's name has
+room whatever the font; on a phone the list behind a model's file warnings no longer runs off the screen; a member who
+followed a link to an admin's settings section could have their settings search emptied a moment later. plannerpick.py
+picked a mode before the new chat was drawn.
