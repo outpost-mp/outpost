@@ -465,7 +465,8 @@ func changedTests(changed []string) []string {
 // the files it changed. shownCmd is the command text for the prompts.
 func (c *Controller) fixOnce(ctx context.Context, t *Task, plan *Plan, shownCmd, output string, history []string, round int) ([]string, error) {
 	var changed []string
-	if c.agentEnabled() {
+	aid := t.theFixAid()
+	if c.agentEnabled() && !aid.plain {
 		ch, err := c.agentFix(ctx, t, plan, shownCmd, output, history, round)
 		switch {
 		case errors.Is(err, errCancelled) || ctx.Err() != nil:
@@ -500,9 +501,17 @@ func (c *Controller) fixOnce(ctx context.Context, t *Task, plan *Plan, shownCmd,
 		}
 	}
 	asked := fixRequest(t, budget) + old
-	files := repoSnapshotFirst(t.repoDir(), budget-len(asked)-len(shown)-earlier.Len()-4000, output)
+	room := budget - len(asked) - len(shown) - earlier.Len() - 4000
+	if len(aid.brief) > room/2 { // the files keep at least half: a whole-file answer is only taken for a file shown whole
+		if room < 2 {
+			aid.brief = ""
+		} else {
+			aid.brief = clipText(aid.brief, room/2)
+		}
+	}
+	files := repoSnapshotFirst(t.repoDir(), room-len(aid.brief), output)
 	user := t.instructionsBlock() + c.limitsBlock(t) + fmt.Sprintf("Project: %s\n%s\n%s\nTest command: %s\n\nTest output:\n%s%s\n\nProject files:\n%s",
-		plan.Title, plan.Summary, asked, shownCmd, shown, earlier.String(), files) + t.steeringText()
+		plan.Title, plan.Summary, asked, shownCmd, shown, aid.brief+earlier.String(), files) + t.steeringText()
 	resp, err := c.plannerCall(ctx, t, llmRequest{System: fixSystem, User: user, MaxTokens: t.plannerOut(16000, cloudWriteOut), MinTokens: writeNeed, Temperature: 0.2, Label: fmt.Sprintf("Fix round %d", round+1)})
 	if err != nil {
 		if len(changed) > 0 && ctx.Err() == nil && !errors.Is(err, errCancelled) {

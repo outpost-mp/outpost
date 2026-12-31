@@ -176,6 +176,7 @@ type Task struct {
 	CIFixes        int      `json:"ci_fixes,omitempty"` // fix attempts made after failing checks in CIRound (projects_ci.go)
 	CIRound        int      `json:"ci_round,omitempty"`
 	CIFixRun       int      `json:"ci_fix_run,omitempty"` // the round a CI fix runs for, until it ends (firstEnd)
+	CITried        []string `json:"ci_tried,omitempty"`   // what the fix attempts of CIRound did (projects_ci_fix.go)
 	CIStopped      string   `json:"ci_stopped,omitempty"` // the commit whose failing checks are no longer being fixed (handleCIMore)
 	CIBack         *ciWatch `json:"ci_back,omitempty"`    // while a fix after failing checks has changed nothing yet: the watch to go back to (takeBackLocked)
 	GitRetry       string   `json:"git_retry,omitempty"`  // "push" or "pull": what did not reach the git server (projects_git_retry.go)
@@ -330,6 +331,7 @@ type Task struct {
 	// handWarned: the hand-saved files an Undo was last refused for (handSavedErr); under mu, replaced, never changed.
 	handWarned map[string]handWarning
 	mu         sync.Mutex
+	fixAid     fixAid // while a fix of failing checks runs (projects_ci_fix.go)
 	dir        string
 	repo       string // working files; the project's repo for a project task, else <dir>/repo
 	cancel     context.CancelFunc

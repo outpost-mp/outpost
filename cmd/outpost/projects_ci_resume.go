@@ -4,6 +4,7 @@ package main
 // controller, after an update for instance, carries on waiting for the checks.
 
 import (
+	"context"
 	"encoding/json"
 	"log"
 	"os"
@@ -98,6 +99,7 @@ func (c *Controller) resumeCIWatches() {
 		if back == nil {
 			b, err := os.ReadFile(ciWatchFile(t))
 			if err != nil {
+				go c.offerStuckCI(context.Background(), t)
 				continue
 			}
 			if json.Unmarshal(b, &w) != nil {
