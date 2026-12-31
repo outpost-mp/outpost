@@ -606,7 +606,7 @@ func (t *Task) takeBackLocked() *ciWatch {
 		t.BaseFixIn, t.FixFor = t.Round, ""
 		t.GitRound, t.PRFrom = min(t.GitRound, t.Round), min(t.PRFrom, t.Round)
 		t.MergedSHA = w.Base.Head // its branch may have started over already; it still has nothing that is not merged
-	} else {
+	} else if !w.Review {
 		t.CIFixes = max(t.CIFixes-1, 0)
 	}
 	t.CIFixRun = 0

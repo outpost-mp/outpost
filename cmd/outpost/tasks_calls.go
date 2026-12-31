@@ -521,6 +521,7 @@ func (c *Controller) nodeCall(ctx context.Context, t *Task, nodeID string, req l
 		return c.runInferenceJobLive(ctx, nodeID, spec, req.Label, inferTimeout, live)
 	}
 	infer = withRepeatStop(infer, live)
+	spec.Params.NoThink = len(req.JSONSchema) > 0 // the form holds only the answer: a model that thinks first spent all of its limit on it
 	if len(req.JSONSchema) == 0 {
 		// As in chats: a thinking model that spends its share of the limit on thinking is asked again to
 		// answer directly, or a plan, review or file comes back empty and the whole attempt is lost.

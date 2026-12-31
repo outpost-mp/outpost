@@ -1,6 +1,6 @@
 ---
 title: Outpost finishes its own pull requests
-status: Merging by itself (PR 1300) and repairing the base branch built; self-review next; untested on real GitHub
+status: Merging by itself, repairing the base branch and the review of its own pull request built; untested on real GitHub and the real cluster
 size: L
 manual: Go tests on a stand-in GitHub in front of a real git repository (projects_finish_test.go); a real server and token need a hand check.
 ---
@@ -12,6 +12,12 @@ proof that Outpost can work on its own repository with local models.
 takes part in the decision. Every condition is looked at twice, the second time with `actMu` held right before the merge: the exact commit pushed and seen green (two looks in a
 row), open, unchanged files, no commits by others, no open review comment, no change to the files that define the checks, no outside text in the task, the second
 server's runs. A refused merge is tried three times. `POST /api/projects/{id}/finish` and `POST /api/tasks/{id}/finish`.
+
+**Reviewing its own pull request** (`projects_finish_review.go`): between the green checks and the merge, as a run of the task. What makes it useful with a weak model: the change is read in parts
+that fit the model; a remark must quote a line of the change (or words of the request) exactly or it is dropped; each one left is looked at again, with tools and by another node when one is free, with the task to
+show that it is wrong; a dismissed one is not raised again; the fixer may refuse one, and a third look decides. An answer that cannot be read is asked for once more and then holds the merge: it never counts as
+clean. The review is of the change and not of the commit, so bringing the base branch in does not repeat it. At most 3 rounds of fixes in one request. Tried with a 35B model at 2 bits on a change that local models had written, with three known faults: it found the
+browser test that waits for a text nothing shows and (once documents were read alone) the sentence that contradicts its paragraph. It took that browser test for the test that was asked for, also when told not to, so `missingTest` looks for that without a model. Left out on purpose: comments on the pull request itself.
 
 **Repairing the base branch** (`projects_finish_base.go`): after its merge the task watches the checks of the merge commit. What failed before the merge too (looked up on the
 last 6 commits before it) is left alone, a failure is run again once, a newer commit that passes ends it, cancelled checks move on to the newest commit. A repair is a new

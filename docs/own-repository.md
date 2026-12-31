@@ -96,7 +96,7 @@ files as a zip. To change something, write it in the task's own box: the follow-
 
 On GitHub, GitLab, Gitea and Forgejo, Outpost then watches the pull request's checks. When one fails it reads the log
 (or, on some servers, only the check's name) and tries a fix, up to 10 times per request.
-With **Merge it when its checks are green** ticked in the project's settings, it then merges the pull request by itself,
+With **Merge it when its checks are green** ticked in the project's settings, it then reviews the pull request, fixes what it finds, merges it by itself,
 watches the checks of the base branch, and repairs what its change broke there ([what that covers](using-tasks.md#merge-by-itself)).
 
 When the git server does not answer or has a fault of its own (a 5xx error), Outpost tries the push, the pull request and the

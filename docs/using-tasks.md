@@ -981,9 +981,17 @@ watch is noted on the controller, so it carries on after a restart. On GitLab a 
 
 <a id="merge-by-itself"></a>**Merge by itself.** Off until the project's **owner** ticks **Project settings → Repository → Merge it when its checks are green**
 (in the web page only; an API token cannot turn it on). It needs pushing, pull requests and a branch for each task. Outpost then merges the pull requests of the
-owner's own tasks into the base branch, with no model deciding: it merges exactly the commit it pushed, and only after its checks were seen green twice in a row. The
-task's thread says so when the pull request opens, with **Leave it to me** to keep that one for yourself. The merge is noted in the thread, the project chat and the audit log.
+owner's own tasks into the base branch. No model can make it merge (one can only hold it back, below): it merges exactly the commit it pushed, and only after its checks were seen green twice in a row. The
+task's thread says so when the pull request opens, with **Leave it to me** to keep that one for yourself. A pull request that was opened before you ticked it has **Merge it when green** beside its address. The merge is noted in the thread, the project chat and the audit log.
+
+**Before the merge, Outpost reviews the pull request itself.** Once the checks are green, the task's planner reads the whole change and looks for real faults (not style), compares it with what you
+asked for, and fixes what it finds. The fix is tested, pushed and checked like any other, then what is new is read again, up to 3 rounds of fixes. The thread lists what was found. It works with
+local models: a remark counts only when it quotes a line of the change or words of your request exactly, each one is looked at a second time (by another node, when one with a model about as good is free) and dropped when
+it does not hold, and a dropped one is not raised again. It is still a model's review: a small model misses faults. Changed documents are read once more alone. When you asked for a test and there are tests beside the changed code, Outpost itself looks whether one of them was changed or added. Generated files (`vendor/`, lock files, minified code) are not read.
+Bringing the branch up to date does not start a new review. With a paid planner, the review counts toward the task's spending cap.
+
 The thread says *Not merged*, with the reason and **Look again**, and you are notified, when
+- the review could not be used, still finds a fault after 3 rounds, or the fix for one changed nothing;
 - the checks failed for good, were cancelled, could not all be read (see *Watching CI* for tokens), or there are none;
 - the task's own tests or build fail, a command it wanted was not approved, or it left files gone;
 - it changes files that say what the checks do (`.github/`, `.gitea/`, GitLab's CI file and the like), because those could turn the checks green;

@@ -341,11 +341,14 @@ function msgItem(t, m, liveQuestions, livePlan) {
     return { key, cls: 'from-user', html: `<div class="bubble-row">${btn}<div class="bubble">${m.quotes ? quotedRequest(m) : tag + mdTyped(m.text)}${pics}${edited}</div></div>` };
   }
   if (m.ci_more && t.ci_stopped === m.ci_more && t.status === 'done') return { key, cls: 'event-row', html: `<span>${esc(m.text)}</span><div class="event-acts"><button class="small" data-act="task-ci-more">Try again</button><button type="button" class="link-btn" data-act="task-ci-limit" data-project="${esc(t.project_id)}">Change the limit…</button></div>` };
+  if (m.remarks) return { key, cls: 'card-row', html: `<div class="card-msg"><div class="card-head">${esc(m.text)}</div><ul class="review-remarks">${m.remarks.map((r) => `<li dir="auto">${r.file ? `<code>${esc(r.file)}</code> ${esc(r.problem)}<pre>${esc(r.quote)}</pre>` : `${esc(r.problem)}<pre>${esc(r.quote)}</pre>`}</li>`).join('')}</ul></div>` };
   if (m.git_retry && t.git_retry && t.status === 'done' && m.id === (t.messages || []).findLast((x) => x.git_retry).id) return { key, cls: 'event-row event-bad', html: `<span>${esc(m.text)}</span><div class="event-acts"><button class="small" data-act="task-push">Try again</button></div>` };
   if (m.finish && !m.superseded && (!t.merged_sha || t.base_watch) && m.id === (t.messages || []).findLast((x) => x.finish).id) { // merging by itself (projects_finish.go)
     const kept = t.finish_off || t.finish_stopped, act = kept ? (t.status === 'done' ? 'on' : '') : 'off';
     if (act) return { key, cls: 'event-row', html: `<span>${esc(m.text)}</span><div class="event-acts"><button class="small" data-act="task-finish-${act}">${kept ? (t.finish_off && !t.base_watch ? 'Merge it when green' : 'Look again') : 'Leave it to me'}</button></div>` };
   }
+  if (/^Pull request: https?:/.test(m.text || '') && t.pr && !t.merged_sha && t.status === 'done' && !m.superseded && ((projectById(t.project_id) || {}).finish_pulls) && !(t.messages || []).some((x) => x.finish)) // opened before merging by itself was turned on
+    return { key, cls: 'event-row', html: `<span>${esc(m.text)}</span><div class="event-acts"><button class="small" data-act="task-finish-on">Merge it when green</button></div>` };
   if (m.role === 'event' || m.kind === 'event') return { key, cls: 'event-row' + (/but the push failed|^Pull request: (?!https?:)/.test(m.text || '') ? ' event-bad' : ''), html: `<span>${esc(m.text)}</span>` };
   switch (m.kind) {
     case 'questions': return { key, cls: 'card-row', html: questionsCard(m, liveQuestions) };
@@ -630,6 +633,7 @@ function progressCard(t) {
   if (t.activity) phase = '';   // the "Tests and fixes" card below says it in more detail
   else if (t.status === 'testing') phase = 'Running the tests…';
   else if (t.status === 'building') phase = 'Building…';
+  else if (readingPull(t)) phase = 'Reviewing its own pull request before it is merged.';
   else if (t.status === 'fixing') phase = t.try_now ? `Tests failed; starting over another way (try ${t.try_now}).` : `Tests failed; fixing (round ${t.fix_rounds + 1} of ${t.max_fix_rounds || 3}). The fixer reads, edits and re-runs on its own.`;
   else if (t.status === 'running' && !t.workers_online) phase = 'Waiting for a node with a model ready. Load one on the Nodes page.';
   const head = t.status === 'running' || t.status === 'testing' || t.status === 'building' || t.status === 'fixing'
@@ -650,8 +654,8 @@ function activityCard(t) {
     const dur = x.status === 'running' ? `<span data-since="${start}"></span>` : fmtDur((new Date(x.end).getTime() - new Date(x.start).getTime()) / 1000);
     return `<li class="${ACT_CLS[x.status] || 'p-done'}"><span class="p-ico" aria-hidden="true">${ACT_ICO[x.status] || ''}</span><span class="p-title" dir="auto">${esc(x.text)}</span><span class="p-who">${dur}</span></li>`;
   }).join('');
-  const round = t.status === 'fixing' || t.fix_rounds ? ` · fix round ${Math.min(a.round, a.max_rounds)} of ${a.max_rounds}` : '';
-  return `<div class="card-msg progress activity"><div class="card-head">Tests and fixes${t.try_now ? ` · try ${t.try_now}` : ''}${round}</div>
+  const round = readingPull(t) ? '' : t.status === 'fixing' || t.fix_rounds ? ` · fix round ${Math.min(a.round, a.max_rounds)} of ${a.max_rounds}` : '';
+  return `<div class="card-msg progress activity"><div class="card-head">${readingPull(t) ? 'Review' : 'Tests and fixes'}${t.try_now ? ` · try ${t.try_now}` : ''}${round}</div>
     <ul class="p-list">${rows}</ul>${a.stall ? `<p class="card-note stall">⚠ ${esc(a.stall)}</p>` : ''}</div>`;
 }
 function tickElapsed() {

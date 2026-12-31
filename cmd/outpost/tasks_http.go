@@ -46,7 +46,8 @@ type taskSummary struct {
 	GroupID       string     `json:"group_id,omitempty"`
 	AutoResume    bool       `json:"auto_resume,omitempty"` // interrupted, resuming on its own once its node is back
 	ProjectPaused bool       `json:"project_paused,omitempty"`
-	CapKind       string     `json:"cap_kind,omitempty"` // paused_cap: "monthly", "project", "credit" or "down" (tasks.go)
+	ReadingPull   bool       `json:"reading_pull,omitempty"` // while fixing: it reviews its own pull request
+	CapKind       string     `json:"cap_kind,omitempty"`     // paused_cap: "monthly", "project", "credit" or "down" (tasks.go)
 	// Resolved: marked resolved and nothing happened since (no new message,
 	// no later end, not running and not waiting on the person).
 	Resolved bool `json:"resolved,omitempty"`
@@ -54,7 +55,8 @@ type taskSummary struct {
 
 func (t *Task) summaryLocked() taskSummary {
 	s := taskSummary{ID: t.ID, Title: t.Title, Status: t.Status, Planner: t.Planner, CostUSD: t.CostUSD, CapUSD: t.CapUSD,
-		ProjectID: t.ProjectID, ChatID: t.ChatID, Total: len(t.Subtasks), TestStatus: t.TestStatus, Created: t.Created, Ended: t.Ended, ResultBytes: t.ResultBytes, Round: t.Round, Updated: t.Created, Pinned: t.Pinned, GroupID: t.GroupID, AutoResume: t.AutoResume, ProjectPaused: t.ProjectPaused, CapKind: t.CapKind}
+		ProjectID: t.ProjectID, ChatID: t.ChatID, Total: len(t.Subtasks), TestStatus: t.TestStatus, Created: t.Created, Ended: t.Ended, ResultBytes: t.ResultBytes, Round: t.Round, Updated: t.Created, Pinned: t.Pinned, GroupID: t.GroupID, AutoResume: t.AutoResume, ProjectPaused: t.ProjectPaused, CapKind: t.CapKind,
+		ReadingPull: t.CIBack != nil && t.CIBack.Review}
 	switch {
 	case t.Status == "interrupted" && t.AutoResume:
 		s.NeedsYou = false // resuming on its own
@@ -1036,6 +1038,12 @@ func (c *Controller) handleCancelTask(w http.ResponseWriter, r *http.Request) {
 	}
 	if cancel != nil {
 		cancel()
+	}
+	if c.stopReview(t) {
+		t.waitStopped()
+		c.loanKick.fire()
+		writeJSON(w, 200, map[string]bool{"ok": true})
+		return
 	}
 	t.setStatus("cancelled")
 	c.askKick.fire()

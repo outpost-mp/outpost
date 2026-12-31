@@ -22,6 +22,8 @@ type ciWatch struct {
 	Since time.Time `json:"since"`
 	// Base: it watches the base branch after the task's merge, not the task's own branch (projects_finish_base.go).
 	Base *baseWatch `json:"base,omitempty"`
+	// Review: what Task.CIBack goes back from is a reading of the pull request, not a fix after failing checks.
+	Review bool `json:"review,omitempty"`
 }
 
 // watchFrom goes on with a watch, whichever kind it is.

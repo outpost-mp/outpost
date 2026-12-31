@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -15,18 +14,16 @@ import (
 // whose work is done.
 func baseFixture(t *testing.T, answer string) (*Controller, *Project, *finishHub, *Task, *atomic.Value) {
 	c, p, h := finishFixture(t)
-	c.settings.AgentOff = true
-	c.nodes = map[string]*NodeRec{"n": {ID: "n", Name: "gpu-box", LoadPrefs: &ModelLoad{Name: "m", Ctx: 32768}}}
-	c.lives = hbLives(map[string]*Heartbeat{"n": {LoadedModel: "m", InferenceRdy: true}})
 	asked := &atomic.Value{}
 	asked.Store("")
-	c.inferStub = func(_ context.Context, _ string, spec InferenceSpec) (*InferenceOutput, error) {
-		asked.Store(spec.Messages[len(spec.Messages)-1].Content)
-		return &InferenceOutput{Text: answer}, nil
+	h.say = func(system, user string) string {
+		if !isReview(system) {
+			asked.Store(user)
+			return answer
+		}
+		return ""
 	}
 	tk := finishedTask(t, c, p, "task_aaaaaa", "a.txt")
-	tk.Planner, tk.Plan = "node:n", &Plan{Title: "x"}
-	t.Cleanup(func() { ciWatching.Delete(tk.ID); stopTaskAndWait(tk) })
 	return c, p, h, tk, asked
 }
 
@@ -72,8 +69,11 @@ func TestBaseThatWasRedBeforeIsLeftAlone(t *testing.T) {
 func TestBaseRepairsAreLimited(t *testing.T) {
 	c, p, h, tk, _ := baseFixture(t, "")
 	n := atomic.Int32{}
-	c.inferStub = func(context.Context, string, InferenceSpec) (*InferenceOutput, error) {
-		return &InferenceOutput{Text: strings.Replace(repairAnswer, "\nrepaired", "\ntry "+string(rune('0'+n.Add(1))), 1)}, nil
+	h.say = func(system, _ string) string {
+		if isReview(system) {
+			return ""
+		}
+		return strings.Replace(repairAnswer, "\nrepaired", "\ntry "+string(rune('0'+n.Add(1))), 1)
 	}
 	h.mergeChecks = []string{"failure", "failure", "failure", "failure", "failure"}
 	c.exportRound(tk, p)
@@ -134,7 +134,6 @@ func TestBaseRepairedByOthers(t *testing.T) {
 	other := &Task{ID: "task_cccccc", ProjectID: p.ID, Title: "Other", Owner: tk.Owner, Round: 2, BaseFixIn: 2, BaseFixes: 1, MergedSHA: "x", Status: "fixing"}
 	c.tasks[other.ID] = other
 	b := finishedTask(t, c, p, "task_bbbbbb", "b.txt")
-	b.Planner, b.Plan = "node:n", &Plan{Title: "x"}
 	h.set(func() { h.mergeChecks = []string{"failure"} })
 	c.exportRound(b, p)
 	waitEvent(t, b, `The task "Other" is repairing that branch already`)
@@ -236,4 +235,8 @@ func TestRepairInProgress(t *testing.T) {
 			t.Errorf("%s: %v", status, got)
 		}
 	}
+}
+
+func isReview(system string) bool {
+	return system == pullReviewSystem || system == pullDocsSystem || system == pullAskSystem || system == remarkSystem
 }

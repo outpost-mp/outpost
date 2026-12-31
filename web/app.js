@@ -1004,12 +1004,15 @@ const STATUS_WORDS = {
 // A task interrupted by a controller restart that resumes on its own reads as
 // working, not as waiting for the user.
 const resuming = (t) => t.status === 'interrupted' && !!t.auto_resume;
+// It reads its own pull request (projects_finish_review.go). A list has the flag, the task itself what to go back to.
+const readingPull = (t) => t.status === 'fixing' && !!(t.reading_pull || t.ci_back && t.ci_back.review);
 function statusWord(t) {
   if (resuming(t)) return 'Resuming';
   if (t.status === 'interrupted' && t.project_paused) return 'Paused';
   if (t.status === 'done' && (t.held || t.needs_you)) return 'Look at the result';
   if (t.status === 'done' && t.test_status === 'failing') return 'Done, tests fail';
   if (t.file_wait) return 'Waiting for another task';
+  if (readingPull(t)) return 'Reviewing';
   if (t.status === 'paused_cap' && t.cap_kind === 'credit') return 'Paused: no credit';
   if (t.status === 'paused_cap' && t.cap_kind === 'down') return 'Paused: not answering';
   return STATUS_WORDS[t.status] || label(t.status);
