@@ -3,7 +3,7 @@
 
 CHANGES THE CLUSTER: downloads models to the controller's "Download here" network folder, and for each model loads it on
 one idle node, asks it a few questions with known answers, unloads it, deletes the node's copy (unless it was there
-before) and loads the node's own model back. Uses no Claude. Runs for hours or days; stop it with Ctrl-C (it puts the
+before) and loads the node's own model back. Uses no Claude. Runs for hours or days; stop it with Ctrl-C or kill (it puts the
 node back first) and start it again: models with a result are skipped.
 
   OUTPOST_LAB_URL=... OUTPOST_LAB_TOKEN=... OUTPOST_LAB_FINGERPRINT=... python3 testing/model_library.py LIST.json
@@ -38,6 +38,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import struct
 import subprocess
 import sys
@@ -258,7 +259,7 @@ def choose_node(model, nodes, fits, held=()):
             why = f.get("build_note") or "too big for it"
         elif f is None and model["type"] not in AUX:
             why = "no fit known"
-        elif hb.get("loaded_model") and not (n.get("load_prefs") or {}).get("name"):
+        elif hb.get("loaded_model") and (n.get("load_prefs") or {}).get("name") != hb["loaded_model"]:
             why = "its own model could not be put back"
         elif not on_disk and st.get("disk_free", 0) < size + ROOM:
             why = "not enough free disk"
@@ -719,8 +720,15 @@ class Library:
                         break
                 else:
                     lab.fail(f"{node['name']}: the copy of {name} is still on it")
-        if had and had != name and lab_pool._loaded(lab_pool._find(lab_pool._state(lab), node["name"])) != had:
-            lab_pool._reload(lab, node, prefs, node["name"], had)
+        # A load that failed leaves the node with its own model, but with the failed one as its load setting, which it would
+        # load after a restart. So the setting counts too. A node whose model rests (unloaded while idle) has only the setting.
+        own = had or prefs.get("name")
+        now = lab_pool._find(lab_pool._state(lab), node["name"]) or {}
+        asked = (now.get("load_prefs") or {}).get("name")
+        if own and own != name and (had and lab_pool._loaded(now) != had or asked != own):
+            lab_pool._reload(lab, node, prefs, node["name"], own)
+        elif not own and asked == name:
+            self.ok("POST", f"/api/nodes/{node['id']}/unload", {})
 
     def save_left(self):
         with open(self.left_path + ".tmp", "w", encoding="utf-8") as f:
@@ -847,12 +855,19 @@ def main():
         if bad or m["type"] not in PICTURES and not m.get("catalog_id") and not (m.get("repo") and m.get("files")):
             print(f"this entry needs a name of its own, a type, and a catalog_id or repo and files: {m}", file=sys.stderr)
             return 2
+        paths = [f.lower() for f in [*(m.get("files") or []), m.get("mmproj") or ""] if f]
+        if len(set(paths)) < len(paths):
+            print(f"two files of {m['name']} differ only in capitals: on macOS and Windows one would replace the other", file=sys.stderr)
+            return 2
         seen.add(m["name"])
     import lab_smoke as lab
     lab.pin_certificate()
     path = os.environ.get("OUTPOST_LIBRARY_STATE") or os.path.join(os.path.dirname(os.path.abspath(sys.argv[1])), "model-library-results.json")
     lib = Library(lab, todo, path)
     lab.say("info", f"{len(lib.queue)} of {len(todo)} models to do; results in {path}")
+    # A program started in the background by a shell script ignores Ctrl-C, and SIGTERM would end it without putting the node back.
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(sig, signal.default_int_handler)
     try:
         lib.run()
         lib.tidy_all()
