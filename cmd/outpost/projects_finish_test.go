@@ -457,7 +457,7 @@ func TestFinishAnOlderPullRequest(t *testing.T) {
 	r := httptest.NewRequest("POST", "/api/tasks/"+a.ID+"/finish", strings.NewReader(`{"on":true}`))
 	r.SetPathValue("id", a.ID)
 	c.mu.Lock()
-	c.sessions[sessionKey("s1")] = savedSession{time.Now().Add(time.Hour), sessionMeta{User: ownerID(p.Owner), Created: time.Now()}}
+	c.sessions = map[sessKey]savedSession{sessionKey("s1"): savedSession{time.Now().Add(time.Hour), sessionMeta{User: ownerID(p.Owner), Created: time.Now()}}}
 	c.mu.Unlock()
 	r.AddCookie(&http.Cookie{Name: "outpost_session", Value: "s1"})
 	w := httptest.NewRecorder()
