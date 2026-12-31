@@ -22,6 +22,7 @@ Variables (the first three as in lab_smoke.py):
   OUTPOST_LIBRARY_NODES      node names to use (default all); OUTPOST_LIBRARY_SKIP_NODES names to leave alone
   OUTPOST_LIBRARY_PATIENCE   minutes without a download or a check after which it ends, default 0: it waits for ever
   OUTPOST_LIBRARY_DOWNLOADS  downloads at once, default 2
+  OUTPOST_LIBRARY_CHECKS     models checked at once, each on a node of its own, default 4
   OUTPOST_LIBRARY_BIG_GB     models of this size or more download only in OUTPOST_LIBRARY_HOURS, default 60
   OUTPOST_LIBRARY_HOURS      local hours for those, default 23-7
   OUTPOST_LIBRARY_KEEP_FREE  GB to leave free in the folder, default 500
@@ -291,9 +292,41 @@ def table(todo, done, now=(), stored=0):
 
 # ---------- the cluster ----------
 
+class Interruptible:
+    """The lab module, except that a call ends when the run is halted, also one that waits long for an answer: Ctrl-C reaches
+    only the main thread, and the checks run in others. Inside cleaning() calls go through, so that a node can be put back."""
+    def __init__(self, lab, halt):
+        self.lab, self.halt, self.here = lab, halt, threading.local()
+
+    def __getattr__(self, name):
+        return getattr(self.lab, name)
+
+    def cleaning(self, on):
+        self.here.cleaning = on
+
+    def call(self, method, path, body=None, timeout=30):
+        if getattr(self.here, "cleaning", False) or threading.current_thread() is threading.main_thread():
+            return self.lab.call(method, path, body, timeout=timeout)
+        if self.halt.is_set():
+            raise KeyboardInterrupt
+        if timeout <= 120:
+            return self.lab.call(method, path, body, timeout=timeout)
+        got = []
+        t = threading.Thread(target=lambda: got.append(self.lab.call(method, path, body, timeout=timeout)), daemon=True)
+        t.start()
+        while t.is_alive():
+            if self.halt.is_set():
+                raise KeyboardInterrupt
+            t.join(0.5)
+        return got[0] if got else (0, {"error": "the call ended without an answer"})
+
+
 class Library:
     def __init__(self, lab, todo, path):
-        self.lab, self.todo, self.path = lab, todo, path
+        self.halt = threading.Event()
+        self.lab, self.todo, self.path = Interruptible(lab, self.halt), todo, path
+        self.active, self.crash, self.left_lock = {}, None, threading.Lock()  # active: node id -> (thread, model name)
+        self.checks = max(1, int(os.environ.get("OUTPOST_LIBRARY_CHECKS") or 4))
         self.lock, self.stop = threading.Lock(), threading.Event()
         self.done, self.downloads = {}, {}
         if os.path.exists(path):
@@ -312,7 +345,7 @@ class Library:
         self.big, self.hours = float(os.environ.get("OUTPOST_LIBRARY_BIG_GB") or 60), os.environ.get("OUTPOST_LIBRARY_HOURS") or "23-7"
         self.keep_free = float(os.environ.get("OUTPOST_LIBRARY_KEEP_FREE") or 500) * 1e9
         self.load_timeout = int(os.environ.get("OUTPOST_LIBRARY_LOAD_TIMEOUT") or 7200)
-        self.checking, self.now, self.stored, self.sample, self.published = "", [], 0, {}, 0.0
+        self.checking, self.now, self.stored, self.sample, self.published = {}, [], 0, {}, 0.0
         self.project = os.environ.get("OUTPOST_LIBRARY_PROJECT", "").strip()
 
     def ok(self, method, path, body=None, timeout=60):
@@ -344,7 +377,6 @@ class Library:
                 json.dump(self.done, f, indent=1)
             os.replace(self.path + ".tmp", self.path)
         self.lab.say("ok" if result != "fails" else "FAIL", f"{m['name']}: {result}. {more.get('detail', '')}")
-        self.checking = ""
         self.publish()
 
     def look(self, lib):
@@ -368,7 +400,7 @@ class Library:
             if time.time() - self.published < every:
                 return
             self.published = time.time()
-            text = table(self.todo, self.done, ([self.checking] if self.checking else []) + self.now, self.stored)
+            text = table(self.todo, self.done, list(self.checking.values()) + self.now, self.stored)
             path = os.path.splitext(self.path)[0] + ".md"
             with open(path + ".tmp", "w", encoding="utf-8") as f:
                 f.write(text)
@@ -462,10 +494,13 @@ class Library:
         lib, st = self.library(), self.ok("GET", "/api/state")
         if st.get("restart_hold"):
             return self.once("next", "the controller is about to restart: no new checks until it has")
-        nodes = [n for n in st.get("nodes") or [] if may_use(n)]
+        nodes = [n for n in st.get("nodes") or [] if may_use(n) and n["id"] not in self.active]
+        under_check = {name for _, name in self.active.values()}
         self.newest = max([build_number(n) for n in st.get("nodes") or []] or [0])
         views = {}
         for m in list(self.queue):
+            if m["name"] in under_check:
+                continue
             r = lib.get(key(m))
             if r and r.get("status") == "failed" and self.downloads.get(m["name"], 0) >= 3:
                 self.record(m, "fails", detail="download failed: " + (r.get("error") or "no detail"))
@@ -490,7 +525,8 @@ class Library:
             if nodes and all(f.get("fit") == "no" for f in r.get("fits") or [{}]):
                 self.record(m, "stored", detail="no node can run it: " + why)
                 continue
-            self.once(m["name"], f"{m['name']} waits for a node. {why}")
+            if not self.active:  # otherwise it changes with every check
+                self.once(m["name"], f"{m['name']} waits for a node. {why}")
         return None
 
     def ask(self, model, content, max_tokens=3000, **more):
@@ -670,7 +706,7 @@ class Library:
         lab, name = self.lab, key(m)
         had, prefs = lab_pool._loaded(node), node.get("load_prefs") or {}
         was_there = name in {x.get("name") for x in (node.get("hello") or {}).get("models") or []} and node["id"] + "/" + name not in self.left
-        self.checking = f"Checking: {name} on {node['name']}, since {time.strftime('%H:%M')}"
+        self.checking[node["id"]] = f"Checking: {name} on {node['name']}, since {time.strftime('%H:%M')}"
         self.publish(every=60)
         lab.say("info", f"{name}: checking on {node['name']}" + (f" (it had {had} loaded)" if had else ""))
         fit = next((f for f in rec.get("fits") or [] if f.get("node_id") == node["id"]), {})
@@ -692,7 +728,12 @@ class Library:
                 if tps and fit.get("tps") and not 0.5 <= tps / fit["tps"] <= 2:
                     out["detail"] += f"; speed is far from the {fit['tps']:.1f} tok/s Outpost expected"
         finally:
-            self.put_back(node, name, had, prefs, was_there, m["type"] in AUX + PICTURES)
+            lab.cleaning(True)
+            try:
+                self.put_back(node, name, had, prefs, was_there, m["type"] in AUX + PICTURES)
+            finally:
+                lab.cleaning(False)
+                self.checking.pop(node["id"], None)
         return out
 
     def wait_ready(self, node, name):
@@ -761,9 +802,10 @@ class Library:
                 lab.fail(f"{node['name']}: {slow}")
 
     def save_left(self):
-        with open(self.left_path + ".tmp", "w", encoding="utf-8") as f:
-            json.dump(self.left, f)
-        os.replace(self.left_path + ".tmp", self.left_path)
+        with self.left_lock:
+            with open(self.left_path + ".tmp", "w", encoding="utf-8") as f:
+                json.dump(dict(self.left), f)
+            os.replace(self.left_path + ".tmp", self.left_path)
 
     def tidy(self, after=HELPER_IDLE, only=""):
         """Deletes the checked copies from the nodes. A helper model's server keeps its file open for some minutes after
@@ -776,7 +818,7 @@ class Library:
             time.sleep(POLL)
             n = next((x for x in self.ok("GET", "/api/state").get("nodes") or [] if x.get("id") == node), None)
             if n is None or n.get("online") and name not in {x.get("name") for x in (n.get("hello") or {}).get("models") or []}:
-                del self.left[key]
+                self.left.pop(key, None)
                 self.save_left()
 
     def tidy_all(self):
@@ -793,51 +835,79 @@ class Library:
         for key in self.left:
             self.lab.say("warn", f"still on a node, deleted when this script next runs: {key}")
 
+    def check_one(self, m, rec, node):
+        """One model on one node, in a thread of its own."""
+        before = len(self.lab.failures)
+        try:
+            try:
+                self.record(m, "works", **self.check(m, rec, node))
+            except Failed as e:
+                # One bad node must not condemn a model: a second node is asked before it counts as failing.
+                held = self.held.setdefault(m["name"], {})
+                held[node["id"]] = (f"{node['name']}: {e}", isinstance(e, Weak))
+                # Nor must an old llama.cpp: only failures on the newest build in the cluster count towards the two.
+                self.counted[m["name"]] = self.counted.get(m["name"], 0) + (build_number(node) >= self.newest)
+                if self.counted[m["name"]] < 2 and any(f.get("online") and f.get("fit") != "no" and f["node_id"] not in held for f in rec["fits"]):
+                    self.lab.say("warn", f"{m['name']} failed on {node['name']} ({e}); it is tried on another node too")
+                else:
+                    self.record(m, "weak" if any(w for _, w in held.values()) else "fails", node=node["name"], detail=" / ".join(t for t, _ in held.values()))
+            except NotNow as e:
+                self.once("run " + node["id"], f"waiting: {e}", "warn")
+                self.halt.wait(max(POLL, 1) * 6)
+        except KeyboardInterrupt:
+            pass  # halted; the node was put back on the way here
+        except Exception as e:  # noqa: BLE001: raised again in run
+            self.crash = e
+            self.halt.set()
+        if len(self.lab.failures) > before and not self.halt.is_set():
+            self.lab.say("FAIL", "stopping: a node was not put back as it was")
+            self.halt.set()
+
+    def ended(self):
+        """Forgets the checks that are over: (some ended, some still run)."""
+        over = [n for n, (t, _) in self.active.items() if not t.is_alive()]
+        for n in over:
+            del self.active[n]
+        return bool(over), bool(self.active)
+
     def run(self):
         threading.Thread(target=self.feeder, daemon=True).start()
         since = time.time()
         try:
-            while self.queue:
+            while (self.queue or self.active) and not self.halt.is_set():
                 try:
+                    if any(self.ended()):
+                        since = time.time()
                     self.tidy()
-                    got = self.next_model()
-                    if not got:
-                        if self.now:  # something is downloading
-                            since = time.time()
-                        if self.patience and time.time() - since > self.patience:
-                            self.lab.say("info", f"{len(self.queue)} models are left: nothing could be done for {self.patience / 60:.0f} minutes")
-                            return
-                        time.sleep(max(POLL, 1) * 2)
+                    got = self.next_model() if len(self.active) < self.checks else None
+                    if got:
+                        m, rec, node = got
+                        t = threading.Thread(target=self.check_one, args=got)
+                        self.active[node["id"]] = (t, m["name"])
+                        t.start()
                         continue
-                    m, rec, node = got
-                    before = len(self.lab.failures)
-                    try:
-                        self.record(m, "works", **self.check(m, rec, node))
-                    except Failed as e:
-                        # One bad node must not condemn a model: a second node is asked before it counts as failing.
-                        held = self.held.setdefault(m["name"], {})
-                        held[node["id"]] = (f"{node['name']}: {e}", isinstance(e, Weak))
-                        # Nor must an old llama.cpp: only failures on the newest build in the cluster count towards the two.
-                        self.counted[m["name"]] = self.counted.get(m["name"], 0) + (build_number(node) >= self.newest)
-                        if self.counted[m["name"]] < 2 and any(f.get("online") and f.get("fit") != "no" and f["node_id"] not in held for f in rec["fits"]):
-                            self.lab.say("warn", f"{m['name']} failed on {node['name']} ({e}); it is tried on another node too")
-                        else:
-                            self.record(m, "weak" if any(w for _, w in held.values()) else "fails", node=node["name"], detail=" / ".join(t for t, _ in held.values()))
-                    since = time.time()
-                    if len(self.lab.failures) > before:
-                        self.lab.say("FAIL", "stopping: a node was not put back as it was")
+                    if self.now:  # something is downloading
+                        since = time.time()
+                    if self.patience and time.time() - since > self.patience:
+                        self.lab.say("info", f"{len(self.queue)} models are left: nothing could be done for {self.patience / 60:.0f} minutes")
                         return
+                    time.sleep(max(POLL, 1) * 2 if not self.active else POLL)
                 except NotNow as e:
                     self.once("run", f"waiting: {e}", "warn")
                     time.sleep(max(POLL, 1) * 6)
         finally:
+            self.halt.set()
+            for t, _ in list(self.active.values()):  # each puts its node back first
+                t.join()
+            self.active.clear()
             self.stop.set()
-            self.checking = ""
             try:
                 self.look(self.library())
             except (Failed, NotNow):
                 pass  # the page keeps what was known last
             self.publish()
+        if self.crash:
+            raise self.crash
 
 
 def may_use(node):
