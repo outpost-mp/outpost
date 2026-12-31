@@ -208,6 +208,7 @@ POST /api/tasks/{id}/project
 POST /api/tasks/{id}/replan
 POST /api/tasks/{id}/rerun
 POST /api/tasks/{id}/resume
+POST /api/tasks/{id}/cap
 POST /api/tasks/{id}/rewind
 POST /api/tasks/{id}/send-now
 POST /api/tasks/{id}/shares

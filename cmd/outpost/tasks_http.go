@@ -1088,6 +1088,37 @@ func (c *Controller) dropTask(t *Task) {
 
 const maxTaskTitle = 120
 
+// handleTaskCap changes what a task may spend on a cloud model. A task paused at that cap goes on with Resume, which
+// takes the new cap itself (handleResumeTask): changed here it would stay asleep under a cap it no longer passes.
+func (c *Controller) handleTaskCap(w http.ResponseWriter, r *http.Request) {
+	t := c.getTask(r.PathValue("id"))
+	if t == nil {
+		writeJSON(w, 404, map[string]string{"error": gone("task")})
+		return
+	}
+	var req struct {
+		CapUSD float64 `json:"cap_usd"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<10)).Decode(&req); err != nil || !(req.CapUSD > 0) || req.CapUSD > 100000 {
+		writeJSON(w, 400, map[string]string{"error": "the cap must be more than 0 and at most 100000 dollars"})
+		return
+	}
+	t.mu.Lock()
+	// When it shows another pause (the monthly cap, no credit), a call that also waits here wakes with that Resume.
+	if t.Status == "paused_cap" && t.CapKind == "" {
+		t.mu.Unlock()
+		writeJSON(w, 409, map[string]string{"error": "this task is paused at its cap: raise it with Raise cap and continue"})
+		return
+	}
+	was := t.CapUSD
+	t.CapUSD = req.CapUSD
+	t.saveLocked()
+	t.mu.Unlock()
+	c.holds.wake() // a call waiting for another to end may have room now
+	t.logf("info", "Spending cap changed from %s to %s.", fmtUSD(was), fmtUSD(req.CapUSD))
+	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
 // handleTaskMeta renames, pins or resolves a task. Either field may be left out. An
 // empty title is refused; the planner never overwrites a title that is set.
 func (c *Controller) handleTaskMeta(w http.ResponseWriter, r *http.Request) {
