@@ -1,7 +1,9 @@
-# Paused tasks show in the project chat
-
-**Status:** Built (2026-12-31)
-
+---
+title: Paused tasks show in the project chat
+status: Built (this PR); untested on the real cluster
+size: S
+manual: Covered by cmd/outpost/project_pause_chat_test.go
+---
 A task that stops to wait for the person (spending cap, Claude or OpenRouter unavailable, or a controller restart with
 no automatic resume) is posted in the project chat with why it stopped and what to do. A task in a thread already got a
 post there, but its line only said "It is waiting on you."; a task that no thread started, and a task stopped by a
