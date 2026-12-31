@@ -43,7 +43,7 @@ async def run():
         dark = await b.new_context(ignore_https_errors=True, viewport={"width": 1440, "height": 900}, device_scale_factor=2, color_scheme="dark")
         d = await dark.new_page(); await login(d); await d.goto(U + "/#/projects/" + pid); await d.wait_for_selector("#pj-threads .g-paused"); await asyncio.sleep(1)
         await d.screenshot(path=OUT + "dark.png")
-        await d.goto(U + "/#/projects"); await d.wait_for_selector(".pj-card-pills"); await asyncio.sleep(1)
+        await d.goto(U + "/#/projects"); await d.wait_for_selector(".pj-card-pills >> visible=true"); await asyncio.sleep(1)
         await d.screenshot(path=OUT + "list.png")
         phone = await b.new_context(ignore_https_errors=True, viewport={"width": 390, "height": 844}, device_scale_factor=2)
         ph = await phone.new_page(); await login(ph); await ph.goto(U + "/#/projects/" + pid); await ph.wait_for_selector("#pj-paused:not(.hidden)"); await asyncio.sleep(1)
