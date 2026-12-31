@@ -731,6 +731,7 @@ func (c *Controller) readPull(ctx context.Context, t *Task, files, fresh []pullF
 			}
 		}
 	}
+	found = append(found, lateRefusals(fresh, ask)...)
 	found = append(found, missingElements(t.repoDir(), fresh)...)
 	noTest, asked := missingTest(t.repoDir(), files, ask)
 	if asked {

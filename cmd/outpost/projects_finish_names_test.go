@@ -82,3 +82,26 @@ func TestMissingElements(t *testing.T) {
 		t.Error(got)
 	}
 }
+
+func TestLateRefusals(t *testing.T) {
+	const ask = "A negative limit is refused and the project should stay as it was."
+	const fn = "@@ -1,9 +1,12 @@ x\n func (c *C) apply(p *P, r req) error {\n \tq := newQ()\n \tq.A = 1\n \tif r.Name != nil {\n \t\tp.Name = *r.Name\n \t}\n"
+	const refuse = "+\tif *r.Cap < 0 {\n+\t\treturn errors.New(\"negative\")\n+\t}\n"
+	for _, x := range []struct {
+		path, text, ask string
+		want            bool
+	}{
+		{"a.go", fn + refuse, ask, true},
+		{"a.go", fn + refuse, "A negative limit is refused.", false},
+		{"a_test.go", fn + refuse, ask, false},
+		{"a.go", strings.Replace(fn, "p.Name =", "p.Name ==", 1) + refuse, ask, false},
+		{"a.go", fn + " \treturn nil\n }\n \n func other(r req) error {\n" + refuse, ask, false},
+		{"a.go", fn + strings.ReplaceAll(refuse, "+", " "), ask, false}, // it was there before
+		{"a.py", "@@ -1 +1 @@\n def apply(p, r):\n     p.name = r.name\n+    if r.cap < 0:\n+        raise ValueError('negative')", ask, true},
+	} {
+		got := lateRefusals([]pullFile{{Path: x.path, Text: x.text}}, x.ask)
+		if (len(got) == 1) != x.want || x.want && (strings.Contains(got[0].Problem, "q.A") || !strings.Contains(strings.ToLower(got[0].Problem), "p.name")) {
+			t.Errorf("%s %q: %+v", x.path, x.text, got)
+		}
+	}
+}

@@ -192,3 +192,59 @@ func missingElements(repo string, files []pullFile) []prRemark {
 	}
 	return out[:min(len(out), 3)]
 }
+
+var (
+	mustStay    = regexp.MustCompile(`(?i)\b(stays?|remains?|left|leaves?|keeps?|kept)\b[^.\n]{0,40}\b(as (it|they) (is|was|are|were)|unchanged|untouched|alone|the same)\b|\bnothing\b[^.\n]{0,20}\b(changed|saved|written)\b`)
+	refusalRe   = regexp.MustCompile(`^\s*(return\b.*(\berr\b|\bErr|errors\.|Errorf)|raise\b|throw\b)`)
+	setsFieldRe = regexp.MustCompile(`^\s+((?:\w+\.)+\w+)\s*=[^=]`)
+	madeHereRe  = regexp.MustCompile(`^\s*(?:(?:var|let|const)\s+)?(\w+)(?:\s*,\s*\w+)*\s*:?=[^=]`)
+)
+
+// lateRefusals are remarks about a new error return below lines of the same function that have set something already, for a
+// request that says that something stays as it was. Local models did not see it, also when they were asked for just that:
+// they took "not saved" for "not changed".
+func lateRefusals(files []pullFile, ask string) []prRemark {
+	if !mustStay.MatchString(ask) {
+		return nil
+	}
+	var out []prRemark
+	for _, f := range files {
+		if !f.read() || !codeFileRe.MatchString(f.Path) || isTestPath(f.Path) || inTestDir.MatchString(f.Path) {
+			continue
+		}
+		lines := strings.Split(f.Text, "\n")
+		for i, l := range lines {
+			if !strings.HasPrefix(l, "+") || !refusalRe.MatchString(l[1:]) {
+				continue
+			}
+			var set []string
+			made := map[string]bool{}
+			for j := i - 1; j >= 0; j-- {
+				if lines[j] == "" || lines[j][0] == '-' {
+					continue
+				}
+				if lines[j][0] == '@' {
+					break
+				}
+				code := lines[j][1:]
+				if code != "" && !strings.ContainsAny(code[:1], " \t})#/") { // the function's first line
+					break
+				}
+				if m := setsFieldRe.FindStringSubmatch(code); m != nil && !slices.Contains(set, m[1]) {
+					set = append(set, m[1])
+				} else if m := madeHereRe.FindStringSubmatch(code); m != nil {
+					made[m[1]] = true
+				}
+			}
+			set = slices.DeleteFunc(set, func(s string) bool { base, _, _ := strings.Cut(s, "."); return made[base] })
+			if len(set) == 0 {
+				continue
+			}
+			slices.Reverse(set)
+			out = append(out, prRemark{File: f.Path, Quote: clip(plainLine(l), 300), State: remarkOpen,
+				Problem: "This refusal comes after the same function may have set " + fewOf(set) + ". Those stay changed in memory when it refuses, also when nothing is saved, and the request says that it must stay as it was. The check belongs before anything is set."})
+			break // one for a file: moving the check settles them together
+		}
+	}
+	return out
+}
