@@ -276,6 +276,16 @@ func actionsRunID(address string) int64 {
 	return n
 }
 
+// unchangedSince says whether the task's files are still those of commit sha.
+func (c *Controller) unchangedSince(ctx context.Context, p *Project, t *Task, sha string) bool {
+	head, err := c.taskGit(ctx, p, t, "rev-parse", "HEAD")
+	if err != nil || strings.TrimSpace(head) != sha {
+		return false
+	}
+	st, err := c.taskGit(ctx, p, t, "status", "--porcelain")
+	return err == nil && strings.TrimSpace(st) == ""
+}
+
 // ciRuns are the runs to start again so that every failed check runs again, or nil when one of them cannot.
 func ciRuns(f []ciFailure) []int64 {
 	var runs []int64
@@ -300,16 +310,23 @@ func (c *Controller) ciRerun(ctx context.Context, p *Project, runs []int64) erro
 	if !ok || len(runs) == 0 {
 		return errors.New("these checks cannot be run again from here")
 	}
+	var refused error
+	started := 0
 	for _, run := range runs {
-		status, _, err := gh.api(ctx, "POST", fmt.Sprintf("/actions/runs/%d/rerun-failed-jobs", run), nil, nil)
-		if status == 401 || status == 403 || status == 404 {
-			return errors.New("the token may not run checks again (it needs Actions read and write)")
-		}
-		if err != nil {
-			return err
+		status, msg, err := gh.api(ctx, "POST", fmt.Sprintf("/actions/runs/%d/rerun-failed-jobs", run), nil, nil)
+		switch {
+		case status == 401 || status == 403 || status == 404:
+			refused = fmt.Errorf("GitHub refused (the token needs Actions read and write): %s", firstNonEmpty(msg, httpSays(status)))
+		case err != nil:
+			refused = err
+		default:
+			started++
 		}
 	}
-	return nil
+	if started > 0 { // its result is worth waiting for
+		return nil
+	}
+	return refused
 }
 
 // ciJobLog returns the end of a GitHub Actions job's log, or "" when it cannot be read.
@@ -565,7 +582,17 @@ func (c *Controller) rewatchCI(t *Task, p *Project, sha string, round int, wait 
 				break
 			}
 		}
-		time.Sleep(wait)
+		if wait > 0 {
+			saveCIWatch(t, ciWatch{SHA: sha, Round: round, Since: time.Now()}) // a restart during the wait goes on
+			time.Sleep(wait)
+			// A follow-up may have pushed meanwhile: its watch is the one to keep.
+			t.mu.Lock()
+			cur := t.Round
+			t.mu.Unlock()
+			if v, ok := ciWatching.Load(t.ID); cur != round || !t.idle() || ok && v != sha {
+				return
+			}
+		}
 		c.watchCI(t, p, sha, round)
 	}()
 }
@@ -598,6 +625,16 @@ func (c *Controller) handleCIMore(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 409, map[string]string{"error": "there is no stopped CI fix to go on with: the task has moved on"})
 		return
 	}
+	t.mu.Unlock()
+	if _, err := c.host(r.Context(), p); err != nil {
+		writeJSON(w, 409, map[string]string{"error": "the checks cannot be read: " + err.Error()})
+		return
+	}
+	if !c.unchangedSince(r.Context(), p, t, sha) { // an undo or an edit by hand would be pushed with the fix
+		writeJSON(w, 409, map[string]string{"error": "the task's files have changed since those checks ran: send a follow-up instead"})
+		return
+	}
+	t.mu.Lock() // taskAct holds actMu, so nothing of a person's came in between
 	t.CIStopped, t.CIFixes = "", 0
 	t.saveLocked()
 	t.mu.Unlock()
@@ -702,6 +739,15 @@ func (c *Controller) ciFixRun(ctx context.Context, t *Task, p *Project, sha stri
 	finished := t.Status == "done"
 	t.mu.Unlock()
 	if finished && ctx.Err() == nil {
-		c.exportRound(t, p) // commits and pushes, which starts a new watch
+		if c.exportRound(t, p) { // commits and pushes, which starts a new watch
+			return
+		}
+		msg := "CI fix: nothing new was pushed, so the checks will not run again by themselves."
+		if c.unchangedSince(ctx, p, t, sha) {
+			c.ciGaveUp(t, round, sha, msg)
+		} else {
+			t.logf("warn", "%s", msg)
+			t.addMsg(TaskMessage{Role: "event", Kind: "event", Text: msg})
+		}
 	}
 }

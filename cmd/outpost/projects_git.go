@@ -416,8 +416,8 @@ func roundRequest(t *Task) string {
 
 // exportRound commits what the finished round wrote and, if the project asks for it, pushes and
 // opens a pull request. Problems are logged on the task; they never fail it, and the commit stays
-// in the project's repo either way.
-func (c *Controller) exportRound(t *Task, p *Project) {
+// in the project's repo either way. It says whether the checks on a new push are now watched.
+func (c *Controller) exportRound(t *Task, p *Project) (watching bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer func() { cancel() }()
 	t.mu.Lock()
@@ -501,19 +501,19 @@ func (c *Controller) exportRound(t *Task, p *Project) {
 	}
 	sha, ok := commit()
 	if !ok {
-		return
+		return false
 	}
 	if (push || pr) && !owns(taskOwner, p.Owner) { // the stored git token is the owner's identity: nobody else's task uses it
 		note("info", "Committed %s. Not pushed: only the project owner's tasks push to git.", sha)
-		return
+		return false
 	}
 	if !push {
 		note("info", "Committed %s to branch %s (push is off for this project).", sha, branch)
-		return
+		return false
 	}
 	if err := c.pushRound(ctx, p, t, branch); err != nil {
 		note("warn", "Committed %s but the push failed: %v", sha, err)
-		return
+		return false
 	}
 	p.mu.Lock()
 	p.LastPush = time.Now().UTC().Format(time.RFC3339)
@@ -522,6 +522,7 @@ func (c *Controller) exportRound(t *Task, p *Project) {
 	note("info", "Committed %s and pushed it to branch %s.", sha, branch)
 	if full, err := run("rev-parse", "HEAD"); err == nil && pr {
 		defer func(sha string) { go c.watchCI(t, p, sha, round) }(strings.TrimSpace(full))
+		watching = true
 	}
 	if pr {
 		t.mu.Lock()
@@ -549,6 +550,7 @@ func (c *Controller) exportRound(t *Task, p *Project) {
 			note("info", "Pull request: %s", u)
 		}
 	}
+	return watching
 }
 
 // githubRepoOf returns owner/repo for a github.com remote URL.

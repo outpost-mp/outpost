@@ -352,3 +352,46 @@ func TestCIRerunAndTryMore(t *testing.T) {
 		t.Fatalf("stopped on %q", sha)
 	}
 }
+
+// Try again goes on only while the files are still those the checks ran on, and a restart during the wait keeps the watch.
+func TestCIMoreNeedsTheCheckedFiles(t *testing.T) {
+	c, p, _ := ciProject(t)
+	p.dir = t.TempDir()
+	os.MkdirAll(p.repoDir(), 0o755)
+	os.WriteFile(filepath.Join(p.repoDir(), "a.txt"), []byte("pushed\n"), 0o644)
+	git := func(args ...string) string {
+		cmd := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@example.local"}, args...)...)
+		cmd.Dir = p.repoDir()
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%v %s", err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	git("init", "-q")
+	git("add", "-A")
+	git("commit", "-q", "-m", "x")
+	sha := git("rev-parse", "HEAD")
+	task := &Task{ID: "t1", dir: t.TempDir(), repo: p.repoDir(), ProjectID: p.ID, Round: 1, CIRound: 1, CIFixes: 10, CIStopped: sha, Status: "done"}
+	if !c.unchangedSince(context.Background(), p, task, sha) {
+		t.Fatal("a clean copy counts as changed")
+	}
+	os.WriteFile(filepath.Join(p.repoDir(), "a.txt"), []byte("undone\n"), 0o644)
+	c.tasks = map[string]*Task{task.ID: task}
+	r := httptest.NewRequest("POST", "/api/tasks/t1/ci-more", nil)
+	r.SetPathValue("id", "t1")
+	w := httptest.NewRecorder()
+	c.handleCIMore(w, r)
+	if w.Code != 409 || task.CIStopped != sha || task.CIFixes != 10 {
+		t.Fatalf("changed files: %d %s", w.Code, w.Body)
+	}
+	// A follow-up that started during the wait keeps its own watch.
+	ciWatching.Store(task.ID, "newer")
+	t.Cleanup(func() { ciWatching.Delete(task.ID) })
+	c.rewatchCI(task, p, sha, 1, 50*time.Millisecond)
+	eventually(t, "the wait is noted on disk", func() bool { _, err := os.Stat(ciWatchFile(task)); return err == nil })
+	time.Sleep(300 * time.Millisecond)
+	if v, _ := ciWatching.Load(task.ID); v != "newer" {
+		t.Fatalf("watching %v", v)
+	}
+}
