@@ -48,7 +48,9 @@ ObjC.registerSubclass({
       types: ['void', ['id']],
       implementation: function (note) {
         var data = note.userInfo.objectForKey($.NSFileHandleNotificationDataItem);
-        if (data.length === 0) { $.NSApplication.sharedApplication.terminate(null); return; }
+        // Number(): JXA hands back this length as the string "0". Missing the end of input re-arms the read for ever
+        // and keeps a processor core busy after `outpost tray` is gone.
+        if (Number(data.length) === 0) { $.NSApplication.sharedApplication.terminate(null); return; }
         var str = $.NSString.alloc.initWithDataEncoding(data, $.NSUTF8StringEncoding);
         inbuf += ObjC.unwrap(str);
         var parts = inbuf.split('\n');
