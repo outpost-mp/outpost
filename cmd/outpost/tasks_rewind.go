@@ -144,7 +144,7 @@ func (c *Controller) handleRewind(w http.ResponseWriter, r *http.Request) {
 	n := strconv.Itoa(req.Round)
 	plan, subs, round := t.planAsOf(req.Round)
 	t.mu.Lock()
-	t.Touched, t.ResultBytes, t.Artifacts, t.FixNote = nil, 0, nil, ""
+	t.Touched, t.ResultBytes, t.Artifacts, t.FixNote, t.TestsRewritten = nil, 0, nil, "", nil
 	note := "Rewound to after request " + n + ": " + countOf(restored, "file") + " put back. The thread is kept."
 	if !req.FilesOnly {
 		for i := range t.Messages {

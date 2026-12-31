@@ -268,6 +268,7 @@ type savedTry struct {
 	FixNote     string                 `json:"fix_note"`
 	FixRounds   int                    `json:"fix_rounds"`
 	TestsEdited []string               `json:"tests_edited"`
+	Rewritten   []string               `json:"tests_rewritten"`
 }
 
 func (t *Task) triesDir() string { return filepath.Join(t.dir, "tries") }
@@ -325,6 +326,7 @@ func (t *Task) setAside(n int) error {
 	t.mu.Lock()
 	s.Touched, s.TestOutput, s.TestRan, s.BeforeNote = slices.Clone(t.Touched), t.TestOutput, t.TestRan, t.BeforeNote
 	s.FixNote, s.FixRounds, s.TestsEdited = t.FixNote, t.FixRounds, slices.Clone(t.TestsEdited)
+	s.Rewritten = slices.Clone(t.TestsRewritten)
 	t.mu.Unlock()
 	b, err := json.Marshal(s)
 	if err != nil {
@@ -437,7 +439,7 @@ func (t *Task) backToBest() error {
 	defer t.mu.Unlock()
 	if s != nil {
 		t.Touched, t.TestOutput, t.TestRan, t.FixNote, t.FixRounds, t.TestsEdited = s.Touched, s.TestOutput, s.TestRan, s.FixNote, s.FixRounds, s.TestsEdited
-		t.BeforeNote = s.BeforeNote
+		t.BeforeNote, t.TestsRewritten = s.BeforeNote, s.Rewritten
 		t.TestStatus, t.CompileOnly, t.TestsNotRun = "failing", false, false
 		for i := range t.Tries {
 			if t.Tries[i].Result == "" {
@@ -793,7 +795,7 @@ func (c *Controller) beginTry(t *Task, plan *Plan, n int, way tryWay, tests map[
 	t.mu.Lock()
 	t.TryNow = n
 	t.Tries = append(t.Tries, TaskTry{N: n, Model: way.model, Node: way.name})
-	t.FixRounds, t.FixNote, t.roundSaid, t.Touched, t.TestsEdited = 0, "", "", nil, nil
+	t.FixRounds, t.FixNote, t.roundSaid, t.Touched, t.TestsEdited, t.TestsRewritten = 0, "", "", nil, nil, nil
 	t.TestStatus, t.TestOutput, t.TestRan, t.CompileOnly, t.TestsNotRun = "", "", "", false, false
 	t.FileOpsFor = nil
 	err := t.saveErrLocked() // from here on a restart puts the best try back

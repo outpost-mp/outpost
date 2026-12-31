@@ -674,6 +674,9 @@ func resultText(t *Task) string {
 		extra = append(extra, "Cloud model cost so far "+fmtUSD(t.CostUSD))
 	}
 	s += " " + strings.Join(extra, " · ") + "."
+	if len(t.TestsRewritten) > 0 && (t.TestStatus == "passed" || t.TestStatus == "failing") {
+		s += " A fix round changed what the tests expect (" + someOf(t.TestsRewritten) + "): check that they still expect what you asked for."
+	}
 	if len(t.Cuts) > 0 {
 		s += " Written anew, as you asked: " + lossText(t.Cuts) + "."
 	}
