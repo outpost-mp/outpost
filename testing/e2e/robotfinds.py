@@ -125,8 +125,10 @@ async def main():
         await pg.route(re.compile(r".*/api/tasks/task_wide$"), lambda r: r.fulfill(json=task))
         await pg.route(re.compile(r".*/api/tasks/task_wide/events$"), lambda r: r.abort())
         await go(pg, f"#/projects/{proj}/tasks/task_wide", "#tv-more"); await pg.wait_for_timeout(700)
-        m = await pg.evaluate("""() => { const r = (id) => document.getElementById(id).getBoundingClientRect(), s = r('tv-spend'), c = r('tv-status'), k = r('tv-more'); return { spend: s.left, chip: c.right, more: k.right, w: innerWidth }; }""")
-        assert m["more"] <= m["w"] and m["spend"] >= m["chip"] - 1, f"the task's bar does not fit the pane: {m}"
+        # In a pane the bar is two rows (spending and buttons, then the title), so spend and status may be one above the other.
+        m = await pg.evaluate("""() => { const r = (id) => document.getElementById(id).getBoundingClientRect(), s = r('tv-spend'), c = r('tv-status'), k = r('tv-more');
+          return { on: s.left < c.right - 1 && c.left < s.right - 1 && s.top < c.bottom - 1 && c.top < s.bottom - 1, spend: s.right, more: k.left, end: k.right, status: c.right, w: innerWidth }; }""")
+        assert not m["on"] and m["spend"] <= m["more"] + 1 and max(m["end"], m["status"]) <= m["w"], f"the task's bar does not fit the pane: {m}"
 
         plan = {"title": "A plan", "summary": "x", "language": "go", "subtasks": [{"id": "s1", "title": "One", "files": ["a.go"], "instructions": "do"}, {"id": "s2", "title": "Two", "files": ["b.go"], "instructions": "do"}]}
         task.update(status="awaiting_approval", plan=plan, result_bytes=0, files=[], messages=[{"id": "m1", "role": "assistant", "kind": "plan", "plan": plan, "at": task["created"], "pending": True}])
