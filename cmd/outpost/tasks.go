@@ -190,6 +190,7 @@ type Task struct {
 	BaseFixIn       int           `json:"base_fix_in,omitempty"`
 	BaseBefore      string        `json:"base_before,omitempty"` // the base branch's newest commit before the merge that needed the first of them
 	FixFor          string        `json:"fix_for,omitempty"`     // what this round's pull request is for, when no person asked for the round
+	SelfReview      *prReview     `json:"self_review,omitempty"` // how far it is with reading its own pull request (projects_finish_review.go)
 	ChainHeld       int           `json:"chain_held,omitempty"`  // the round whose next saved task did not start only because its tests failed (chains.go)
 	Error           string        `json:"error,omitempty"`
 	ResultBytes     int64         `json:"result_bytes"`

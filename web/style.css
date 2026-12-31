@@ -448,6 +448,9 @@ fieldset.q[disabled] .opt span { opacity: .6; cursor: default; }
 .p-ico { color: var(--work); font-weight: 700; text-align: center; }
 .p-failed .p-ico { color: var(--bad); }
 .p-warn .p-ico { color: var(--warn); }
+.review-remarks { margin: 0; padding-left: 18px; font-size: 13px; }
+.review-remarks li + li { margin-top: 8px; }
+.review-remarks pre { margin: 4px 0 0; padding: 4px 8px; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--bar); border-radius: 6px; }
 .card-note.stall { color: var(--warn); margin: 8px 0 0; }
 .p-running .p-ico::before, .p-reviewing .p-ico::before, .p-written .p-ico::before { content: ''; display: inline-block; width: 9px; height: 9px; border: 2px solid var(--work); border-right-color: transparent; border-radius: 50%; animation: spin .9s linear infinite; }
 .p-pending .p-ico::before { content: ''; display: inline-block; width: 7px; height: 7px; border: 1.5px solid var(--idle); border-radius: 50%; }

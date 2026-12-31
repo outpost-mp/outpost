@@ -170,6 +170,9 @@ func (c *Controller) handleTaskFinish(w http.ResponseWriter, r *http.Request) {
 	}
 	t.mu.Lock()
 	t.FinishOff, t.FinishStopped = false, ""
+	if t.SelfReview != nil {
+		t.SelfReview.Fixes = 0
+	}
 	round, link := t.Round, t.PR
 	t.saveLocked()
 	t.mu.Unlock()
@@ -219,7 +222,7 @@ func (c *Controller) finishSay(t *Task, p *Project) {
 	if said == finishOnMsg+" "+pr {
 		return
 	}
-	t.addMsg(TaskMessage{Role: "event", Kind: "event", Finish: finishOnMsg, FinishPR: pr, Text: "Outpost merges it into " + t.GitBase + " by itself once its checks are green."})
+	t.addMsg(TaskMessage{Role: "event", Kind: "event", Finish: finishOnMsg, FinishPR: pr, Text: "Outpost merges it into " + t.GitBase + " by itself once its checks are green and its own review finds nothing more to fix."})
 }
 
 // finishStopped says why Outpost does not merge the pull request, with the button that has it look again.
@@ -404,6 +407,23 @@ func (c *Controller) finish(h codeHost, p *Project, t *Task, sha string, round i
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	l := c.lookToFinish(ctx, h, p, t, sha)
+	if l.wait == "" && l.stop == "" && !l.behind && !l.merged {
+		look, done := context.WithTimeout(context.Background(), 2*time.Minute)
+		ok, err := c.reviewed(look, p, t, sha)
+		late := look.Err() != nil
+		done()
+		switch {
+		case late:
+			l.wait, l.patience = "it took too long to see what the pull request changes", ciNoChecks
+		case err != nil:
+			l.stop = "Outpost could not see what the pull request changes: " + firstLine(err.Error(), 200)
+		case ok:
+		case c.startReview(t, p, sha, round):
+			return true // it watches again when it is through
+		default:
+			l.wait, l.patience = "the task is working again", ciDeadline
+		}
+	}
 	if l.wait == "" && l.stop == "" && !l.behind {
 		before := ""
 		if !l.merged && h.MergeMethod(ctx) == "rebase" { // else the merge is one commit, which knows what was before it
