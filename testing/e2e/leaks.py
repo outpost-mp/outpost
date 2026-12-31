@@ -649,13 +649,15 @@ def task_state(tid):
     return call("/api/tasks/" + tid)
 
 
-t = wait("the plan", lambda: (lambda t: t if t["status"] in ("awaiting_approval", "awaiting_answers", "done", "failed", "running", "testing", "fixing") else None)(task_state(tid)), 120, 1)
+t = wait("the plan", lambda: (lambda t: t if t["status"] in ("awaiting_approval", "awaiting_answers", "done", "failed", "running", "testing", "fixing", "paused_cap") else None)(task_state(tid)), 120, 1)
 if t["status"] == "awaiting_answers":
     call(f"/api/tasks/{tid}/answers", {"answers": {}}, ok=None)
     t = wait("the plan", lambda: (lambda t: t if t["status"] != "awaiting_answers" else None)(task_state(tid)), 120, 1)
 if t["status"] == "awaiting_approval":
     call(f"/api/tasks/{tid}/approve", {})
-wait("the task to end", lambda: (lambda t: t if t["status"] in ("done", "failed") else None)(task_state(tid)), 300, 1)
+if task_state(tid)["status"] == "paused_cap":  # a planner that only errors: the task waits for it, so end it here
+    call(f"/api/tasks/{tid}/cancel", {})
+wait("the task to end", lambda: (lambda t: t if t["status"] in ("done", "failed", "cancelled") else None)(task_state(tid)), 300, 1)
 sh = call(f"/api/tasks/{tid}/shares", {}, ok=None)
 got = str((sh or {}).get("path") or (sh or {}).get("token") or (sh or {}).get("url") or "").rsplit("/", 1)[-1] if isinstance(sh, dict) else ""
 if got:
