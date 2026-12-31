@@ -819,12 +819,13 @@ func (c *Controller) threadTasksText(p *Project, uid, chatID string) string {
 		t.mu.Lock()
 		s := t.summaryLocked()
 		f := t.feedLocked()
+		fact := t.approvalFactLocked()
 		t.mu.Unlock()
 		state := s.Status
 		if s.NeedsYou {
 			state += ", waiting on the owner"
 		}
-		fmt.Fprintf(&b, "- %s (%s) [%s]\n", s.Title, s.ID, state)
+		fmt.Fprintf(&b, "- %s (%s) [%s]\n", s.Title, s.ID, state+fact)
 		if f.Result != "" {
 			fmt.Fprintf(&b, "  result: %s\n", clip(f.Result, 400))
 		}
