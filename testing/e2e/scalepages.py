@@ -45,10 +45,10 @@ async def main():
             # models
             await pg.goto(U + "/#/models"); await pg.wait_for_selector("#models-list tbody tr"); await pg.wait_for_timeout(800)
             # every model held by the 25 fake nodes folds (the test model, and the embedding stub the rig also ships)
-            assert await pg.locator("#models-list details.holders").count() >= 1, "many holders fold into a count"
-            assert "nodes" in await pg.locator("#models-list details.holders summary").first.inner_text()
-            await pg.locator("#models-list details.holders summary").first.click(); await pg.wait_for_timeout(200)
-            assert await pg.locator("#models-list .holders-list").first.is_visible()
+            assert await pg.locator("#models-list details.holders:not(.chk)").count() >= 1, "many holders fold into a count"
+            assert "nodes" in await pg.locator("#models-list details.holders:not(.chk) summary").first.inner_text()
+            await pg.locator("#models-list details.holders:not(.chk) summary").first.click(); await pg.wait_for_timeout(200)
+            assert await pg.locator("#models-list details.holders:not(.chk) .holders-list").first.is_visible()
             await pg.screenshot(path=S + f"models-{scheme}.png")
             # a narrow desktop window keeps the library's last button on screen, and no rating's list leaves the window
             for width in (1440, 1024, 861):

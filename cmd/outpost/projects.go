@@ -113,6 +113,8 @@ type Project struct {
 	GitPR       bool   `json:"git_pr,omitempty"`   // open a pull request after pushing (projects_hosts.go)
 	// GitTasks: every new task works in files of its own, on a branch of its own from the newest GitBase (projects_trees.go).
 	GitTasks bool `json:"git_tasks,omitempty"`
+	// Finish: the owner lets Outpost merge the pull requests of their tasks by itself (projects_finish.go).
+	Finish *finishGrant `json:"finish,omitempty"`
 	// GitParked is the branch the project's own files were on before they began to follow GitBase.
 	GitParked string `json:"git_parked,omitempty"`
 	LastPush  string `json:"last_push,omitempty"`
@@ -383,6 +385,7 @@ type projectView struct {
 	GitPush       bool                `json:"git_push"`
 	GitPR         bool                `json:"git_pr"`
 	GitTasks      bool                `json:"git_tasks"`
+	FinishPulls   bool                `json:"finish_pulls"`
 	LastPush      string              `json:"last_push"`
 	LastPR        string              `json:"last_pr"`
 	Pinned        bool                `json:"pinned"`
@@ -437,7 +440,7 @@ func (c *Controller) projectViews(uid string) []projectView {
 		p.mu.Lock()
 		out = append(out, projectView{ID: p.ID, Name: p.Name, Created: p.Created, Planner: p.Planner, ClaudeModel: p.ClaudeModel, MonthlyCapUSD: p.MonthlyCapUSD, Review: p.Review,
 			SetupCommand: p.SetupCommand, TestCommand: p.TestCommand, FormatCommand: p.FormatCommand, AgentCommands: p.AgentCommands, FixRounds: p.FixRounds, TestMinutes: p.TestMinutes, CIFixLimit: p.CIFixLimit, NodeLabel: p.NodeLabel, Instr: p.Instructions, Suggest: append([]ProjectSuggestion(nil), p.Suggestions...), GitURL: p.GitURL, GitBranch: p.GitBranch, GitBase: p.GitBase, GitUser: p.GitUser,
-			GitToken: p.GitTokenEnc != "", GitKey: p.GitKeyEnc != "", GitPush: p.GitPush, GitPR: p.GitPR, GitTasks: p.GitTasks,
+			GitToken: p.GitTokenEnc != "", GitKey: p.GitKeyEnc != "", GitPush: p.GitPush, GitPR: p.GitPR, GitTasks: p.GitTasks, FinishPulls: p.finishOnLocked(),
 			LastPush: p.LastPush, LastPR: p.LastPR, Pinned: p.Pinned, PausedAt: p.PausedAt, PausedBy: p.PausedBy, Tasks: counts[p.ID], Role: role, SharedWith: len(p.Members)})
 		if role != "owner" { // the owner's git credentials and settings are not the member's to see
 			v := &out[len(out)-1]
@@ -484,6 +487,7 @@ func (c *Controller) projectRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/projects/{id}/repo-skills", c.auth(c.handleApproveRepoSkills))
 	mux.HandleFunc("GET /api/projects/{id}/always", c.auth(c.handleAlways))
 	mux.HandleFunc("DELETE /api/projects/{id}/always/{grant}", c.auth(c.handleAlways))
+	mux.HandleFunc("POST /api/projects/{id}/finish", c.auth(c.handleProjectFinish))
 	mux.HandleFunc("GET /api/projects/{id}/ci-server", c.auth(c.handleCIServer))
 	mux.HandleFunc("POST /api/projects/{id}/ci-server", c.auth(c.handleCIServer))
 	mux.HandleFunc("POST /api/projects/{id}/pr-review", c.auth(c.handlePRReview))
@@ -642,6 +646,12 @@ func (c *Controller) handleCreateProject(w http.ResponseWriter, r *http.Request)
 	p := &Project{Schema: projectSchema, Owner: c.me(r).ID, ID: newID("proj"), Created: time.Now(), slot: make(chan struct{}, 1)}
 	p.dir = filepath.Join(c.projectsDir(), p.ID)
 	p.GitURL = strings.TrimSpace(req.GitURL)
+	if req.Planner != nil {
+		if err := c.knownPlanner(strings.TrimSpace(*req.Planner)); err != nil {
+			writeJSON(w, 400, map[string]string{"error": err.Error()})
+			return
+		}
+	}
 	if err := c.checkProjectModel(req.ClaudeModel, ""); err != nil {
 		writeJSON(w, 400, map[string]string{"error": err.Error()})
 		return
@@ -754,6 +764,12 @@ func (c *Controller) handleUpdateProject(w http.ResponseWriter, r *http.Request)
 		writeTextChanged(w, "the project's instructions", oldInstr)
 		return
 	}
+	if req.Planner != nil && strings.TrimSpace(*req.Planner) != oldPlanner {
+		if err := c.knownPlanner(strings.TrimSpace(*req.Planner)); err != nil {
+			writeJSON(w, 400, map[string]string{"error": err.Error()})
+			return
+		}
+	}
 	if err := c.checkProjectModel(req.ClaudeModel, oldModel); err != nil {
 		writeJSON(w, 400, map[string]string{"error": err.Error()})
 		return
@@ -818,10 +834,10 @@ func (c *Controller) handleUpdateProject(w http.ResponseWriter, r *http.Request)
 		c.projectEvent(p, "instructions", "Updated project instructions")
 	}
 	if plannerChanged {
-		if newPlanner == "" {
-			newPlanner = "the default"
-		}
-		c.projectEvent(p, "planner", "Planner changed to "+newPlanner)
+		p.mu.Lock()
+		claudeModel := p.ClaudeModel
+		p.mu.Unlock()
+		c.projectEvent(p, "planner", plannerNoteStart+c.plannerName(newPlanner, claudeModel, true))
 	}
 	note := ""
 	if req.GitBase != nil && *req.GitBase != wasBase {

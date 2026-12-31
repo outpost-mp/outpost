@@ -75,11 +75,23 @@ func (c *Controller) handleListModels(w http.ResponseWriter, r *http.Request) {
 	for i, m := range models {
 		names[i] = m.Name
 	}
+	hfSaid := ""
+	if admin { // it is about the account behind the saved token
+		hfSaid = c.hfNote.shown()
+	}
 	dlShare := "" // the network folder that Store on controller downloads into (placeDownloadLocked), if one is marked
 	for _, sh := range c.settings.ModelShares {
 		if sh.Downloads {
 			dlShare = sh.ID
 			break
+		}
+	}
+	speeds := map[string]int64{}
+	for _, m := range c.models {
+		if m.Status == "downloading" && m.meter != nil {
+			if s, ok := m.meter.speed(); ok {
+				speeds[m.Name] = s &^ (1<<16 - 1) // rounded, or every look is a new answer
+			}
 		}
 	}
 	transfers := c.heldCopiesLocked()
@@ -95,6 +107,7 @@ func (c *Controller) handleListModels(w http.ResponseWriter, r *http.Request) {
 	writeJSONIfNew(w, r, map[string]any{"transfers": transfers, "releasing": releasing, "catalog": cat, "models": json.RawMessage(modelsJSON), "runtimes": json.RawMessage(rtsJSON),
 		"fits": fits, "catalog_fits": catFits, "suggested": suggestCoding(cat, catFits, 4), "advice": advice, "recommended": recommended,
 		"disk_free": diskFree(c.modelsStoreDir()) &^ (16<<20 - 1) /* or every log line makes it a new answer */, "found": found, "share_names": c.shareNames(), "download_share": dlShare,
+		"speeds": speeds, "stores": c.storeViews(), "hf_note": hfSaid,
 		"last_used": c.useStore().lastUsedMap(names), "use_since": c.useStore().since()})
 }
 

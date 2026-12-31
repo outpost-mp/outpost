@@ -438,7 +438,14 @@ func (c *Controller) watchCIFrom(t *Task, p *Project, sha string, round int, sta
 	if len(short) > 8 {
 		short = short[:8]
 	}
-	announced, held := false, false
+	announced, held, passed := false, false, false
+	var fin finisher
+	// stay says why there is nothing to merge by itself after a result that is not green.
+	stay := func(why string) {
+		if c.finishes(t, p) {
+			c.finishStopped(t, round, sha, why)
+		}
+	}
 	for {
 		if v, _ := ciWatching.Load(t.ID); v != sha {
 			return // a newer push took over
@@ -458,6 +465,9 @@ func (c *Controller) watchCIFrom(t *Task, p *Project, sha string, round int, sta
 			res, err = h.Checks(ctx, sha)
 		}
 		cancel()
+		if err != nil || res.None || res.Pending || len(res.Failed)+len(res.Ended) > 0 || res.Unread != "" {
+			fin.greens = 0
+		}
 		switch {
 		case errors.Is(err, errNoHost):
 			note("warn", "CI: %v. Not watching the checks.", err)
@@ -469,9 +479,11 @@ func (c *Controller) watchCIFrom(t *Task, p *Project, sha string, round int, sta
 			t.logf("warn", "CI: could not read the checks yet: %v", err)
 		case res.None && time.Since(start) >= ciNoChecks && res.Unread != "":
 			note("warn", "CI: no checks seen on %s, but Outpost could not read %s, so look on %s.", short, res.Unread, h.Label())
+			stay("only green checks are merged, and these could not all be read")
 			return
 		case res.None && time.Since(start) >= ciNoChecks:
 			note("info", "CI: commit %s has no checks, so nothing to watch.", short)
+			stay("only green checks are merged, and this repository ran none on the pull request")
 			return
 		case res.None:
 		case res.Pending:
@@ -481,13 +493,22 @@ func (c *Controller) watchCIFrom(t *Task, p *Project, sha string, round int, sta
 			}
 		case len(res.Failed) == 0 && len(res.Ended) > 0:
 			note("warn", "CI: checks on %s were cancelled, so there is no result for them: %s.", short, strings.Join(res.Ended, ", "))
+			stay("only green checks are merged, and some were cancelled")
 			return
 		case len(res.Failed) == 0 && res.Unread != "":
 			note("warn", "CI: what Outpost read on %s passed, but it could not read %s.", short, res.Unread)
+			stay("only green checks are merged, and these could not all be read")
 			return
 		case len(res.Failed) == 0:
-			note("info", "CI: the checks on %s passed.", short)
-			return
+			if !passed {
+				passed = true
+				note("info", "CI: the checks on %s passed.", short)
+			}
+			if !c.finishes(t, p) || c.finish(h, p, t, sha, round, &fin) {
+				return
+			}
+			time.Sleep(ciPoll) // the time limit below is for checks that do not finish
+			continue
 		case c.projectPaused(p.ID):
 			// The fix waits for Resume: the checks are read again until then.
 			if !held {
@@ -503,6 +524,7 @@ func (c *Controller) watchCIFrom(t *Task, p *Project, sha string, round int, sta
 		}
 		if time.Since(start) > ciDeadline {
 			note("warn", "CI: the checks on %s did not finish within %d minutes; stopped watching.", short, int(ciDeadline.Minutes()))
+			stay("its checks did not finish in time")
 			return
 		}
 		pause := ciPoll

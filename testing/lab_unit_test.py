@@ -1302,6 +1302,29 @@ class ModelLibrary(unittest.TestCase):
         self.assertEqual(lab.failures, [])
         return state["asked"], state["loaded"]
 
+    def test_stopped_while_the_model_loads(self):
+        """Outpost refuses another load while one is being set up, so that one is ended first."""
+        state = {"loaded": "own", "asked": "m", "setup": True}
+
+        def call(method, path, body=None, timeout=30):
+            if path.endswith("/unload"):
+                state.update(loaded="", asked="", setup=False)
+            elif path.endswith("/load"):
+                if state["setup"]:
+                    return 409, {"error": "this node is already setting up a model"}
+                state.update(loaded=body["name"], asked=body["name"])
+            elif path == "/api/state":
+                return 200, {"ops": {"a": {"op": "model.load", "target": "m", "state": "starting"}} if state["setup"] else {},
+                             "nodes": [self.node("a", heartbeat={"loaded_model": state["loaded"], "inference_ready": True},
+                                                 load_prefs={"name": state["asked"]} if state["asked"] else None)]}
+            return 200, {}
+        lab = types.SimpleNamespace(call=call, failures=[], say=lambda *a: None)
+        lab.fail = lab.failures.append
+        lib = model_library.Library(lab, [], os.path.join(tempfile.mkdtemp(), "r.json"))
+        with unittest.mock.patch.object(time, "sleep"):
+            lib.put_back({"id": "a", "name": "a"}, "m", "own", {"name": "own"}, True)
+        self.assertEqual((lab.failures, state["loaded"], state["asked"]), ([], "own", "own"))
+
     def test_load_setting_after_a_failed_load(self):
         self.assertEqual(self.put_back_after_failed_load("own", {"name": "own"}), ("own", "own"))
         self.assertEqual(self.put_back_after_failed_load("", {"name": "own"}), ("own", "own"))  # its model was resting
@@ -1313,9 +1336,13 @@ class ModelLibrary(unittest.TestCase):
 
     def test_lists(self):
         """The lists in the repository have names of their own, and no two files that macOS and Windows would take for one."""
-        for name in ("model_library_all.json", "model_library_first_batch.json"):
+        seen = set()
+        for name in ("model_library_all.json", "model_library_first_batch.json", "model_library_more.json", "model_library_later.json"):
             with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), name), encoding="utf-8") as f:
                 todo = json.load(f)
+            if "first" not in name:  # the first batch is a part of the first list; the others share nothing
+                self.assertEqual(seen & {m["name"] for m in todo}, set())
+                seen |= {m["name"] for m in todo}
             self.assertEqual(len({m["name"] for m in todo}), len(todo))
             for m in todo:
                 files = [x.lower() for x in [*(m.get("files") or []), m.get("mmproj") or ""] if x]
