@@ -811,9 +811,10 @@ something in them is waiting on you; the pin is stored on the controller, so it 
   between the messages note changes to the project: **Updated project instructions**, **Planner changed**,
   **Remembered for this project** and **Uploaded N files**, each with a link to where it is managed.
   The project keeps its last 60 notices.
-  **Resize** the panel by dragging its left edge (280 px up to 760 px, always leaving the
+  **Resize** the panel by dragging its left edge (380 px up to 1,200 px, always leaving the
   conversation at least 420 px), or focus the edge with Tab and use ← and → (Shift for bigger steps),
-  Home and End. Double-click the edge or press Enter on it to go back to the default width. The width
+  Home and End. Double-click the edge or press Enter on it to go back to the default width (480 px). The pane
+  has one width, whether it lists the threads or shows a thread or a task. The width
   is remembered in this browser. On a narrow window the panel slides over the page at a fixed width;
   on a phone it fills the screen. The wide-screen open or closed choice is remembered; until you
   choose, the panel opens once the project has a task.
@@ -821,7 +822,8 @@ something in them is waiting on you; the pin is stored on the controller, so it 
   a task card in the conversation, opens the whole task inside the pane: its thread, plan, answers and
   composer, as on its own page. **‹** goes back to the list, **↗** opens it as a full page, ✕
   closes the pane. The address is `#/projects/<project>/tasks/<task>`, so Back and links work. The pane
-  keeps a separate, wider width while it shows a task (60% of the page by default, 380 to 1,200 px; drag the edge, and double-click it to go back to 60%).
+  stays the same width. A task in a pane shows its spending and buttons on top and its title on a row
+  of its own below. (Beside a plain chat a task still takes 60% of the page until you drag the edge.)
 - **Research in the pane (plain chats).** On a window 900 px or wider, choosing **Research** in a plain chat and sending opens the same right pane (`#/chat/<chat>/research`): the sub-question lanes run live there, then the report with its sources. The chat keeps one line (**Research: N sub-questions · Done · Open**) that reopens the pane; **Esc** or ✕ closes it. On a narrower window research stays inline in the chat, and in a project research runs in a thread.
 - **Open a thread in the pane.** On a wide window, clicking a thread in the Threads pane opens it inside the
   pane, with its messages and composer, while the project chat stays in the main view. **‹ Threads** or

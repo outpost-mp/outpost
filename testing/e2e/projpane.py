@@ -51,14 +51,12 @@ async def main():
             await pg.wait_for_selector("#pj-panel section.page-task.in-pane #thread .card-msg, #pj-panel section.page-task.in-pane #thread > *")
             assert await pg.locator("#pj-panel #tm-text").is_visible()
             assert not await pg.locator("#pj-threads").is_visible() and not await pg.locator("#pj-tabs").is_visible()
-            bar, back, close = [await pg.locator(s).bounding_box() for s in (".page-task.in-pane .task-bar", "#pj-pane-back", "#pj-panel-close")]
-            assert all(bar["y"] <= e["y"] and e["y"] + e["height"] <= bar["y"] + bar["height"] for e in (back, close)), f"one heading row for a task in the pane: {bar} {back} {close}"
-            title = await pg.locator(".page-task.in-pane .task-bar h2").bounding_box()
-            assert back["x"] + back["width"] <= title["x"], "the way back does not cover the title"
+            top, back, close, title = [await pg.locator(s).bounding_box() for s in (".page-task.in-pane .task-bar-tools", "#pj-pane-back", "#pj-panel-close", ".page-task.in-pane .task-bar h2")]
+            assert all(top["y"] <= e["y"] and e["y"] + e["height"] <= top["y"] + top["height"] for e in (back, close)), f"back and close sit on the task's top row: {top} {back} {close}"
+            assert title["y"] >= top["y"] + top["height"], f"the title has a row of its own below: {top} {title}"
             assert await pg.locator("#pj-pane-back").is_visible() and await pg.locator("#pj-pane-full").get_attribute("href") == "#/tasks/" + tid + "/full"
             w = await pg.evaluate("document.querySelector('#pj-panel').getBoundingClientRect().width")
-            wrap = await pg.evaluate("document.querySelector('#pj-wrap').getBoundingClientRect().width")
-            assert abs(w - wrap * 0.6) < 2, (w, wrap)  # a task in the pane takes 60% until the person drags it
+            assert abs(w - 480) < 2, w  # the pane keeps its width when a task opens in it
             await pg.wait_for_selector("#pj-panel [data-act=task-approve]")
             assert await pg.input_value("#chat-text") == "a draft that must survive"
             await pg.wait_for_timeout(500)
@@ -67,7 +65,7 @@ async def main():
             await pg.click("#pj-pane-back")
             await pg.wait_for_selector("#pj-threads .pj-row")
             assert await pg.locator("#pj-panel section.page-task").count() == 0
-            assert abs(await pg.evaluate("document.querySelector('#pj-panel').getBoundingClientRect().width") - 380) < 2
+            assert abs(await pg.evaluate("document.querySelector('#pj-panel').getBoundingClientRect().width") - 480) < 2
             assert await pg.input_value("#chat-text") == "a draft that must survive"
             # a card in the conversation opens in the pane too; ↗ opens the full page
             tid2 = (await pg.evaluate(POST, ["/api/projects/" + pid + "/chat", {"text": "Add a README to the dice roller", "mode": "task"}]))["task"]

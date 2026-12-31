@@ -236,6 +236,7 @@ $('thread').addEventListener('input', (e) => {
 function renderTask(t) {
   loadComments(t);
   setHTML('tv-title', esc(t.title || firstWords(t.prompt)));
+  $('tv-title').title = $('tv-title').textContent; // a narrow pane cuts a long one short
   setHTML('tv-status', `${statusIcon(taskIconKey({ ...t, needs_you: (['awaiting_answers', 'awaiting_approval', 'paused_cap', 'interrupted'].includes(t.status) && !resuming(t) && !t.project_paused) || (t.status === 'done' && t.held) || (t.messages || []).some((m) => m.pending) }))}${esc(statusWord(t))}`);
   $('tv-status').className = 'status-chip';
   setHTML('tv-git', t.pr ? prChip(t.pr, `Pull request from ${t.git_branch} to ${t.git_base}`) : '');

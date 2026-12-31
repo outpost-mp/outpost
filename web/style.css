@@ -1160,7 +1160,7 @@ textarea.fb-editor { font-family: var(--mono); font-size: 12.5px; width: 100%; m
 .page-project { height: 100vh; height: 100dvh; min-height: 0; }
 @media (max-width: 860px) { .page-project { height: var(--vvh, 100dvh); } }
 .pj-wrap { display: grid; grid-template-columns: minmax(0, 1fr); height: 100%; min-height: 0; }
-.pj-wrap.panel-open { grid-template-columns: minmax(0, 1fr) min(var(--pj-panel-w, 380px), 62vw); }
+.pj-wrap.panel-open { grid-template-columns: minmax(0, 1fr) min(var(--pj-panel-w, 480px), 62vw); }
 .pj-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; height: 100%; }
 .pj-title { display: flex; align-items: center; gap: 6px; min-width: 0; position: relative; }
 .pj-title h2 { font-size: 15.5px; }
@@ -1239,6 +1239,11 @@ body.side-resizing iframe { pointer-events: none; }
 .page-task.in-pane { height: auto; flex: 1; min-height: 0; }
 .page-task.in-pane .task-menu, .page-task.in-pane #tv-chat { display: none; }
 .page-task.in-pane .task-bar { padding-left: 14px; }
+/* A task in a pane has two rows, like a thread there: spending and the task's buttons on top, its title on a row of its own below. */
+.page-task.in-pane .task-bar { flex-wrap: wrap; gap: 0; padding: 0; min-height: 0; }
+.page-task.in-pane .task-bar-tools { order: -1; flex: 1 1 100%; width: 100%; box-sizing: border-box; justify-content: flex-end; min-height: 47px; padding: 0 76px 0 14px; border-bottom: 1px solid var(--line); }
+.page-task.in-pane .task-bar-tools .spend { margin-right: auto; }
+.page-task.in-pane .task-bar-main { flex: 1 1 100%; min-width: 0; min-height: 38px; padding: 4px 14px; }
 /* Context tab */
 .pj-ctx-top { display: flex; align-items: center; gap: 8px; padding: 10px 4px 0; font-size: 12.5px; }
 .pj-addctx .menu-list { right: 0; display: flex; flex-direction: column; align-items: stretch; padding: 4px; }
@@ -2870,7 +2875,6 @@ details.cn-add[open] > summary { margin-bottom: 4px; }
 .chat-wrap.panel-open .chat-top .tb { padding-left: 7px; padding-right: 7px; }
 /* A task in the chat's pane: open-as-page and close sit on the task's own heading row instead of a row of their own. */
 .chat-wrap.pane-task > .chat-pane > .pj-panel-h { position: absolute; top: 0; right: 0; z-index: 2; padding: 9px 8px 0 0; border: 0; background: none; }
-.chat-wrap.pane-task .page-task.in-pane .task-bar { padding-right: 76px; min-height: 47px; }
 /* A new chat: the opening line and the model card line up with the edges of the box below them. */
 .chat-msgs > .chat-hello, .chat-msgs > .chat-pick-h, .chat-msgs > .chat-pick, .chat-pick ~ .starters, #chat-msgs .starters { max-width: 760px; }
 .chat-msgs > .chat-hello, .chat-msgs > .chat-pick-h { padding-left: 2px; padding-right: 2px; }
@@ -3045,12 +3049,11 @@ button.upd-chip:hover { background: color-mix(in srgb, var(--accent) 24%, var(--
 .hist-fold { margin: 8px 0; padding: 6px 0; border-top: 1px solid var(--line); font-size: 12.5px; }
 .hist-fold > summary { cursor: pointer; }
 .hist-fold > .hist-box { margin-bottom: 0; border-top: 0; }
-/* A task in a project's pane has one heading row, as beside a chat: back on its left, open as a page and close on its right. */
+/* A task in a pane: back, open as a page and close sit on the task's top row instead of a row of their own. */
 .pj-panel:has(> .page-task.in-pane:not(.hidden)) > .pj-panel-h { position: absolute; top: 0; left: 0; right: 0; z-index: 2; padding: 9px 8px 0; border: 0; background: none; pointer-events: none; }
 .pj-panel:has(> .page-task.in-pane:not(.hidden)) > .pj-panel-h > * { pointer-events: auto; }
-.pj-panel > .page-task.in-pane .task-bar { padding-left: 48px; padding-right: 76px; min-height: 47px; }
-.pj-panel:has(> .page-task.in-pane:not(.hidden)) .pj-back-w { display: none; }
-.pj-panel:has(> .page-task.in-pane:not(.hidden)) .pj-back { margin-left: 0; min-width: 30px; }
+.pj-panel > .page-task.in-pane .task-bar-tools { padding-left: 104px; } /* room for ‹ Threads */
+.pj-panel:has(> .page-task.in-pane:not(.hidden)) .pj-back { margin-left: 0; }
 
 /* Settings → Integrations: messaging apps (messaging.js) */
 .mg-row, .mg-box { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 8px 0; }

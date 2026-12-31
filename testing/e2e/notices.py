@@ -21,7 +21,8 @@ async def main():
         async def opened(w, h):
             ctx = await b.new_context(ignore_https_errors=True, viewport={"width": w, "height": h})
             pg = await ctx.new_page(); pg.set_default_timeout(15000)
-            pg.on("pageerror", lambda e: None if console_noise(str(e)) else errs.append(str(e)))
+            # "ResizeObserver loop": WebKit's note that a size change waits for the next frame, not a fault of the page
+            pg.on("pageerror", lambda e: None if console_noise(str(e)) or "ResizeObserver loop" in str(e) else errs.append(str(e)))
             await pg.goto(U + "/"); await pg.fill("#pw", open(E + "pw.txt").read().strip()); await pg.click("button[type=submit]")
             await pg.wait_for_function("() => !!state && !!me")
             return ctx, pg

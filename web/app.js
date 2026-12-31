@@ -919,13 +919,22 @@ function announceTaskChanges() {
   lastStatuses = now;
 }
 // A page left open across an update keeps running the old interface: only the tab that pressed
-// Update reloads itself. Every page remembers the version it loaded with and reloads once the
-// controller reports another, as soon as nothing is being typed, unsaved or open in a dialog.
-let bootVersion = '';
+// Update reloads itself. Every page knows the version its files came from and reloads once the
+// controller reports another, as soon as nothing is being typed, unsaved or open in a dialog. Until
+// then a bar says so: an old page lacks what the new version shows, and nothing else would tell.
+// static.go writes the version into index.html. The first state read is no substitute: a browser that
+// restores a tab from its cache runs old files and reads the new controller's version first.
+let bootVersion = ((document.querySelector('meta[name="outpost-version"]') || {}).content || '').replace('OUTPOST_VERSION', '');
 function versionWatch() {
   if (!state || !state.version) return;
-  if (!bootVersion) { bootVersion = state.version; return; }
-  if (state.version === bootVersion) return;
+  if (!bootVersion) bootVersion = state.version;
+  const stale = state.version !== bootVersion;
+  $('stale-banner').classList.toggle('hidden', !stale);
+  // Its own key for the thread pane (tabs.js EMBED): a frame shares the tab's sessionStorage, and its reload must not
+  // use up the page's one.
+  const once = EMBED ? 'reloadedFor.pane' : 'reloadedFor';
+  if (!stale) { try { sessionStorage.removeItem(once); } catch (_) {} return; }
+  $('stale-banner').firstElementChild.textContent = `The controller now runs v${state.version}, and this page is from v${bootVersion}. Copy anything you have not sent, then reload.`;
   const el = document.activeElement;
   const typing = el && /^(TEXTAREA|INPUT)$/.test(el.tagName) && el.type !== 'checkbox' && el.value;
   // A picture prompt stays in its box when it was sent, and counts only while no picture of the list was made from it.
@@ -934,9 +943,11 @@ function versionWatch() {
   const unsent = (doc) => { try { return [...doc.querySelectorAll('#chat-text, #chat-edit-text, #tm-text, #nt-text, .mem-sug-input, #img-prompt, #cad-prompt, #cad-ask-text, #sh-paste-text, #np-goal')].some((t) => t.value && t.value.trim() && !drawn(t)) || !!doc.querySelector('#chat-imgs > *, #tm-imgs > *'); } catch (_) { return true; } };
   const frames = [...document.querySelectorAll('iframe:not([sandbox])')].some((f) => { try { return f.contentDocument && unsent(f.contentDocument); } catch (_) { return false; } });
   if (typing || unsent(document) || frames || Guard.pending() || document.querySelector('.overlay:not(.hidden)')) return;
-  bootVersion = state.version;
+  // Once per version: a reload that brought the old files again must not repeat for ever.
+  try { if (sessionStorage.getItem(once) === state.version) return; sessionStorage.setItem(once, state.version); } catch (_) {}
   location.reload();
 }
+$('stale-banner').querySelector('button').onclick = () => location.reload();
 function renderAll() {
   versionWatch();
   announceTaskChanges();
@@ -1462,8 +1473,7 @@ $('jobs-bg').addEventListener('change', () => { jobsLimit = JOBS_STEP; renderJob
 // key. Double-click or Enter resets to def. The width is the CSS variable cssVar
 // on wrap, so the narrow-screen layouts in style.css (overlay, sheet) ignore it.
 function sideResizer(opts) {
-  const { wrap, panel, cssVar, keepMain = 420, label } = opts;
-  let { key, def, min, max, frac } = opts; // frac: with nothing saved, the panel takes this share of the wrap (a task or thread gets most of the room); def is the fallback while the wrap is hidden
+  const { wrap, panel, cssVar, keepMain = 420, label, key, def, min, max, frac } = opts; // frac: with nothing saved, the panel takes this share of the wrap (a task or thread gets most of the room); def is the fallback while the wrap is hidden
   const h = document.createElement('div');
   h.className = 'side-resize';
   h.tabIndex = 0;
@@ -1474,6 +1484,8 @@ function sideResizer(opts) {
   panel.prepend(h);
   const dflt = () => { const w = wrap.getBoundingClientRect().width; return frac && w ? Math.round(w * frac) : def; };
   let auto = true; // nothing saved: the width follows dflt() as the window changes
+  let dragging = false; // the pointer has the width: a redraw or a window resize must not put the old one back
+  const follow = () => { if (!dragging) apply(auto ? dflt() : width, false); };
   const load = () => { let v = 0; try { const n = parseInt(localStorage.getItem(key), 10); if (n > 0) v = n; } catch (e) { /* storage optional */ } auto = !v; return v || dflt(); };
   const hi = () => Math.max(min, Math.min(max, wrap.getBoundingClientRect().width - keepMain));
   const clamp = (w) => Math.round(Math.max(min, Math.min(hi(), w)));
@@ -1491,12 +1503,14 @@ function sideResizer(opts) {
     if (e.button !== 0) return;
     e.preventDefault();
     h.setPointerCapture(e.pointerId);
+    dragging = true;
     document.body.classList.add('side-resizing');
     const right = wrap.getBoundingClientRect().right;
     const move = (ev) => apply(clamp(right - ev.clientX), false);
     const up = () => {
       h.removeEventListener('pointermove', move); h.removeEventListener('pointerup', up); h.removeEventListener('pointercancel', up);
       document.body.classList.remove('side-resizing');
+      dragging = false;
       apply(width, true);
     };
     h.addEventListener('pointermove', move); h.addEventListener('pointerup', up); h.addEventListener('pointercancel', up);
@@ -1514,8 +1528,6 @@ function sideResizer(opts) {
     e.preventDefault();
     apply(e.key === 'Enter' ? dflt() : clamp(w), true);
   });
-  window.addEventListener('resize', () => apply(auto ? dflt() : width, false));
-  // use switches to another remembered width (the Threads pane is wider while it shows a task).
-  const use = (o) => { if (o.key === key) return; ({ key, def, min, max, frac } = { key, def, min, max, frac: 0, ...o }); apply(load(), false); };
-  return { reset: () => apply(dflt(), true), refresh: () => apply(auto ? dflt() : width, false), use };
+  window.addEventListener('resize', follow);
+  return { reset: () => apply(dflt(), true), refresh: follow };
 }

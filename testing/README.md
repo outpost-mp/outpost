@@ -153,7 +153,7 @@ Then, with `OUTPOST_E2E_DIR=$PWD/testing/e2e/run`:
 | `webfixes2.py` | More web fixes from the review: a chat reload keeps the model, the Ask, Task or Research choice and an open edit; two Enters send one message; Compare closed while it runs; the Settings save bar keeps a refused card and unsaved text; a connector's boxes and the image node list survive a redraw; the highlighter never changes the text; what a plain user may still use on Nodes. |
 | `webfixes3.py` | Small web fixes from the review: on a phone, Back and Forward around a page picked in the drawer; the connector sign-in switch leaves nothing unsaved; a reload (Firefox) does not bring old choices back into filters and dialogs. |
 | `chatcluster.py` | Cluster commands in chat: `/status`, `/task` usage, `/models` run with no model and stay as cards; the "Let chats use cluster tools" setting is on by default. |
-| `staleui.py` | A page left open across an update reloads itself when the controller reports another version, but not while something is being typed. Late answers from before a sign-in neither bring the sign-in page back nor start the page over. |
+| `staleui.py` | A page left open across an update reloads itself when the controller reports another version, but not while something is being typed, and says so in a bar; a page that came from the browser's cache does the same. Fields a browser fills again send nothing for no node. Late answers from before a sign-in neither bring the sign-in page back nor start the page over. |
 | `composer.py` | Message box shortcuts in the Chat box: lists continue and end, Tab / Shift+Tab, closing code fence, wrap selection, Ctrl+B / Ctrl+I, link paste, Up arrow recall. |
 | `sendkey.py` | The Chat send-key setting (Enter or Ctrl+Enter) applies to the Chat box and the project conversation box. |
 | `projpane.py` | Project pane: a task opens inside the Threads pane (address, ‹ Threads, ↗ full page, the project composer kept, the wider task width) and the Context tab (instructions, a memory note added and forgotten, Stash upload and removal, folds kept after reload); on a phone a task link opens the task page. Shots in `run/shots/projpane/`. |
@@ -561,7 +561,8 @@ folder ticked **Download here** two downloads at a time, and for each model load
 with known answers for its type (chat, code with a tool call, pictures, translation, embedding, reranker, speech, decision; a picture or clip
 from picture and video models), unloads it, deletes the node's copy and loads the node's own model back. It never starts without such a folder, never copies a model that
 would push a node over its storage limit (Outpost would delete the owner's models to make room), and stops when a node could not be
-put back. Results go to a JSON file and a progress page, which `OUTPOST_LIBRARY_PROJECT` also puts into a project's Artifacts; models with a result are skipped on the next start. A coding model's test
+put back. A model that runs but answers too much wrong is recorded as weak, one that
+does not start or answers mostly nonsense as failing. Results go to a JSON file and a progress page, which `OUTPOST_LIBRARY_PROJECT` also puts into a project's Artifacts; models with a result are skipped on the next start. A coding model's test
 function runs as a command on a Linux node that allows commands, in its sandbox. The header lists the variables and the format of the list.
 
 **Stage `chaos`** (`testing/lab_chaos.py`) **breaks one node, and the controller when you let it**, each time in the middle of a long chat
