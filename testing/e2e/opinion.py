@@ -14,7 +14,7 @@ async def login(pg):
     await pg.wait_for_selector("#tile-nodes, #side-tasks"); await pg.wait_for_timeout(1000)
 
 async def advisor(pg, start):
-    """Picks the first advisor whose value starts with start ("" is Off), in Settings."""
+    """Picks the first advisor whose value starts with start ("off" is Off), in Settings."""
     await pg.goto(U + "/#/settings"); await pg.wait_for_timeout(300); await pg.click("#set-nav a[data-sec=model]")
     await pg.wait_for_function("() => document.querySelectorAll('#set-advisor option').length > 2", timeout=15000)
     vals = await pg.eval_on_selector_all("#set-advisor option", "os => os.map(o => o.value)")
@@ -33,8 +33,8 @@ async def main():
         pg.on("pageerror", lambda e: None if console_noise(str(e)) else errs.append(str(e)))
         pg.on("console", lambda m: errs.append(m.text) if m.type == "error" and not console_noise(m.text) and "401" not in m.text else None)
         await login(pg)
-        # Off, the default: a chat has no button.
-        await advisor(pg, "")
+        # Off: a chat has no button.
+        await advisor(pg, "off")
         await pg.goto(U + "/#/chat"); await pg.wait_for_selector(".mcard")
         await pg.fill("#chat-text", "How many days are there from 28 February to 1 March 2028?")
         await pg.click("#chat-send")

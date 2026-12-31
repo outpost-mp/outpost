@@ -19,7 +19,7 @@ func TestAdvisorChoiceIsKeptOnlyWhenWellFormed(t *testing.T) {
 	long := "model:" + strings.Repeat("x", 294)
 	for in, want := range map[string]string{
 		" model:qwen ": "model:qwen", "claude:claude-opus-5-6": "claude:claude-opus-5-6", "openrouter:a/b": "openrouter:a/b",
-		"model:": "", "claude:  ": "", "qwen": "", "": "", long: long, long + "x": "",
+		"model:": "", "claude:  ": "", "qwen": "", "": "", " off ": "off", long: long, long + "x": "",
 	} {
 		if got := normAdvisor(in); got != want {
 			t.Errorf("%.30q became %.30q, want %.30q", in, got, want)
@@ -112,7 +112,7 @@ func TestLocalAdviceFitsTheModelAndFreesTheNode(t *testing.T) {
 	if _, err = c.advise(t.Context(), ask); !errors.Is(err, errAdvisorSame) {
 		t.Errorf("the model was asked about itself: %v", err)
 	}
-	c.settings.Advisor = ""
+	c.settings.Advisor = advisorOff
 	if _, err = c.advise(t.Context(), ask); !errors.Is(err, errNoAdvisor) {
 		t.Errorf("no advisor: %v", err)
 	}
