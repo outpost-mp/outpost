@@ -540,6 +540,7 @@ func (c *Controller) exportRound(t *Task, p *Project) (watching bool) {
 			if t.GitBranch != "" {
 				t.mu.Lock()
 				t.PR = u
+				t.MergedSHA = ""
 				t.saveLocked()
 				t.mu.Unlock()
 			}
@@ -550,6 +551,7 @@ func (c *Controller) exportRound(t *Task, p *Project) (watching bool) {
 			note("info", "Pull request: %s", u)
 		}
 	}
+	c.finishSay(t, p)
 	return watching
 }
 

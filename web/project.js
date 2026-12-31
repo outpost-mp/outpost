@@ -1100,12 +1100,13 @@ function tokenHelpFor(url, help, fixed) {
 // The three git boxes of a form. A branch per task needs pushing, and is what most people want with pull requests:
 // ticking pull requests ticks it too, and it can be taken off again. In a new link, a token ticks all three until
 // one of them was touched: that is what a token is for.
-function gitBoxes(push, pr, tasks, branch, token) {
+function gitBoxes(push, pr, tasks, branch, token, merge) {
   let own = false;
-  const show = () => { if (branch) { branch.disabled = tasks.checked; branch.title = tasks.checked ? 'Not used while each task gets its own branch' : ''; } };
+  const show = () => { if (merge && !(push.checked && pr.checked && tasks.checked)) merge.checked = false; if (branch) { branch.disabled = tasks.checked; branch.title = tasks.checked ? 'Not used while each task gets its own branch' : ''; } };
   push.onchange = () => { own = true; if (!push.checked) pr.checked = tasks.checked = false; show(); };
   pr.onchange = () => { own = true; if (pr.checked) push.checked = tasks.checked = true; show(); };
   tasks.onchange = () => { own = true; if (tasks.checked) push.checked = true; show(); };
+  if (merge) merge.onchange = () => { if (merge.checked) push.checked = pr.checked = tasks.checked = true; };
   if (token) token.oninput = () => { if (!own) { push.checked = pr.checked = tasks.checked = !!token.value.trim(); show(); } };
   show();
 }
@@ -1120,11 +1121,11 @@ function pjModelOptions(own) {
 let pjSetWas = null; // what the settings dialog showed when it was opened
 // The sections of the dialog, and which section each field sits in (for the dot that marks unsaved changes).
 const PJ_SECS = [['general', 'General'], ['repo', 'Repository'], ['models', 'Models &amp; spending'], ['checks', 'Checks'], ['skills', 'Skills'], ['nodes', 'Nodes &amp; permissions']];
-const PJ_SEC_OF = { name: 'general', instructions: 'general', git_push: 'repo', git_pr: 'repo', git_tasks: 'repo', git_base: 'repo', git_token: 'repo', git_ssh_key: 'repo', ci_api: 'repo', ci_repo: 'repo', planner: 'models', claude_model: 'models', monthly_cap_usd: 'models', setup_command: 'checks', format_command: 'checks', test_command: 'checks', fix_rounds: 'checks', test_minutes: 'checks', ci_fix_limit: 'checks', review: 'checks', node_label: 'nodes', agent_commands: 'nodes' };
+const PJ_SEC_OF = { name: 'general', instructions: 'general', git_push: 'repo', git_pr: 'repo', git_tasks: 'repo', finish_pulls: 'repo', git_base: 'repo', git_token: 'repo', git_ssh_key: 'repo', ci_api: 'repo', ci_repo: 'repo', planner: 'models', claude_model: 'models', monthly_cap_usd: 'models', setup_command: 'checks', format_command: 'checks', test_command: 'checks', fix_rounds: 'checks', test_minutes: 'checks', ci_fix_limit: 'checks', review: 'checks', node_label: 'nodes', agent_commands: 'nodes' };
 function pjSetFields(id) {
   const f = (k) => $('pj-set-body').querySelector(`[data-pf=${k}]`);
   const o = { instructions: $('pj-edit-instr').value, review: f('review').checked, fix_rounds: +f('fix_rounds').value, test_minutes: +f('test_minutes').value, ci_fix_limit: +f('ci_fix_limit').value, node_label: f('node_label').value };
-  if (f('git_push')) { o.git_push = f('git_push').checked; o.git_pr = f('git_pr').checked; o.git_tasks = f('git_tasks').checked; o.git_base = f('git_base').value.trim(); o.git_token = f('git_token').value.trim(); }
+  if (f('git_push')) { o.git_push = f('git_push').checked; o.git_pr = f('git_pr').checked; o.git_tasks = f('git_tasks').checked; o.finish_pulls = f('finish_pulls').checked; o.git_base = f('git_base').value.trim(); o.git_token = f('git_token').value.trim(); }
   if (f('git_ssh_key')) o.git_ssh_key = f('git_ssh_key').value.trim();
   if (f('ci_api')) { o.ci_api = f('ci_api').value; o.ci_repo = f('ci_repo').value.trim(); } // drawn once the controller has answered (ciserver.js)
   if (pjIsOwner(projectById(id) || {})) Object.assign(o, { name: $('pj-edit-name').value.trim(), planner: f('planner').value, claude_model: f('claude_model').value, monthly_cap_usd: +f('monthly_cap_usd').value || 0, setup_command: f('setup_command').value, test_command: f('test_command').value, format_command: f('format_command').value, agent_commands: f('agent_commands').value });
@@ -1214,7 +1215,8 @@ function openPjSettings(id = pageArg, focus, section) {
     <h4>When a task finishes</h4>
     ${tick('git_push', p.git_push, 'Push the work', 'Each finished round is committed and pushed to the server.')}
     ${tick('git_pr', p.git_pr, 'Open a pull request', 'GitHub, GitLab, Gitea or Forgejo. Needs an access token.')}
-    ${tick('git_tasks', p.git_tasks, 'Give each task its own branch', 'Starts from the newest base branch, so tasks can work at the same time.')}`
+    ${tick('git_tasks', p.git_tasks, 'Give each task its own branch', 'Starts from the newest base branch, so tasks can work at the same time.')}
+    ${tick('finish_pulls', p.finish_pulls, 'Merge it when its checks are green', 'Outpost merges your tasks\' pull requests into the base branch by itself. Anything unclear waits for you, and each task has a button to keep its pull request for yourself.')}`
     : `<p class="hint pset-top">Not connected to a repository. Connecting clones it and lays this project's files over it as changes. Nothing is pushed until you turn that on.</p>
     <div data-cg="${pid}">
       <label>Git URL <span class="hint">(https://… or ssh://… or git@host:path)</span></label><input data-pf="cg_url" data-id="${pid}" placeholder="https://github.com/me/repo.git" autocomplete="off">
@@ -1258,7 +1260,7 @@ function openPjSettings(id = pageArg, focus, section) {
   $('pj-set-body').querySelectorAll('[data-close]').forEach((b) => { b.onclick = () => closeModal('modal-pj-settings'); });
   const pf = (k) => $('pj-set-body').querySelector(`[data-pf=${k}]`);
   $('pj-set-body').querySelectorAll('[data-psec]').forEach((b) => { b.onclick = () => pjSetSection(b.dataset.psec); });
-  if (pf('git_push')) { gitBoxes(pf('git_push'), pf('git_pr'), pf('git_tasks')); tokenHelpFor(null, $('pj-set-token-help'), p.git_url); }
+  if (pf('git_push')) { gitBoxes(pf('git_push'), pf('git_pr'), pf('git_tasks'), null, null, pf('finish_pulls')); tokenHelpFor(null, $('pj-set-token-help'), p.git_url); }
   pjWireSecrets(p.id);
   if (pf('cg_url')) tokenHelpFor(pf('cg_url'), pf('cg_help'));
   if (pf('cg_push')) gitBoxes(pf('cg_push'), pf('cg_pr'), pf('cg_tasks'), pf('cg_branch'), pf('cg_token'));
@@ -1405,11 +1407,16 @@ async function projectAction(act, el) {
     // A new token goes first: a base branch changed in the same save is looked up with it, not with the one being replaced.
     // A removal waits: the look-up still needs the saved one.
     if (body.git_token && body.git_token !== '-' && 'git_base' in body) { await post(`/api/projects/${id}`, { git_token: body.git_token }); const t = projectById(id); if (t) t.git_token_set = true; delete body.git_token; }
+    // Merging by itself is a yes to one base branch, given by its own call (projects_finish.go): again when that branch changes.
+    const finish = 'finish_pulls' in body || (all.finish_pulls && 'git_base' in body);
+    delete body.finish_pulls;
     const r = Object.keys(body).length ? await saveText(`/api/projects/${id}`, body, 'was_instructions') : {};
     if (!r) return; // looks at the newer text first: the dialog stays
     if ('git_base' in body && r.git_base) body.git_base = r.git_base; // an empty box took the repository's default branch
     for (const k of ['git_token', 'git_ssh_key']) if (body[k]) { body[k + '_set'] = body[k] !== '-'; delete body[k]; }
     const pj = projectById(id); if (pj) { Object.assign(pj, body); delete pj.was_instructions; }
+    if (pjSetWas && pjSetWas.id === id && Object.keys(body).length) Object.assign(pjSetWas, { ...all, finish_pulls: was.finish_pulls }); // should the next call be refused, the rest is saved
+    if (finish) { await post(`/api/projects/${id}/finish`, { on: all.finish_pulls }); if (pj) pj.finish_pulls = all.finish_pulls; }
     toast(r.note ? 'Saved. ' + r.note : 'Saved', r.note ? 8000 : undefined); if (el.isConnected) closeModal('modal-pj-settings'); renderSidePins(); renderProjects(); renderSideTasks();
   } else if (act === 'project-suggest') {
     const add = el.dataset.do === 'add', sid = el.dataset.sid, note = el.closest('.note'), pj = projectById(id) || {};

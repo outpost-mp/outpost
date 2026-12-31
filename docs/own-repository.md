@@ -95,7 +95,9 @@ A finished task says whether the tests passed and offers **Open pull request**, 
 files as a zip. To change something, write it in the task's own box: the follow-up lands on the same pull request.
 
 On GitHub, GitLab, Gitea and Forgejo, Outpost then watches the pull request's checks. When one fails it reads the log
-(or, on some servers, only the check's name) and tries a fix, twice at most per request.
+(or, on some servers, only the check's name) and tries a fix, up to 10 times per request.
+With **Merge it when its checks are green** ticked in the project's settings, it then merges the pull request by itself
+([what that covers](using-tasks.md#merge-by-itself)).
 
 If a request left most of a file gone without saying it would, the task says so first and nothing is pushed until you
 press **Commit it anyway** (or **Undo this request**).

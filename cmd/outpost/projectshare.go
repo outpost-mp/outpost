@@ -75,6 +75,7 @@ var projectRouteNeeds = map[string]string{
 	"GET /api/projects/{id}/repo-skills":              "owner",
 	"POST /api/projects/{id}/repo-skills":             "owner",
 	"GET /api/projects/{id}/always":                   "owner",
+	"POST /api/projects/{id}/finish":                  "owner",
 	"DELETE /api/projects/{id}/always/{grant}":        "owner",
 	"GET /api/projects/{id}/ci-server":                "owner",
 	"POST /api/projects/{id}/ci-server":               "owner",
