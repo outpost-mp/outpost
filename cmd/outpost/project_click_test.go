@@ -171,3 +171,47 @@ func TestPlanAskedForBeforeAQuestion(t *testing.T) {
 }
 
 func noneApproved([]string) bool { return false }
+
+// A local model marked "Add median()" as "Plan only", and the task waited for a click nobody expected.
+func TestOnlyTheModelSaysPlanFirst(t *testing.T) {
+	for text, may := range map[string]bool{
+		"Add median() to stats.py with tests": false, "Now add mean() and mode() to stats.py.": false, "Fix the typo in the README": false,
+		"Add median(), but show me how first": true, "Let me see what you would change in stats.py": true, "What would the change to stats.py look like?": true,
+		"Werk das bitte aus, aber noch nichts umsetzen": true, "Voeg median toe aan stats.py, maar bouw nog niets": true, "Ajoute median, mais ne code rien": true,
+		"Añade median a stats.py": true, "median を追加して": true, "Update de README": true,
+		"Add median() to stats.py and run it by me": true, "Walk me through the changes to stats.py": true, "Give a preview of the change to stats.py": true,
+		"Voeg add() toe aan stats.py, toon vooraf de wijziging": true, "Add median() to stats.py. Which files does that change?": true, "Prepare a proposal for stats.py": true,
+	} {
+		if got := mayWantPlan(text); got != may {
+			t.Errorf("%q: %v", text, got)
+		}
+	}
+	c, p, main, _, set := openAskRig(t)
+	retireTasksAtCleanup(t, c)
+	t.Cleanup(func() { waitThreadsIdle(t, c) })
+	p.slot <- struct{}{}
+	for text, x := range map[string]struct {
+		only bool
+		why  string
+	}{
+		"Add median() to stats.py with tests":     {false, ""},
+		"Voeg median toe, maar bouw nog niets":    {true, planMarkedHold},
+		"Plan median() for stats.py, don't build": {true, planOnlyHold},
+	} {
+		set(main, ChatMsg{Role: "user", Text: text, ByHand: true})
+		m := c.projectBlocks(p, main.ID, "I'll do it.\n[start task]\nPlan only\nAdd median() to stats.py\n[/start task]", offerScope{project: p}, false)
+		if len(m.Threads) != 1 {
+			t.Fatalf("%s: %+v", text, m)
+		}
+		tk := threadTask(t, c, m.Threads[0])
+		tk.mu.Lock()
+		if tk.PlanOnly != x.only || autoApproveHold(tk, &Plan{}) != x.why || strings.Contains(tk.Prompt, "Plan only") {
+			t.Errorf("%s: %v %q %q", text, tk.PlanOnly, autoApproveHold(tk, &Plan{}), tk.Prompt)
+		}
+		tk.mu.Unlock()
+	}
+	set(main) // nothing of the owner's to go by
+	if !c.markCounts(main.ID) {
+		t.Error("a mark without the owner's words does not count")
+	}
+}

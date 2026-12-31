@@ -2,17 +2,21 @@ package main
 
 // Work that the project chat plans by itself starts by itself (autoApproveHold in tasks_plan.go). When the owner asked
 // for a plan, the plan is what they get: it waits until they approve it. Their words say so (asksForPlan), or the
-// model that wrote the task marks it, which also covers languages the words do not.
+// model that wrote the task marks it, which also covers languages the words do not. Small models mark plain orders too:
+// the mark is left out when the owner's words are English and hold nothing like a plan or a wait (mayWantPlan). In doubt
+// it counts, and the reason says that the model took it so.
 
 import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 )
 
 const (
-	planOnlyHold = "you asked for a plan, so nothing is built until you approve it"
-	planOnlyHint = ` When the owner asks for a plan and not yet for the work, start the task all the same with "Plan only" as its first line: its plan then waits for their approval.`
+	planOnlyHold   = "you asked for a plan, so nothing is built until you approve it"
+	planOnlyHint   = ` When the owner asks for a plan and not yet for the work, start the task all the same with "Plan only" as its first line: its plan then waits for their approval. Never write that line for work they simply ask for.`
+	planMarkedHold = "the chat's model took your words as a wish to see the plan first. If you only want the work done, start it"
 )
 
 // noBuildPat: words that hold back the work itself. When unsure it holds: a plan that waits costs a click, work that was
@@ -57,6 +61,14 @@ func asksForPlan(text string) bool {
 
 var noBuildRe = regexp.MustCompile(`(?i)` + noBuildPat)
 
+// planOnlyWhy is why a plan-only task waits: what the owner said, or what the model made of it. t.mu is held.
+func (t *Task) planOnlyWhy() string {
+	if t.PlanMarked {
+		return planMarkedHold
+	}
+	return planOnlyHold
+}
+
 // planOnly takes the mark off a task's text.
 func planOnly(prompt string) (string, bool) {
 	if loc := planOnlyRe.FindStringIndex(prompt); loc != nil && strings.TrimSpace(prompt[loc[1]:]) != "" {
@@ -80,6 +92,38 @@ func (c *Controller) ownerAsksPlan(chatID string) bool {
 	return asksForPlanIn(ch.Messages, c.planApproved)
 }
 
+var (
+	// maybePlanRe: words that may ask for a plan or for waiting. Wide on purpose: a mark counts beside any of them.
+	maybePlanRe    = regexp.MustCompile(`(?i)plan|\b(?:propos\w*|outlin\w*|draft\w*|design\w*|sketch\w*|approach\w*|suggest\w*|ideas?|steps?|options?|strateg\w*|roadmap|yet|first|before|until|till|unless|later|wait\w*|hold|pause|only|just|approv\w*|confirm\w*|review\w*|agree\w*|permission|consent|sign[- ]?off|ok|okay|go-ahead|ask|discuss\w*|think|thoughts?|consider\w*|would|could|how|show me|tell me|explain\w*|describe\w*|let me|let['’]?s see|i want to see|check with|do not|don['’]?t|not|never|without|no|preview\w*|walk|look|prior|will|what|which|see|me)\b|\?`)
+	plainEnglishRe = regexp.MustCompile(`(?i)\b(?:the|and|with|to|from|that|this|should|too)\b`)
+	// codeWordRe: names in code and files, which are no words of the owner's language.
+	codeWordRe = regexp.MustCompile(`\S*(?:[()_/\\]|\w\.\w)\S*|` + "`[^`]*`")
+	// otherTongueRe: small words of other languages in plain letters, most of them for "not", "yet", "first" and "but".
+	otherTongueRe = regexp.MustCompile(`(?i)\b(?:nicht|noch|aan|toe|wat|toon|zeig|zeige|mir|mig|meg|mij|vis|visa|muestrame|montre|mostra|erst|zuerst|aber|bitte|und|der|die|das|nur|nog|niet|niets|geen|eerst|maar|het|een|de|en|ne|pas|encore|avant|mais|le|la|les|et|un|une|el|los|las|y|pero|todavia|aun|primero|antes|sin|solo|nao|ainda|mas|sem|primeiro|non|ancora|prima|ma|il|di|senza|ikke|endnu|enda|inte|bara|kun|forst|og|och|men|ei|viela|nie|jeszcze|najpierw|ale|jangan|dulu|belum|chua|dung|henuz|once|ama|nu|inca)\b`)
+)
+
+// mayWantPlan reports whether text may ask for a plan, or to wait, in words that asksForPlan does not know.
+func mayWantPlan(text string) bool {
+	text = knownFenceRe.ReplaceAllString(text, "\n")
+	text = codeWordRe.ReplaceAllString(text, " ")
+	other := strings.ContainsFunc(text, func(r rune) bool { return r > unicode.MaxASCII && unicode.IsLetter(r) })
+	return other || maybePlanRe.MatchString(text) || otherTongueRe.MatchString(text) || !plainEnglishRe.MatchString(text)
+}
+
+// markCounts reports whether a model's "Plan only" stands, by what the owner last asked in the chat. It does when there
+// is nothing of theirs to go by.
+func (c *Controller) markCounts(chatID string) bool {
+	ch := c.getChat(chatID)
+	if ch == nil {
+		return true
+	}
+	ch.mu.Lock()
+	defer ch.mu.Unlock()
+	read := false
+	may := wantsIn(ch.Messages, c.planApproved, func(s string) bool { read = true; return mayWantPlan(s) })
+	return may || !read
+}
+
 // planApproved reports whether a person approved the plan of one of these tasks.
 func (c *Controller) planApproved(ids []string) bool {
 	return slices.ContainsFunc(ids, func(id string) bool {
@@ -95,6 +139,11 @@ func (c *Controller) planApproved(ids []string) bool {
 
 // asksForPlanIn: approved says whether a person approved the plan of one of the tasks.
 func asksForPlanIn(msgs []ChatMsg, approved func(tasks []string) bool) bool {
+	return wantsIn(msgs, approved, asksForPlan)
+}
+
+// wantsIn is asksForPlanIn with its own judge of the words.
+func wantsIn(msgs []ChatMsg, approved func(tasks []string) bool, wants func(text string) bool) bool {
 	found, own := false, false // own: the project chat wrote by itself after this
 	for i := len(msgs) - 1; i >= 0; i-- {
 		m := msgs[i]
@@ -127,7 +176,7 @@ func asksForPlanIn(msgs []ChatMsg, approved func(tasks []string) bool) bool {
 			}
 		}
 		for _, s := range slices.Backward(texts) { // the newest decides: "Go ahead" after "don't build it yet"
-			if asksForPlan(s.text) {
+			if wants(s.text) {
 				return true
 			}
 			if s.goes && goAheadRe.MatchString(s.text) {

@@ -722,12 +722,12 @@ func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *proj
 		return ProjectChatMsg{Who: who, Error: explainErr(err), Cost: cost, Reads: pr.Notes, Held: joinNotes(files.note(), pr.held)}
 	}
 	askedAgain, own := false, ""
-	if c.mayAskAgain(pc.chatID, text) { // step holds a paid model to the spending caps
+	if next := c.askAgain(pc.chatID, text); next != nil { // step holds a paid model to the spending caps
 		sys := system
 		if webOn {
 			sys += projectResearchHelp
 		}
-		again := user + "\n\n---\nYour answer was:\n" + clip(text, sayStartClip) + "\n\n" + sayStartAgain
+		again := user + "\n\n---\nYour answer was:\n" + clip(text, sayStartClip) + "\n\n" + next.prompt
 		r, aerr := step(ctx, llmRequest{System: sys, User: again, Images: files.images, MaxTokens: maxOut, Label: "Project chat"})
 		switch {
 		case errors.Is(ctx.Err(), context.Canceled):
@@ -737,7 +737,7 @@ func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *proj
 		case startingAnswer(last, r.Text) != "":
 			resp, text, askedAgain = r, startingAnswer(last, r.Text), true
 		default:
-			text, own = c.startOwnWords(pc.chatID, text, r.Text)
+			text, own = next.own(text, r.Text)
 		}
 	}
 	if ws.problem != "" {
@@ -887,6 +887,7 @@ func (c *Controller) projectBlocks(p *Project, chatID, text string, scope offerS
 	}
 	waits := "" // what was started waits for an answer the owner owes
 	wantPlan := len(asks) > 0 && c.ownerAsksPlan(chatID)
+	markStands := !wantPlan && len(asks) > 0 && c.markCounts(chatID)
 	for _, prompt := range asks {
 		title := ""
 		prompt, marked := planOnly(prompt)
@@ -901,7 +902,7 @@ func (c *Controller) projectBlocks(p *Project, chatID, text string, scope offerS
 		} else {
 			req.Planner = c.plannerOfChoice(chatID)
 		}
-		opt := createOpts{FromChat: true, ChatID: chatID, Owner: taskOwner, HoldReason: hold, Written: true, Known: scope.known, PlanOnly: wantPlan || marked, OpenAsk: c.openHoldOf(p, chatID, title, prompt)}
+		opt := createOpts{FromChat: true, ChatID: chatID, Owner: taskOwner, HoldReason: hold, Written: true, Known: scope.known, PlanOnly: wantPlan || marked && markStands, PlanMarked: !wantPlan && marked && markStands, OpenAsk: c.openHoldOf(p, chatID, title, prompt)}
 		if opt.OpenAsk.why != "" {
 			waits = opt.OpenAsk.why
 		}
@@ -993,6 +994,7 @@ func (c *Controller) projectBlocks(p *Project, chatID, text string, scope offerS
 	if waits != "" && len(msg.Tasks)+len(msg.Threads) > 0 {
 		said = joinParagraphs(openAskNote(waits), said)
 	}
+	said = joinParagraphs(c.notApprovedNote(p, taskOwner, msg.Text), said)
 	msg.Text = joinParagraphs(said, msg.Text)
 	if msg.Text == "" && msg.Offer == nil && msg.Error == "" && msg.Note != "" {
 		// Nothing came of what the model wrote (a message to a thread that does not exist): that is why the answer
@@ -1186,11 +1188,13 @@ func (c *Controller) projectState(p *Project, uid string) string {
 		t.mu.Lock()
 		s := t.summaryLocked()
 		f := t.feedLocked()
+		fact := t.approvalFactLocked()
 		t.mu.Unlock()
 		state := s.Status
 		if s.NeedsYou {
 			state += ", waiting on the owner"
 		}
+		state += fact
 		if s.Total > 0 && taskWorkingStatus(s.Status) {
 			state += fmt.Sprintf(", %d of %d subtasks done", s.Done, s.Total)
 		}

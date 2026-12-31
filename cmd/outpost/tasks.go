@@ -249,7 +249,9 @@ type Task struct {
 	// answer that asked for the task read web pages or other outside text; tasks_plan.go autoApproveHold).
 	HoldReason string `json:"hold_reason,omitempty"`
 	// PlanOnly: the owner asked the project chat for a plan, so the first plan waits for them (project_plan_only.go).
-	PlanOnly bool `json:"plan_only,omitempty"`
+	// PlanMarked: only the model said so.
+	PlanOnly   bool `json:"plan_only,omitempty"`
+	PlanMarked bool `json:"plan_marked,omitempty"`
 	// OpenAsk: why the first plan waits when it was started while the owner owed an answer (project_open_ask.go).
 	// OpenAskPlans are the tasks whose plans it waits for, when that is why (project_open_ask_look.go).
 	OpenAsk      string   `json:"open_ask,omitempty"`

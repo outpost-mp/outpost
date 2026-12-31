@@ -1038,11 +1038,11 @@ func (c *Controller) beginAnswerLocked(ch *Chat, alts []ChatAlt, ver int) {
 					sc.known, sc.own = pj.ws.knownURL, pj.ws.userURL
 				}
 				asked, own := false, ""
-				if c.mayAskAgain(ch.ID, msg.Text) {
-					if again, said := c.askNodeAgain(capCtx, ch.ID, pref, hist, msg.Text); again != "" {
+				if next := c.askAgain(ch.ID, msg.Text); next != nil {
+					if again, said := c.askNodeAgain(capCtx, ch.ID, pref, hist, msg.Text, next.prompt); again != "" {
 						msg.Text, asked, msg.Calls = again, true, kept.list()
 					} else {
-						msg.Text, own = c.startOwnWords(ch.ID, msg.Text, said)
+						msg.Text, own = next.own(msg.Text, said)
 					}
 				}
 				if errors.Is(ctx.Err(), context.Canceled) {

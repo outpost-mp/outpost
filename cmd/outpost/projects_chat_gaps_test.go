@@ -270,7 +270,7 @@ func TestProjectStateForTheModel(t *testing.T) {
 	}
 	s := c.projectState(p, adminID)
 	for _, want := range []string{"- Title of task_02 (task_02) [done]: Prompt of task_02\n", "- Title of task_25 (task_25) [done, tests failing]: Prompt of task_25\n  result: It is red now.\n",
-		"- Title of task_26 (task_26) [awaiting_approval, waiting on the owner]", "Project files (302):\n", "f299.txt\n… and 2 more\n"} {
+		"- Title of task_26 (task_26) [awaiting_approval, waiting on the owner, the plan that waits is NOT approved and not built]", "Project files (302):\n", "f299.txt\n… and 2 more\n"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("the state lacks %q", want)
 		}
@@ -411,7 +411,7 @@ func TestThreadTranscriptAndState(t *testing.T) {
 	got := c.threadTranscript(p, "", "roof")
 	for _, want := range []string{fmt.Sprintf("Thread \"Look at the roof\" (%s) [waiting on the owner], %d messages.\n(showing the last %d)\n", th.ID, threadReadMsgs+5, threadReadMsgs),
 		"\nProject chat: old 05\n", "\nOwner: typed\n", "\nOutpost: report\n", "\nThread: (could not answer: node lost)\n", "\nThread: It leaks.\n", threadOutsideNote,
-		"\nTasks this thread started:\n- Title of task_2 (task_2) [done]\n- Title of task_1 (task_1) [awaiting_approval, waiting on the owner]\n  result: Fixed.\n"} {
+		"\nTasks this thread started:\n- Title of task_2 (task_2) [done]\n- Title of task_1 (task_1) [awaiting_approval, waiting on the owner, the plan that waits is NOT approved and not built]\n  result: Fixed.\n"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("the transcript lacks %q:\n%s", want, got)
 		}
