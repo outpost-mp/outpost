@@ -180,56 +180,57 @@ type JobRec struct {
 }
 
 type Controller struct {
-	picFail       map[string]map[string]bool // model and llama.cpp build -> nodes where its pictures did not load (model_needs.go); guarded by mu
-	pauseMu       sync.Mutex                 // pausing and resuming a project, and holding its tasks (project_pause.go); taken before mu
-	holds         capHolds                   // what paid calls under way may still cost (cap_hold.go)
-	began         time.Time                  // when this run of the controller started (nodesBackWait); set once, before anything reads it
-	vllmUp        vllmUpdates                // newest vLLM version known (controller_vllm.go)
-	nodeGone      [2]time.Duration           // tests only: grace and check interval for watchNodeGone (zero: the defaults)
-	conn          connStore                  // outside MCP servers for chat (connectors.go)
-	mcp           ctlMCP                     // connectors that are a program on a node (controller_mcp.go)
-	sshs          sshStore                   // saved SSH servers (ssh_servers.go)
-	apis          apiStore                   // saved web APIs for chat (http_apis.go)
-	v1State       v1StateStore               // stateful /v1/chat/completions (openai_state.go)
-	mu            sync.Mutex
-	opWake        wakeup                                                                                           // fired when a node reports an operation's state (waitNodeOpState)
-	line          fairLine                                                                                         // everything that waits for a model slot, in turn (fairline.go)
-	embedTurns    turnLock                                                                                         // one batch of texts at a time on each node (embed.go)
-	loanKick      wakeup                                                                                           // fired when a task ended or was deleted: its nodes may get their models back (task_loans.go)
-	askKick       wakeup                                                                                           // fired when a plan was approved, stopped or deleted: tasks may wait for it (project_open_ask_look.go)
-	loanStart     time.Time                                                                                        // when this run of the controller first looked at the loans; zero in most tests
-	nodeWake      wakeup                                                                                           // fired when a node may have become free or ready: a heartbeat or a released slot (acquireNodeWhere, which also looks again by itself every half second)
-	modelShares   shareState                                                                                       // network model folders (model_share.go); its own lock, taken after c.mu
-	inferStub     func(ctx context.Context, nodeID string, spec InferenceSpec) (*InferenceOutput, error)           // tests: stands in for node inference
-	pipelineStub  func(ctx context.Context, id string, ml ModelLoad) error                                         // tests: stands in for loadPipeline in loadWithPrefs
-	loadStub      func(ctx context.Context, plan *chatLoadPlan) error                                              // tests: stands in for loading a model on a node (runChatLoad)
-	execStub      func(ctx context.Context, nodeID string, argv []string, inputs []FileEntry) (*ExecOutput, error) // tests: stands in for commands on a node
-	dataDir       string
-	spend         *spendLedger // cloud spending ledger (spend.go); use spendLedger()
-	spendOnce     sync.Once
-	cmp           *compareStore // side-by-side comparisons (compare.go); use compares()
-	tryOnce       sync.Once
-	tryo          *tryoutStore
-	cmpOnce       sync.Once
-	local         *localUsage // local model usage per day (localusage.go); use localUsage()
-	localOnce     sync.Once
-	catShapesKick chan struct{}          // tells catalogShapeLoop that the catalog changed
-	catShapes     map[string]*ModelShape // GGUF headers of catalog models, read from Hugging Face in the background
-	advertise     string
-	advertiseAuto bool          // no --advertise was given: the address is this machine's first one (controller_move.go)
-	listen        string        // address the controller listens on (the built-in node connects to it)
-	localNode     *localNodeMgr // built-in node on this machine (controller_localnode.go)
-	fingerprint   string
-	cert          tls.Certificate
-	caRenewTried  time.Time // the last try to renew a certificate issued by the controller's own authority (controller_ca.go)
-	repinAcks     map[string]string
-	admin         adminRecord
-	users         []*User        // users.json (users.go)
-	auditMu       sync.Mutex     // audit.log
-	auditHeld     []byte         // audit entries the disk did not take yet (users.go)
-	auditDropped  int            // how many more there were than fit in auditHeld
-	setupAllow    []netip.Prefix // nil = private/LAN addresses only
-	setupMu       sync.Mutex     // makes "no password yet" + "set it" one step
+	picFail        map[string]map[string]bool // model and llama.cpp build -> nodes where its pictures did not load (model_needs.go); guarded by mu
+	pauseMu        sync.Mutex                 // pausing and resuming a project, and holding its tasks (project_pause.go); taken before mu
+	stoppedAtStart []*Task                    // waiting for Resume since this start; written by loadTasks, told by noticeAtStart
+	holds          capHolds                   // what paid calls under way may still cost (cap_hold.go)
+	began          time.Time                  // when this run of the controller started (nodesBackWait); set once, before anything reads it
+	vllmUp         vllmUpdates                // newest vLLM version known (controller_vllm.go)
+	nodeGone       [2]time.Duration           // tests only: grace and check interval for watchNodeGone (zero: the defaults)
+	conn           connStore                  // outside MCP servers for chat (connectors.go)
+	mcp            ctlMCP                     // connectors that are a program on a node (controller_mcp.go)
+	sshs           sshStore                   // saved SSH servers (ssh_servers.go)
+	apis           apiStore                   // saved web APIs for chat (http_apis.go)
+	v1State        v1StateStore               // stateful /v1/chat/completions (openai_state.go)
+	mu             sync.Mutex
+	opWake         wakeup                                                                                           // fired when a node reports an operation's state (waitNodeOpState)
+	line           fairLine                                                                                         // everything that waits for a model slot, in turn (fairline.go)
+	embedTurns     turnLock                                                                                         // one batch of texts at a time on each node (embed.go)
+	loanKick       wakeup                                                                                           // fired when a task ended or was deleted: its nodes may get their models back (task_loans.go)
+	askKick        wakeup                                                                                           // fired when a plan was approved, stopped or deleted: tasks may wait for it (project_open_ask_look.go)
+	loanStart      time.Time                                                                                        // when this run of the controller first looked at the loans; zero in most tests
+	nodeWake       wakeup                                                                                           // fired when a node may have become free or ready: a heartbeat or a released slot (acquireNodeWhere, which also looks again by itself every half second)
+	modelShares    shareState                                                                                       // network model folders (model_share.go); its own lock, taken after c.mu
+	inferStub      func(ctx context.Context, nodeID string, spec InferenceSpec) (*InferenceOutput, error)           // tests: stands in for node inference
+	pipelineStub   func(ctx context.Context, id string, ml ModelLoad) error                                         // tests: stands in for loadPipeline in loadWithPrefs
+	loadStub       func(ctx context.Context, plan *chatLoadPlan) error                                              // tests: stands in for loading a model on a node (runChatLoad)
+	execStub       func(ctx context.Context, nodeID string, argv []string, inputs []FileEntry) (*ExecOutput, error) // tests: stands in for commands on a node
+	dataDir        string
+	spend          *spendLedger // cloud spending ledger (spend.go); use spendLedger()
+	spendOnce      sync.Once
+	cmp            *compareStore // side-by-side comparisons (compare.go); use compares()
+	tryOnce        sync.Once
+	tryo           *tryoutStore
+	cmpOnce        sync.Once
+	local          *localUsage // local model usage per day (localusage.go); use localUsage()
+	localOnce      sync.Once
+	catShapesKick  chan struct{}          // tells catalogShapeLoop that the catalog changed
+	catShapes      map[string]*ModelShape // GGUF headers of catalog models, read from Hugging Face in the background
+	advertise      string
+	advertiseAuto  bool          // no --advertise was given: the address is this machine's first one (controller_move.go)
+	listen         string        // address the controller listens on (the built-in node connects to it)
+	localNode      *localNodeMgr // built-in node on this machine (controller_localnode.go)
+	fingerprint    string
+	cert           tls.Certificate
+	caRenewTried   time.Time // the last try to renew a certificate issued by the controller's own authority (controller_ca.go)
+	repinAcks      map[string]string
+	admin          adminRecord
+	users          []*User        // users.json (users.go)
+	auditMu        sync.Mutex     // audit.log
+	auditHeld      []byte         // audit entries the disk did not take yet (users.go)
+	auditDropped   int            // how many more there were than fit in auditHeld
+	setupAllow     []netip.Prefix // nil = private/LAN addresses only
+	setupMu        sync.Mutex     // makes "no password yet" + "set it" one step
 
 	nodes           map[string]*NodeRec
 	lives           map[string]*nodeLive     // per node: what is known about it while the controller runs (nodelive.go)

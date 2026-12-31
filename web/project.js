@@ -834,9 +834,8 @@ function setPjPanel(open) {
   renderProjectPage();
   if (open && !pjWide()) $('pj-panel-close').focus();
 }
-const PJ_W_LIST = { key: 'outpost.pjPanelW', def: 380, min: 280, max: 760 };
-const PJ_W_TASK = { key: 'outpost.pjTaskW', def: 640, frac: 0.6, min: 380, max: 1200 }; // a task or thread in the pane gets most of the room: 60% until the person drags it
-const pjResizer = sideResizer({ wrap: $('pj-wrap'), panel: $('pj-panel'), cssVar: '--pj-panel-w', ...PJ_W_LIST, label: 'Resize the project pane' });
+// The project pane has one width, whether it lists the threads or shows one of them or a task.
+const pjResizer = sideResizer({ wrap: $('pj-wrap'), panel: $('pj-panel'), cssVar: '--pj-panel-w', key: 'outpost.pjPanelW', def: 480, min: 380, max: 1200, label: 'Resize the project pane' });
 
 // ---------- the pane's tabs and a task inside it ----------
 const pjTabNow = () => pjTab;
@@ -857,13 +856,13 @@ function pjPlaceTask() {
   $('chat-wrap').classList.toggle('panel-open', page === 'chat' && (!!paneTask || resOpen));
   $('chat-pane-rs').classList.toggle('hidden', !resOpen);
   $('chat-pane-full').classList.toggle('hidden', resOpen);
-  if (resOpen) { chatPaneResizer.use(PJ_W_TASK); chatPaneResizer.refresh(); chatPaneRender(); }
+  if (resOpen) { chatPaneResizer.refresh(); chatPaneRender(); }
   $('chat-wrap').classList.toggle('pane-task', page === 'chat' && !!paneTask);
   if ((page === 'project' || page === 'chat') && paneTask) {
     if (pjTaskSec.parentElement !== host) host.append(pjTaskSec);
     pjTaskSec.classList.remove('hidden');
     pjTaskSec.classList.add('in-pane');
-    if (page === 'chat') { $('chat-pane-full').href = '#/tasks/' + paneTask + '/full'; chatPaneResizer.use(PJ_W_TASK); chatPaneResizer.refresh(); }
+    if (page === 'chat') { $('chat-pane-full').href = '#/tasks/' + paneTask + '/full'; chatPaneResizer.refresh(); }
   } else if (inPane) {
     pjTaskHome.parent.insertBefore(pjTaskSec, pjTaskHome.next);
     pjTaskSec.classList.remove('in-pane');
@@ -894,7 +893,6 @@ function pjPaneChrome() {
   $('pj-context').classList.toggle('hidden', inSub || pjTabNow() !== 'context');
   ['threads', 'context'].forEach((k) => { const b = $('pj-tab-' + k); b.setAttribute('aria-selected', String(pjTabNow() === k)); b.tabIndex = pjTabNow() === k ? 0 : -1; b.classList.toggle('on', pjTabNow() === k); });
   $('pj-panel').setAttribute('aria-label', inRes ? 'Research' : inChat ? 'Thread' : inTask ? 'Task' : pjTabNow() === 'context' ? 'Context' : 'Threads');
-  pjResizer.use(inSub ? PJ_W_TASK : PJ_W_LIST);
   pjResizer.refresh();
 }
 
@@ -1793,7 +1791,7 @@ function pjCloseAddMenu() { const d = document.querySelector('.pj-addctx'); if (
 $('pj-ctx-file').onchange = async (e) => { const f = e.target.files; try { await pjStashUpload(f); } catch (x) { toast(x.message, 5000); } e.target.value = ''; };
 
 // The task pane of the Chat page: closing it goes back to the chat's own address.
-const chatPaneResizer = sideResizer({ wrap: $('chat-wrap'), panel: $('chat-pane'), cssVar: '--pj-panel-w', ...PJ_W_TASK, label: 'Resize the task pane' });
+const chatPaneResizer = sideResizer({ wrap: $('chat-wrap'), panel: $('chat-pane'), cssVar: '--pj-panel-w', key: 'outpost.pjTaskW', def: 640, frac: 0.6, min: 380, max: 1200, label: 'Resize the task pane' }); // a task gets most of the room: 60% until the person drags it
 $('chat-pane-close').onclick = () => { location.hash = '#/chat/' + pageArg; };
 
 // "11m ago" under a message in a project conversation.

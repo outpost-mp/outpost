@@ -311,6 +311,32 @@ func (c *Controller) threadTaskNeeds(t *Task) {
 	}
 }
 
+// pauseToChat brings a task that stopped to wait for the person, at a cap, for a paid service or after a restart, to
+// the project chat: from its thread, or by itself when no thread started it. No model is asked. t.mu must not be held.
+func (c *Controller) pauseToChat(t *Task) {
+	t.mu.Lock()
+	chat, pid, uid, id, title := t.ChatID, t.ProjectID, t.Owner, t.ID, t.Title
+	t.mu.Unlock()
+	if th := c.getChat(chat); th != nil && th.parentID() != "" {
+		c.threadTaskNeeds(t)
+		return
+	}
+	p := c.getProject(pid)
+	if p == nil {
+		return
+	}
+	if main := p.mainChatFor(uid); c.getChat(main) != nil {
+		c.addReport(main, threadReport{id: id, title: title, needs: true, task: t})
+	}
+}
+
+// tellStopped brings the tasks that this start left waiting for Resume to their project chats.
+func (c *Controller) tellStopped() {
+	for _, t := range c.stoppedAtStart {
+		c.pauseToChat(t)
+	}
+}
+
 // postStatus puts a status list in the project chat without asking a model: nothing has to be thought about, or the
 // model has already had its turns (maxAutoSteps). It waits while the chat is answering.
 func (c *Controller) postStatus(chatID string, items []threadReport) {

@@ -133,7 +133,9 @@ function nodeRow(n, dense) {
     const [st] = nodeStatus(n, f);
     const model = n.lending_to ? `<span class="muted">Lending to ${esc(n.lending_to)}</span>` : !n.online ? `<span class="muted">${n.asleep_since ? asleepWord(n) + ' · since ' + ago(n.asleep_since) : n.last_seen ? 'Offline · seen ' + ago(n.last_seen) : 'Never connected'}</span>`
       : f.loaded ? `<b>${esc(f.loaded)}</b> <span class="muted">· ${esc(st.toLowerCase())}${f.hb && f.hb.engine ? ' · ' + esc(f.hb.engine) + (f.hb.engine_managed ? '' : ', attached') : ''}</span>` : '<span class="muted">No model loaded</span>';
-    const chip = first && first.lvl !== 'info' ? ` ${nvChips({ issues: [first] })}` : '';
+    // Notes of level info stay in the details, except "Old command": only the person at the machine can mend it.
+    const told = first && first.lvl !== 'info' ? first : issues.find((i) => i.short === 'Old command');
+    const chip = told ? ` ${nvChips({ issues: [told] })}` : '';
     const act = n.online ? (fixIssue && fixIssue.lvl !== 'info' ? `<button class="small primary" data-act="${fixIssue.act}" data-id="${n.id}">${esc(fixIssue.fix)}</button>` : `<button class="small nv-chev" data-act="node-detail" data-id="${n.id}" aria-expanded="${open}" aria-controls="node-drawer" aria-label="Details for ${esc(nodeName(n))}" title="Show or hide all details and controls for this node">›</button>`)
       : n.can_wake ? `<button class="small" data-act="wake" data-id="${n.id}">Wake</button>` : `<button class="small nv-chev" data-act="node-detail" data-id="${n.id}" aria-expanded="${open}" aria-controls="node-drawer" aria-label="Details for ${esc(nodeName(n))}" title="Show or hide all details and controls for this node">›</button>`;
     return `<div class="nv-row dn nv-s-${f.worst}${open ? ' open' : ''}" data-act="node-detail" data-id="${n.id}">
@@ -1343,6 +1345,10 @@ function onLoadModelChange(ctx) {
   const vl = !!(m && m.format);
   $('modal-load').classList.toggle('vllm', vl);
   $('load-go').disabled = false;
+  // Said here too, not only by the refusal: this node's llama.cpp may be too old for the model, or for its pictures.
+  const why = m && (((models.fits || {})[m.name] || []).find((f) => f.node_id === loadNodeId) || {}).build_note || '';
+  $('load-build-note').classList.toggle('hidden', !why);
+  $('load-build-note').textContent = !why ? '' : why.startsWith('needs ') ? `This model ${why}. Choose another model or node.` : `This model runs with ${why}.`;
   if (vl && n) {
     // The context of this node's last load is kept only when it was this model: a GGUF model's 128K would stop vLLM from starting.
     const mine = (n.load_prefs || {}).name === m.name, top = m.max_ctx || 131072;
@@ -1409,10 +1415,13 @@ let tpsSeq = 0; // the newest question about a target speed in the Load dialog: 
 const tpsFmt = (v) => v < 10 ? v.toFixed(1) : String(Math.round(v));
 function tpsWire(id, onChange) {
   const r = $(id + '-r'), num = $(id + '-n');
+  // A browser that restores a page fills its fields again and says so with input events: with the dialog shut there is
+  // no node to save for, and the requests went to /api/nodes/null.
+  const shut = () => r.closest('.overlay').classList.contains('hidden');
   let t = null;
   const fire = () => { clearTimeout(t); t = setTimeout(() => onChange(parseFloat(num.value) || 8), 250); };
-  r.oninput = () => { num.value = TPS_STOPS[+r.value]; fire(); };
-  num.oninput = () => { if (!(parseFloat(num.value) > 0)) { clearTimeout(t); return; } tpsSet(id, parseFloat(num.value), true); fire(); }; // emptied to type another number: nothing to save yet
+  r.oninput = () => { if (shut()) return; num.value = TPS_STOPS[+r.value]; fire(); };
+  num.oninput = () => { if (shut()) return; if (!(parseFloat(num.value) > 0)) { clearTimeout(t); return; } tpsSet(id, parseFloat(num.value), true); fire(); }; // emptied to type another number: nothing to save yet
   $(id + '-reset').onclick = () => { tpsSet(id, 8); onChange(8); };
 }
 function tpsSet(id, v, keepBox) {

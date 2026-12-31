@@ -260,6 +260,7 @@ func (c *Controller) noticeLater(mainID string) {
 // noticeAtStart does it for every project chat after a start: the timers did not survive it.
 func (c *Controller) noticeAtStart() {
 	c.resumeWaiting() // here because this is what a start runs for project chats
+	c.tellStopped()   // after it: a report saved before the stop is in the batch again, and is not posted twice
 	_, wait := awayTimes()
 	time.Sleep(wait)
 	for _, ch := range c.allChats() {

@@ -1,6 +1,6 @@
 ---
 title: Fill the model library and check every model
-status: Built (this PR); untested on the real cluster
+status: Built; checked on a real cluster with 11 small models
 size: M
 release: 1.6
 e2e: modellibrary.py
@@ -13,6 +13,8 @@ after every model, so it can be stopped and started again. It uses no Claude.
 node. Outpost otherwise picks these itself, so a new one could not be tried while a listed one was in the library.
 
 Picture and video models are kept in the network folder too: each is put on a node, makes one file, and is removed again; the files
-are saved for a person to look at. A license that must be accepted is never accepted by the script. Untested: real picture models,
-real models of every type, real speeds, macOS voices.
+are saved for a person to look at. A license that must be accepted is never accepted by the script. Untested: real picture models on nodes,
+and models over 20 GB on graphics cards.
+The first 11 models on a real cluster (9 worked, 2 answered too much wrong) led to a separate result, "weak", for a model that runs but
+is not good enough, a speed for every chat model, and picture questions for every model that has a picture file.
 Follow-up idea: a "Check this model" button on the Models page that does the same for one model.

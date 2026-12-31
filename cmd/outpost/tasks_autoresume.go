@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"strings"
 	"time"
 )
@@ -90,16 +91,24 @@ func (c *Controller) autoResumeInterrupted(wait, tick time.Duration) {
 			if !act || !still {
 				continue
 			}
+			said := restartStopped // left for the Resume button, and told in the project chat
 			switch {
 			case off:
-				// the setting is off: leave it for the Resume button
 			case up:
 				c.restartTask(t, status, from, "The controller restarted, so this task resumed automatically; finished subtasks were kept.")
+				continue
 			case node == "":
-				t.logf("warn", "No node came back with a loaded model within %d minutes. Click Resume when one is ready.", int(wait/time.Minute))
+				said = fmt.Sprintf("No node came back with a loaded model within %d minutes. Click Resume when one is ready.", int(wait/time.Minute))
+				t.logf("warn", "%s", said)
 			default:
-				t.logf("warn", "Node %s did not come back with a loaded model within %d minutes. Click Resume when it is ready.", c.nodeLabel(node), int(wait/time.Minute))
+				said = fmt.Sprintf("Node %s did not come back with a loaded model within %d minutes. Click Resume when it is ready.", c.nodeLabel(node), int(wait/time.Minute))
+				t.logf("warn", "%s", said)
 			}
+			t.mu.Lock()
+			t.PausedSaid = said
+			t.saveLocked()
+			t.mu.Unlock()
+			c.pauseToChat(t)
 		}
 		if !waiting {
 			return

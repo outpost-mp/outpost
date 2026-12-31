@@ -56,6 +56,7 @@ a build is pinned in Settings. For those, Outpost says it before anything is dow
 - A node whose llama.cpp cannot load the model at all is not offered it, is not picked for it, and a load is refused
   with the build it needs. The model's rating lists the node with the reason.
 - A node that can load it, but not its pictures, is offered it with "no pictures on this node".
+- The **Load model** dialog says either of these under the chosen model.
 
 If only the picture part fails to load for any other reason, the node loads the model without pictures, says why in
 its details, and shows **no pictures** beside the model. Messages with pictures go to other nodes. A version Outpost

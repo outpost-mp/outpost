@@ -52,7 +52,7 @@ var controllerFieldGuard = map[string]string{
 	"modelUseOnce": gIsLock,
 
 	// Set before the controller serves anyone.
-	"dataDir": gStart, "listen": gStart, "catShapesKick": gStart, "resumeWake": gStart, "safeMode": gStart,
+	"dataDir": gStart, "listen": gStart, "catShapesKick": gStart, "resumeWake": gStart, "safeMode": gStart, "stoppedAtStart": gStart,
 	"setupAllow": gStart, "advertise": gStart, "advertiseAuto": gStart, "rtCache": gStart, "cad": gStart, "gens": gStart, "sealed": gStart, "localNode": gMu, "began": gMu,
 	// Tests only.
 	"nodeGone": gStart, "inferStub": gStart, "loadStub": gStart, "execStub": gStart, "restartHook": gStart,

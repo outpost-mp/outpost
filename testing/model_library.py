@@ -29,6 +29,8 @@ Variables (the first three as in lab_smoke.py):
   OUTPOST_LIBRARY_LOAD_TIMEOUT  seconds for a copy and load, default 7200
   OUTPOST_LIBRARY_TIDY=0     do not wait at the end to delete the last helper models from the nodes; the next start does
   OUTPOST_LAB_FAKE_MODEL=1   the rig's stand-in model: any answer passes
+A result is "works", "weak" (it runs, and at least half of its answers are right, but too few), "fails" (it does not start, or its answers
+are mostly wrong or empty) or "stored" (downloaded only). A weak or failing model was tried on a second node where one could be used.
 Exit code 0 when every model of the list has a result and none failed.
 """
 import base64
@@ -60,6 +62,10 @@ class Failed(Exception):
     """The model gave a clear bad result."""
 
 
+class Weak(Failed):
+    """It runs and answers, and at least half of the answers are right, but not enough of them."""
+
+
 class NotNow(Exception):
     """The model could not be tried: no result is kept, and it is tried again later."""
 
@@ -86,6 +92,7 @@ TRANSLATE = [
     ("Italian", "The book is on the table.", [["libro"], ["tavolo", "tavola"]]),
     ("Portuguese", "My brother lives in Lisbon.", [["irmão"], ["lisboa"]]),
 ]
+SPEED_ASK = "Write about 120 words about how bread is made."
 CODE_ASK = ("Write a Python function `merge_ranges(ranges)` that takes a list of (start, end) integer pairs in any order and returns a "
             "sorted list of tuples in which ranges that overlap or touch at an endpoint are merged. (1, 3) and (3, 5) become (1, 5). "
             "Do not change the input. Answer with one Python code block and nothing else.")
@@ -273,9 +280,9 @@ def table(todo, done, now=(), stored=0):
         r = done.get(m["name"]) or {"result": "waiting"}
         cells = [m["name"], m["type"], m.get("gb"), r["result"], r.get("node"), r.get("tps"), r.get("expected_tps"), r.get("load_s"), r.get("detail")]
         rows.append("| " + " | ".join("" if c is None else str(c).replace("|", "/").replace("\n", " ")[:300] for c in cells) + " |")
-    n = {k: sum((done.get(m["name"]) or {}).get("result") == k for m in todo) for k in ("works", "fails", "stored")}
-    return (f"# Model library check\n\n**{stored} of {len(todo)} downloaded.** {n['works']} work, {n['fails']} fail, {n['stored']} stored without a "
-            f"check, {len(todo) - sum(n.values())} waiting. Updated {time.strftime('%Y-%m-%d %H:%M')}.\n\n"
+    n = {k: sum((done.get(m["name"]) or {}).get("result") == k for m in todo) for k in ("works", "weak", "fails", "stored")}
+    return (f"# Model library check\n\n**{stored} of {len(todo)} downloaded.** {n['works']} work, {n['weak']} run but answer weakly, {n['fails']} fail, "
+            f"{n['stored']} stored without a check, {len(todo) - sum(n.values())} waiting. Updated {time.strftime('%Y-%m-%d %H:%M')}.\n\n"
             + "".join(f"- {line}\n" for line in now or ["Nothing is running now."]) + "\n" + "\n".join(rows) + "\n")
 
 
@@ -507,29 +514,47 @@ class Library:
                 wrong.append(f"{i}: {text.strip()[-60:]!r}" if text.strip() else f"{i}: no answer")
         detail = f"{right} of {len(asks)} right" + (" (wrong: " + "; ".join(wrong) + ")" if wrong else "")
         if right < need:
-            raise Failed(detail)
+            raise (Weak if 2 * right >= len(asks) else Failed)(detail)
         return detail, sorted(speeds)[len(speeds) // 2] if speeds else 0
 
     def try_model(self, m, node, **body):
         return self.ok("POST", f"/api/models/{quote(m['name'])}/try", {"node": node["id"], **body}, timeout=self.load_timeout)
 
-    def check_loaded(self, m):
+    def check_loaded(self, m, sees=False):
+        """Every check of its type, also after a weak one, so that one run tells all there is to know: (details, speed)."""
         name, kind = m["name"], m["type"]
         if kind == "Translation":
-            return self.quiz(name, [(f"Translate into {lang}. Answer with the translation only.\n\n{text}",
-                                     lambda t, w=words: all(has(t, *any_of) for any_of in w)) for lang, text, words in TRANSLATE], 4)
-        detail, tps = self.quiz(name, [(q, lambda t, w=w: has(t, *w)) for q, w in CHAT], 4)
+            asks = [(f"Translate into {lang}. Answer with the translation only.\n\n{text}",
+                     lambda t, w=words: all(has(t, *any_of) for any_of in w)) for lang, text, words in TRANSLATE]
+        else:
+            asks = [(q, lambda t, w=w: has(t, *w)) for q, w in CHAT]
+        checks = [("", lambda: self.quiz(name, asks, 4)[0])]
         if kind == "Code":
-            detail += "; " + self.check_code(name)
-        if kind == "Vision" or m.get("mmproj"):
-            see, _ = self.quiz(name, [([{"type": "text", "text": q}, {"type": "image_url", "image_url": {"url": "data:image/png;base64," + base64.b64encode(p).decode()}}],
-                                       lambda t, w=w: has(t, *w)) for p, q, w in test_pictures()], 3 if kind == "Vision" else 2)
-            detail += "; pictures " + see
-        return detail, tps
+            checks += [("", lambda: self.check_code(name)), ("", lambda: self.check_tool(name))]
+        if kind == "Vision" or sees or m.get("mmproj"):
+            pics = [([{"type": "text", "text": q}, {"type": "image_url", "image_url": {"url": "data:image/png;base64," + base64.b64encode(p).decode()}}],
+                     lambda t, w=w: has(t, *w)) for p, q, w in test_pictures()]
+            checks.append(("pictures ", lambda: self.quiz(name, pics, 3 if kind == "Vision" else 2)[0]))
+        said, weak = [], False
+        for label, check in checks:
+            try:
+                said.append(label + check())
+            except Weak as e:
+                weak = True
+                said.append(f"{label}{e}")
+            except Failed as e:
+                raise Failed("; ".join([*said, f"{label}{e}"])) from None
+        # The answers above are a word or two, too short for a speed.
+        tps = self.ask(name, SPEED_ASK, 200)[2]
+        if weak:
+            raise Weak("; ".join(said) + (f"; {tps:.1f} tok/s" if tps else ""))
+        return "; ".join(said), tps
 
     def check_code(self, name):
         text, _, _ = self.ask(name, CODE_ASK)
-        ran = self.run_code(code_of(text) + CODE_TEST)
+        return self.run_code(code_of(text) + CODE_TEST)
+
+    def check_tool(self, name):
         _, msg, _ = self.ask(name, "What is the weather in Oslo right now? Use the tool.", tools=[TOOL])
         calls = msg.get("tool_calls") or []
         try:
@@ -537,8 +562,8 @@ class Library:
         except (IndexError, KeyError, TypeError, ValueError):
             good = False
         if not good and not FAKE:
-            raise Failed(f"no proper tool call: {str(calls or msg.get('content'))[:200]}")
-        return ran + ", tool call right"
+            raise (Weak if calls or msg.get("content") else Failed)(f"no proper tool call: {str(calls or msg.get('content'))[:200]}")
+        return "tool call right"
 
     def run_code(self, code):
         """Runs the model's function with its tests as a command on a node that allows commands, inside that node's
@@ -557,7 +582,7 @@ class Library:
                     return "function passes its tests"
                 if out.get("exit_code") in (None, 126, 127):  # the command itself did not run
                     return f"function not run on {n['name']} ({str(j.get('error') or out.get('stderr_tail') or 'no output')[:120]})"
-                raise Failed("its function is wrong: " + ((out.get("stderr_tail") or "").strip().splitlines() or ["no output"])[-1][:200])
+                raise Weak("its function is wrong: " + ((out.get("stderr_tail") or "").strip().splitlines() or ["no output"])[-1][:200])
             time.sleep(POLL)
         raise NotNow("the test of its function did not end within 3 minutes")
 
@@ -567,21 +592,21 @@ class Library:
             errs = [word_errors(line, self.try_model(m, node, audio=base64.b64encode(wav).decode())["text"]) for line, wav in clips]
             worst = sum(errs) / len(errs)
             detail = f"{100 * worst:.0f}% of the words wrong"
-            good = worst <= 0.1
+            good, half = worst <= 0.1, worst <= 0.5
         elif m["type"] == "Decision":
             right = 0
             for state, ask, options, want in DECIDE:
                 r = self.try_model(m, node, state=state, instructions=ask, options=[{"key": o} for o in options])
                 right += r.get("choice") == want
-            detail, good = f"{right} of {len(DECIDE)} right", right >= 9
+            detail, good, half = f"{right} of {len(DECIDE)} right", right >= 9, right >= 7  # guessing gets about 5
         else:
             docs, right = [d for _, d in SEARCH], 0
             for i, (q, _) in enumerate(SEARCH):
                 s = self.try_model(m, node, query=q, docs=docs)["scores"]
                 right += len(s) == len(docs) and max(range(len(s)), key=s.__getitem__) == i
-            detail, good = f"the right text came first in {right} of {len(SEARCH)}", right >= 9
+            detail, good, half = f"the right text came first in {right} of {len(SEARCH)}", right >= 9, right >= 5
         if not good and not FAKE:
-            raise Failed(detail)
+            raise (Weak if half else Failed)(detail)
         return detail
 
     def check_picture(self, m, view, node):
@@ -654,7 +679,7 @@ class Library:
                     except lab_bench.Failed as e:
                         raise Failed(str(e)) from None
                     self.wait_ready(node, name)
-                out["detail"], tps = self.check_loaded(m)
+                out["detail"], tps = self.check_loaded(m, bool(rec.get("vision")))
                 out["tps"] = round(tps, 1) or None
                 if tps and fit.get("tps") and not 0.5 <= tps / fit["tps"] <= 2:
                     out["detail"] += f"; speed is far from the {fit['tps']:.1f} tok/s Outpost expected"
@@ -753,13 +778,13 @@ class Library:
                     except Failed as e:
                         # One bad node must not condemn a model: a second node is asked before it counts as failing.
                         held = self.held.setdefault(m["name"], {})
-                        held[node["id"]] = f"{node['name']}: {e}"
+                        held[node["id"]] = (f"{node['name']}: {e}", isinstance(e, Weak))
                         # Nor must an old llama.cpp: only failures on the newest build in the cluster count towards the two.
                         self.counted[m["name"]] = self.counted.get(m["name"], 0) + (build_number(node) >= self.newest)
                         if self.counted[m["name"]] < 2 and any(f.get("online") and f.get("fit") != "no" and f["node_id"] not in held for f in rec["fits"]):
                             self.lab.say("warn", f"{m['name']} failed on {node['name']} ({e}); it is tried on another node too")
                         else:
-                            self.record(m, "fails", node=node["name"], detail=" / ".join(held.values()))
+                            self.record(m, "weak" if any(w for _, w in held.values()) else "fails", node=node["name"], detail=" / ".join(t for t, _ in held.values()))
                     since = time.time()
                     if len(self.lab.failures) > before:
                         self.lab.say("FAIL", "stopping: a node was not put back as it was")

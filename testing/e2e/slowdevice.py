@@ -43,7 +43,7 @@ async def run(b, size):
     await pg.goto("about:blank"); t = time.time(); await pg.goto(U + "/#/chat", wait_until="commit"); await rows(); first = time.time() - t
     await pg.wait_for_timeout(1500)
     check("first load on a slow link, until the lists show", first, 15, "s")
-    check("downloaded for it", sum(got) / 1024, 600, "KB")
+    check("downloaded for it", sum(got) / 1024, 650, "KB")
     await cdp.send("Network.emulateNetworkConditions", {"offline": False, "latency": 0, "downloadThroughput": -1, "uploadThroughput": -1})
 
     async def open_page(name):

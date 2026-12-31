@@ -67,6 +67,9 @@ func loadStatic(fsys fs.FS) map[string]*staticFile {
 		if err != nil {
 			return nil
 		}
+		if p == "index.html" { // the page learns which version its files are from (app.js versionWatch)
+			b = bytes.Replace(b, []byte("OUTPOST_VERSION"), []byte(Version), 1)
+		}
 		sum := sha256.Sum256(b)
 		f := &staticFile{body: b, etag: `"` + hex.EncodeToString(sum[:8]) + `"`}
 		f.ctype = mime.TypeByExtension(path.Ext(p))
