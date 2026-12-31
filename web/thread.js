@@ -324,6 +324,7 @@ function msgItem(t, m, liveQuestions, livePlan) {
     const btn = canEditMsg(t, m) ? `<button class="msg-tool" data-act="task-msg-edit" data-msg="${esc(m.id)}" title="Edit message" aria-label="Edit message">${PENCIL}</button>` : '';
     return { key, cls: 'from-user', html: `<div class="bubble-row">${btn}<div class="bubble">${m.quotes ? quotedRequest(m) : tag + mdTyped(m.text)}${pics}${edited}</div></div>` };
   }
+  if (m.ci_more && t.ci_stopped === m.ci_more && t.status === 'done') return { key, cls: 'event-row', html: `<span>${esc(m.text)}</span><div class="event-acts"><button class="small" data-act="task-ci-more">Try again</button><button type="button" class="link-btn" data-act="task-ci-limit" data-project="${esc(t.project_id)}">Change the limit…</button></div>` };
   if (m.role === 'event' || m.kind === 'event') return { key, cls: 'event-row' + (/but the push failed|^Pull request: (?!https?:)/.test(m.text || '') ? ' event-bad' : ''), html: `<span>${esc(m.text)}</span>` };
   switch (m.kind) {
     case 'questions': return { key, cls: 'card-row', html: questionsCard(m, liveQuestions) };
@@ -1191,6 +1192,8 @@ async function taskAction(act, el) {
       case 'task-local': await post(`/api/tasks/${id}/resume`, { planner: $('ta-local').value }); toast('Continuing with the local planner'); break;
       case 'task-start-now': await post(`/api/tasks/${id}/start-now`); toast('Starting'); break;
       case 'task-resume': await post(`/api/tasks/${id}/resume`); toast('Trying again'); break;
+      case 'task-ci-more': await post(`/api/tasks/${id}/ci-more`); toast('Trying again'); break;
+      case 'task-ci-limit': openPjSettings(el.dataset.project, '', 'checks'); break;
       case 'task-delete': if (!await askConfirm('Delete this task, its conversation and its files?')) return; await api(`/api/tasks/${id}`, { method: 'DELETE' }); Drafts.clear('task:' + id); Drafts.clearPrefix('ans:' + id + ':'); fbTaskGone(id); location.hash = '#/chat'; refresh(); return;
       case 'task-activity': if (taskDetail) { renderActivity(taskDetail); openModal('modal-activity'); $('tv-events').scrollTop = $('tv-events').scrollHeight; } return;
       case 'show-changes': showChanges(parseInt(el.dataset.round, 10)); return;

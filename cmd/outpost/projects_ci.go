@@ -16,6 +16,8 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -64,6 +66,7 @@ func githubLimit(status int, h http.Header, body []byte) (time.Duration, bool) {
 type ciFailure struct {
 	Name string
 	Text string
+	Run  int64 // the GitHub Actions run it belongs to, 0 for a check that cannot be run again from here
 }
 
 type ciResult struct {
@@ -123,7 +126,8 @@ func ciChecks(ctx context.Context, repo, token, sha string) (ciResult, error) {
 			App        struct {
 				Slug string `json:"slug"`
 			} `json:"app"`
-			Output struct {
+			DetailsURL string `json:"details_url"`
+			Output     struct {
 				Title   string `json:"title"`
 				Summary string `json:"summary"`
 				Text    string `json:"text"`
@@ -188,14 +192,14 @@ func ciChecks(ctx context.Context, repo, token, sha string) (ciResult, error) {
 		case "cancelled", "stale":
 			res.Ended = append(res.Ended, r.Name)
 		case "failure", "timed_out", "startup_failure", "action_required":
-			text := ""
+			text, run := "", int64(0)
 			if r.App.Slug == "github-actions" {
-				text = ciJobLog(ctx, repo, token, r.ID)
+				text, run = ciJobLog(ctx, repo, token, r.ID), actionsRunID(r.DetailsURL)
 			}
 			if text == "" {
 				text = strings.TrimSpace(r.Output.Title + "\n" + r.Output.Summary + "\n" + r.Output.Text)
 			}
-			res.Failed = append(res.Failed, ciFailure{Name: r.Name, Text: text})
+			res.Failed = append(res.Failed, ciFailure{Name: r.Name, Text: text, Run: run})
 		}
 	}
 	for _, s := range st.Statuses {
@@ -249,7 +253,7 @@ func ciActions(ctx context.Context, repo, token, sha string, res *ciResult) (int
 			before := len(res.Failed)
 			for _, j := range jobs.Jobs {
 				if j.Conclusion == "failure" || j.Conclusion == "timed_out" {
-					res.Failed = append(res.Failed, ciFailure{Name: j.Name, Text: ciJobLog(ctx, repo, token, j.ID)})
+					res.Failed = append(res.Failed, ciFailure{Name: j.Name, Text: ciJobLog(ctx, repo, token, j.ID), Run: r.ID})
 				}
 			}
 			if len(res.Failed) == before { // no job to name: the run itself failed (a broken workflow file, say)
@@ -258,6 +262,54 @@ func ciActions(ctx context.Context, repo, token, sha string, res *ciResult) (int
 		}
 	}
 	return len(list.Runs), nil
+}
+
+var actionsRunRe = regexp.MustCompile(`/actions/runs/(\d+)`)
+
+// actionsRunID is the run named by a check run's address, or 0.
+func actionsRunID(address string) int64 {
+	m := actionsRunRe.FindStringSubmatch(address)
+	if m == nil {
+		return 0
+	}
+	n, _ := strconv.ParseInt(m[1], 10, 64)
+	return n
+}
+
+// ciRuns are the runs to start again so that every failed check runs again, or nil when one of them cannot.
+func ciRuns(f []ciFailure) []int64 {
+	var runs []int64
+	for _, x := range f {
+		if x.Run == 0 {
+			return nil
+		}
+		if !slices.Contains(runs, x.Run) {
+			runs = append(runs, x.Run)
+		}
+	}
+	return runs
+}
+
+// ciRerun asks GitHub to run the failed jobs of these runs again. Other hosts are not asked.
+func (c *Controller) ciRerun(ctx context.Context, p *Project, runs []int64) error {
+	h, err := c.host(ctx, p)
+	if err != nil {
+		return err
+	}
+	gh, ok := h.(githubHost)
+	if !ok || len(runs) == 0 {
+		return errors.New("these checks cannot be run again from here")
+	}
+	for _, run := range runs {
+		status, _, err := gh.api(ctx, "POST", fmt.Sprintf("/actions/runs/%d/rerun-failed-jobs", run), nil, nil)
+		if status == 401 || status == 403 || status == 404 {
+			return errors.New("the token may not run checks again (it needs Actions read and write)")
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // ciJobLog returns the end of a GitHub Actions job's log, or "" when it cannot be read.
@@ -429,7 +481,7 @@ func (c *Controller) watchCIFrom(t *Task, p *Project, sha string, round int, sta
 			continue
 		default:
 			names, text := ciOutput(res.Failed)
-			c.ciFailed(t, p, sha, round, names, text, note)
+			c.ciFailed(t, p, sha, round, names, text, ciRuns(res.Failed), note)
 			return
 		}
 		if time.Since(start) > ciDeadline {
@@ -448,7 +500,7 @@ func (c *Controller) watchCIFrom(t *Task, p *Project, sha string, round int, sta
 // ciFailed counts the attempt and starts the fix, or says the cap was reached. Reading the checks took a while: when the
 // task moved on meanwhile (a follow-up, a Retry), nothing happens, because starting the fix would end that run. actMu
 // keeps such an action of a person from coming in between the look and the start.
-func (c *Controller) ciFailed(t *Task, p *Project, sha string, round int, names, text string, note func(string, string, ...any)) {
+func (c *Controller) ciFailed(t *Task, p *Project, sha string, round int, names, text string, runs []int64, note func(string, string, ...any)) {
 	limit := p.ciLimit()
 	t.actMu.Lock()
 	defer t.actMu.Unlock()
@@ -470,14 +522,15 @@ func (c *Controller) ciFailed(t *Task, p *Project, sha string, round int, names,
 	}
 	if n < limit {
 		t.ciPending = &ciPending{p: p, sha: sha, round: round}
+		t.CIStopped = ""
 	}
 	t.mu.Unlock()
 	if n >= limit {
-		note("warn", "CI still fails (%s) after %d fix attempts; stopped. The pull request needs a look. Send a follow-up to try again, or change CI fix attempts in the project's settings.", names, n)
+		c.ciGaveUp(t, round, sha, fmt.Sprintf("CI still fails (%s) after %d fix attempts; stopped. The pull request needs a look.", names, n))
 		return
 	}
 	note("warn", "CI failed: %s. Fix attempt %d of %d.", names, n+1, limit)
-	c.startTask(t, func(ctx context.Context, t *Task) { c.ciFixRun(ctx, t, p, sha, round, names, text, n, limit) })
+	c.startTask(t, func(ctx context.Context, t *Task) { c.ciFixRun(ctx, t, p, sha, round, names, text, n, limit, runs) })
 }
 
 // ciPending is a CI fix that was started and has not changed a file yet.
@@ -499,21 +552,63 @@ func (c *Controller) dropPendingCIFix(t *Task) bool {
 	t.CIFixRun, t.CIFixes = 0, max(t.CIFixes-1, 0)
 	t.Status = "done"
 	t.saveLocked()
+	c.rewatchCI(t, f.p, f.sha, f.round, 0)
+	return true
+}
+
+// rewatchCI watches a commit again after an attempt that left it as it was, after wait.
+func (c *Controller) rewatchCI(t *Task, p *Project, sha string, round int, wait time.Duration) {
 	go func() {
 		// The watch that started the fix may still be ending, and would take the new one's note with it.
 		for end := time.Now().Add(time.Minute); time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
-			if v, _ := ciWatching.Load(t.ID); v != f.sha {
+			if v, _ := ciWatching.Load(t.ID); v != sha {
 				break
 			}
 		}
-		c.watchCI(t, f.p, f.sha, f.round)
+		time.Sleep(wait)
+		c.watchCI(t, p, sha, round)
 	}()
-	return true
+}
+
+// ciGaveUp says that the fixing has stopped, with the button that starts it again (handleCIMore).
+func (c *Controller) ciGaveUp(t *Task, round int, sha, msg string) {
+	t.mu.Lock()
+	if t.Round == round {
+		t.CIStopped = sha
+		t.saveLocked()
+	}
+	t.mu.Unlock()
+	t.logf("warn", "%s", msg)
+	t.addMsg(TaskMessage{Role: "event", Kind: "event", Text: msg, CIMore: sha})
+}
+
+// handleCIMore: POST /api/tasks/{id}/ci-more gives a task whose fixing stopped a fresh set of attempts.
+func (c *Controller) handleCIMore(w http.ResponseWriter, r *http.Request) {
+	t := c.getTask(r.PathValue("id"))
+	if t == nil {
+		writeJSON(w, 404, map[string]string{"error": msgNotFound})
+		return
+	}
+	p := c.getProject(t.ProjectID)
+	idle := t.idle()
+	t.mu.Lock()
+	sha, round := t.CIStopped, t.Round
+	if p == nil || sha == "" || !idle || t.CIRound != round {
+		t.mu.Unlock()
+		writeJSON(w, 409, map[string]string{"error": "there is no stopped CI fix to go on with: the task has moved on"})
+		return
+	}
+	t.CIStopped, t.CIFixes = "", 0
+	t.saveLocked()
+	t.mu.Unlock()
+	t.addMsg(TaskMessage{Role: "event", Kind: "event", Text: "CI: trying again with a fresh set of fix attempts."})
+	c.rewatchCI(t, p, sha, round, 0)
+	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 
 // ciFixRun is one fix attempt: it takes the project's slot, checks that the branch is still at the
 // commit CI judged, runs a fix with the CI output, re-runs the tests and pushes.
-func (c *Controller) ciFixRun(ctx context.Context, t *Task, p *Project, sha string, round int, names, text string, attempt, limit int) {
+func (c *Controller) ciFixRun(ctx context.Context, t *Task, p *Project, sha string, round int, names, text string, attempt, limit int, runs []int64) {
 	slot := c.taskSlot(t)
 	if slot == nil {
 		return // the project was deleted
@@ -530,7 +625,7 @@ func (c *Controller) ciFixRun(ctx context.Context, t *Task, p *Project, sha stri
 	if c.holdForProject(t) {
 		return
 	}
-	done := func(msg string) {
+	finish := func() {
 		t.mu.Lock()
 		if t.Round == round { // a newer round has its own status
 			now := time.Now()
@@ -538,8 +633,16 @@ func (c *Controller) ciFixRun(ctx context.Context, t *Task, p *Project, sha stri
 			t.saveLocked()
 		}
 		t.mu.Unlock()
+	}
+	done := func(msg string) {
+		finish()
 		t.logf("warn", "%s", msg)
 		t.addMsg(TaskMessage{Role: "event", Kind: "event", Text: msg})
+	}
+	// stopped is done for an attempt that fixed nothing: the person can have it tried again.
+	stopped := func(msg string) {
+		finish()
+		c.ciGaveUp(t, round, sha, msg)
 	}
 	t.mu.Lock()
 	cur, plan := t.Round, t.Plan
@@ -573,12 +676,20 @@ func (c *Controller) ciFixRun(ctx context.Context, t *Task, p *Project, sha stri
 	}
 	if err != nil {
 		t.actEnd("bad", "CI fix failed: "+firstLine(err.Error(), 120))
-		done("CI fix failed: " + firstLine(err.Error(), 200))
+		stopped("CI fix failed: " + firstLine(err.Error(), 200))
 		return
 	}
 	if len(changed) == 0 {
 		t.actEnd("bad", "CI fix: the planner proposed no change")
-		done("CI fix: the planner proposed no change, so nothing was pushed.")
+		// A check can fail at random: run it again, which used this attempt.
+		if err := c.ciRerun(ctx, p, runs); err != nil {
+			if ctx.Err() == nil {
+				stopped(fmt.Sprintf("CI fix: the planner proposed no change, so nothing was pushed, and the checks were not run again: %v.", err))
+			}
+			return
+		}
+		done("CI fix: the planner proposed no change, so the failed checks are running again.")
+		c.rewatchCI(t, p, sha, round, ciPoll)
 		return
 	}
 	t.mu.Lock()

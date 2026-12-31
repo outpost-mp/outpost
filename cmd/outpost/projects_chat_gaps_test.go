@@ -992,7 +992,7 @@ func TestCIFailuresFromEverywhere(t *testing.T) {
 	if f := res.Failed[0]; f.Name != "tests" || !strings.HasSuffix(f.Text, "the real error ***") || len(f.Text) > ciLogTail {
 		t.Errorf("the log of %s ends in %q", f.Name, f.Text[max(0, len(f.Text)-40):])
 	}
-	if res.Failed[1] != (ciFailure{"bot", "T\nS\nX"}) || res.Failed[2] != (ciFailure{"ci/a", "broke"}) {
+	if res.Failed[1] != (ciFailure{Name: "bot", Text: "T\nS\nX"}) || res.Failed[2] != (ciFailure{Name: "ci/a", Text: "broke"}) {
 		t.Errorf("the others are %+v", res.Failed[1:])
 	}
 	if h := hdr.Load(); h != "Bearer tok-sekret outpost/"+Version {
@@ -1007,7 +1007,7 @@ func TestCIFailuresFromEverywhere(t *testing.T) {
 			t.Errorf("HTTP %d gave %v", tc.code, err)
 		}
 	}
-	names, text := ciOutput([]ciFailure{{"a", strings.Repeat("x", 6000)}, {"b", "y" + strings.Repeat("z", 6000)}, {"c", "short"}})
+	names, text := ciOutput([]ciFailure{{Name: "a", Text: strings.Repeat("x", 6000)}, {Name: "b", Text: "y" + strings.Repeat("z", 6000)}, {Name: "c", Text: "short"}})
 	if names != "a, b, c" || !strings.HasPrefix(text, "…") || !strings.HasSuffix(text, "=== Failing check: c ===\nshort\n\n") || len(text) != 12000+len("…") || strings.Contains(text, "y") {
 		t.Errorf("the output is %d bytes for %s", len(text), names)
 	}
