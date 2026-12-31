@@ -544,7 +544,10 @@ func (c *Controller) applyProjectReq(p *Project, req projectReq) error {
 		p.ClaudeModel = strings.TrimSpace(*req.ClaudeModel)
 	}
 	if req.MonthlyCapUSD != nil {
-		p.MonthlyCapUSD = max(0, *req.MonthlyCapUSD)
+		if *req.MonthlyCapUSD < 0 {
+			return errors.New("monthly spending cap cannot be negative")
+		}
+		p.MonthlyCapUSD = *req.MonthlyCapUSD
 	}
 	if req.Review != nil {
 		v := *req.Review
@@ -658,7 +661,7 @@ func (c *Controller) handleCreateProject(w http.ResponseWriter, r *http.Request)
 	}
 	req.byOwner = c.ownerByHand(r, p)
 	if err := c.applyProjectReq(p, req); err != nil {
-		writeJSON(w, 500, map[string]string{"error": err.Error()})
+		writeJSON(w, 400, map[string]string{"error": err.Error()})
 		return
 	}
 	if err := os.MkdirAll(p.dir, 0o700); err != nil {
@@ -816,7 +819,7 @@ func (c *Controller) handleUpdateProject(w http.ResponseWriter, r *http.Request)
 	}
 	req.byOwner = c.ownerByHand(r, p)
 	if err := c.applyProjectReq(p, req); err != nil {
-		writeJSON(w, 500, map[string]string{"error": err.Error()})
+		writeJSON(w, 400, map[string]string{"error": err.Error()})
 		return
 	}
 	p.mu.Lock()

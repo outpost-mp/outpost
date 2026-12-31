@@ -270,7 +270,16 @@ async def late_lists(pg, a, b):
     there = await pg.evaluate(f"pjConvs.some((x) => x.id === '{c}')"); await pg.unroute("**/api/chats?project=*")
     assert not there, "the deleted thread is back in the list"
 
-ALL = (starter, late_task, cards, settings, too_long, new_project, duplicate, remember, pr_draft, member, groups, tryout, plan_after, late_lists, pane_task, pane_parent, moved)
+async def test_negative_cap(pg):
+    """Saving a project with a negative monthly spending cap is refused."""
+    await project(pg, "Negative Cap Test")
+    await pg.click('[data-act="pj-settings"]')
+    await pg.fill('#pj-set-cap', '-1')
+    await pg.click('[data-act="pj-save"]')
+    await pg.locator('.toast').first.wait_for(state='visible', timeout=3000)
+    assert 'cannot be negative' in await pg.locator('.toast').first.inner_text()
+
+ALL = (starter, late_task, cards, settings, too_long, new_project, duplicate, remember, pr_draft, member, groups, tryout, plan_after, late_lists, pane_task, pane_parent, moved, test_negative_cap)
 
 async def main():
     async with async_playwright() as p:
