@@ -42,19 +42,19 @@ type convo struct {
 	outside          bool // its words may come from outside: they are not quoted
 }
 
-// openHold is why a task waits, and the tasks whose plans it waits for when that is why.
+// openHold is why a task waits, and the tasks whose plans or the question that it waits for.
 type openHold struct {
 	why   string
 	plans []string
+	asked *heldAsk
 }
 
 func (c *Controller) openAsk(p *Project, chatID, title, request string) string {
 	return c.openHoldOf(p, chatID, title, request).why
 }
 
-// openHoldOf says why a task that the conversation chatID is about to start waits for the owner's answer, nothing when
-// it does not. The caller holds no lock.
-func (c *Controller) openHoldOf(p *Project, chatID, title, request string) (hold openHold) {
+// convosOf are the conversation chatID, its project chat and that one's other threads. The caller holds no lock.
+func (c *Controller) convosOf(p *Project, chatID string) (all []convo, mainID, uid string) {
 	read := func(ch *Chat) (v convo, parent, uid string) {
 		ch.mu.Lock()
 		defer ch.mu.Unlock()
@@ -66,10 +66,10 @@ func (c *Controller) openHoldOf(p *Project, chatID, title, request string) (hold
 	}
 	ch := c.getChat(chatID)
 	if ch == nil {
-		return hold
+		return nil, "", ""
 	}
 	self, mainID, uid := read(ch)
-	all := []convo{self}
+	all = []convo{self}
 	if mainID == "" {
 		mainID = chatID
 	} else if m := c.getChat(mainID); m != nil {
@@ -81,6 +81,17 @@ func (c *Controller) openHoldOf(p *Project, chatID, title, request string) (hold
 			all = append(all, v)
 		}
 	}
+	return all, mainID, uid
+}
+
+// openHoldOf says why a task that the conversation chatID is about to start waits for the owner's answer, nothing when
+// it does not. The caller holds no lock.
+func (c *Controller) openHoldOf(p *Project, chatID, title, request string) (hold openHold) {
+	all, mainID, uid := c.convosOf(p, chatID)
+	if len(all) == 0 {
+		return hold
+	}
+	self := all[0]
 	work := workWords(title + "\n" + request)
 	// related: about the same work, as far as words tell. In doubt it is.
 	related := func(id, title, about string) bool {
@@ -130,7 +141,7 @@ func (c *Controller) openHoldOf(p *Project, chatID, title, request string) (hold
 			return sharedWords(wants, workWords(q)) > 0 || v.id == chatID && answers && len(wants) == 0 || related(v.id, v.title, v.about+"\n"+lastQuestion(q))
 		}
 		if !(goAhead && !asked) && !answeredSince(all, l.at, about) {
-			return openHold{why: fmt.Sprintf("you wrote %q, and no question about it was answered by you", clip(oneLine(s), 200))}
+			return openHold{why: fmt.Sprintf("you wrote %q, and no question about it was answered by you", clip(oneLine(s), 200)), asked: &heldAsk{First: s, At: l.at}}
 		}
 		break // the newest such word counts
 	}
@@ -153,9 +164,9 @@ func (c *Controller) openHoldOf(p *Project, chatID, title, request string) (hold
 			switch {
 			case !about || ordered(m):
 			case v.outside || works[v.id].outside:
-				return openHold{why: "a question in one of its threads is not answered yet"}
+				return openHold{why: "a question in one of its threads is not answered yet", asked: &heldAsk{Chat: v.id, Msg: m.ID}}
 			default:
-				return openHold{why: fmt.Sprintf("you have not answered %q yet", q)}
+				return openHold{why: notAnswered(q), asked: &heldAsk{Chat: v.id, Msg: m.ID}}
 			}
 		}
 	}
@@ -179,9 +190,9 @@ func (c *Controller) openHoldOf(p *Project, chatID, title, request string) (hold
 				}
 			}
 		case out:
-			return openHold{why: planWaitsOut}
+			return openHold{why: planWaitsOut, asked: &heldAsk{Task: t.ID, Msg: card.Msg}}
 		default:
-			return openHold{why: fmt.Sprintf("you have not answered %q yet", clip(oneLine(q), statusLineLen))}
+			return openHold{why: notAnswered(clip(oneLine(q), statusLineLen)), asked: &heldAsk{Task: t.ID, Msg: card.Msg}}
 		}
 	}
 	return hold

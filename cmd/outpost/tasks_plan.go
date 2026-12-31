@@ -567,7 +567,7 @@ func joinHolds(hold, owner string, p *Plan) string {
 // something, so the next plan waits for them again. t.mu must be held.
 func (t *Task) planShownLocked() bool {
 	for _, m := range t.Messages {
-		if m.Round == t.Round && m.Kind == "plan" {
+		if m.Round == t.Round && m.Kind == "plan" && !m.Remade {
 			return true
 		}
 	}

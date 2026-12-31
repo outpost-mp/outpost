@@ -51,6 +51,11 @@ type TaskMessage struct {
 	Own   string `json:"own,omitempty"`
 	// Known: the project chat gave this answer for the owner, from what they had said (project_known.go).
 	Known *KnownAnswer `json:"known,omitempty"`
+	// ByHand: answers given at the web UI by the signed-in person, not by a program or through a link.
+	ByHand bool `json:"by_hand,omitempty"`
+	// Remade: a plan that Outpost had made again with the owner's answer, before they said anything about it. It does not
+	// count as one that they saw (planShownLocked).
+	Remade bool `json:"remade,omitempty"`
 	// Quotes: review comments by other people that this request quotes (review_fix.go); Own is the app's line above them.
 	Quotes []reviewQuote `json:"quotes,omitempty"`
 }
@@ -534,7 +539,12 @@ func (c *Controller) handleTaskAnswers(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 409, map[string]string{"error": msgAskChanged})
 		return
 	}
+	byHand := !viaMCP(r.Context()) && !c.viaTokenOnly(r)
 	code, msg := c.answerQuestions(t, req.Answers, req.Note, "", viaMCP(r.Context()))
+	if code == 200 && byHand {
+		t.answeredByHand()
+		c.askKick.fire()
+	}
 	if code != 200 {
 		writeJSON(w, code, map[string]string{"error": msg})
 		return

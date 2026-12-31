@@ -37,15 +37,17 @@ func planWaits(name string, marked bool) string {
 
 // askLook is what openAsk's reason has become.
 type askLook struct {
-	was   string   // the reason that was looked at
-	why   string   // the reason now, "" when nothing is left to wait for
-	plans []string // the plans it still waits for
+	was   string       // the reason that was looked at
+	why   string       // the reason now, "" when nothing is left to wait for
+	plans []string     // the plans it still waits for
+	asked *heldAsk     // the question it still waits for
+	again *TaskMessage // the owner's answer, which the plan has to be made again with
 }
 
 // lookAgain looks at the plans that a task waits for. ok is false when it waits for none. The caller holds no lock.
 func (c *Controller) lookAgain(t *Task) (l askLook, ok bool) {
 	t.mu.Lock()
-	why, plans, created := t.OpenAsk, slices.Clone(t.OpenAskPlans), t.Created
+	why, plans, created, asked := t.OpenAsk, slices.Clone(t.OpenAskPlans), t.Created, t.OpenAskOf
 	title, prompt, pid, owner, first := t.Title, t.Prompt, t.ProjectID, t.Owner, t.Round <= 1
 	t.mu.Unlock()
 	if why == "" || !first { // it holds the first plan only (clickHoldLocked)
@@ -53,6 +55,9 @@ func (c *Controller) lookAgain(t *Task) (l askLook, ok bool) {
 	}
 	l = askLook{was: why}
 	old := false // it may have waited for days: an update of Outpost is no reason to start it
+	if asked != nil || strings.HasPrefix(why, notAnsweredStart) {
+		return c.lookAtAnswer(t, l, asked)
+	}
 	if len(plans) == 0 {
 		if !strings.HasSuffix(why, planWaitsEnd) {
 			return l, false
@@ -154,10 +159,10 @@ func (c *Controller) heldBackSince(t *Task, created time.Time, about string) str
 
 // applyLocked takes the new reason over, and reports whether it did. t.mu is held.
 func (l askLook) applyLocked(t *Task) bool {
-	if t.OpenAsk != l.was {
+	if t.OpenAsk != l.was || l.again != nil { // with an answer to plan with: lookAtHold, once this plan is there
 		return false
 	}
-	t.OpenAsk, t.OpenAskPlans = l.why, l.plans
+	t.OpenAsk, t.OpenAskPlans, t.OpenAskOf = l.why, l.plans, l.asked
 	return true
 }
 
@@ -181,6 +186,10 @@ func (c *Controller) lookAtHold(t *Task) {
 	if l.why == "" {
 		ownerHold = told.holdText(t.repoDir(), plan)
 	}
+	if l.again != nil {
+		c.planWithAnswer(t, plan, l)
+		return
+	}
 	t.mu.Lock()
 	if t.Status != "awaiting_approval" || t.deleted || t.Plan != plan || l.why == l.was && slices.Equal(l.plans, t.OpenAskPlans) || !l.applyLocked(t) {
 		t.mu.Unlock()
@@ -192,7 +201,7 @@ func (c *Controller) lookAtHold(t *Task) {
 	}
 	shown := 0
 	for _, m := range t.Messages {
-		if m.Kind == "plan" && m.Round == t.Round {
+		if m.Kind == "plan" && m.Round == t.Round && !m.Remade {
 			shown++
 		}
 	}
@@ -204,13 +213,13 @@ func (c *Controller) lookAtHold(t *Task) {
 			t.saveLocked()
 		}
 	case !t.FromChat || t.Round != 1 || shown != 1 || wroteSincePlan(t.Messages): // they are at work on this plan themselves
-		t.addMsgLocked(TaskMessage{Role: "event", Kind: "event", Text: "The plan that this waited for was approved. This one starts when you approve it."})
+		t.addMsgLocked(TaskMessage{Role: "event", Kind: "event", Text: "What this waited for is settled. It starts when you approve it."})
 	default:
 		now := time.Now()
 		t.Approved, t.SelfStarted, t.Status = &now, t.Round, "running"
-		t.addMsgLocked(TaskMessage{Role: "event", Kind: "event", Text: "Started on its own: you approved the plan that it waited for. Stop it any time."})
+		t.addMsgLocked(TaskMessage{Role: "event", Kind: "event", Text: "Started on its own: what it waited for is settled (" + l.settled() + "). Stop it any time."})
 		t.mu.Unlock()
-		t.logf("info", "Started on its own: the plan that it waited for was approved.")
+		t.logf("info", "Started on its own: what it waited for is settled.")
 		c.stopReplacedPlans(t)
 		c.startTask(t, c.execTask)
 		return

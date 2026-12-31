@@ -254,8 +254,10 @@ type Task struct {
 	PlanMarked bool `json:"plan_marked,omitempty"`
 	// OpenAsk: why the first plan waits when it was started while the owner owed an answer (project_open_ask.go).
 	// OpenAskPlans are the tasks whose plans it waits for, when that is why (project_open_ask_look.go).
-	OpenAsk      string   `json:"open_ask,omitempty"`
+	OpenAsk string `json:"open_ask,omitempty"`
+	// OpenAskOf is the question instead (project_open_ask_answer.go).
 	OpenAskPlans []string `json:"open_ask_plans,omitempty"`
+	OpenAskOf    *heldAsk `json:"open_ask_of,omitempty"`
 	// ReplacedBy is the task whose newer plan stopped this one (stopReplacedPlans).
 	ReplacedBy string `json:"replaced_by,omitempty"`
 	// Per-node models (tasks_models.go): load a best-fit model on each opted-in
