@@ -402,8 +402,9 @@ continues with whatever it changed. Investigations a plan would run side by side
   does not run in chat, only in agent mode.
 - **`ask_user`** posts a question in the thread with optional buttons. Only that subtask waits;
   other subtasks keep going. A fix round has the whole task waiting. Nobody is asked in a scheduled run, or while Outpost
-  [reviews or merges a pull request by itself](#review-it): the agent decides, and the thread or the log notes the question. If the controller restarts
-  while a question is open, resuming the task starts that step again.
+  [reviews or merges a pull request by itself](#review-it): the agent decides, and the thread or the log notes the question. An open question outlives
+  a restart of the controller: the task waits, and your answer (also a yes to a command) carries it on from where the agent asked, without
+  paying again for what it had worked out. A task that waits only for such an answer does not hold up an update of the controller.
 - **Investigate subtasks.** When a request needs digging first, the planner may add up to two
   subtasks with `kind: investigate`. A worker node reads, searches and runs commands (it cannot
   write files) and posts a short report in the thread; subtasks that depend on it get the report in
@@ -1068,7 +1069,8 @@ itself when the controller returns. Finished subtasks are kept. Work a node was 
 the old controller is cancelled when it reconnects, since nobody is waiting for that result, so
 the resumed task does not queue behind it. If the node does not come back within 10 minutes, the
 task waits for your Resume click. Tasks planned with Claude or OpenRouter, and tasks stopped at the
-spending cap or because Claude was unavailable, always wait for your Resume click so a restart never spends money. Turn automatic
+spending cap or because Claude was unavailable, always wait for your Resume click so a restart never spends money. A task that was waiting for your answer to an agent's
+question goes on when you answer, whatever its planner. Turn automatic
 resuming off under Settings → Tasks → Running tasks.
 
 ### A project's spending cap

@@ -111,6 +111,7 @@ func (c *Controller) resumeCIWatches() {
 		p := c.getProject(t.ProjectID)
 		if w.SHA == "" && w.Base == nil || p == nil || time.Since(w.Since) > ciResumeMaxAge && !p.paused.Load() {
 			dropCIWatch(t, w.key())
+			t.closeKeptOf(keepFix)
 			continue
 		}
 		t.mu.Lock()
@@ -122,6 +123,9 @@ func (c *Controller) resumeCIWatches() {
 				time.Sleep(time.Second)
 			}
 			c.watchFrom(t, p, w)
+			if t.idle() && !p.paused.Load() { // no fix began, so the one before the restart has nothing left to ask
+				t.closeKeptOf(keepFix)
+			}
 		}()
 	}
 }

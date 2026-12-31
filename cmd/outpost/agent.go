@@ -163,6 +163,15 @@ type agentRun struct {
 	Stopped    string // "" when the model finished by itself, else why it was stopped
 	active     time.Duration
 	waited     time.Duration // spent in ask, waiting for the person: free, whichever tool asked
+
+	nudged, warned bool // reminders it has had
+	cuts           int  // steps cut off before they did anything
+	// agent_keep.go. keep names the agent whose question outlives a restart ("" for one whose does not), fix is its fix
+	// round; kept is the question whose conversation is saved, back the one it is on its way back to.
+	keep string
+	fix  int
+	kept string
+	back string
 }
 
 // execute dispatches one tool call and returns the text the model sees.
@@ -707,7 +716,16 @@ func (a *agentRun) ask(ctx context.Context, question string, options []string) (
 		return "", errors.New("question is required")
 	}
 	t := a.t
+	id, answer, answered := a.askedBefore(question)
+	if answered {
+		return answer, nil
+	}
 	if a.c.nobodyWatches(t) {
+		if id != "" {
+			t.mu.Lock()
+			t.closeAskLocked(id)
+			t.mu.Unlock()
+		}
 		// Waiting would hold the task forever: every later run of a schedule would be skipped as "still going", and a
 		// pull request that was to be reviewed or merged would stay as it is.
 		t.logf("info", "%s wanted to ask (%s); nobody is watching this run, so it decides itself.", a.label, firstLine(question, 200))
@@ -723,9 +741,12 @@ func (a *agentRun) ask(ctx context.Context, question string, options []string) (
 	if t.asks == nil {
 		t.asks = map[string]chan string{}
 	}
-	t.addMsgLocked(TaskMessage{Role: "assistant", Kind: "agent_question", Text: question, Pending: true, Subtask: a.subtask,
-		Questions: []Question{{ID: "aq", Question: question, Options: options}}})
-	id := t.Messages[len(t.Messages)-1].ID
+	again := id != ""
+	if !again {
+		t.addMsgLocked(TaskMessage{Role: "assistant", Kind: "agent_question", Text: question, Pending: true, Subtask: a.subtask,
+			Questions: []Question{{ID: "aq", Question: question, Options: options}}})
+		id = t.Messages[len(t.Messages)-1].ID
+	}
 	t.asks[id] = ch
 	if st := t.subtaskIfAny(a.subtask); st != nil {
 		st.Waiting = true
@@ -733,7 +754,10 @@ func (a *agentRun) ask(ctx context.Context, question string, options []string) (
 	t.saveLocked()
 	t.mu.Unlock()
 	t.logf("info", "%s asks: %s", a.label, firstLine(question, 200))
-	if a.c != nil {
+	if !again {
+		a.keepAsk(id, 1)
+	}
+	if a.c != nil && !again { // else it was told before the restart
 		go func() {
 			if !a.c.answerTaskKnown(t) {
 				a.c.threadTaskNeeds(t)
@@ -762,6 +786,9 @@ func (a *agentRun) ask(ctx context.Context, question string, options []string) (
 	defer func() { a.waited += time.Since(since) }()
 	select {
 	case <-ctx.Done():
+		t.mu.Lock()
+		t.dropKeptLocked(id)
+		t.mu.Unlock()
 		return "", errCancelled
 	case ans := <-ch:
 		return ans, nil
@@ -792,18 +819,23 @@ func (t *Task) deliverAnswerFor(msgID, answer string, known *KnownAnswer) error 
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	ch := t.asks[msgID]
-	if ch == nil {
-		return errors.New("nobody is waiting for that answer any more")
-	}
+	ch, open := t.asks[msgID], false
 	for i := range t.Messages {
 		if t.Messages[i].ID == msgID {
-			t.Messages[i].Pending = false
+			open = t.Messages[i].Pending
+			if ch != nil || t.kept[msgID] != nil {
+				t.Messages[i].Pending = false
+			}
 		}
+	}
+	if ch == nil && (!open || t.kept[msgID] == nil) { // kept: the agent takes the answer when it is back (agent_keep.go)
+		return errors.New("nobody is waiting for that answer any more")
 	}
 	delete(t.asks, msgID)
 	t.addMsgLocked(TaskMessage{Role: "user", Kind: "agent_answer", Text: answer, For: msgID, Known: known})
-	ch <- answer
+	if ch != nil {
+		ch <- answer
+	}
 	return nil
 }
 
@@ -952,73 +984,9 @@ func countCapWait(ctx context.Context, since time.Time) {
 func (a *agentRun) loop(ctx context.Context) error {
 	a.msgs = []agentMsg{{Role: "user", Text: a.user}}
 	same, repeated := map[string]int{}, false // calls made since a file last changed
-	nudged, warned, cuts := false, false, 0
-	for {
-		if a.Calls >= a.calls {
-			a.Stopped = fmt.Sprintf("it used all %d tool calls", a.calls)
-			break
-		}
-		if a.active >= a.limit {
-			a.Stopped, a.unfinished = fmt.Sprintf("it ran for %d minutes", int(a.limit.Minutes())), true
-			break
-		}
-		if repeated {
-			a.Stopped = "it kept making the same tool call"
-			break
-		}
-		if compactMsgs(a.msgs, a.budget) {
-			clear(same) // reading a dropped file again is no repeat
-		}
-		if a.subtask == "" {
-			a.t.actBeginQ(fmt.Sprintf("%s: the planner is working out the next step (%d tool calls so far)", a.label, a.Calls), "", true)
-		}
-		start := time.Now()
-		var capped time.Duration
-		resp, err := a.step(context.WithValue(ctx, capWaitKey{}, &capped), llmRequest{System: a.system, Msgs: a.msgs, Tools: a.tools, MaxTokens: a.maxOut, Temperature: 0.2, Label: a.label})
-		a.active += time.Since(start) - capped // paused at a spending cap is waiting for the person too
-		if toolCallParseError(err) {
-			a.parseFails++
-			a.t.logf("warn", "%s: the model's tool call was cut off (%d of %d tries).", a.label, a.parseFails, maxToolParseRetries+1)
-			if a.parseFails > maxToolParseRetries {
-				return fmt.Errorf("%w: %v", errAgentToolParse, err)
-			}
-			a.msgs = append(a.msgs, agentMsg{Role: "user", Text: toolParseNote})
-			continue
-		}
-		if err != nil {
-			if a.Calls == 0 && toolsUnsupported(err) {
-				return errAgentUnsupported
-			}
-			return err
-		}
-		// The tries are per step. Counted over the whole run, the third cut-off call of a long piece of work ended
-		// it, however many good steps lay between, and what the agent had worked out so far was thrown away.
-		a.parseFails = 0
-		a.unfinished = resp.Cut
-		if resp.Cut {
-			a.t.logf("warn", "%s: the answer was cut off: %s.", a.label, cutReason(resp))
-		} else if refused(resp) {
-			a.t.logf("warn", "%s: the model refused to answer (%s).", a.label, resp.StopReason)
-		}
-		if len(resp.Calls) == 0 {
-			// Cut off before it did anything: ending here threw the whole step away.
-			if a.mustWrite && resp.Cut && !resp.Looped && cuts < maxStepCutRetries && len(parseFileBlocks(resp.Text)) == 0 {
-				cuts++
-				a.msgs = append(a.msgs, agentMsg{Role: "assistant", Text: firstNonEmpty(tailBytes(resp.Text, 2000), "(cut off)")}, agentMsg{Role: "user", Text: stepCutNote})
-				continue
-			}
-			if a.mustWrite && !nudged && len(a.Written) == 0 && len(parseFileBlocks(resp.Text)) == 0 {
-				// Local models often end with a description of the fix instead of making it, and the task then ended with failing tests.
-				nudged = true
-				a.t.logf("info", "%s: the model stopped without changing a file; asking it to make the change.", a.label)
-				a.msgs = append(a.msgs, agentMsg{Role: "assistant", Text: firstNonEmpty(resp.Text, "(no answer)")}, agentMsg{Role: "user", Text: noChangeNote})
-				continue
-			}
-			a.Summary = strings.TrimSpace(resp.Text)
-			return nil
-		}
-		a.msgs = append(a.msgs, agentMsg{Role: "assistant", Text: resp.Text, Calls: resp.Calls})
-		for _, call := range resp.Calls {
+	// do runs the calls of one step.
+	do := func(calls []toolCall, cut bool) error {
+		for _, call := range calls {
 			if a.Calls >= a.calls {
 				a.msgs = append(a.msgs, agentMsg{Role: "tool", CallID: call.ID, Text: "error: out of tool calls"})
 				continue
@@ -1028,7 +996,7 @@ func (a *agentRun) loop(ctx context.Context) error {
 			a.noteCall(call, "")
 			t0, waited := time.Now(), a.waited
 			var out string
-			if resp.Cut && !json.Valid([]byte(call.Args)) {
+			if cut && !json.Valid([]byte(call.Args)) {
 				out = "error: " + stepCutNote // "not a JSON object" had the model send the same long call again
 			} else {
 				out = a.execute(ctx, call)
@@ -1073,8 +1041,97 @@ func (a *agentRun) loop(ctx context.Context) error {
 			}
 			a.t.mu.Unlock()
 		}
-		if a.mustWrite && !warned && len(a.Written) == 0 && (a.Calls >= a.calls/2 || a.active >= a.limit*3/5) && len(a.msgs) > 0 {
-			warned = true
+		if a.kept != "" { // it has its answer, and the results since then are not lost by a restart either
+			a.keepAsk(a.kept, 0)
+		}
+		return nil
+	}
+	if left, ok := a.takeUp(); ok {
+		err := do(left, false)
+		if a.back != "" { // it did not ask again: the command needs no yes any more
+			a.t.settleAsk(a.back)
+			a.back = ""
+		}
+		if err != nil {
+			return err
+		}
+	}
+	for {
+		if a.Calls >= a.calls {
+			a.Stopped = fmt.Sprintf("it used all %d tool calls", a.calls)
+			break
+		}
+		if a.active >= a.limit {
+			a.Stopped, a.unfinished = fmt.Sprintf("it ran for %d minutes", int(a.limit.Minutes())), true
+			break
+		}
+		if repeated {
+			a.Stopped = "it kept making the same tool call"
+			break
+		}
+		if compactMsgs(a.msgs, a.budget) {
+			clear(same) // reading a dropped file again is no repeat
+		}
+		if a.subtask == "" {
+			a.t.actBeginQ(fmt.Sprintf("%s: the planner is working out the next step (%d tool calls so far)", a.label, a.Calls), "", true)
+		}
+		start := time.Now()
+		var capped time.Duration
+		resp, err := a.step(context.WithValue(ctx, capWaitKey{}, &capped), llmRequest{System: a.system, Msgs: a.msgs, Tools: a.tools, MaxTokens: a.maxOut, Temperature: 0.2, Label: a.label})
+		a.active += time.Since(start) - capped // paused at a spending cap is waiting for the person too
+		if toolCallParseError(err) {
+			a.parseFails++
+			a.t.logf("warn", "%s: the model's tool call was cut off (%d of %d tries).", a.label, a.parseFails, maxToolParseRetries+1)
+			if a.parseFails > maxToolParseRetries {
+				return fmt.Errorf("%w: %v", errAgentToolParse, err)
+			}
+			a.msgs = append(a.msgs, agentMsg{Role: "user", Text: toolParseNote})
+			continue
+		}
+		if err != nil {
+			if a.Calls == 0 && toolsUnsupported(err) {
+				return errAgentUnsupported
+			}
+			return err
+		}
+		// The tries are per step. Counted over the whole run, the third cut-off call of a long piece of work ended
+		// it, however many good steps lay between, and what the agent had worked out so far was thrown away.
+		a.parseFails = 0
+		if a.kept != "" { // from here on it has done more than it had when it asked
+			a.t.mu.Lock()
+			a.t.dropKeptLocked(a.kept)
+			a.t.mu.Unlock()
+			a.kept = ""
+		}
+		a.unfinished = resp.Cut
+		if resp.Cut {
+			a.t.logf("warn", "%s: the answer was cut off: %s.", a.label, cutReason(resp))
+		} else if refused(resp) {
+			a.t.logf("warn", "%s: the model refused to answer (%s).", a.label, resp.StopReason)
+		}
+		if len(resp.Calls) == 0 {
+			// Cut off before it did anything: ending here threw the whole step away.
+			if a.mustWrite && resp.Cut && !resp.Looped && a.cuts < maxStepCutRetries && len(parseFileBlocks(resp.Text)) == 0 {
+				a.cuts++
+				a.msgs = append(a.msgs, agentMsg{Role: "assistant", Text: firstNonEmpty(tailBytes(resp.Text, 2000), "(cut off)")}, agentMsg{Role: "user", Text: stepCutNote})
+				continue
+			}
+			if a.mustWrite && !a.nudged && len(a.Written) == 0 && len(parseFileBlocks(resp.Text)) == 0 {
+				// Local models often end with a description of the fix instead of making it, and the task then ended with failing tests.
+				a.nudged = true
+				a.t.logf("info", "%s: the model stopped without changing a file; asking it to make the change.", a.label)
+				a.msgs = append(a.msgs, agentMsg{Role: "assistant", Text: firstNonEmpty(resp.Text, "(no answer)")}, agentMsg{Role: "user", Text: noChangeNote})
+				continue
+			}
+			a.Summary = strings.TrimSpace(resp.Text)
+			return nil
+		}
+		a.msgs = append(a.msgs, agentMsg{Role: "assistant", Text: resp.Text, Calls: resp.Calls})
+		if err := do(resp.Calls, resp.Cut); err != nil {
+			return err
+		}
+		if a.mustWrite && !a.warned && len(a.Written) == 0 && (a.Calls >= a.calls/2 || a.active >= a.limit*3/5) && len(a.msgs) > 0 {
+			a.warned = true
 			a.msgs[len(a.msgs)-1].Text += halfWayNote
 		}
 	}
@@ -1185,6 +1242,7 @@ func (c *Controller) agentFix(ctx context.Context, t *Task, plan *Plan, cmd, out
 	a := c.newAgent(t, "", fmt.Sprintf("Fix round %d", round+1), agentFixSystem+c.toolsPrompt(), b.String(), "", tools)
 	t.mu.Lock()
 	a.mustWrite, a.keepTests = !t.mayChangeNothing, true
+	a.keep, a.fix = keepFix, round
 	t.mu.Unlock()
 	if err := a.loop(ctx); err != nil {
 		return a.Written, err
@@ -1285,7 +1343,10 @@ func (c *Controller) investigate(ctx context.Context, t *Task, spec PlanSubtask,
 	if !spec.Edits {
 		a.calls, a.limit = maxInvestigateCalls, maxInvestigateTime
 	}
-	if err := a.loop(ctx); err != nil {
+	a.keep = keepSub + spec.ID
+	err := a.loop(ctx)
+	t.endKept(ctx, a.keep, err)
+	if err != nil {
 		if errors.Is(err, errAgentUnsupported) {
 			return fmt.Errorf("%s cannot use tools (is the model one that supports tool calling?)", who)
 		}

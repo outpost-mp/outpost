@@ -369,8 +369,8 @@ not what the release says it is. Do not install it by hand. Check again later; i
 **"the node has running jobs, or files of one are being copied from it", or the node is skipped.** Updates wait for idle nodes, and offline nodes update when they
 are back.
 
-**The controller does not restart and the bar says it is waiting.** It waits for running tasks (up to an hour) and
-for downloads, uploads and model copies to finish. **Restart now** cuts them off; **Cancel** keeps the old version.
+**The controller does not restart and the bar says it is waiting.** It waits for running tasks (up to an hour; not for
+one that only waits for your answer) and for downloads, uploads and model copies to finish. **Restart now** cuts them off; **Cancel** keeps the old version.
 
 **A node's update failed or was rolled back.** One node of each system updates first; if it does not come back or
 fails its check it returns to its previous version and the others are left alone. A node that cannot connect for 10

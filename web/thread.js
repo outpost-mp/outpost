@@ -868,6 +868,9 @@ function statusCard(t) {
         const node = state && state.nodes.find((n) => 'node:' + n.id === t.planner);
         return { key: 'tail-resuming', cls: 'from-planner', html: `<div class="said thinking">The controller restarted. Picking up where it stopped as soon as ${node ? esc(nodeName(node)) : 'its node'} is back with its model loaded; finished subtasks are kept<span class="dots" aria-hidden="true"><i></i><i></i><i></i></span></div>` };
       }
+      if ((t.messages || []).some((m) => m.kind === 'agent_question' && m.pending) && t.paused_from !== 'paused_cap') {
+        return { key: 'tail-int-ask', cls: 'card-row', html: `<div class="card-msg"><div class="card-head">Waiting for your answer</div><p>The controller restarted while this task waited for you. It goes on where it stopped once you answer the question above.</p></div>` };
+      }
       return { key: 'tail-int', cls: 'card-row', html: `<div class="card-msg warn"><div class="card-head">Interrupted</div><p>The controller restarted while this task was active. Tasks on a local planner resume on their own when a node is ready (unless turned off in Settings); otherwise Resume picks up where it stopped; finished subtasks are kept.</p>
         <div class="card-actions"><button class="primary" data-act="task-resume">Resume</button></div></div>` };
   }

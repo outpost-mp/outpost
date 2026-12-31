@@ -638,6 +638,7 @@ func (c *Controller) handleAgentAnswer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	t.logf("info", "Answer to the agent: %s", firstLine(req.Answer, 200))
+	c.goOnAnswered(t)
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 
