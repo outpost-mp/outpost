@@ -47,6 +47,7 @@ async def main():
                 await pg.evaluate("(a) => fetch(a[0], {method: 'POST', body: a[1]}).then(r => r.json())", [f"/api/stash/{sid}/resources?name={name}", body])
             await pg.goto(U + "/#/projects/" + pid)
             await pg.wait_for_selector("#pj-name")
+            await pg.wait_for_selector("#pj-panel .pj-row", state="attached")  # the panel opens by itself once the task list is in
             if not await pg.locator("#pj-wrap.panel-open").count():
                 await pg.click("#pj-threads-btn")
             await pg.wait_for_selector(".pj-row")
@@ -101,6 +102,7 @@ async def main():
             # narrower than 900 px the Threads panel is an overlay: no handle, fixed width (860 px and below it is full width)
             await pg.set_viewport_size({"width": 880, "height": 800})
             await pg.goto(U + "/#/projects/" + pid); await pg.wait_for_selector("#pj-name")
+            await pg.wait_for_selector("#pj-panel .pj-row", state="attached")  # the panel opens by itself once the task list is in
             if not await pg.locator("#pj-wrap.panel-open").count():
                 await pg.click("#pj-threads-btn")
             await pg.wait_for_selector(".pj-row")

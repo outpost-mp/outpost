@@ -99,7 +99,7 @@ async def lists(pg):
 
     # The node picked for an image model stays while the list redraws.
     await pg.evaluate("""() => { const n = ['n1', 'n2'].map((id) => ({ id, name: id, online: true, fit: 'yes' }));
-      imgModels = [{ id: 'zz', label: 'ZZ', license: 'x', bytes: 1, about: '', nodes: n }]; imgModelsCard();
+      imgModels = [{ id: 'zz', kind: imgKind, label: 'ZZ', license: 'x', bytes: 1, about: '', nodes: n }]; imgModelsCard();
       const s = document.querySelector('[data-nodesel=zz]'); s.value = 'n2'; s.dispatchEvent(new Event('change', { bubbles: true }));
       imgModels[0].about = 'new'; imgModelsCard(); }""")
     assert await pg.evaluate("document.querySelector('[data-nodesel=zz]').value") == "n2", "the node list went back to the first node"
