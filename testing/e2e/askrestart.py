@@ -55,6 +55,8 @@ async def main():
         await yes.wait_for()
         text = await pg.inner_text("#thread")
         assert "Waiting for your answer" in text and await pg.locator("#thread [data-act=task-resume]").count() == 0, text[-600:]
+        hint = await pg.inner_text("#tm-hint")
+        assert "Answer the question first" in hint and "the rest keeps going" not in text, hint
         await pg.screenshot(path=E + "chat/ask-after-restart.png")
         assert paid(task(tid)) == paid(before), "a restart paid for something"
         await yes.click()
