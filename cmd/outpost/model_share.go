@@ -958,6 +958,14 @@ func (c *Controller) autoAddShares() {
 		}
 		seen[f.Name] = true
 		f := f
+		var names []string
+		for _, ff := range f.Files {
+			names = append(names, ff.Path)
+		}
+		if collide, msg := hasCaseCollision(names); collide {
+			log.Printf("skipping share model %s: %s", f.Name, msg)
+			continue
+		}
 		if msg := c.adoptFromShare(&f); msg == "" {
 			log.Printf("added %s from network folder %s", f.Name, f.ShareName)
 		}

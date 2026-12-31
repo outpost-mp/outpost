@@ -727,6 +727,18 @@ func (c *Controller) loadOnce(ctx context.Context, id string, ml ModelLoad) erro
 // node first (checked against the controller's hash), else from Hugging Face
 // or the controller.
 func (c *Controller) ensureModelOnNode(ctx context.Context, id string, m *ModelRec) error {
+	// Before anything is copied anywhere: two files whose names differ only in capitalisation would
+	// overwrite each other on a case-insensitive filesystem (macOS, Windows), so the model is refused
+	// here rather than after the files have already landed on the node.
+	if m != nil {
+		var names []string
+		for _, f := range m.Files {
+			names = append(names, f.Path)
+		}
+		if collide, msg := hasCaseCollision(names); collide {
+			return fmt.Errorf("%s", msg)
+		}
+	}
 	// 2. model files: from another node first, checked against the controller's hash
 	if !c.nodeHasModel(id, m.Name) {
 		if err := c.copyFromPeers(ctx, id, m); err != nil && ctx.Err() == nil {

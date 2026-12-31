@@ -100,6 +100,16 @@ func (c *Controller) handleTryModel(w http.ResponseWriter, r *http.Request) {
 		hello = *n.Hello
 	}
 	c.mu.Unlock()
+	if m != nil {
+		var names []string
+		for _, f := range m.Files {
+			names = append(names, f.Path)
+		}
+		if collide, msg := hasCaseCollision(names); collide {
+			writeJSON(w, 400, map[string]string{"error": msg})
+			return
+		}
+	}
 	switch {
 	case m == nil:
 		writeJSON(w, 404, map[string]string{"error": gone("model")})

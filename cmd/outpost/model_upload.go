@@ -18,6 +18,7 @@ import (
 	"regexp"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -139,6 +140,18 @@ func (c *Controller) handleUploadStart(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]string{"error": msg})
 		return
 	}
+	modelFiles := make([]ModelFile, len(files))
+	for i, f := range files {
+		modelFiles[i] = ModelFile{Path: f.Name}
+	}
+	var names []string
+	for _, f := range modelFiles {
+		names = append(names, f.Path)
+	}
+	if collide, msg := hasCaseCollision(names); collide {
+		writeJSON(w, 400, map[string]string{"error": msg})
+		return
+	}
 	name := req.Name
 	if name == "" {
 		name = modelNameFromFile(files[0].Name)
@@ -192,7 +205,7 @@ func (c *Controller) handleUploadStart(w http.ResponseWriter, r *http.Request) {
 	m.BytesDone = got
 	c.models[name] = m
 	c.saveModelLocked(m)
-	names := make([]string, len(m.Files))
+	names = make([]string, len(m.Files))
 	for i, f := range m.Files {
 		names[i] = f.Path
 	}
@@ -449,6 +462,24 @@ func (c *Controller) finishUploadProgress(m *ModelRec, name string) bool {
 	ready := m.Status == "ready"
 	c.mu.Unlock()
 	return ready
+}
+
+// hasCaseCollisionFiles reports whether any two file names in the list differ
+// only in capitalization. It is case-insensitive comparison of basenames.
+func hasCaseCollisionFiles(files []ModelFile) bool {
+	lower := make(map[string]int, len(files))
+	for i, f := range files {
+		key := strings.ToLower(filepath.Base(f.Path))
+		if prev, ok := lower[key]; ok {
+			// Found a collision: check they are actually different files
+			if f.Path != files[prev].Path {
+				return true
+			}
+		} else {
+			lower[key] = i
+		}
+	}
+	return false
 }
 
 func isGGUFFile(p string) bool {
