@@ -315,7 +315,7 @@ func TestWakeForWorkWakesSleepers(t *testing.T) {
 	c.mu.Lock()
 	c.peekLiveLocked("b").conn = nil // plainly offline, never asked to sleep
 	c.mu.Unlock()
-	c.wakeForWork("", time.Time{})
+	c.wakeForWork("", time.Time{}, nil)
 	if sent() != 2 {
 		t.Fatalf("%d packets, want 2 (the sleeping node only)", sent())
 	}
@@ -392,7 +392,7 @@ func TestDidNotWakeIsReportedOnce(t *testing.T) {
 		return n
 	}
 	for i := range 4 {
-		c.wakeForWork("", since)
+		c.wakeForWork("", since, nil)
 		if i > 0 && c.wakeSleepersFor("a", nil) {
 			t.Error("a chat waits for a node that did not wake")
 		}
@@ -406,7 +406,7 @@ func TestDidNotWakeIsReportedOnce(t *testing.T) {
 	}
 	waitFor(t, func() bool { return reports() > 0 })
 	// A person's Wake is answered anew, also while a try for the waiting task is still open.
-	c.wakeForWork("", since)
+	c.wakeForWork("", since, nil)
 	if err := c.wakeNode("a"); err != nil {
 		t.Fatal(err)
 	}
@@ -429,11 +429,11 @@ func TestWakeForWorkLeavesANodeThatWasNoUse(t *testing.T) {
 	c.mu.Lock()
 	c.liveLocked("a").hb = &Heartbeat{}
 	c.mu.Unlock()
-	c.wakeForWork("", time.Now().Add(-time.Hour))
+	c.wakeForWork("", time.Now().Add(-time.Hour), nil)
 	if sent() != 0 {
 		t.Error("woken again")
 	}
-	c.wakeForWork("", time.Now())
+	c.wakeForWork("", time.Now(), nil)
 	if sent() == 0 {
 		t.Error("a new task does not wake it")
 	}
@@ -445,9 +445,9 @@ func TestWakeForWorkWaitsAfterAFailedSend(t *testing.T) {
 	tries := 0
 	sendWake = func(string, []byte) error { tries++; return errors.New("no route") }
 	c := asleepController(t)
-	c.wakeForWork("", time.Now())
+	c.wakeForWork("", time.Now(), nil)
 	first := tries
-	c.wakeForWork("", time.Now())
+	c.wakeForWork("", time.Now(), nil)
 	if first == 0 || tries != first {
 		t.Errorf("%d tries, then %d", first, tries)
 	}

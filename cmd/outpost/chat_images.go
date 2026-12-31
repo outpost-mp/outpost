@@ -66,6 +66,7 @@ func (ch *Chat) imageURI(name string) string {
 // "auto") has a vision model loaded.
 func (c *Controller) anyVisionNode(pref string) bool {
 	model, byModel := strings.CutPrefix(pref, chatModelPref)
+	may := c.autoWant(pref, c.nodeVision)
 	for _, id := range c.workerNodes() {
 		if byModel {
 			c.mu.Lock()
@@ -77,7 +78,7 @@ func (c *Controller) anyVisionNode(pref string) bool {
 		} else if pref != "" && pref != "auto" && id != pref {
 			continue
 		}
-		if c.nodeVision(id) {
+		if may(id) {
 			return true
 		}
 	}
@@ -87,7 +88,7 @@ func (c *Controller) anyVisionNode(pref string) bool {
 // visionNodeComing reports whether a node that is not ready this moment (it restarts, rests or sleeps) has a vision model
 // for pref. The answer waits for it like a message without a picture does (acquireInLine), so it is no reason to refuse.
 func (c *Controller) visionNodeComing(pref string) bool {
-	of, want := pref, c.chatNodeVision
+	of, want := pref, c.autoWant(pref, c.chatNodeVision)
 	if model, ok := strings.CutPrefix(pref, chatModelPref); ok {
 		of, want = "auto", func(id string) bool { return c.chatNodeModel(id) == model && c.chatNodeVision(id) }
 	}

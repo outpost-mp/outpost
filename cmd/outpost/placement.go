@@ -168,7 +168,7 @@ func (c *Controller) roleCfgLocked(role string) RoleCfg {
 // its fallbacks. A loaded fallback counts as serving the role, so nothing keeps
 // trying the first choice and churning models while it cannot load. c.mu must be held.
 func (c *Controller) roleServesLocked(cfg RoleCfg, need, loaded string) (serves, fallback bool) {
-	if loaded == "" {
+	if loaded == "" || c.manualOnlyLocked(loaded) {
 		return false, false
 	}
 	if cfg.Model == "" && c.modelSuitsLocked(need, loaded) || cfg.Model == loaded && c.modelMayServeLocked(need, loaded) {
@@ -474,6 +474,8 @@ func (c *Controller) fillLineup(ctx context.Context) []string {
 					why = fmt.Sprintf("%s is over the %s download limit", plan.Label, humanBytes(limit))
 				case left != "":
 					why = left + " is left alone for now, because it failed to load or its load was undone"
+				case c.isManualOnly(rs.Model):
+					why = first + " is only loaded manually"
 				default:
 					why = first + " fits no idle node"
 				}
@@ -588,8 +590,10 @@ func (c *Controller) badRoleModelLocked(roles []RoleCfg) string {
 		need := roleNeed(rc.Role)
 		if m := rc.Model; m != "" && m != saved.Model {
 			switch {
+			case c.manualOnlyLocked(m):
+				return m + ` is set to "Only load manually", so it can't be used for ` + roleTitle(rc.Role) + ": change that in its menu in the library first"
 			case need != "" && isAuxName(m):
-				return m + " is not a chat model, so it can't be used for " + strings.ToUpper(rc.Role[:1]) + rc.Role[1:]
+				return m + " is not a chat model, so it can't be used for " + roleTitle(rc.Role)
 			case need == needVision && !c.modelMayServeLocked(need, m):
 				return m + " can't read images, so it can't be used for Vision"
 			}
@@ -597,6 +601,8 @@ func (c *Controller) badRoleModelLocked(roles []RoleCfg) string {
 		for _, f := range rc.Fallbacks {
 			switch {
 			case slices.Contains(saved.Fallbacks, f):
+			case c.manualOnlyLocked(f):
+				return f + ` is set to "Only load manually", so it can't be a fallback: change that in its menu in the library first`
 			case isAuxName(f):
 				return f + " is not a chat model, so it can't be a fallback"
 			case rc.Role == roleVision && !c.modelMayServeLocked(needVision, f):

@@ -845,6 +845,7 @@ func (c *Controller) projectBlocks(p *Project, chatID, text string, scope offerS
 		}
 	}
 	reply, offer := c.takeOffer(reply, scope)
+	reply, unrun := stripCalls(reply) // never shown (project_bare_call.go)
 	msg := ProjectChatMsg{Text: reply, Offer: offer, Note: joinNotes(joinNotes(routed, saidStart), apart), Schedules: cards}
 	if rq != "" {
 		if c.projectWebOn() {
@@ -902,7 +903,7 @@ func (c *Controller) projectBlocks(p *Project, chatID, text string, scope offerS
 		} else {
 			req.Planner = c.plannerOfChoice(chatID)
 		}
-		opt := createOpts{FromChat: true, ChatID: chatID, Owner: taskOwner, HoldReason: hold, Written: true, Known: scope.known, PlanOnly: wantPlan || marked && markStands, PlanMarked: !wantPlan && marked && markStands, OpenAsk: c.openHoldOf(p, chatID, title, prompt)}
+		opt := createOpts{FromChat: true, ChatID: chatID, Owner: taskOwner, HoldReason: hold, Written: true, Known: scope.known, Via: c.msgr.viaOfChat(chatID, taskOwner), PlanOnly: wantPlan || marked && markStands, PlanMarked: !wantPlan && marked && markStands, OpenAsk: c.openHoldOf(p, chatID, title, prompt)}
 		if opt.OpenAsk.why != "" {
 			waits = opt.OpenAsk.why
 		}
@@ -979,6 +980,9 @@ func (c *Controller) projectBlocks(p *Project, chatID, text string, scope offerS
 	nothing := msg.Error == "" && msg.research == "" && len(msg.Tasks)+len(msg.Threads)+len(scheds) == 0
 	if ch := c.getChat(chatID); ch != nil && owner != "" && msg.Text != "" && msg.Offer == nil && nothing {
 		said = c.notPassedOn(p, ch, owner, pick)
+	}
+	if unrun && nothing && msg.Offer == nil && len(msg.Text) <= bareCallProse {
+		said = joinParagraphs(said, noLookupsNote)
 	}
 	if copied > 0 && nothing {
 		said = joinParagraphs(said, templateBlockNote)

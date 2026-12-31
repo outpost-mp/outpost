@@ -305,7 +305,11 @@ func TestDownloadPiecesStopBeforeTheDiskIsFull(t *testing.T) {
 		return 0
 	}
 	s := newRangeSource(t, data, func(n int, w http.ResponseWriter, r *http.Request) bool {
-		time.Sleep(30 * time.Millisecond) // the room is looked at 50 times a second
+		wait := 30 * time.Millisecond // the room is looked at 50 times a second
+		if n > 3 {
+			wait = 500 * time.Millisecond // the last pieces are still on the way when it is
+		}
+		time.Sleep(wait)
 		return false
 	})
 	_, err := downloadResumable(context.Background(), s.Client(), s.URL, "", dst, int64(len(data)), func(int64) {})

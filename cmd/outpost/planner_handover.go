@@ -45,6 +45,7 @@ func (c *Controller) handOver(ctx context.Context, t *Task) bool {
 	if after == "" {
 		return ctx.Err() == nil
 	}
+	byAuto := false
 	by, next := c.plannerLabel(planner, model, orModel), after
 	if c.checkAfterPlan(after) != nil { // the node was removed since
 		next = "auto"
@@ -53,14 +54,14 @@ func (c *Controller) handOver(ctx context.Context, t *Task) bool {
 	for said := false; next == "auto"; {
 		woke := c.nodeWake.wait() // before the look, so a heartbeat in between still wakes us
 		if p, err := c.autoPlanner(); err == nil {
-			next = p
+			next, byAuto = p, true
 			break
 		}
 		if !said {
 			said = true
 			t.logf("info", "Waiting for a node with a model ready to take over from %s.", by)
 		}
-		c.wakeForWork(label, since) // a node may have gone to sleep while the plan waited for approval; each at most once in 10 minutes
+		c.wakeForWork(label, since, nil) // a node may have gone to sleep while the plan waited for approval; each at most once in 10 minutes
 		select {
 		case <-ctx.Done():
 			return false
@@ -74,28 +75,28 @@ func (c *Controller) handOver(ctx context.Context, t *Task) bool {
 		t.mu.Unlock()
 		return false
 	}
-	t.Planner, t.AfterPlan, t.PlannedBy, t.EstimateUSD = next, "", by, 0
+	t.Planner, t.AutoPlanner, t.AfterPlan, t.PlannedBy, t.EstimateUSD = next, byAuto, "", by, 0
 	t.saveLocked()
 	t.mu.Unlock()
 	t.logf("info", "%s made the plan; %s takes over from here.", by, nextLabel)
 	return true
 }
 
-// localAfter is the node that takes over from the paid planner of an approved plan when a follow-up comes before the
+// localAfter is the node (byAuto: chosen by Auto) that takes over from the paid planner of an approved plan when a follow-up comes before the
 // hand-over; false when there is nothing to hand over or no node
 // is ready. t.mu must not be held.
-func (c *Controller) localAfter(t *Task) (string, bool) {
+func (c *Controller) localAfter(t *Task) (next string, byAuto, ok bool) {
 	t.mu.Lock()
 	after, approved := t.AfterPlan, t.Approved != nil
 	t.mu.Unlock()
 	if after == "" || !approved {
-		return "", false
+		return "", false, false
 	}
 	if after == "auto" || c.checkAfterPlan(after) != nil {
 		p, err := c.autoPlanner()
-		return p, err == nil
+		return p, true, err == nil
 	}
-	return after, true
+	return after, false, true
 }
 
 // ---------- a paid model in a project's conversation ----------

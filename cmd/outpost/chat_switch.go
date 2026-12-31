@@ -83,7 +83,7 @@ func validNeed(s string) bool { return s == needGeneral || s == needCoding || s 
 // upload) is trusted for coding and general work, never for vision.
 // c.mu must be held.
 func (c *Controller) modelSuitsLocked(need, name string) bool {
-	if isAuxName(name) {
+	if isAuxName(name) || c.manualOnlyLocked(name) {
 		return false
 	}
 	vision := false
@@ -107,7 +107,7 @@ func (c *Controller) modelSuitsLocked(need, name string) bool {
 // what the catalog calls a coding model only steers the best fit. c.mu must be held.
 func (c *Controller) modelMayServeLocked(need, name string) bool {
 	if need == needCoding {
-		return !isAuxName(name)
+		return !isAuxName(name) && !c.manualOnlyLocked(name)
 	}
 	return c.modelSuitsLocked(need, name)
 }
@@ -379,6 +379,9 @@ func (c *Controller) planChatLoadFor(need, only string, anyKind, ignoreOptIn boo
 // with anyKind, without asking that it suits a need. byHand: a person named the
 // node, so another file there under the model's name may be replaced. c.mu must be held.
 func (c *Controller) planOnNodeFilter(id string, n *NodeRec, hb *Heartbeat, need, only string, anyKind, byHand bool) (*chatLoadPlan, string) {
+	if !byHand && c.manualOnlyLocked(only) {
+		return nil, manualOnlyWhy
+	}
 	opts, buildOK := c.loadOptionsFor(id, 3)
 	if !buildOK {
 		return nil, noBuildYet
@@ -390,6 +393,9 @@ func (c *Controller) planOnNodeFilter(id string, n *NodeRec, hb *Heartbeat, need
 			if o.Name == only && o.BuildNote != "" {
 				return nil, "it " + o.BuildNote
 			}
+			continue
+		}
+		if !byHand && c.manualOnlyLocked(o.Name) {
 			continue
 		}
 		// A model whose pictures do not work there does not answer a message with a picture.
@@ -534,9 +540,9 @@ func (c *Controller) setChatPrompt(chatID string, p *ChatPrompt) {
 	taskLive.changed("chat_" + chatID)
 }
 
-// loadedFallback is the name of a model that is loaded and ready somewhere, or "".
+// loadedFallback is the name of a loaded and ready model that Auto may use, or "".
 func (c *Controller) loadedFallback() string {
-	for _, id := range c.workerNodes() {
+	for _, id := range c.autoNodes() {
 		c.mu.Lock()
 		hb := c.peekLiveLocked(id).hb
 		c.mu.Unlock()
@@ -874,6 +880,10 @@ func (c *Controller) runChatLoad(ctx context.Context, plan *chatLoadPlan) error 
 	if c.peekLiveLocked(plan.Node).placing != nil {
 		c.mu.Unlock()
 		return errNodeSettingUp
+	}
+	if !plan.byPerson && c.manualOnlyLocked(plan.Model) { // also when it was set after the load was planned
+		c.mu.Unlock()
+		return gaveWay{errManualOnly}
 	}
 	pl := &placing{model: plan.Model, done: make(chan struct{})}
 	c.liveLocked(plan.Node).placing = pl

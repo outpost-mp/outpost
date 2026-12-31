@@ -36,7 +36,7 @@ func (c *Controller) warmTarget(pref, last string) string {
 	if last != "" && slices.Contains(ids, last) && cold(last) {
 		// Its cached start of this chat is worth more than another warm node, unless a model was picked that it does not hold.
 		want, picked := strings.CutPrefix(pref, chatModelPref)
-		if pref == "" || pref == "auto" || picked && c.peekLiveLocked(last).hb.LoadedModel == want {
+		if prefAuto(pref) && !c.nodeByHandLocked(last) || picked && c.peekLiveLocked(last).hb.LoadedModel == want {
 			return last
 		}
 	}
@@ -50,6 +50,9 @@ func (c *Controller) warmTarget(pref, last string) string {
 		return ""
 	case strings.HasPrefix(pref, chatModelPref):
 		model = strings.TrimPrefix(pref, chatModelPref)
+	}
+	if model == "" {
+		ids = slices.DeleteFunc(ids, c.nodeByHandLocked) // Auto does not use their models
 	}
 	for _, id := range ids {
 		if warm(id, model) {

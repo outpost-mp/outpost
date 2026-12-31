@@ -25,6 +25,12 @@ against them.
 Pictures and embeddings do not change a node's chat model. A picture waits for the node that has the picture model
 (`gen_wait.go`), and while a node makes one it gets no chat model and no questions.
 
+A model that is set to **Only load manually** (`model_manual.go`; on by default for abliterated and uncensored ones) is only
+ever loaded by the first row. The planners of the other rows ask `manualOnlyLocked`, and `runChatLoad` and `loadForTask`
+ask once more before a load begins. While such a model is loaded, whatever picks a node for Auto passes over it:
+use `autoNodes` or `autoWant` there, never `workerNodes` alone. Putting back what a person had loaded is not a choice and
+does not ask.
+
 ## What the controller knows about a node
 
 One function reads it all at one moment: `nodeLookLocked` gives a `nodeLook`, and every automatic planner asks that
@@ -87,7 +93,8 @@ What is kept:
 6. **One change at a time on a node**, and a node that has just come back says first what it loads by itself.
 7. **Nothing is loaded that does not fit**, and nothing is removed from a disk for a request that is not an admin's.
 8. **People take turns.** One person's pile of requests does not keep another person's single one from a node.
-9. **Nothing is left held.** With no request running, no slot is reserved, nobody stands in line and no load is noted
+9. **A model set to Only load manually is loaded only by a person**, and answers only when it or its node is picked by name.
+10. **Nothing is left held.** With no request running, no slot is reserved, nobody stands in line and no load is noted
    as under way.
 
 ## The test

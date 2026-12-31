@@ -81,6 +81,7 @@ type msgLink struct {
 	Handle string    `json:"handle,omitempty"`
 	Linked time.Time `json:"linked"`
 	Last   time.Time `json:"last,omitempty"`
+	Send   string    `json:"send,omitempty"` // what is sent without being asked for (msgSendNeeds and the two below)
 	Chat   string    `json:"chat,omitempty"` // the chat that plain messages go to
 	Wait   string    `json:"wait,omitempty"` // a chat whose answer is still to be sent
 	Left   []string  `json:"left,omitempty"` // chats left with /new whose answer is still to be sent
@@ -89,6 +90,40 @@ type msgLink struct {
 	Read int64 `json:"read,omitempty"`
 	// Ahead are the messages past Read that were handled already: they are not run again when the chat is read.
 	Ahead []int64 `json:"ahead,omitempty"`
+}
+
+// What a linked account gets without asking for it. "" in a link is msgSendNeeds. Replies to what the person sends
+// always come, and so does everything about a task started in that app (Task.Via).
+const (
+	msgSendNeeds   = "needs"   // for everything else: what waits for the person, and what went wrong
+	msgSendReplies = "replies" // nothing else
+	msgSendAll     = "all"     // every event ticked under Notifications
+)
+
+// msgGoodNews are the events that need nothing from anybody.
+var msgGoodNews = map[string]bool{"done": true, "digest": true, "weekly": true}
+
+// msgWanted reports whether a link with this choice gets an event. here says that the task was started in its app.
+func msgWanted(send, event string, here bool) bool {
+	switch {
+	case here || send == msgSendAll:
+		return true
+	case send == msgSendReplies:
+		return false
+	}
+	return !msgGoodNews[event]
+}
+
+// viaOfChat names the app that waits for this chat's answer, "" when the person wrote it elsewhere.
+func (m *messenger) viaOfChat(chat, user string) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, l := range m.st.Links {
+		if chat != "" && owns(user, l.User) && msgAwaits(*l, chat) {
+			return l.App
+		}
+	}
+	return ""
 }
 
 func (l *msgLink) key() string { return l.App + "\n" + l.Ext }
@@ -615,6 +650,7 @@ func (c *Controller) messagingRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/messaging/{app}/link", c.authSession(c.msgApp(c.handleMsgLink)))
 	mux.HandleFunc("POST /api/messaging/{app}/confirm", c.authSession(c.msgApp(c.handleMsgConfirm)))
 	mux.HandleFunc("POST /api/messaging/{app}/unlink", c.authSession(c.msgApp(c.handleMsgUnlink)))
+	mux.HandleFunc("POST /api/messaging/{app}/send", c.authSession(c.msgApp(c.handleMsgSend)))
 	mux.HandleFunc("POST /api/messaging/{app}/test", c.authSession(c.msgApp(c.handleMsgTest)))
 }
 
@@ -636,6 +672,7 @@ type msgLinkView struct {
 	Handle string    `json:"handle,omitempty"`
 	Linked time.Time `json:"linked"`
 	Last   time.Time `json:"last,omitempty"`
+	Send   string    `json:"send"`
 }
 
 type msgPendingView struct {
@@ -693,7 +730,7 @@ func (c *Controller) msgViews(u *User) []msgAppView {
 			if l.App != a.ID {
 				continue
 			}
-			lv := msgLinkView{User: l.User, Person: firstNonEmpty(names[ownerID(l.User)], ownerID(l.User)), Name: l.Name, Handle: l.Handle, Linked: l.Linked, Last: l.Last}
+			lv := msgLinkView{User: l.User, Person: firstNonEmpty(names[ownerID(l.User)], ownerID(l.User)), Name: l.Name, Handle: l.Handle, Linked: l.Linked, Last: l.Last, Send: firstNonEmpty(l.Send, msgSendNeeds)}
 			if owns(u.ID, l.User) {
 				mine := lv
 				v.Me = &mine
@@ -848,6 +885,9 @@ func (c *Controller) handleMsgConfirm(w http.ResponseWriter, r *http.Request, ap
 		m.codes = slices.Delete(m.codes, i, i+1)
 		replaced = m.dropLinksLocked(func(l *msgLink) bool { return l.App == app && owns(u.ID, l.User) })
 		link = &msgLink{App: app, User: u.ID, Ext: k.ext, To: k.to, Name: k.name, Handle: k.handle, Linked: now}
+		if len(replaced) > 0 { // the person's own choice stays with them
+			link.Send = replaced[0].Send
+		}
 		m.st.Links = append(m.st.Links, link)
 		_ = m.saveLocked()
 	}
@@ -888,6 +928,31 @@ func (c *Controller) handleMsgUnlink(w http.ResponseWriter, r *http.Request, app
 	for _, l := range gone {
 		c.audit(r, "messaging.unlink", msgAppName(app)+" account "+l.Ext)
 	}
+	c.handleMessaging(w, r)
+}
+
+// handleMsgSend saves what the person's own linked account gets without asking.
+func (c *Controller) handleMsgSend(w http.ResponseWriter, r *http.Request, app string) {
+	var req struct {
+		Send string `json:"send"`
+	}
+	if err := readJSONBody(w, r, &req); err != nil || req.Send != msgSendNeeds && req.Send != msgSendReplies && req.Send != msgSendAll {
+		writeJSON(w, 400, map[string]string{"error": msgBadRequest})
+		return
+	}
+	m := &c.msgr
+	m.mu.Lock()
+	l := m.linkOfUserLocked(app, c.me(r).ID)
+	if l != nil {
+		l.Send = req.Send
+		_ = m.saveLocked()
+	}
+	m.mu.Unlock()
+	if l == nil {
+		writeJSON(w, 409, map[string]string{"error": "link your own " + msgAppName(app) + " account first"})
+		return
+	}
+	c.messagingSavedNow()
 	c.handleMessaging(w, r)
 }
 

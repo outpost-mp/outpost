@@ -239,6 +239,9 @@ func (c *Controller) msgTell(l msgLink, o msgOut) {
 
 type msgUserKey struct{}
 
+// msgViaKey names the app a request made by msgCall came from.
+type msgViaKey struct{}
+
 // inAppUserLocked is the active account a request made by msgCall is for. The key is this file's own, so nothing that
 // comes over the network can carry it. c.mu must be held.
 func (c *Controller) inAppUserLocked(r *http.Request) *User {
@@ -258,7 +261,7 @@ func (s *msgSess) msgCall(method, path string, body, out any) (int, string) {
 	})
 	b, _ := json.Marshal(body)
 	req := httptest.NewRequest(method, path, bytes.NewReader(b))
-	req = req.WithContext(context.WithValue(context.Background(), msgUserKey{}, s.u.ID))
+	req = req.WithContext(context.WithValue(context.WithValue(context.Background(), msgUserKey{}, s.u.ID), msgViaKey{}, s.link.App))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 	m.mux.ServeHTTP(rec, req)
@@ -290,6 +293,16 @@ func (s *msgSess) msgTask(id string) *Task {
 	return t
 }
 
+// follow sends the task's updates to this app from now on: the person acted on it here, and is told that more comes.
+func (s *msgSess) follow(t *Task) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.Via != s.link.App {
+		t.Via = s.link.App
+		t.saveLocked()
+	}
+}
+
 func (s *msgSess) audit(action, detail string) {
 	s.c.auditAs(s.u.ID, s.u.Name, "", action, "from "+msgAppName(s.link.App)+": "+detail)
 }
@@ -311,7 +324,8 @@ func (c *Controller) openBtn(page string) []msgBtn {
 // msgClusterEvents go to every linked admin. Other events without a task belong to one person.
 var msgClusterEvents = map[string]bool{"node_offline": true, "backup_failed": true, "disk_low": true, "update_failed": true, "model_failed": true}
 
-// msgAlert sends a notification to the people it is for (deliverNotificationTo has checked that the event is on).
+// msgAlert sends a notification to the people it is for (deliverNotificationTo has checked that the event is on) and
+// who want it on their phone (msgWanted).
 func (c *Controller) msgAlert(owner, event, title, text, taskID, page string) {
 	m := &c.msgr
 	m.mu.Lock()
@@ -322,15 +336,34 @@ func (c *Controller) msgAlert(owner, event, title, text, taskID, page string) {
 		}
 	}
 	m.mu.Unlock()
+	if len(links) == 0 {
+		return
+	}
+	via := c.taskVia(taskID, page)
 	for _, l := range links {
 		u := c.currentUser(l.User)
-		if u == nil {
+		if u == nil || !msgWanted(l.Send, event, via == l.App) {
 			continue
 		}
 		if owns(l.User, owner) || taskID == "" && owner == "" && msgClusterEvents[event] && u.isAdmin() {
 			c.msgSendAlert(msgLate{link: l, event: event, title: title, text: text, tasks: taskID, page: page, at: time.Now()}, false)
 		}
 	}
+}
+
+// taskVia is the app the notification's task was started in, "" for none. A notification without a task id may still
+// name one in its page.
+func (c *Controller) taskVia(taskID, page string) string {
+	if id, ok := strings.CutPrefix(page, "tasks/"); ok && taskID == "" {
+		taskID = id
+	}
+	t := c.getTask(taskID)
+	if t == nil {
+		return ""
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.Via
 }
 
 // msgSendAlert sends one alert, or keeps it when the app cannot be reached. What a task's alert says is made from the
@@ -395,7 +428,8 @@ func (c *Controller) msgSendLate(app string) {
 	})
 	m.mu.Unlock()
 	for _, a := range list {
-		if time.Since(a.at) < lateNoteAge {
+		now, _, ok := m.linkNow(a.link) // the choice may have changed while it waited
+		if time.Since(a.at) < lateNoteAge && ok && (a.event == "cut" || msgWanted(now.Send, a.event, c.taskVia(a.tasks, a.page) == app)) {
 			c.msgSendAlert(a, true)
 		}
 	}
@@ -740,6 +774,7 @@ func (s *msgSess) nextQuestion(t *Task, qs []Question, full string, i int) {
 	}
 	delete(m.asks, s.askKey(t.ID))
 	m.mu.Unlock()
+	s.follow(t)
 	answers := map[string][]string{}
 	for n, q := range qs {
 		if a := ask.answers[n]; len(a) > 0 {
@@ -889,6 +924,7 @@ func (s *msgSess) approve(in msgIn, taskID, fp string) {
 		s.say(msgGone)
 		return
 	}
+	s.follow(t)
 	t.actMu.Lock() // as taskAct: not beside a click in the web UI
 	code, _ := s.c.approvePlan(t, approveOpts{HeldBlocked: true, SameModels: true, OnlyPlan: full, Via: "from " + msgAppName(s.link.App)})
 	t.actMu.Unlock()
@@ -911,6 +947,7 @@ func (s *msgSess) zip(taskID string) {
 	done := t.Status == "done"
 	t.mu.Unlock()
 	if !done {
+		s.follow(t)
 		s.say("That task is being worked on again. Its files come when it is done.")
 		return
 	}
@@ -1130,6 +1167,7 @@ func (s *msgSess) answer(r msgRef, text string) {
 			}
 		}
 		t.mu.Unlock()
+		s.follow(t)
 		if code, why := s.msgCall("POST", "/api/tasks/"+t.ID+"/replan", map[string]string{"feedback": text, "seen": seen}, nil); code != 200 {
 			s.say("The planner did not get it: " + advised(why))
 			return

@@ -346,6 +346,12 @@ document.addEventListener('change', async (e) => {
     try { await post(`/api/models/${encodeURIComponent(tier.dataset.tier)}/tier`, { tier: tier.value }); const m = ((models && models.models) || []).find((x) => x.name === tier.dataset.tier); if (m) m.tier = tier.value; toast('Tier saved'); } catch (err) { toast(err.message); $('models-list')._h = null; renderModels(); }
     return;
   }
+  const man = e.target.closest('[data-manual]');
+  if (man) {
+    try { const r = await post(`/api/models/${encodeURIComponent(man.dataset.manual)}/manual`, { manual: man.checked }); toast(r.note || (man.checked ? 'Only loaded manually' : 'Outpost may load it by itself')); models = await api('/api/models'); } catch (err) { toast(err.message); $('models-list')._h = null; }
+    renderModels();
+    return;
+  }
   const kind = e.target.closest('[data-kind]');
   if (kind) {
     try { await post(`/api/models/${encodeURIComponent(kind.dataset.kind)}/kind`, { kind: kind.value }); toast('Type saved'); models = await api('/api/models'); } catch (err) { toast(err.message); $('models-list')._h = null; }

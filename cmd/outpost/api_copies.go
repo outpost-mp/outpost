@@ -81,11 +81,11 @@ func (c *Controller) startCopy(ctx context.Context, model string, waited time.Du
 		return
 	}
 	// A sleeping node that has the model loaded is the better second copy: wake it instead.
-	var has func(string) bool
+	pref := "auto"
 	if model != "" {
-		has = func(id string) bool { return c.chatNodeModel(id) == model }
+		pref = chatModelPref + model
 	}
-	waking := c.wakeSleepersFor("auto", has)
+	waking := c.wakeSleepersFor(pref, c.autoWant(pref, nil))
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if waking {
@@ -132,6 +132,9 @@ func (c *Controller) busyModelsLocked(model string, now time.Time) []string {
 	}
 	size := map[string]int64{}
 	for id, n := range c.nodes {
+		if model == "" && c.nodeByHandLocked(id) {
+			continue // it does not answer a request that names no model
+		}
 		hb := c.peekLiveLocked(id).hb
 		if back := c.modelComingBackLocked(id, now); back != "" && (model == "" || back == model) && (hb == nil || !hb.Paused && hb.LoadedModel == "") && n.Hours.open(now) {
 			return nil // restarting, or loading the model back: it can answer in a moment
@@ -166,7 +169,7 @@ func (c *Controller) busyModelsLocked(model string, now time.Time) []string {
 // planCopyLocked finds the best idle node for another copy of a loaded library model, or nil. c.mu must be held.
 func (c *Controller) planCopyLocked(name string, mayDownload bool) *chatLoadPlan {
 	m := c.models[name]
-	if m == nil || m.Status != "ready" && !m.filesKnown() || notChatModel(m) || m.Format != "" {
+	if m == nil || m.Status != "ready" && !m.filesKnown() || notChatModel(m) || m.Format != "" || m.manualOnly() {
 		return nil
 	}
 	ctx := m.Ctx

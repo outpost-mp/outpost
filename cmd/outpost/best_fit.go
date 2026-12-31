@@ -195,7 +195,7 @@ func (c *Controller) rankBestFit(id string, n *NodeRec, opts []LoadOption, vram,
 	var cand []int
 	for i := range opts {
 		o := &opts[i]
-		if !o.Coding || o.Fit == fitNo {
+		if !o.Coding || o.Fit == fitNo || c.manualOnlyLocked(o.Name) {
 			continue
 		}
 		fit := fitWith(o.need(), vram, uv, ur)

@@ -358,7 +358,7 @@ func (c *Controller) wakeSleepersFor(pref string, want func(string) bool) bool {
 	if want != nil {
 		keep := ids[:0]
 		for _, id := range ids {
-			if c.hbOf(id) == nil || want(id) { // with no heartbeat to judge by, waking is the cheap mistake
+			if c.hbOf(id) == nil && !(prefAuto(pref) && c.nodeByHand(id)) || want(id) { // with no heartbeat to judge by, waking is the cheap mistake
 				keep = append(keep, id)
 			}
 		}
@@ -401,7 +401,7 @@ func (c *Controller) wakeForTyping(pref string) {
 		if byModel && hb.LoadedModel != model {
 			continue
 		}
-		if !byModel && pref != "" && pref != "auto" && id != pref {
+		if !byModel && pref != "" && pref != "auto" && id != pref || prefAuto(pref) && c.nodeByHandLocked(id) {
 			continue
 		}
 		served = true
@@ -409,6 +409,6 @@ func (c *Controller) wakeForTyping(pref string) {
 	}
 	c.mu.Unlock()
 	if !served {
-		c.wakeSleepersFor(pref, nil)
+		c.wakeSleepersFor(pref, c.autoWant(pref, nil))
 	}
 }

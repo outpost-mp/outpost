@@ -18,7 +18,7 @@ Most of Outpost is built and tested against stand-ins (a stub cloud model, a fak
 - **Claude as the planner:** tasks have been run with the real API. The newest changes to its answer limits and spending caps have only been tried against a stand-in.
 - **Hermes and OpenClaw** installed by Outpost: both installed, answered and wrote a file on the real cluster.
 - **Failures:** unloading a model and hard-resetting a node during a chat. A node restart, a dropped network and a controller restart or crash during a chat have only been passed on the test rig.
-- **Not tried on real hardware or services:** the OpenRouter API, Telegram and Discord, the optional vLLM and Strata engines, picture and video generation, splitting a model across two GPUs, Wake-on-LAN and Sleep when idle.
+- **Not tried on real hardware or services:** the OpenRouter API, the optional vLLM and Strata engines, picture and video generation, splitting a model across two GPUs, Wake-on-LAN and Sleep when idle.
 
 ## Limits and untested details
 
@@ -113,7 +113,7 @@ Most of Outpost is built and tested against stand-ins (a stub cloud model, a fak
 
 **OpenClaw in Outpost.** The same needs and limits as Hermes above. Tried with the real OpenClaw 2026.12.21 on one Debian 13 virtual machine. Its messaging apps, voice and plugins that need more than web addresses were not tried. It has no browser in there. Outpost's settings for it are written for this version: when its makers rename one, a new version fails its trial and the old one stays.
 
-**Telegram and Discord.** Tried against stand-ins only, not the real apps or servers. Only text is read from the phone, and settings, model loads, SSH and plans held for a click are done in Outpost.
+**Telegram and Discord.** Connecting and basic use work with the real apps; the rest was tried against stand-ins only. Only text is read from the phone, and settings, model loads, SSH and plans held for a click are done in Outpost.
 
 **Home Assistant.** Tried with Home Assistant in Docker and its demo devices, not with Home Assistant OS, real devices or voice. It does not accept the certificate Outpost makes for itself: see [Integration recipes](integrations.md#home-assistant).
 

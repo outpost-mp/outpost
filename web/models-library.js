@@ -74,6 +74,7 @@ function libRow(m, holders) {
       if (!ce && !hf && !m.picture) rest.push(`<label class="menu-field" title="What the model does. Only chat models can be picked for chats and tasks">Type <select class="small" data-kind="${nm}" aria-label="Model type">${kindOptions(m.kind, 'Auto (' + ((KINDS.find((k) => k[0] === m.kind_guess) || KINDS[0])[1]) + ')')}</select></label>`);
       if ((chat || m.sampling) && !hf && !m.picture) rest.push(`<button class="small" data-act="model-sampling" data-name="${nm}" title="Temperature, top-p, top-k and min-p used when a request sends none">Sampler settings…</button>`);
       if (!m.embedding && !m.picture) rest.push(`<label class="menu-field" title="Used to route hard subtasks to the strongest model">Strength <select class="small" data-tier="${nm}" aria-label="Model strength">${[['', 'auto (' + (m.tier_guess || 'medium') + ')'], ['small', 'Small'], ['medium', 'Medium'], ['large', 'Large']].map(([v, l]) => `<option value="${v}" ${(m.tier || '') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>`);
+      if (chat) rest.push(`<label class="menu-field" title="On: Outpost never loads or chooses this model by itself. It answers when somebody loads it and picks it by name. On from the start for abliterated and uncensored models">Only load manually <input type="checkbox" data-manual="${nm}" ${m.manual_only ? 'checked' : ''}></label>`);
       rest.push(`<button class="small" data-act="model-pin" data-name="${nm}" data-pinned="${m.pinned ? '' : '1'}" title="${m.pinned ? 'Unpin: a node may remove it to make room when its disk is full' : 'Pin: never removed from a node to make room'}">${m.pinned ? 'Unpin' : 'Pin'}</button>`);
       rest.push(`<button class="small danger" data-act="model-delete" data-name="${nm}">${['downloading', 'paused', 'uploading'].includes(m.status) ? 'Cancel' : 'Remove'}</button>`);
       if (m.repo) rest.push(`<div class="menu-note">${esc(m.repo)}</div>`);
@@ -86,6 +87,7 @@ function libRow(m, holders) {
         + (m.decision ? tag('Routing', 'Checks which thread a project chat message belongs to; not a chat model. Used automatically once a node has it') : '')
         + (m.speech ? tag('Speech', 'Turns speech into text; not a chat model. Used by the microphone button and for audio files') : '')
         + (m.picture ? tag('Pictures', 'Makes pictures or video; not a chat model. Used on the New image page, where nodes copy it from here') : '')
+        + (chat && m.manual_only ? tag('Manual', 'Only loaded manually: Outpost never loads or chooses it by itself. Change it in the ⋯ menu.') : '')
         + (m.pinned ? tag('Pinned', 'Never removed from a node to make room. Unpin it from the ⋯ menu.') : '')
         + (m.source === 'url' ? tag('From URL', 'Downloaded from a web address') : m.source === 'upload' ? tag('Uploaded', 'Uploaded from your computer') : '')
         + (m.sampling ? tag('Custom sampling', 'Custom sampler settings are set for this model') : '')

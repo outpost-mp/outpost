@@ -188,14 +188,20 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 			return
 		}
 		workers := c.taskWorkers(t)
-		if len(workers) == 0 && len(ready) > 0 && running == 0 {
+		_, named := c.namedWorkers(t) // only for the subtasks a person sent there
+		t.mu.Lock()
+		stuck := len(workers) == 0 && slices.ContainsFunc(ready, func(id string) bool { return !slices.Contains(named, state[id].Prefer) })
+		t.mu.Unlock()
+		if stuck && len(ready) > 0 && running == 0 {
 			if !waitingLogged {
 				waitingSince = time.Now()
 			}
-			c.wakeForWork(t.NodeLabel, waitingSince) // on every pass: each node at most once in 10 minutes
+			c.wakeForWork(t.NodeLabel, waitingSince, t.names) // on every pass: each node at most once in 10 minutes
 		}
-		if len(workers) == 0 && len(ready) > 0 && running == 0 && !waitingLogged {
-			if t.NodeLabel != "" {
+		if stuck && len(ready) > 0 && running == 0 && !waitingLogged {
+			if err := c.onlyByHand(func(id string) bool { return len(c.workersWithLabel([]string{id}, t.NodeLabel)) > 0 }); err != nil {
+				t.logf("warn", "Waiting for a node with a loaded model: %v.", err)
+			} else if t.NodeLabel != "" {
 				t.logf("warn", "Waiting for a node labelled %q with a loaded model.", t.NodeLabel)
 			} else {
 				t.logf("warn", "Waiting for a node with a loaded model. Load one on the Nodes page.")
@@ -217,8 +223,8 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 			lang = t.Plan.Language
 		}
 		t.mu.Unlock()
-		everyone := c.scoreNodesLang(workers, lang)
-		scores := withoutTiny(everyone)
+		everyone := c.scoreNodesLang(append(slices.Clone(workers), named...), lang)
+		scores := withoutTiny(slices.DeleteFunc(slices.Clone(everyone), func(n nodeScore) bool { return slices.Contains(named, n.ID) }))
 		placed := 0
 		var waiting []func(node string) bool // for each subtask left without a node: would it take this one?
 		var held []func(node string) bool    // for each subtask that left a free node alone to wait for a better one: would it take this one?
@@ -652,7 +658,9 @@ func (c *Controller) generateSubtask(ctx context.Context, t *Task, spec PlanSubt
 		resp, err := c.nodeCall(ctx, t, node, llmRequest{System: workerSystem, User: user, MaxTokens: maxOut, Temperature: temp, Label: label, Sub: spec.ID}, false)
 		if err != nil && !errors.Is(err, errCancelled) && isNodeProblem(err) {
 			t.logf("warn", "%s is not ready (%v); %s goes back in the queue.", c.nodeLabel(node), err, spec.ID)
-			c.coolDown(node, 15*time.Second)
+			if !c.nodeByHand(node) { // else it is fine, for whoever picked its model
+				c.coolDown(node, 15*time.Second)
+			}
 			return nil, errRequeue
 		}
 		if primary {

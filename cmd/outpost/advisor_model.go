@@ -102,7 +102,7 @@ func (c *Controller) advisorCandidatesLocked() []advisorCandidate {
 			continue
 		}
 		name := c.chatNodeModelLocked(id)
-		if name == "" || seen[name] || strings.Contains(strings.ToLower(name), "embed") {
+		if name == "" || seen[name] || strings.Contains(strings.ToLower(name), "embed") || c.manualOnlyLocked(name) {
 			continue
 		}
 		bytes := c.loadedModelBytesLocked(id)
