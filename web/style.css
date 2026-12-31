@@ -1158,7 +1158,7 @@ textarea.fb-editor { font-family: var(--mono); font-size: 12.5px; width: 100%; m
 .page-project { height: 100vh; height: 100dvh; min-height: 0; }
 @media (max-width: 860px) { .page-project { height: var(--vvh, 100dvh); } }
 .pj-wrap { display: grid; grid-template-columns: minmax(0, 1fr); height: 100%; min-height: 0; }
-.pj-wrap.panel-open { grid-template-columns: minmax(0, 1fr) min(var(--pj-panel-w, 380px), 62vw); }
+.pj-wrap.panel-open { grid-template-columns: minmax(0, 1fr) min(var(--pj-panel-w, 480px), 62vw); }
 .pj-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; height: 100%; }
 .pj-title { display: flex; align-items: center; gap: 6px; min-width: 0; position: relative; }
 .pj-title h2 { font-size: 15.5px; }

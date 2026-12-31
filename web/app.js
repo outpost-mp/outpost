@@ -1462,8 +1462,7 @@ $('jobs-bg').addEventListener('change', () => { jobsLimit = JOBS_STEP; renderJob
 // key. Double-click or Enter resets to def. The width is the CSS variable cssVar
 // on wrap, so the narrow-screen layouts in style.css (overlay, sheet) ignore it.
 function sideResizer(opts) {
-  const { wrap, panel, cssVar, keepMain = 420, label } = opts;
-  let { key, def, min, max, frac } = opts; // frac: with nothing saved, the panel takes this share of the wrap (a task or thread gets most of the room); def is the fallback while the wrap is hidden
+  const { wrap, panel, cssVar, keepMain = 420, label, key, def, min, max, frac } = opts; // frac: with nothing saved, the panel takes this share of the wrap (a task or thread gets most of the room); def is the fallback while the wrap is hidden
   const h = document.createElement('div');
   h.className = 'side-resize';
   h.tabIndex = 0;
@@ -1474,6 +1473,8 @@ function sideResizer(opts) {
   panel.prepend(h);
   const dflt = () => { const w = wrap.getBoundingClientRect().width; return frac && w ? Math.round(w * frac) : def; };
   let auto = true; // nothing saved: the width follows dflt() as the window changes
+  let dragging = false; // the pointer has the width: a redraw or a window resize must not put the old one back
+  const follow = () => { if (!dragging) apply(auto ? dflt() : width, false); };
   const load = () => { let v = 0; try { const n = parseInt(localStorage.getItem(key), 10); if (n > 0) v = n; } catch (e) { /* storage optional */ } auto = !v; return v || dflt(); };
   const hi = () => Math.max(min, Math.min(max, wrap.getBoundingClientRect().width - keepMain));
   const clamp = (w) => Math.round(Math.max(min, Math.min(hi(), w)));
@@ -1491,12 +1492,14 @@ function sideResizer(opts) {
     if (e.button !== 0) return;
     e.preventDefault();
     h.setPointerCapture(e.pointerId);
+    dragging = true;
     document.body.classList.add('side-resizing');
     const right = wrap.getBoundingClientRect().right;
     const move = (ev) => apply(clamp(right - ev.clientX), false);
     const up = () => {
       h.removeEventListener('pointermove', move); h.removeEventListener('pointerup', up); h.removeEventListener('pointercancel', up);
       document.body.classList.remove('side-resizing');
+      dragging = false;
       apply(width, true);
     };
     h.addEventListener('pointermove', move); h.addEventListener('pointerup', up); h.addEventListener('pointercancel', up);
@@ -1514,8 +1517,6 @@ function sideResizer(opts) {
     e.preventDefault();
     apply(e.key === 'Enter' ? dflt() : clamp(w), true);
   });
-  window.addEventListener('resize', () => apply(auto ? dflt() : width, false));
-  // use switches to another remembered width (the Threads pane is wider while it shows a task).
-  const use = (o) => { if (o.key === key) return; ({ key, def, min, max, frac } = { key, def, min, max, frac: 0, ...o }); apply(load(), false); };
-  return { reset: () => apply(dflt(), true), refresh: () => apply(auto ? dflt() : width, false), use };
+  window.addEventListener('resize', follow);
+  return { reset: () => apply(dflt(), true), refresh: follow };
 }
