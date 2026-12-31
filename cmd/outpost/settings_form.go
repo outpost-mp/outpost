@@ -259,7 +259,12 @@ func (s *settingsChange) planningLocked() error {
 	if req.Advisor != nil {
 		set.Advisor = normAdvisor(*req.Advisor)
 	}
-	setTo(req.DefaultPlanner, &set.DefaultPlanner)
+	if v := req.DefaultPlanner; v != nil && *v != set.DefaultPlanner {
+		if err := s.c.knownPlannerLocked(*v); err != nil {
+			return err
+		}
+		set.DefaultPlanner = *v
+	}
 	if req.AutoOrder != nil {
 		set.AutoOrder = normAutoOrder(*req.AutoOrder)
 	}

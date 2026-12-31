@@ -511,14 +511,15 @@ function advisorOptions(cur) {
   const local = [...new Set(((state && state.nodes) || []).filter((n) => n.online && n.heartbeat && n.heartbeat.loaded_model).map((n) => n.heartbeat.loaded_model))].sort().map((m) => add('model:' + m, m)).join('');
   const claude = (settings.claude_models || []).filter((m) => !m.gone).map((m) => add('claude:' + m.id, m.label + (pickCost(m, true) ? ` · ${pickCost(m, true)}` : ''), !settings.has_anthropic_key)).join('');
   const or = settings.openrouter_model ? add('openrouter:' + settings.openrouter_model, settings.openrouter_label || settings.openrouter_model, !settings.has_openrouter_key) : '';
-  const gone = cur && !seen.has(cur) ? opt(cur, cur.replace(/^[a-z]+:/, '') + (cur.startsWith('model:') ? ' (not loaded now)' : '')) : '';
+  const gone = cur && cur !== 'off' && !seen.has(cur) ? opt(cur, cur.replace(/^[a-z]+:/, '') + (cur.startsWith('model:') ? ' (not loaded now)' : '')) : '';
   const group = (label, o) => (o ? `<optgroup label="${label}">${o}</optgroup>` : '');
-  return opt('', 'Off') + gone + group('Loaded on your nodes', local) + group(settings.has_anthropic_key ? 'Claude (paid)' : 'Claude (add an API key first)', claude) + group('OpenRouter (paid)', or);
+  return opt('', 'Auto') + opt('off', 'Off') + gone + group('Loaded on your nodes', local) + group(settings.has_anthropic_key ? 'Claude (paid)' : 'Claude (add an API key first)', claude) + group('OpenRouter (paid)', or);
 }
 // The list gives the same rough cost as the model picker (pickCost, planner.js); the line under it has the exact price of the one picked.
 function advisorCost() {
   const v = $('set-advisor').value, m = v.startsWith('claude:') && (settings.claude_models || []).find((x) => x.id === v.slice(7)), c = m && pickCost(m, true);
-  $('set-advisor-cost').textContent = c ? `A second opinion costs ${c}, more in a long chat or when project files were opened. Price per million tokens: $${m.in} in, $${m.out} out.` : '';
+  const now = v === '' && state && state.advisor_picks && state.advisor_picks[''];
+  $('set-advisor-cost').textContent = c ? `A second opinion costs ${c}, more in a long chat or when project files were opened. Price per million tokens: $${m.in} in, $${m.out} out.` : v === '' ? `Auto asks the strongest other model loaded on your nodes, never a paid one.${now ? ` Now that is ${now} for most answers.` : ''}` : '';
 }
 $('set-advisor').addEventListener('change', advisorCost);
 $('set-advisor-save').onclick = () => saveSettings({ advisor: $('set-advisor').value }, 'Advisor saved');

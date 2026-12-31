@@ -24,9 +24,9 @@ func TestProjectEventsOnUpdate(t *testing.T) {
 	post(`{"pinned":true}`)
 	post(`{"instructions":"use pytest"}`)
 	post(`{"instructions":"use pytest"}`) // unchanged: no second notice
-	post(`{"planner":"local"}`)
+	post(`{"planner":"auto"}`)
 	ev := p.projectEventsCopy()
-	if len(ev) != 2 || ev[0].Kind != "instructions" || ev[1].Kind != "planner" || !strings.Contains(ev[1].Text, "local") {
+	if len(ev) != 2 || ev[0].Kind != "instructions" || ev[1].Kind != "planner" || ev[1].Text != "Planner changed to Auto" {
 		t.Fatalf("events = %+v", ev)
 	}
 	for i := 0; i < maxProjectEvents+5; i++ {
@@ -50,7 +50,7 @@ func TestRefusedProjectUpdateChangesNothing(t *testing.T) {
 		mux.ServeHTTP(w, httptest.NewRequest("POST", "/api/projects/"+id, strings.NewReader(body)))
 		return w.Code
 	}
-	if code := post("proj_rf", `{"git_branch":"my branch","instructions":"new rules","planner":"local","git_push":true}`); code != 400 {
+	if code := post("proj_rf", `{"git_branch":"my branch","instructions":"new rules","planner":"auto","git_push":true}`); code != 400 {
 		t.Fatalf("a bad branch name: %d", code)
 	}
 	if p.GitBranch != "outpost" || p.Instructions != "old rules" || p.Planner != "" || p.GitPush {
@@ -66,5 +66,26 @@ func TestRefusedProjectUpdateChangesNothing(t *testing.T) {
 	f := testProjectIn(t, c, "proj_fd", "fd")
 	if code := post("proj_fd", `{"git_push":true,"instructions":"x"}`); code != 400 || f.GitPush || f.Instructions != "" {
 		t.Fatalf("push without a git URL: %d push %v instructions %q", code, f.GitPush, f.Instructions)
+	}
+}
+
+// A planner that names nothing is refused, and a note saved with a node's id reads as words.
+func TestPlannerNames(t *testing.T) {
+	c := testController(t)
+	c.nodes = map[string]*NodeRec{"nd_a": {ID: "nd_a", Name: "gpu-box"}}
+	for p, ok := range map[string]bool{"": true, "auto": true, "auto_api": true, "claude": true, "openrouter": true, "node:nd_a": true,
+		"nd_a": false, "node:nd_gone": false, "local": false} {
+		if err := c.knownPlanner(p); (err == nil) != ok {
+			t.Errorf("%q: %v", p, err)
+		}
+	}
+	got := c.readablePlannerNotes([]ProjectEvent{
+		{Kind: "planner", Text: "Planner changed to nd_a"}, {Kind: "planner", Text: "Planner changed to node:nd_a"},
+		{Kind: "planner", Text: "Planner changed to node:nd_gone"}, {Kind: "planner", Text: "Planner changed to m on gpu-box"},
+		{Kind: "planner", Text: "Planner changed to claude"}, {Kind: "upload", Text: "nd_a"}})
+	for i, want := range []string{"the local model on gpu-box", "the local model on gpu-box", "a node that has since been removed", "m on gpu-box", "Claude"} {
+		if got[i].Text != "Planner changed to "+want {
+			t.Errorf("%q, want %q", got[i].Text, want)
+		}
 	}
 }

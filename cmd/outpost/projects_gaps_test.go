@@ -199,7 +199,7 @@ func TestProjectSettingsAreAllSaved(t *testing.T) {
 	for _, e := range p.Events {
 		says = append(says, e.Text)
 	}
-	if all := strings.Join(says, "|"); !strings.Contains(all, "Planner changed to node:n") || !strings.Contains(all, "Updated project instructions") {
+	if all := strings.Join(says, "|"); !strings.Contains(all, "Planner changed to m on gpu-box") || !strings.Contains(all, "Updated project instructions") {
 		t.Errorf("the project's notices: %s", all)
 	}
 	g.want(t, 200, "POST", "/api/projects/"+id, `{"planner":""}`, "sB")

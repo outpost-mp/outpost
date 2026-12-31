@@ -94,7 +94,13 @@ func (c *Controller) handleChatOpinion(w http.ResponseWriter, r *http.Request) {
 	if ch == nil {
 		return
 	}
-	choice := c.advisorChoice()
+	writer := ""
+	ch.mu.Lock()
+	if i := ch.msgIndex(req.MsgID); i >= 0 {
+		writer = ch.Messages[i].writer()
+	}
+	ch.mu.Unlock()
+	choice := c.advisorFor(writer)
 	mayPay := !advisorPaid(choice) || c.userMayPay(ch.Owner)
 	fail := func(code int, msg string) {
 		ch.mu.Unlock()
@@ -119,6 +125,9 @@ func (c *Controller) handleChatOpinion(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case choice == advisorOff:
 		fail(409, errNoAdvisor.Error())
+		return
+	case choice == advisorAuto && !req.Stop:
+		fail(409, errNoOther.Error())
 		return
 	case !mayPay:
 		fail(403, errAdvisorPaid.Error())

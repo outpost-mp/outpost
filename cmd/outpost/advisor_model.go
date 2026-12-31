@@ -1,7 +1,7 @@
 package main
 
-// The advisor: one bigger model, chosen in Settings, that gives a second opinion on another model's work.
-// It is off until somebody chooses it. It never does the work itself: it returns a few lines of advice, and
+// The advisor: a second model that gives a second opinion on another model's work. Settings picks it; Auto,
+// the default, takes the strongest other model loaded on the nodes and never a paid one. It never does the work itself: it returns a few lines of advice, and
 // when it is busy, too slow, over the spending cap or gone, the caller carries on without it.
 
 import (
@@ -15,7 +15,8 @@ import (
 )
 
 const (
-	advisorOff = ""
+	advisorAuto = ""
+	advisorOff  = "off"
 	// advisorClaude and advisorOR are the starts of a setting that names a paid model; chatModelPref
 	// ("model:NAME") names a model of this cluster, on whichever node has it loaded.
 	advisorClaude = "claude:"
@@ -27,21 +28,25 @@ const (
 )
 
 var (
-	errNoAdvisor   = errors.New("no advisor is chosen: an admin can pick one under Settings → Models")
+	errNoAdvisor   = errors.New("the advisor is turned off: an admin can turn it on under Settings → Models")
+	errNoOther     = errors.New("no other model that could give a second opinion is loaded: load a second one on the Nodes page, or pick an advisor under Settings → Models")
 	errAdvisorSame = errors.New("the advisor is the same model that wrote this answer, so it has no second opinion to give")
 	errAdvisorPaid = errors.New("the advisor is a paid model, and this account may not use paid models")
 	errAdvisorHeld = errors.New("this chat used your Artifacts, which are never sent to paid models, so a paid advisor cannot read it. An advisor on your own nodes can: an admin picks it under Settings → Models")
 )
 
-// normAdvisor keeps a well formed choice and turns everything else into "off".
+// normAdvisor keeps "off" and a well formed choice of a model, and turns everything else into Auto.
 func normAdvisor(s string) string {
 	s = strings.TrimSpace(s)
+	if s == advisorOff {
+		return advisorOff
+	}
 	for _, p := range []string{chatModelPref, advisorClaude, advisorOR} {
 		if name, ok := strings.CutPrefix(s, p); ok && strings.TrimSpace(name) != "" && len(s) <= 300 {
 			return s
 		}
 	}
-	return advisorOff
+	return advisorAuto
 }
 
 // advisorName is what people see: the model's name without the part that says where it runs.
@@ -64,13 +69,119 @@ func advisorIs(choice, model string) bool {
 
 // advisorPaid reports whether asking this advisor costs money.
 func advisorPaid(choice string) bool {
-	return choice != advisorOff && !strings.HasPrefix(choice, chatModelPref)
+	return strings.HasPrefix(choice, advisorClaude) || strings.HasPrefix(choice, advisorOR)
 }
 
-func (c *Controller) advisorChoice() string {
+// advisorFor is who is asked about an answer that writer wrote: the chosen advisor, or under Auto the model
+// picked for it. "" when Auto finds none.
+func (c *Controller) advisorFor(writer string) string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.settings.Advisor
+	if c.settings.Advisor != advisorAuto {
+		return c.settings.Advisor
+	}
+	return autoAdvisor(c.advisorCandidatesLocked(), writer, c.advisorTierLocked(writer))
+}
+
+// advisorCandidate is one loaded model Auto may ask.
+type advisorCandidate struct {
+	name   string
+	tier   int
+	params float64 // billions, 0 when unknown
+}
+
+// advisorCandidatesLocked lists the models loaded on nodes that take work, one entry per model, without the
+// tiny and the embedding ones. c.mu must be held.
+func (c *Controller) advisorCandidatesLocked() []advisorCandidate {
+	var out []advisorCandidate
+	seen := map[string]bool{}
+	now := time.Now()
+	for id := range c.nodes {
+		hb := c.peekLiveLocked(id).hb
+		if hb != nil && hb.Paused || c.peekLiveLocked(id).conn == nil && c.modelComingBackLocked(id, now) == "" {
+			continue
+		}
+		name := c.chatNodeModelLocked(id)
+		if name == "" || seen[name] || strings.Contains(strings.ToLower(name), "embed") {
+			continue
+		}
+		bytes := c.loadedModelBytesLocked(id)
+		params := guessParams(name, bytes)
+		if m := c.models[name]; (m == nil || tierFromName(m.Tier) == 0) && params > 0 && params < tinyParams {
+			continue
+		}
+		seen[name] = true
+		out = append(out, advisorCandidate{name: name, tier: c.modelTierLocked(name, bytes), params: params})
+	}
+	return out
+}
+
+// advisorTierLocked is the size class of the model that wrote an answer, 0 when it is not one of this cluster.
+func (c *Controller) advisorTierLocked(writer string) int {
+	if c.models[writer] != nil {
+		return c.modelTierLocked(writer, 0)
+	}
+	if p := guessParams(writer, 0); p > 0 {
+		return guessTier(writer, 0)
+	}
+	return 0
+}
+
+// advisorFamily is who made a model, roughly: "qwen" for both qwen3.5-4b and qwen3.6-35b.
+func advisorFamily(name string) string {
+	f, _, _ := strings.Cut(modelFamily(name), "-")
+	return strings.TrimRight(f, "0123456789.")
+}
+
+// autoAdvisor takes the strongest candidate that is not the writer: the larger size class first, then
+// another family than the writer's, then more parameters. A model two size classes below the writer's is not
+// asked, so a small model never judges a large one.
+func autoAdvisor(all []advisorCandidate, writer string, writerTier int) string {
+	var best *advisorCandidate
+	other := func(a advisorCandidate) bool { return advisorFamily(a.name) != advisorFamily(writer) }
+	better := func(a, b advisorCandidate) bool {
+		switch {
+		case a.tier != b.tier:
+			return a.tier > b.tier
+		case other(a) != other(b):
+			return other(a)
+		case a.params != b.params:
+			return a.params > b.params
+		}
+		return a.name < b.name
+	}
+	for i, a := range all {
+		if strings.EqualFold(a.name, writer) || a.tier < writerTier-1 {
+			continue
+		}
+		if best == nil || better(a, *best) {
+			best = &all[i]
+		}
+	}
+	if best == nil {
+		return ""
+	}
+	return chatModelPref + best.name
+}
+
+// advisorPicksLocked is Auto's pick for the web UI: by writer for each loaded model, and under "" for any
+// other writer. Nil unless the advisor is on Auto. c.mu must be held.
+func (c *Controller) advisorPicksLocked() map[string]string {
+	if c.settings.Advisor != advisorAuto {
+		return nil
+	}
+	all := c.advisorCandidatesLocked()
+	writers := []string{""}
+	for id := range c.nodes {
+		if name := c.chatNodeModelLocked(id); name != "" {
+			writers = append(writers, name)
+		}
+	}
+	out := map[string]string{}
+	for _, w := range writers {
+		out[w] = advisorName(autoAdvisor(all, w, c.advisorTierLocked(w)))
+	}
+	return out
 }
 
 // adviceAsk is one question for the advisor. User is given the number of characters the question may use.
@@ -95,11 +206,13 @@ type advice struct {
 // advise asks the advisor. The caller must not hold a node: the advisor may live on the same one, and
 // each would wait for the other's slot.
 func (c *Controller) advise(ctx context.Context, a adviceAsk) (*advice, error) {
-	choice := c.advisorChoice()
+	choice := c.advisorFor(a.skip)
 	name := advisorName(choice)
 	switch {
 	case choice == advisorOff:
 		return nil, errNoAdvisor
+	case choice == advisorAuto:
+		return nil, errNoOther
 	case advisorIs(choice, a.skip):
 		return nil, errAdvisorSame
 	case a.nodesOnly && advisorPaid(choice):
