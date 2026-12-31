@@ -123,9 +123,10 @@ type Task struct {
 	ciPending  *ciPending // a CI fix that has changed nothing yet (projects_ci.go)
 	// ProjectPaused: while interrupted, because its project is paused (project_pause.go).
 	ProjectPaused bool             `json:"project_paused,omitempty"`
-	CapKind       string           `json:"cap_kind,omitempty"`   // while paused_cap: "" = this task's cap, "monthly" = the monthly cap (spend.go), "project" = the project's (project_cap.go); "credit" or "down" = no cap: the paid service cannot be used (llm.Away)
-	PausedWhy     string           `json:"paused_why,omitempty"` // then: why it waits and what to do, for the person
-	Looked        bool             `json:"looked,omitempty"`     // the screenshots of the files as they are have been reviewed (visual.go)
+	CapKind       string           `json:"cap_kind,omitempty"`    // while paused_cap: "" = this task's cap, "monthly" = the monthly cap (spend.go), "project" = the project's (project_cap.go); "credit" or "down" = no cap: the paid service cannot be used (llm.Away)
+	PausedWhy     string           `json:"paused_why,omitempty"`  // then: why it waits and what to do, for the person
+	PausedSaid    string           `json:"paused_said,omitempty"` // what the person was told when it last stopped at a cap or for a restart
+	Looked        bool             `json:"looked,omitempty"`      // the screenshots of the files as they are have been reviewed (visual.go)
 	awaySaid      string           // the last such sentence notified, until a call works again
 	awayNotes     map[int]awayNote // why each call waiting for such a service does (by its number in capWaiting)
 	awayTries     int              // how often in a row the task has asked a service that was down
@@ -482,6 +483,7 @@ func (t *Task) setStatus(s string) {
 func (c *Controller) loadTasks() {
 	c.tasks = map[string]*Task{}
 	entries, _ := os.ReadDir(c.tasksDir())
+	var stopped []*Task // by this start, and waiting for a click on Resume
 	for _, e := range entries {
 		if !e.IsDir() || e.Name() == damagedDir || beingRemoved(e.Name()) {
 			continue
@@ -549,6 +551,10 @@ func (c *Controller) loadTasks() {
 				msg = "The controller restarted. The project is paused, so this task goes on when the project is resumed."
 			}
 			t.Events = append(t.Events, TaskEvent{Time: time.Now(), Level: "warn", Text: msg})
+			if t.PausedSaid = ""; !t.AutoResume && !t.ProjectPaused {
+				t.PausedSaid = msg
+				stopped = append(stopped, t)
+			}
 			t.saveLocked()
 		case "interrupted":
 			// A restart between a Resume and the task's own start left it marked: it is an interrupted task.
@@ -581,5 +587,8 @@ func (c *Controller) loadTasks() {
 		}
 		t.migrateMessages()
 		c.tasks[t.ID] = t
+	}
+	for _, t := range stopped {
+		c.pauseToChat(t)
 	}
 }

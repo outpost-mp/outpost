@@ -155,7 +155,10 @@ func (c *Controller) notifyTask(t *Task, event, message string) {
 		}()
 		return
 	}
-	if event == "plan" || event == "cap" {
+	if event == "cap" {
+		go c.pauseToChat(t)
+	}
+	if event == "plan" {
 		go c.threadTaskNeeds(t)
 	}
 	c.tellTask(t, event, message)
