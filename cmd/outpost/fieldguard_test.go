@@ -60,7 +60,7 @@ var controllerFieldGuard = map[string]string{
 
 	// A type with its own lock, an atomic, or a value made once behind a sync.Once.
 	"vllmUp": gOwn, "conn": gOwn, "mcp": gOwn, "sshs": gOwn, "apis": gOwn, "v1State": gOwn, "opWake": gOwn,
-	"line": gOwn, "holds": gOwn, "embedTurns": gOwn, "nodeWake": gOwn, "loanKick": gOwn, "modelShares": gOwn, "spend": gOwn, "cmp": gOwn,
+	"line": gOwn, "holds": gOwn, "embedTurns": gOwn, "nodeWake": gOwn, "loanKick": gOwn, "askKick": gOwn, "modelShares": gOwn, "spend": gOwn, "cmp": gOwn,
 	"tryo": gOwn, "local": gOwn, "captures": gOwn, "loginWake": gOwn, "ownBuildC": gOwn, "sentOnce": gOwn,
 	"nt": gOwn, "msgr": gOwn, "links": gOwn, "move": gOwn, "recovered": gOwn, "lost": gOwn, "asks": gOwn, "check": gOwn, "storage": gOwn,
 	"stash": gOwn, "serving": gOwn, "relUploads": gOwn, "clk": gOwn, "chatSw": gOwn, "place": gOwn,
