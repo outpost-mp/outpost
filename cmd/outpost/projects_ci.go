@@ -294,6 +294,16 @@ func (c *Controller) unchangedSince(ctx context.Context, p *Project, t *Task, sh
 	return err == nil && strings.TrimSpace(st) == ""
 }
 
+// goesOnAt reports whether the branch is at sha and the task's fix is one that goes on after a restart from its agent's
+// question: the files it had changed by then are its own.
+func (c *Controller) goesOnAt(ctx context.Context, p *Project, t *Task, sha string) bool {
+	if t.keptFor(keepFix) == nil {
+		return false
+	}
+	head, err := c.taskGit(ctx, p, t, "rev-parse", "HEAD")
+	return err == nil && strings.TrimSpace(head) == sha
+}
+
 // unsavedFiles are the files of the task's copy that differ from its last commit, nil when that cannot be told.
 func (c *Controller) unsavedFiles(ctx context.Context, p *Project, t *Task) []string {
 	st, err := c.taskGit(ctx, p, t, "status", "--porcelain", "--no-renames", "-z")
@@ -615,6 +625,7 @@ func (c *Controller) ciFailed(t *Task, p *Project, sha string, round int, names,
 		t.CIFixes++
 		t.CIFixRun = round
 		t.Status = "queued" // it may wait for the project; a follow-up can no longer start beside it
+		t.goOn = true       // its agent may have asked before a restart
 		t.saveLocked()
 	}
 	t.mu.Unlock()
@@ -806,7 +817,7 @@ func (c *Controller) ciFixRun(ctx context.Context, t *Task, p *Project, sha stri
 			return
 		}
 	}
-	if !c.unchangedSince(ctx, p, t, sha) {
+	if !c.unchangedSince(ctx, p, t, sha) && !c.goesOnAt(ctx, p, t, sha) {
 		if ctx.Err() == nil {
 			done("CI fix skipped: the branch or its files have changed since the checks ran.")
 		}

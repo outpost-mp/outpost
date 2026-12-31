@@ -354,7 +354,11 @@ type Task struct {
 	deleted    bool          // set by retire: saves become no-ops so a dying goroutine cannot recreate the folder
 
 	asks map[string]chan string // agent questions waiting for an answer, by message id
-	act  []ActStep              // what the test-and-fix phase is doing now (tasks_activity.go), memory only
+	kept map[string]*keptAsk    // questions whose agent's conversation is saved, so that they outlive a restart (agent_keep.go)
+	goOn bool                   // the next startTask goes on with this run's work: open questions stay
+	// testsWere are the tests as they were before the fix round under way (rewrittenTests), kept with its question.
+	testsWere map[string]string
+	act       []ActStep // what the test-and-fix phase is doing now (tasks_activity.go), memory only
 }
 
 func (c *Controller) tasksDir() string { return filepath.Join(c.dataDir, "tasks") }
@@ -497,6 +501,7 @@ func (t *Task) setStatus(s string) {
 	if s == "done" || s == "failed" || s == "cancelled" {
 		now := time.Now()
 		t.Ended = &now
+		t.closeKeptLocked()
 	}
 	t.saveLocked()
 	t.mu.Unlock()
@@ -553,6 +558,9 @@ func (c *Controller) loadTasks() {
 		} else {
 			t.ProjectID = "" // its project is gone; the task keeps its conversation only
 		}
+		t.loadKept()
+		// asked: it goes on with the answer, not before.
+		asked := t.waitsForAnswerLocked()
 		switch t.Status { // a fix after failing checks that changed nothing yet starts again from its watch (resumeCIWatches)
 		case "queued", "fixing", "interrupted":
 			if t.takeBackLocked() != nil {
@@ -565,7 +573,11 @@ func (c *Controller) loadTasks() {
 			t.Status = "interrupted"
 			t.settleSubtasksLocked()
 			msg := restartStopped
-			t.AutoResume = autoResumeEligible(t) && !c.settings.AutoResumeOff
+			t.AutoResume = autoResumeEligible(t) && !c.settings.AutoResumeOff && !asked
+			asked = asked && t.PausedFrom != "paused_cap"
+			if asked {
+				msg = restartAsked
+			}
 			if t.AutoResume {
 				msg = "The controller restarted while this task was active. It resumes on its own once a node with a loaded model is back."
 			}
@@ -583,14 +595,16 @@ func (c *Controller) loadTasks() {
 			t.Events = append(t.Events, TaskEvent{Time: time.Now(), Level: "warn", Text: msg})
 			if t.PausedSaid = ""; !t.AutoResume && !t.ProjectPaused {
 				t.PausedSaid = msg
-				stopped = append(stopped, t)
+				if !asked || t.tellAskLocked() { // else the question itself was told when it was asked
+					stopped = append(stopped, t)
+				}
 			}
 			t.saveLocked()
 		case "interrupted":
 			// A restart between a Resume and the task's own start left it marked: it is an interrupted task.
 			if p := c.projects[t.ProjectID]; t.ProjectPaused && (p == nil || !p.paused.Load()) {
 				t.ProjectPaused = false
-				t.AutoResume = autoResumeEligible(t) && !c.settings.AutoResumeOff
+				t.AutoResume = autoResumeEligible(t) && !c.settings.AutoResumeOff && !asked
 				t.saveLocked()
 			}
 			// Interrupted by an earlier restart and still waiting: keep waiting
@@ -609,9 +623,6 @@ func (c *Controller) loadTasks() {
 		}
 		if err := t.backToBest(); err != nil { // cut off in a further try; the next run tries this again
 			log.Printf("task %s: %v", t.ID, explainErr(err))
-		}
-		for i := range t.Messages {
-			t.Messages[i].Pending = false // no agent is waiting after a restart
 		}
 		for _, s := range t.Subtasks {
 			s.Waiting = false
