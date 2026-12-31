@@ -23,6 +23,7 @@ type hostPull struct {
 	Open, Merged, Draft bool
 	Conflicts           bool // it cannot be merged as it is
 	Blocked             bool // a rule of the repository (a required review or check) is not met yet
+	Behind              bool // its branch must have the newest base branch first
 	Unsettled           bool // the host has not yet worked out whether its rules are met
 }
 

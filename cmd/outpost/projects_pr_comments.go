@@ -29,6 +29,7 @@ type reviewComment struct {
 	Line     int           `json:"line,omitempty"`
 	Outdated bool          `json:"outdated,omitempty"` // the line has changed since
 	Resolved bool          `json:"resolved,omitempty"`
+	Asks     bool          `json:"-"` // a review that asks for changes, its author's newest
 	Body     string        `json:"body"`
 	URL      string        `json:"url,omitempty"`
 	At       time.Time     `json:"at"`
@@ -80,6 +81,27 @@ type ghComment struct {
 	} `json:"user"`
 	CreatedAt   time.Time `json:"created_at"`
 	SubmittedAt time.Time `json:"submitted_at"` // reviews
+	State       string    `json:"state"`        // reviews
+}
+
+// asking says by author which review is the one that still asks for changes: only somebody's newest verdict counts, and
+// a plain comment is none. The list comes oldest first.
+func asking[T any](reviews []T, look func(T) (author string, id int64, state string)) map[int64]bool {
+	newest := map[string]int64{}
+	for _, r := range reviews {
+		author, id, state := look(r)
+		switch strings.ToUpper(state) {
+		case "CHANGES_REQUESTED", "REQUEST_CHANGES":
+			newest[author] = id
+		case "APPROVED", "DISMISSED":
+			delete(newest, author)
+		}
+	}
+	out := map[int64]bool{}
+	for _, id := range newest {
+		out[id] = true
+	}
+	return out
 }
 
 func (h githubHost) Comments(ctx context.Context, n int) ([]reviewComment, bool, error) {
@@ -128,9 +150,10 @@ func (h githubHost) Comments(ctx context.Context, n int) ([]reviewComment, bool,
 	for id, i := range at {
 		out[i].Resolved = resolved[id]
 	}
+	asks := asking(reviews, func(m ghComment) (string, int64, string) { return m.User.Login, m.ID, m.State })
 	for _, m := range reviews {
-		if strings.TrimSpace(m.Body) != "" {
-			out = append(out, reviewComment{ID: "summary-" + strconv.FormatInt(m.ID, 10), Kind: commentSummary, Author: m.User.Login, Body: m.Body, URL: m.HTMLURL, At: m.SubmittedAt})
+		if strings.TrimSpace(m.Body) != "" || asks[m.ID] {
+			out = append(out, reviewComment{ID: "summary-" + strconv.FormatInt(m.ID, 10), Kind: commentSummary, Asks: asks[m.ID], Author: m.User.Login, Body: m.Body, URL: m.HTMLURL, At: m.SubmittedAt})
 		}
 	}
 	for _, m := range talk {
@@ -228,7 +251,8 @@ func (h forgeHost) discussions(ctx context.Context, n int, page string) ([]revie
 			continue
 		}
 		m := notes[0]
-		c := reviewComment{ID: "note-" + strconv.FormatInt(m.ID, 10), Kind: commentTalk, Author: m.Author.Username, Body: m.Body, At: m.CreatedAt, Resolved: m.Resolvable && m.Resolved}
+		c := reviewComment{ID: "note-" + strconv.FormatInt(m.ID, 10), Kind: commentTalk, Author: m.Author.Username, Body: m.Body, At: m.CreatedAt, Resolved: m.Resolvable && m.Resolved,
+			Asks: m.Resolvable && !m.Resolved}
 		if page != "" {
 			c.URL = fmt.Sprintf("%s#note_%d", page, m.ID)
 		}
@@ -257,6 +281,8 @@ type giteaComment struct {
 	OriginalPosition int    `json:"original_position"`
 	HTMLURL          string `json:"html_url"`
 	CommentsCount    int    `json:"comments_count"` // reviews
+	State            string `json:"state"`          // reviews
+	Dismissed        bool   `json:"dismissed"`      // reviews
 	User             struct {
 		Login string `json:"login"`
 	} `json:"user"`
@@ -285,9 +311,15 @@ func (h forgeHost) giteaComments(ctx context.Context, n int) ([]reviewComment, b
 	}
 	var out []reviewComment
 	asked := 0
+	asks := asking(reviews, func(m giteaComment) (string, int64, string) {
+		if m.Dismissed {
+			return m.User.Login, m.ID, "DISMISSED"
+		}
+		return m.User.Login, m.ID, m.State
+	})
 	for _, r := range slices.Backward(reviews) { // the newest first, should there be too many
-		if strings.TrimSpace(r.Body) != "" {
-			out = append(out, reviewComment{ID: "summary-" + strconv.FormatInt(r.ID, 10), Kind: commentSummary, Author: r.User.Login, Body: r.Body, URL: r.HTMLURL, At: r.SubmittedAt})
+		if strings.TrimSpace(r.Body) != "" || asks[r.ID] {
+			out = append(out, reviewComment{ID: "summary-" + strconv.FormatInt(r.ID, 10), Kind: commentSummary, Asks: asks[r.ID], Author: r.User.Login, Body: r.Body, URL: r.HTMLURL, At: r.SubmittedAt})
 		}
 		if r.CommentsCount == 0 {
 			continue

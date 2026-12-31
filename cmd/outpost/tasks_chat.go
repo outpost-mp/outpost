@@ -32,11 +32,13 @@ type TaskMessage struct {
 	Images    []string    `json:"images,omitempty"` // user: attached image file names (see handleTaskImage)
 	Shots     []Shot      `json:"shots,omitempty"`  // shots, mockup: rendered pages (see visual.go)
 	Round     int         `json:"round"`
-	Pending   bool        `json:"pending,omitempty"` // agent_question: waiting for the user's answer
-	For       string      `json:"for,omitempty"`     // agent_answer: the question it answers
-	Subtask   string      `json:"subtask,omitempty"` // agent messages: which subtask they belong to
-	Stats     *roundStats `json:"stats,omitempty"`   // result: the one-line summary (stats.go)
-	CIMore    string      `json:"ci_more,omitempty"` // event: CI fixing stopped on this commit (projects_ci.go)
+	Pending   bool        `json:"pending,omitempty"`   // agent_question: waiting for the user's answer
+	For       string      `json:"for,omitempty"`       // agent_answer: the question it answers
+	Subtask   string      `json:"subtask,omitempty"`   // agent messages: which subtask they belong to
+	Stats     *roundStats `json:"stats,omitempty"`     // result: the one-line summary (stats.go)
+	CIMore    string      `json:"ci_more,omitempty"`   // event: CI fixing stopped on this commit (projects_ci.go)
+	Finish    string      `json:"finish,omitempty"`    // event: about merging by itself, finishOnMsg or finishStoppedMsg (projects_finish.go)
+	FinishPR  string      `json:"finish_pr,omitempty"` // finishOnMsg: which pull request
 	// Editing a message (see tasks_edit.go) keeps the old branch: everything from the
 	// edited message on is marked Superseded and left in the thread, dimmed, and the
 	// edited text is appended as a new message with Edited set.

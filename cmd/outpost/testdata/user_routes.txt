@@ -167,6 +167,7 @@ POST /api/projects/{id}/chat/stop
 POST /api/projects/{id}/draft-instructions
 POST /api/projects/{id}/duplicate
 POST /api/projects/{id}/file
+POST /api/projects/{id}/finish
 POST /api/projects/{id}/git
 POST /api/projects/{id}/pause
 POST /api/projects/{id}/repo-skills
@@ -200,6 +201,7 @@ POST /api/tasks/{id}/comments/fix
 POST /api/tasks/{id}/commit
 POST /api/tasks/{id}/difficulty
 POST /api/tasks/{id}/file
+POST /api/tasks/{id}/finish
 POST /api/tasks/{id}/messages
 POST /api/tasks/{id}/messages/{msg}/edit
 POST /api/tasks/{id}/meta
