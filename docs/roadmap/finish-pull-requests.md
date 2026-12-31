@@ -31,3 +31,8 @@ Not covered: a branch that turns red because two changes only fail together is r
 **Server errors** (`projects_git_retry.go`): found on the first real run, where GitHub answered 500 to a new pull request and nobody tried again. A push, a new pull request and a
 merge are tried up to 4 more times with growing waits when the server gave no answer, a 5xx or a 429; a refusal is not. What is still missing is kept in `Task.GitRetry`
 (`POST /api/tasks/{id}/push`, the **Try again** button).
+
+**Solving conflicts** (`projects_conflicts.go`): a server runs no checks on a pull request that conflicts with its base, and the watch used to end with "no checks, so nothing to watch". The watch now reads the pull
+request at every look. A conflict counts only when the fetched base has commits the branch lacks. The task merges the base in (`diff3`), has the planner solve one place at a time, commits, tests and pushes, as one
+of the CI fix attempts. The merge is committed or taken back before the run goes on. Shared-branch projects (no branch per task) are not covered, and a conflict that appears after the watch ended is picked up by
+**Review it**. Untested with a real model and a real server.

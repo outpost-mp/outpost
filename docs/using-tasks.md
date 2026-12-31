@@ -1009,7 +1009,14 @@ The thread says *Not merged*, with the reason and **Look again**, and you are no
 - it changes files that say what the checks do (`.github/`, `.gitea/`, GitLab's CI file and the like), because those could turn the checks green;
 - somebody else pushed to its branch, a reviewer asks for changes or left an unresolved comment on a line, or a rule of the repository (a required review) is not met;
 - the task read web pages, quotes a review comment, or was steered by a program over MCP, so its work may follow somebody else's words;
-- it has conflicts with the base branch. Where the repository merges only up-to-date branches, Outpost brings the branch up to date itself, up to 5 times, and waits for the checks again.
+- it has a [conflict with the base branch](#conflicts) that Outpost could not solve. Where the repository merges only up-to-date branches, Outpost brings the branch up to date itself, up to 5 times, and waits for the checks again.
+
+<a id="conflicts"></a>**A conflict with the base branch.** This needs a branch for each task, and works with or without merging by itself. While Outpost watches a pull request's checks, after a push and while a merge waits, it also asks
+the server whether the pull request still merges. When it does not, the task takes the newest base branch in, has the planner solve each conflicting place, runs the tests and pushes, and the new commit's checks are watched
+as usual. A commit of a conflicting pull request is never taken as green or as "has no checks". Each time counts as one of the fix attempts after failing checks, and a paid planner's calls count toward the spending caps.
+An answer that drops one side's lines is asked for again; where both sides only added lines and the planner still drops some, Outpost keeps both, one after the other. It gives up, leaves the branch as it was and says why in the
+thread when a file was deleted on one side and changed on the other, is binary, too large, hidden from models or set not to be merged line by line, when there are more than 10 such files or 30 places, or when the planner's answer cannot be used.
+When the watch is already over (the checks were green and the base branch moved on later), **Review it** solves the conflict first and then reviews.
 
 **After the merge** the task watches the checks of the base branch. When one fails there that did not fail before the merge, Outpost has it run once more, in case
 it was chance (on GitHub, with a token that has *Actions* write). If it still fails, the planner reads its log and the merged change, and repairs it in the same task: a new pull request from the newest
