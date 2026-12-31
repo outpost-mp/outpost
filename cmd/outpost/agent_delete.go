@@ -42,6 +42,10 @@ func (a *agentRun) deleteFile(ctx context.Context, p string) string {
 		return "error: not deleted: " + p + " is a folder. Name one file; a folder goes with its last file"
 	case !st.Mode().IsRegular():
 		return "error: not deleted: " + p + " is not an ordinary file"
+	case !slices.ContainsFunc(listRepo(repo), func(f repoFile) bool { return f.Path == shortRel(p) }):
+		// Through a link to a folder, or in other letters on a disk that takes them for the same: git and the round's
+		// record know the file by its own path only.
+		return "error: not deleted: give the exact path that list_files shows"
 	case st.Size() > maxLossRead:
 		return "error: not deleted: " + p + " is too large for you to look at, so only a person deletes it"
 	}
@@ -56,9 +60,9 @@ func (a *agentRun) deleteFile(ctx context.Context, p string) string {
 		return "error: not deleted: you have not read all of " + p + ". Read it with read_file first, to see that nothing in it is lost"
 	}
 	own := t.roundManifestNow().Files[shortRel(p)] == "added" || a.c.addedByPull(ctx, t, p)
-	loses := !own && t.deleteLoses(p, string(b))
+	loses := t.deleteLoses(p, string(b), own)
 	if loses && a.c.nobodyWatches(t) {
-		return "error: not deleted: " + p + " is a long file that was there before this task, and its text is nowhere else, so only a person deletes it. Nobody is watching now: leave it as it is, and say in your final answer that it can go"
+		return "error: not deleted: " + p + " has the text of a long file that was there before this task, and that text is nowhere else, so only a person deletes it. Nobody is watching now: leave it as it is, and say in your final answer that it can go"
 	}
 	if err := t.removeFile(p); err != nil {
 		return "error: " + err.Error()
@@ -68,20 +72,22 @@ func (a *agentRun) deleteFile(ctx context.Context, p string) string {
 	t.Touched = slices.DeleteFunc(t.Touched, func(f string) bool { return f == rel })
 	if !own { // looked at again at the end: where its text went to may be gone too by then
 		t.Dropped = appendUnique(t.Dropped, rel)
+		delete(t.LossOK, rel) // a person's yes to an earlier deletion of it was not for this one
 	}
 	t.saveLocked()
 	t.mu.Unlock()
 	delete(a.seen, rel)
 	a.noteWritten(p)
 	if loses {
-		return fmt.Sprintf("deleted %s. It was a long file that was there before, so a person looks at the result before it is committed", p)
+		return fmt.Sprintf("deleted %s. Its text was there before and is nowhere else now, so a person looks at the result before it is committed", p)
 	}
 	return "deleted " + p
 }
 
 // deleteLoses reports whether deleting the file, which has text now, takes away a long file whose text went nowhere
-// else: what holdLosses looks for in a file that is cut down.
-func (t *Task) deleteLoses(rel, text string) bool {
+// else: what holdLosses looks for in a file that is cut down. own: this task brought the file, so only what it holds of
+// files that were deleted before it counts.
+func (t *Task) deleteLoses(rel, text string, own bool) bool {
 	rel = shortRel(rel)
 	files := t.roundChanges(t.askedPlan())
 	if i := slices.IndexFunc(files, func(f changedFile) bool { return shortRel(f.path) == rel }); i >= 0 {
@@ -89,7 +95,13 @@ func (t *Task) deleteLoses(rel, text string) bool {
 	} else {
 		files = append(files, changedFile{path: rel, before: text})
 	}
-	return slices.ContainsFunc(lossesIn(files), func(l FileLoss) bool { return shortRel(l.Path) == rel })
+	t.mu.Lock()
+	dropped := slices.Clone(t.Dropped)
+	t.mu.Unlock()
+	return slices.ContainsFunc(lossesIn(files), func(l FileLoss) bool {
+		p := shortRel(l.Path)
+		return !own && p == rel || p != rel && slices.Contains(dropped, p)
+	})
 }
 
 // addedByPull reports whether the task's own open pull request brought the file: the base branch does not have it, so

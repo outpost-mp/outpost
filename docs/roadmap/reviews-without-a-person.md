@@ -11,7 +11,7 @@ could not delete one, emptied it, asked a person to delete it, and waited for go
 with the path checks of the write tools. It goes through `removeFile`, as a plan's deletions do, so the commit has it and Undo, a later
 try and Changes know of it. A run that is there to make tests or checks pass deletes no test. A long file that was there before the task and
 whose text went nowhere else counts as a loss (`Task.Dropped`, `holdLosses`), so a person looks before the commit; where nobody
-watches, the deletion is refused instead, because holding the result would stop the review. A file that the pull request itself added is free to go.
+watches, the deletion is refused instead, because holding the result would stop the review (the look before the commit still holds a result that loses such a text in another way). A file that the pull request itself added is free to go.
 
 **No questions where nobody watches** (`nobodyWatches`): a fix or a repair that belongs to **Review it** or to merging by itself gets
 the answer a scheduled run gets, "decide yourself", and the thread notes the question. A task that a person started still asks, and

@@ -43,6 +43,8 @@ func TestAgentDeleteRefuses(t *testing.T) {
 		os.Symlink(outside, filepath.Join(tk.repoDir(), "out.txt"))
 		os.Symlink(".git", filepath.Join(tk.repoDir(), "g"))
 		os.Symlink("a.txt", filepath.Join(tk.repoDir(), "link.txt"))
+		os.Symlink("docs", filepath.Join(tk.repoDir(), "d"))
+		cases["d/b.md"] = "exact path"
 		cases["out.txt"], cases["g/config"], cases["g"], cases["link.txt"] = "error: ", ".git", ".git", "not an ordinary file"
 	}
 	for p, want := range cases {
@@ -131,11 +133,27 @@ func TestAgentDeleteOfALongFile(t *testing.T) {
 		if err != nil || isThere(tk, "long.txt") == tc.gone || (len(losses) == 1) != tc.waiting {
 			t.Errorf("%s: %q, %v, %v", tc.name, got, losses, err)
 		}
-		if tc.moved { // where it went to is deleted too: now the text is lost
+		if tc.moved { // where it went to stays while nobody is there, and when it goes the text is lost
 			a.noteSeen("kept.txt", text)
+			if got := a.execute(context.Background(), deleteCall("kept.txt")); !strings.HasPrefix(got, "error: ") || !isThere(tk, "kept.txt") {
+				t.Errorf("%s: the copy: %q", tc.name, got)
+			}
+			tk.Unattended = false
 			a.execute(context.Background(), deleteCall("kept.txt"))
 			if losses, _ := c.findLosses(context.Background(), tk); len(losses) != 1 {
 				t.Errorf("%s: moved and lost: %v", tc.name, losses)
+			}
+		}
+		if tc.waiting { // a yes to this deletion is not one to the next
+			tk.acceptedLocked("long.txt", contentSum(""))
+			if losses, _ := c.findLosses(context.Background(), tk); len(losses) != 0 {
+				t.Errorf("accepted: %v", losses)
+			}
+			writeAt(t, filepath.Join(tk.repoDir(), "long.txt"), text)
+			a.noteSeen("long.txt", text)
+			a.execute(context.Background(), deleteCall("long.txt"))
+			if losses, _ := c.findLosses(context.Background(), tk); len(losses) != 1 {
+				t.Errorf("deleted again: %v", losses)
 			}
 		}
 	}

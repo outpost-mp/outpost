@@ -713,7 +713,7 @@ func (a *agentRun) ask(ctx context.Context, question string, options []string) (
 		t.logf("info", "%s wanted to ask (%s); nobody is watching this run, so it decides itself.", a.label, firstLine(question, 200))
 		t.mu.Lock()
 		if !t.Unattended { // the thread is read later
-			t.addMsgLocked(TaskMessage{Role: "event", Kind: "event", Text: "Outpost went on without an answer, because it finishes this pull request by itself. It wanted to ask: " + firstLine(question, 300)})
+			t.addMsgLocked(TaskMessage{Role: "event", Kind: "event", Text: "Outpost went on without an answer, because it works on this pull request by itself. It wanted to ask: " + firstLine(question, 300)})
 		}
 		t.mu.Unlock()
 		return unattendedAnswer, nil
