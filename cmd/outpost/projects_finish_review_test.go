@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http/httptest"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -210,7 +211,12 @@ func TestReadingParts(t *testing.T) {
 func TestSplitChange(t *testing.T) {
 	c, p, _ := finishFixture(t)
 	a := finishedTask(t, c, p, "task_aaaaaa", "a.txt")
-	for name, text := range map[string]string{"q\"x.go": "quoted\n", "with space.go": "spaced\n", "bin.dat": "a\x00b\n", "hidden.go": "secret\n", ".gitattributes": "*.go binary\n", "@@ odd": "-- a/x\n++ b/y\n"} {
+	odd := "q\"x.go"
+	if runtime.GOOS == "windows" {
+		odd = "q'x.go" // no quotation mark in a name there
+	}
+	a.FinishOff = true
+	for name, text := range map[string]string{odd: "quoted\n", "with space.go": "spaced\n", "bin.dat": "a\x00b\n", "hidden.go": "secret\n", ".gitattributes": "*.go binary\n", "@@ odd": "-- a/x\n++ b/y\n"} {
 		writeAt(t, filepath.Join(a.repoDir(), name), text)
 	}
 	c.exportRound(a, p)
@@ -219,7 +225,7 @@ func TestSplitChange(t *testing.T) {
 		t.Fatal(files, err)
 	}
 	all := strings.Join(readingParts(files, 9000), "")
-	for _, want := range []string{"=== q\"x.go ===", "+quoted", "=== with space.go ===", "+spaced", "+secret", "=== @@ odd ===", "+++ b/y"} {
+	for _, want := range []string{"=== " + odd + " ===", "+quoted", "=== with space.go ===", "+spaced", "+secret", "=== @@ odd ===", "+++ b/y"} {
 		if !strings.Contains(all, want) {
 			t.Errorf("no %q in\n%s", want, all)
 		}
@@ -229,6 +235,7 @@ func TestSplitChange(t *testing.T) {
 			t.Errorf("%q: binary %v", f.Path, f.Binary)
 		}
 	}
+	eventually(t, "the watch on the checks ends", func() bool { _, on := ciWatching.Load(a.ID); return !on && strings.Contains(taskEvents(a), "passed") })
 }
 
 // A confirmed remark on a line that no fix changed is not settled by asking again, also not for a new request.
