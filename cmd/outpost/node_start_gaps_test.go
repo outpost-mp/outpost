@@ -37,6 +37,18 @@ func newStartNode(t *testing.T) *startNode {
 	n := testNode(t)
 	n.rpc, n.ext, n.vllm = newRPCMgr(n), newExtEngine(n), newVLLMMgr(n)
 	s := &startNode{Node: n, dir: t.TempDir()}
+	// A hello sent from a goroutine must go out while the test's fake graphics card is still there. Later it finds no
+	// card, and the node looks for the one it had for as long as the tests run, inside some other test.
+	t.Cleanup(func() {
+		waitUntil(t, "the hellos to go out", func() bool {
+			for _, stack := range goroutines() {
+				if strings.Contains(stack, "node_gpucheck.go") || strings.Contains(stack, "node_moecheck.go") {
+					return false
+				}
+			}
+			return true
+		})
+	})
 	s.rt = &runtimeRecord{ServerPath: filepath.Join(s.dir, "llama-server"), Build: "b200"}
 	if err := os.Mkdir(filepath.Join(s.dir, "real"), 0o755); err != nil {
 		t.Fatal(err)
