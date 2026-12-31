@@ -324,7 +324,10 @@ func jsonWith(text, key string, out any) bool {
 // askReview asks until the answer can be read, twice at most. node "" is the task's planner.
 func (c *Controller) askReview(ctx context.Context, t *Task, node, label, system, user, key string, schema json.RawMessage, out any) error {
 	for try := 0; try < 2; try++ {
-		req := llmRequest{System: system, User: user, MaxTokens: t.plannerOut(4000, cloudWriteOut), MinTokens: 500, Temperature: 0.1 + 0.3*float64(try), Label: label, JSONSchema: schema}
+		req := llmRequest{System: system, User: user, MaxTokens: t.plannerOut(4000, cloudWriteOut), MinTokens: 500, Temperature: 0.1 + 0.3*float64(try), Label: label}
+		if try > 0 {
+			req.JSONSchema = schema // held to the form, which also ends a local model's thinking: the first try may think
+		}
 		var resp *llmResponse
 		var err error
 		if node == "" {
