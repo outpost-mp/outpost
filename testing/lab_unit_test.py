@@ -1330,6 +1330,26 @@ class ModelLibrary(unittest.TestCase):
             lib.put_back({"id": "a", "name": "a"}, "m", "own", {"name": "own"}, True)
         self.assertEqual((lab.failures, state["loaded"], state["asked"]), ([], "own", "own"))
 
+    def test_slow_model(self):
+        """A slow model is not asked everything, and one that never answers counts as failing instead of being asked for ever."""
+        now, took, code = [0.0], [700], [200]
+
+        def call(method, path, body=None, timeout=30):
+            now[0] += min(took[0], timeout)
+            return code[0], {"choices": [{"message": {"content": "yes"}}], "error": "timed out"}
+        lib = model_library.Library(types.SimpleNamespace(call=call), [], os.path.join(tempfile.mkdtemp(), "r.json"))
+        asks = [("q", lambda t: t == "yes")] * 5
+        with unittest.mock.patch.object(time, "monotonic", lambda: now[0]):
+            self.assertIn("2 of 2 right, the other 3 not asked", lib.quiz("m", asks, 4)[0])
+            took[0] = 10
+            self.assertEqual(lib.quiz("m", asks, 4)[0], "5 of 5 right")
+            code[0] = 0
+            with self.assertRaises(model_library.NotNow):
+                lib.ask("m", "q")
+            took[0] = 9999
+            with self.assertRaisesRegex(model_library.Failed, "within 30 minutes"):
+                lib.ask("m", "q")
+
     def test_unload_that_answers_late(self):
         """Only a node that did not get its own model back counts as a failure, which ends the run."""
         for works in (True, False):

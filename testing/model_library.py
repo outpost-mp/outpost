@@ -56,6 +56,8 @@ AUX = ("Embedding", "Reranker", "Speech to text", "Decision")
 KINDS = {"Embedding": "embedding", "Reranker": "rerank", "Speech to text": "speech", "Decision": "decision"}  # as POST /api/models takes them
 PICTURES = ("Picture", "Picture edit", "Video")
 HELPER_IDLE = 360  # seconds after its last question when a helper model's server has stopped for certain (embedIdle in node_embed.go)
+ANSWER_LIMIT = 1800  # seconds for one answer; without one by then the model is too slow there, and asking again would not help
+QUIZ_LIMIT = 1200  # seconds after which a slow model that got everything right so far is not asked the rest
 ROOM = 10e9  # bytes left free on a node's disk after a copy
 
 
@@ -495,7 +497,10 @@ class Library:
         """One chat answer: (text, message, tokens a second). An answer that used up its tokens while thinking is a failure."""
         body = {"model": model, "stream": False, "store": False, "temperature": 0, "seed": 1, "max_tokens": max_tokens,
                 "chat_template_kwargs": {"enable_thinking": False}, "messages": [{"role": "user", "content": content}], **more}
-        code, res = self.lab.call("POST", "/v1/chat/completions", body, timeout=1800)
+        since = time.monotonic()
+        code, res = self.lab.call("POST", "/v1/chat/completions", body, timeout=ANSWER_LIMIT)
+        if code == 0 and time.monotonic() - since >= ANSWER_LIMIT - 10:
+            raise Failed(f"no answer within {ANSWER_LIMIT // 60} minutes")
         if code == 0:
             raise NotNow(f"the chat was cut off: {(res or {}).get('error')}")
         if code != 200:
@@ -505,7 +510,7 @@ class Library:
 
     def quiz(self, name, asks, need):
         """asks: [(content, test of the answer)]. Returns (details, median speed); fails below need right answers."""
-        right, wrong, speeds = 0, [], []
+        right, wrong, speeds, since = 0, [], [], time.monotonic()
         for i, (content, good) in enumerate(asks, 1):
             text, _, tps = self.ask(name, content)
             speeds += [tps] if tps else []
@@ -513,6 +518,8 @@ class Library:
                 right += 1
             else:
                 wrong.append(f"{i}: {text.strip()[-60:]!r}" if text.strip() else f"{i}: no answer")
+            if 2 <= i < len(asks) and not wrong and time.monotonic() - since > QUIZ_LIMIT:
+                return f"{right} of {i} right, the other {len(asks) - i} not asked because it is slow here", sorted(speeds)[len(speeds) // 2] if speeds else 0
         detail = f"{right} of {len(asks)} right" + (" (wrong: " + "; ".join(wrong) + ")" if wrong else "")
         if right < need:
             raise (Weak if 2 * right >= len(asks) else Failed)(detail)
