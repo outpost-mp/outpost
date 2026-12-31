@@ -930,7 +930,10 @@ function versionWatch() {
   if (!bootVersion) bootVersion = state.version;
   const stale = state.version !== bootVersion;
   $('stale-banner').classList.toggle('hidden', !stale);
-  if (!stale) return;
+  // Its own key for the thread pane (tabs.js EMBED): a frame shares the tab's sessionStorage, and its reload must not
+  // use up the page's one.
+  const once = EMBED ? 'reloadedFor.pane' : 'reloadedFor';
+  if (!stale) { try { sessionStorage.removeItem(once); } catch (_) {} return; }
   $('stale-banner').firstElementChild.textContent = `The controller now runs v${state.version}, and this page is from v${bootVersion}. Copy anything you have not sent, then reload.`;
   const el = document.activeElement;
   const typing = el && /^(TEXTAREA|INPUT)$/.test(el.tagName) && el.type !== 'checkbox' && el.value;
@@ -941,7 +944,7 @@ function versionWatch() {
   const frames = [...document.querySelectorAll('iframe:not([sandbox])')].some((f) => { try { return f.contentDocument && unsent(f.contentDocument); } catch (_) { return false; } });
   if (typing || unsent(document) || frames || Guard.pending() || document.querySelector('.overlay:not(.hidden)')) return;
   // Once per version: a reload that brought the old files again must not repeat for ever.
-  try { if (sessionStorage.getItem('reloadedFor') === state.version) return; sessionStorage.setItem('reloadedFor', state.version); } catch (_) {}
+  try { if (sessionStorage.getItem(once) === state.version) return; sessionStorage.setItem(once, state.version); } catch (_) {}
   location.reload();
 }
 $('stale-banner').querySelector('button').onclick = () => location.reload();
