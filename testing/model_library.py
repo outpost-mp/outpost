@@ -705,7 +705,10 @@ class Library:
         import lab_pool
         lab = self.lab
         now = lab_pool._find(lab_pool._state(lab), node["name"]) or {}
-        if had != name and lab_pool._loaded(now) == name:
+        op = lab_pool._op(lab_pool._state(lab), node["id"])
+        # Stopped while the model was still being copied or started: Outpost refuses the node's own model until that load is ended.
+        starting = op.get("op") == "model.load" and op.get("target") == name and op.get("state") not in ("ready", "failed")
+        if had != name and (starting or lab_pool._loaded(now) == name):
             try:
                 lab_bench._unload(lab, node, 300)
             except lab_bench.Failed as e:

@@ -1302,6 +1302,29 @@ class ModelLibrary(unittest.TestCase):
         self.assertEqual(lab.failures, [])
         return state["asked"], state["loaded"]
 
+    def test_stopped_while_the_model_loads(self):
+        """Outpost refuses another load while one is being set up, so that one is ended first."""
+        state = {"loaded": "own", "asked": "m", "setup": True}
+
+        def call(method, path, body=None, timeout=30):
+            if path.endswith("/unload"):
+                state.update(loaded="", asked="", setup=False)
+            elif path.endswith("/load"):
+                if state["setup"]:
+                    return 409, {"error": "this node is already setting up a model"}
+                state.update(loaded=body["name"], asked=body["name"])
+            elif path == "/api/state":
+                return 200, {"ops": {"a": {"op": "model.load", "target": "m", "state": "starting"}} if state["setup"] else {},
+                             "nodes": [self.node("a", heartbeat={"loaded_model": state["loaded"], "inference_ready": True},
+                                                 load_prefs={"name": state["asked"]} if state["asked"] else None)]}
+            return 200, {}
+        lab = types.SimpleNamespace(call=call, failures=[], say=lambda *a: None)
+        lab.fail = lab.failures.append
+        lib = model_library.Library(lab, [], os.path.join(tempfile.mkdtemp(), "r.json"))
+        with unittest.mock.patch.object(time, "sleep"):
+            lib.put_back({"id": "a", "name": "a"}, "m", "own", {"name": "own"}, True)
+        self.assertEqual((lab.failures, state["loaded"], state["asked"]), ([], "own", "own"))
+
     def test_load_setting_after_a_failed_load(self):
         self.assertEqual(self.put_back_after_failed_load("own", {"name": "own"}), ("own", "own"))
         self.assertEqual(self.put_back_after_failed_load("", {"name": "own"}), ("own", "own"))  # its model was resting
