@@ -18,7 +18,6 @@ import (
 	"regexp"
 	"sort"
 	"strconv"
-	"strings"
 	"time"
 )
 
@@ -46,6 +45,7 @@ func checkUploadFiles(files []uploadFile) ([]uploadFile, string) {
 		return nil, "choose between 1 and 64 .gguf files"
 	}
 	var main, proj []uploadFile
+	var names []string
 	seen := map[string]bool{}
 	for _, f := range files {
 		if !uploadNameRe.MatchString(f.Name) || len(f.Name) > 120 {
@@ -58,11 +58,15 @@ func checkUploadFiles(files []uploadFile) ([]uploadFile, string) {
 			return nil, f.Name + " was chosen twice"
 		}
 		seen[f.Name] = true
+		names = append(names, f.Name)
 		if isMMProj(f.Name) {
 			proj = append(proj, f)
 		} else {
 			main = append(main, f)
 		}
+	}
+	if msg := caseCollision(names); msg != "" {
+		return nil, msg
 	}
 	if len(main) == 0 {
 		return nil, "a vision projector alone is not a model: add the model file too"
@@ -140,18 +144,6 @@ func (c *Controller) handleUploadStart(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]string{"error": msg})
 		return
 	}
-	modelFiles := make([]ModelFile, len(files))
-	for i, f := range files {
-		modelFiles[i] = ModelFile{Path: f.Name}
-	}
-	var names []string
-	for _, f := range modelFiles {
-		names = append(names, f.Path)
-	}
-	if collide, msg := hasCaseCollision(names); collide {
-		writeJSON(w, 400, map[string]string{"error": msg})
-		return
-	}
 	name := req.Name
 	if name == "" {
 		name = modelNameFromFile(files[0].Name)
@@ -205,7 +197,7 @@ func (c *Controller) handleUploadStart(w http.ResponseWriter, r *http.Request) {
 	m.BytesDone = got
 	c.models[name] = m
 	c.saveModelLocked(m)
-	names = make([]string, len(m.Files))
+	names := make([]string, len(m.Files))
 	for i, f := range m.Files {
 		names[i] = f.Path
 	}
@@ -462,24 +454,6 @@ func (c *Controller) finishUploadProgress(m *ModelRec, name string) bool {
 	ready := m.Status == "ready"
 	c.mu.Unlock()
 	return ready
-}
-
-// hasCaseCollisionFiles reports whether any two file names in the list differ
-// only in capitalization. It is case-insensitive comparison of basenames.
-func hasCaseCollisionFiles(files []ModelFile) bool {
-	lower := make(map[string]int, len(files))
-	for i, f := range files {
-		key := strings.ToLower(filepath.Base(f.Path))
-		if prev, ok := lower[key]; ok {
-			// Found a collision: check they are actually different files
-			if f.Path != files[prev].Path {
-				return true
-			}
-		} else {
-			lower[key] = i
-		}
-	}
-	return false
 }
 
 func isGGUFFile(p string) bool {

@@ -306,18 +306,24 @@ func (c *Controller) checkHFHeader(ctx context.Context, repo, hf string) ([]stri
 	return gguf.Check(resp.Body, 0), nil
 }
 
-// hasCaseCollision checks if any two filenames differ only in capitalization.
-func hasCaseCollision(files []string) (bool, string) {
-	lower := make(map[string]int, len(files))
-	for i, f := range files {
-		key := strings.ToLower(filepath.Base(f))
-		if prev, ok := lower[key]; ok {
-			if f != files[prev] {
-				return true, "Model files have case-colliding names (e.g., Model.gguf and model.gguf). This causes silent overwrites on case-insensitive filesystems like macOS. Please rename one of the files to a unique name."
-			}
-		} else {
-			lower[key] = i
+// caseCollision says why files cannot be kept in one folder: two names differ only in capital letters, so on a Mac or
+// Windows one file would replace the other. "" when all is well.
+func caseCollision(names []string) string {
+	seen := make(map[string]string, len(names))
+	for _, n := range names {
+		key := strings.ToLower(n)
+		if other, ok := seen[key]; ok && other != n {
+			return fmt.Sprintf("the names of %s and %s differ only in capital letters: on a Mac or Windows one file would replace the other. Rename one of them", other, n)
 		}
+		seen[key] = n
 	}
-	return false, ""
+	return ""
+}
+
+func modelFileNames(files []ModelFile) []string {
+	names := make([]string, len(files))
+	for i, f := range files {
+		names[i] = f.Path
+	}
+	return names
 }
