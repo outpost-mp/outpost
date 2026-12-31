@@ -408,6 +408,7 @@ admin                    POST /api/tasks/{id}/publish  # replaces the stored Out
 own:task                 POST /api/tasks/{id}/replan
 own:task                 POST /api/tasks/{id}/rerun
 own:task                 POST /api/tasks/{id}/resume
+own:task                 POST /api/tasks/{id}/cap
 own:task                 POST /api/tasks/{id}/rewind
 own:task                 POST /api/tasks/{id}/send-now
 own:task,owner/session   POST /api/tasks/{id}/shares

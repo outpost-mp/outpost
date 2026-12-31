@@ -725,6 +725,7 @@ func (c *Controller) controllerRoutes() *http.ServeMux {
 	mux.HandleFunc("POST /api/tasks/{id}/cancel", c.auth(c.taskAct(c.handleCancelTask)))
 	mux.HandleFunc("POST /api/tasks/{id}/start-now", c.auth(c.taskAct(c.handleStartNow)))
 	mux.HandleFunc("POST /api/tasks/{id}/resume", c.auth(c.taskAct(c.handleResumeTask)))
+	mux.HandleFunc("POST /api/tasks/{id}/cap", c.auth(c.taskAct(c.handleTaskCap)))
 	mux.HandleFunc("POST /api/tasks/{id}/rerun", c.auth(c.taskAct(c.handleRerunPlan)))
 	mux.HandleFunc("POST /api/tasks/{id}/subtasks/{sid}/redo", c.auth(c.taskAct(c.handleRedoSubtask)))
 	mux.HandleFunc("GET /api/tasks/{id}/subtasks/{sid}/bestof", c.auth(c.withTree(c.handleBestOfView)))

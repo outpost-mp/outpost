@@ -262,7 +262,22 @@ const firstWords = (s) => { s = String(s || '').trim().split('\n')[0]; return cu
 
 function spendMeter(t) {
   const pct = t.cap_usd ? Math.min(100, 100 * t.cost_usd / t.cap_usd) : 0;
-  return `<span class="spend" title="Cloud model spend on this task: ${usd(t.cost_usd)} of a ${usd(t.cap_usd)} cap">${usd(t.cost_usd)}<span class="spend-bar"><i class="${pct >= 100 ? 'bad' : pct > 80 ? 'hot' : ''} w${Math.round(pct)}"></i></span><span class="spend-cap">${usd(t.cap_usd)}</span></span>`;
+  const said = `Cloud model spend on this task: ${usd(t.cost_usd)} of a ${usd(t.cap_usd)} cap`;
+  return `<button type="button" class="spend" data-act="task-cap" title="${said}. Click to change the cap." aria-label="${said}. Change the cap">${usd(t.cost_usd)}<span class="spend-bar"><i class="${pct >= 100 ? 'bad' : pct > 80 ? 'hot' : ''} w${Math.round(pct)}"></i></span><span class="spend-cap">${usd(t.cap_usd)}</span></button>`;
+}
+
+// The spend in the task's top bar opens the place where its cap is changed: the card of a task paused at it, else a box.
+async function changeCap(t) {
+  const card = t.status === 'paused_cap' && !t.cap_kind && $('ta-newcap');
+  if (card) { card.scrollIntoView({ block: 'center' }); card.focus(); card.select(); return; }
+  const asked = askShow({ title: 'Spending cap for this task', body: `${usd(t.cost_usd)} spent so far, in US dollars. The monthly caps apply as well.`, yes: 'Save', text: true, value: t.cap_usd.toFixed(2) });
+  $('ask-input').inputMode = 'decimal';
+  const v = await asked;
+  $('ask-input').inputMode = '';
+  if (v === null) return;
+  const cap = Number(v.replace(/^\s*\$/, ''));
+  if (!(cap > 0)) { toast('Enter an amount in US dollars, like 5', 4000); return; }
+  await post(`/api/tasks/${t.id}/cap`, { cap_usd: cap }); toast(`Cap is now ${usd(cap)}`);
 }
 
 // The conversation, plus live cards for the current round.
@@ -1183,6 +1198,7 @@ async function taskAction(act, el) {
         return;
       }
       case 'task-cancel': if (!await askConfirm('Stop this task? Files written so far are kept, and you can send a message later to continue.')) return; await post(`/api/tasks/${id}/cancel`); break;
+      case 'task-cap': if (taskDetail && taskDetail.id === id) await changeCap(taskDetail); break;
       case 'task-raise': {
         const cap = parseFloat($('ta-newcap').value), spent = (taskDetail && taskDetail.cost_usd) || 0;
         if (!(cap > spent)) { toast(`Enter a cap above the ${usd(spent)} already spent`, 4000); return; } // it would stop again at once

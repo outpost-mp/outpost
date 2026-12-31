@@ -114,7 +114,7 @@ Each task is a conversation:
    (or a guess by difficulty for new files), plus about 20 seconds per call and one minute for a test run.
    Fix rounds after failing tests are not included. A node that has not been benchmarked yet counts
    as slow (8 tokens a second) and the estimate says *rough*.
-   The plan card shows one decision, **Approve and start**, with the spending cap beside it (a planner on Claude or OpenRouter only). **Adjust models, difficulty, cap…** opens the rest: each subtask's difficulty, the cap, and
+   The plan card shows one decision, **Approve and start**, with the spending cap beside it (a planner on Claude or OpenRouter only). The amount spent in an open task's top bar is a button that changes that task's cap at any time (on a task paused at its cap it goes to **Raise cap and continue**). **Adjust models, difficulty, cap…** opens the rest: each subtask's difficulty, the cap, and
    **Pick models for each node** (a checkbox, off by default) loads a different model
    on each node before work starts: each node's best fit (the same pick as *Pick best* on the Nodes
    page), only on nodes whose **Model control** is *Automatic*. The card lists what each node would load,

@@ -350,6 +350,8 @@ html.embed .skip-link { display: none; }
 #tv-git:empty { display: none; } /* or its gap takes the name's room */
 .status-chip { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); white-space: nowrap; }
 .spend { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; margin-right: 6px; }
+button.spend { background: none; border: 1px solid transparent; border-radius: 6px; padding: 3px 6px; margin-right: 0; min-height: 28px; cursor: pointer; }
+button.spend:hover, button.spend:focus-visible { border-color: var(--line); color: var(--text); }
 .spend-bar { width: 64px; height: 5px; border-radius: 3px; background: var(--bar); overflow: hidden; display: inline-block; }
 .spend-bar i { display: block; height: 100%; background: var(--work); }
 .spend-bar i.hot { background: var(--needs); } .spend-bar i.bad { background: var(--bad); }
