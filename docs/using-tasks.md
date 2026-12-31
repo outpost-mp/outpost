@@ -910,6 +910,8 @@ no commits, not pushed), and otherwise it stays and only new pull requests go to
 Without the next option nothing is pulled after the first clone, so edits made on the remote afterwards are not seen, all tasks
 share one branch, and one task works at a time.
 
+**A push refused because of a workflow file.** GitHub sometimes refuses a push because a workflow file in the repository changed after the task started, even though the task itself did not touch it. When this happens, Outpost fetches the newest base branch, merges it into the task's branch, runs the project's tests once, and pushes again without force. The task's branch moves only after that push succeeds. If the task changed a workflow file itself, if the merge conflicts, if the tests fail, or if the second push is refused again, Outpost stops and explains what happened. The task stays finished, and you can push it yourself with your own sign-in, start a new task, or ask for a follow-up where the task has its own branch.
+
 **A branch for each task.** With *give each task its own branch* on (typing an HTTPS token for a new repository ticks it, together with pushing and pull requests, unless you touched one of the three; it needs
 pushing), every new task in the project gets its own copy of the repository's files:
 

@@ -27,6 +27,13 @@ The box where you paste the token says the same, and for github.com, gitlab.com 
 page (the github.com link fills the permissions in). Other git servers work too, without pull requests: see
 [which git servers](using-tasks.md#git-servers).
 
+GitHub can refuse a task's push over a workflow file the task never touched, because the base branch changed that file
+after the task started. Outpost then merges the newest base branch into the task's branch, runs the tests again and
+pushes once more; the task's log says so. If the merge conflicts, the tests fail or cannot run, or the second push is
+refused, the task still counts as finished, its commit stays as it was, and the log says what you can do. A task that
+changed a workflow file itself is not retried: download the result and push it with your own sign-in. The token does
+not need more rights for any of this.
+
 ## 2. Make the project
 
 **Projects**, **＋ New project**, then **Work on a git repository…**.

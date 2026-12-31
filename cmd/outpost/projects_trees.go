@@ -310,8 +310,14 @@ func (c *Controller) mergeRemote(ctx context.Context, p *Project, t *Task, branc
 // (GitHub's "Update branch" button does), their commits are merged in first; they are never overwritten.
 func (c *Controller) pushRound(ctx context.Context, p *Project, t *Task, branch string) error {
 	for try := 1; ; try++ {
-		_, err := c.taskGit(ctx, p, t, "push", "--quiet", "origin", "HEAD:refs/heads/"+branch)
-		if err == nil || try == 3 {
+		out, err := c.taskGit(ctx, p, t, "push", "--quiet", "origin", "HEAD:refs/heads/"+branch)
+		if err == nil {
+			return nil
+		}
+		if m := workflowRefused.FindStringSubmatch(out); m != nil {
+			return workflowRefusal{file: m[1], err: err}
+		}
+		if try == 3 {
 			return err
 		}
 		n, merr := func() (int, error) {
