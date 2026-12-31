@@ -197,7 +197,7 @@ func finishFixture(t *testing.T) (*Controller, *Project, *finishHub) {
 				return &InferenceOutput{Text: s}, nil
 			}
 		}
-		return &InferenceOutput{Text: map[string]string{pullReviewSystem: `{"findings":[]}`, pullDocsSystem: `{"findings":[]}`, pullAskSystem: `{"points":[]}`, remarkSystem: `{"why":"seen","real":true}`}[system]}, nil
+		return &InferenceOutput{Text: map[string]string{pullReviewSystem: `{"findings":[]}`, pullDocsSystem: `{"findings":[]}`, pullNamesSystem: `{"findings":[]}`, pullAskSystem: `{"points":[]}`, remarkSystem: `{"why":"seen","real":true}`}[system]}, nil
 	}
 	srv := httptest.NewServer(http.HandlerFunc(h.serve))
 	t.Cleanup(srv.Close)
