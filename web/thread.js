@@ -347,8 +347,12 @@ function msgItem(t, m, liveQuestions, livePlan) {
     const kept = t.finish_off || t.finish_stopped, act = kept ? (t.status === 'done' ? 'on' : '') : 'off';
     if (act) return { key, cls: 'event-row', html: `<span>${esc(m.text)}</span><div class="event-acts"><button class="small" data-act="task-finish-${act}">${kept ? (t.finish_off && !t.base_watch ? 'Merge it when green' : 'Look again') : 'Leave it to me'}</button></div>` };
   }
-  if (/^Pull request: https?:/.test(m.text || '') && t.pr && !t.merged_sha && t.status === 'done' && !m.superseded && ((projectById(t.project_id) || {}).finish_pulls) && !(t.messages || []).some((x) => x.finish)) // opened before merging by itself was turned on
-    return { key, cls: 'event-row', html: `<span>${esc(m.text)}</span><div class="event-acts"><button class="small" data-act="task-finish-on">Merge it when green</button></div>` };
+  if (/^Pull request: https?:/.test(m.text || '') && t.pr && !t.merged_sha && t.status === 'done' && !m.superseded && t.review_only !== t.round) {
+    const merges = (projectById(t.project_id) || {}).finish_pulls, said = (t.messages || []).some((x) => x.finish);
+    const acts = (merges && !said ? '<button class="small" data-act="task-finish-on">Merge it when green</button>' : '') // opened before merging by itself was turned on
+      + (t.git_branch && !(merges && said && !t.finish_off && !t.finish_stopped) ? '<button class="small" data-act="task-review" title="Outpost reads the pull request and fixes what it finds. It never merges it.">Review it</button>' : '');
+    if (acts) return { key, cls: 'event-row', html: `<span>${esc(m.text)}</span><div class="event-acts">${acts}</div>` };
+  }
   if (m.role === 'event' || m.kind === 'event') return { key, cls: 'event-row' + (/but the push failed|^Pull request: (?!https?:)/.test(m.text || '') ? ' event-bad' : ''), html: `<span>${esc(m.text)}</span>` };
   switch (m.kind) {
     case 'questions': return { key, cls: 'card-row', html: questionsCard(m, liveQuestions) };
@@ -633,7 +637,7 @@ function progressCard(t) {
   if (t.activity) phase = '';   // the "Tests and fixes" card below says it in more detail
   else if (t.status === 'testing') phase = 'Running the tests…';
   else if (t.status === 'building') phase = 'Building…';
-  else if (readingPull(t)) phase = 'Reviewing its own pull request before it is merged.';
+  else if (readingPull(t)) phase = 'Reviewing its own pull request.';
   else if (t.status === 'fixing') phase = t.try_now ? `Tests failed; starting over another way (try ${t.try_now}).` : `Tests failed; fixing (round ${t.fix_rounds + 1} of ${t.max_fix_rounds || 3}). The fixer reads, edits and re-runs on its own.`;
   else if (t.status === 'running' && !t.workers_online) phase = 'Waiting for a node with a model ready. Load one on the Nodes page.';
   const head = t.status === 'running' || t.status === 'testing' || t.status === 'building' || t.status === 'fixing'
@@ -1220,6 +1224,7 @@ async function taskAction(act, el) {
       case 'task-resume': await post(`/api/tasks/${id}/resume`); toast('Trying again'); break;
       case 'task-push': await post(`/api/tasks/${id}/push`); toast('Trying again'); break;
       case 'task-ci-more': await post(`/api/tasks/${id}/ci-more`); toast('Trying again'); break;
+      case 'task-review': await post(`/api/tasks/${id}/review`); toast('Reviewing it'); break;
       case 'task-finish-off': await post(`/api/tasks/${id}/finish`, { on: false }); toast('It waits for you now'); break;
       case 'task-finish-on': await post(`/api/tasks/${id}/finish`, { on: true }); toast('Looking at it again'); break;
       case 'task-ci-limit': openPjSettings(el.dataset.project, '', 'checks'); break;

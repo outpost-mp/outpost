@@ -790,8 +790,13 @@ func (c *Controller) reviewed(ctx context.Context, p *Project, t *Task, sha stri
 func (c *Controller) startReview(t *Task, p *Project, sha string, round int) bool {
 	t.actMu.Lock()
 	defer t.actMu.Unlock()
+	return c.startReviewHeld(t, p, sha, round)
+}
+
+// startReviewHeld is startReview for a caller that holds actMu, as every action of a person does (taskAct).
+func (c *Controller) startReviewHeld(t *Task, p *Project, sha string, round int) bool {
 	idle := t.idle()
-	if !c.finishes(t, p) || c.projectPaused(p.ID) {
+	if !c.finishes(t, p) && !t.reviewOnly() || c.projectPaused(p.ID) {
 		return false
 	}
 	t.mu.Lock()
@@ -815,6 +820,12 @@ func (c *Controller) startReview(t *Task, p *Project, sha string, round int) boo
 	t.saveLocked()
 	t.mu.Unlock()
 	c.startTask(t, func(ctx context.Context, t *Task) { c.reviewRun(ctx, t, p, sha, round) })
+	t.mu.Lock()
+	refused := t.Status == "cancelled" // the thread says why
+	t.mu.Unlock()
+	if refused {
+		t.endReviewOnly()
+	}
 	return true
 }
 
@@ -843,7 +854,7 @@ func (c *Controller) reviewRun(ctx context.Context, t *Task, p *Project, sha str
 	if !t.statusUnlessStopped(ctx, "fixing") {
 		return
 	}
-	t.actBegin("Reading the pull request before it is merged", "")
+	t.actBegin("Reading the pull request", "")
 	if err := c.restoreTree(ctx, t); err != nil {
 		stopped(err.Error())
 		return
@@ -959,9 +970,18 @@ func (c *Controller) reviewRun(ctx context.Context, t *Task, p *Project, sha str
 	clean := func(text string) {
 		rv.Clean = sum
 		keep()
+		only := t.reviewOnly()
+		if only {
+			text += " It is not merged: that is up to you."
+		}
 		t.actEnd("ok", "Read the pull request: nothing to fix")
 		t.logf("info", "%s", text)
 		t.addMsg(TaskMessage{Role: "event", Kind: "event", Text: text})
+		if only { // cleared before the run ends, so that a click right after it is not lost
+			t.endReviewOnly()
+			t.endCIRun(round)
+			return
+		}
 		t.endCIRun(round)
 		c.rewatchCI(t, p, sha, round, 0)
 	}
@@ -1051,6 +1071,9 @@ func (c *Controller) reviewRun(ctx context.Context, t *Task, p *Project, sha str
 	t.mu.Lock()
 	finished := t.Status == "done"
 	t.mu.Unlock()
+	if !finished && ctx.Err() == nil && t.idle() {
+		c.reviewStopped(t, round, "the task failed after the fix for what it found")
+	}
 	if finished && ctx.Err() == nil && !c.exportRound(t, p) {
 		c.finishStopped(t, round, sha, "what Outpost's own review changed was not pushed")
 	}
@@ -1079,7 +1102,7 @@ func (c *Controller) watchAgain(t *Task, p *Project) {
 	t.mu.Lock()
 	round, merged := t.Round, t.MergedSHA != ""
 	t.mu.Unlock()
-	if _, on := ciWatching.Load(t.ID); on || merged || !c.finishes(t, p) {
+	if _, on := ciWatching.Load(t.ID); on || merged || !c.finishes(t, p) && !t.reviewOnly() {
 		return
 	}
 	if head, err := c.taskGit(ctx, p, t, "rev-parse", "HEAD"); err == nil {
