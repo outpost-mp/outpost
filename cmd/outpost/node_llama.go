@@ -1098,6 +1098,29 @@ func hasMoeArg(args []string) bool {
 	return false
 }
 
+const noMMProjOffload = "--no-mmproj-offload"
+
+// projectorOnCPU says whether the picture part (mmproj) is to stay off the graphics card: the model runs on the
+// processor. -ngl 0 alone does not do that, and a card that is not used for the model may crash on the projector (an old
+// Mac's on a BF16 one). The extra arguments come later on the command line, so what they say about layers or the
+// projector wins.
+func projectorOnCPU(layers string, extra []string) bool {
+	for i, a := range extra {
+		name, value, joined := strings.Cut(a, "=")
+		switch name {
+		case "--mmproj-offload", noMMProjOffload:
+			return false
+		case "-ngl", "--gpu-layers", "--n-gpu-layers":
+			if joined {
+				layers = value
+			} else if i+1 < len(extra) {
+				layers = extra[i+1]
+			}
+		}
+	}
+	return layers == "0"
+}
+
 // hasThreadsArg is true when the extra arguments already choose the thread count.
 func hasThreadsArg(args []string) bool {
 	for _, a := range args {
@@ -1169,6 +1192,9 @@ func (l *llamaMgr) start(rt *runtimeRecord, ml ModelLoad, modelPath string, rest
 	}
 	if asRun.GPULayers != "" {
 		args = append(args, "-ngl", asRun.GPULayers)
+	}
+	if ml.MMProj != "" && projectorOnCPU(asRun.GPULayers, ml.ExtraArgs) && l.n.hasServerFlag(rt.ServerPath, noMMProjOffload) {
+		args = append(args, noMMProjOffload)
 	}
 	if ml.FitTargetMiB > 0 {
 		args = append(args, "--fit-target", strconv.Itoa(ml.FitTargetMiB))
