@@ -3,7 +3,9 @@ package main
 import (
 	"log"
 	"os/exec"
+	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -166,7 +168,28 @@ func lastSaid(out string, k int) string {
 	if strings.TrimSpace(out) == "" {
 		return ""
 	}
-	return ": " + lastLines(out, k)
+	return ": " + lastLines(beforeTrace(out), k)
+}
+
+// traceLine is how llama.cpp's stack trace after a crash begins, with or without a debugger on the machine.
+var traceLine = regexp.MustCompile(`^(WARNING: (Using native backtrace|GGML_BACKTRACE_LLDB)|\[New LWP |\[Thread debugging |\(lldb\) |\* thread #|#0 +0x|\d+ +\S+ +0x[0-9a-f]{4,} |\S+\([^)]*\) ?\[0x[0-9a-f]+\])`)
+
+// beforeTrace is out without llama.cpp's stack trace: the trace is long and says nothing to a person, and the line
+// that names the fault stands before it. What a C++ library writes after the trace about an uncaught error is kept. out
+// is returned whole when there is no trace, or nothing before it.
+func beforeTrace(out string) string {
+	lines := strings.Split(out, "\n")
+	at := slices.IndexFunc(lines, traceLine.MatchString)
+	if at < 0 || strings.TrimSpace(strings.Join(lines[:at], "")) == "" {
+		return out
+	}
+	kept := lines[:at:at]
+	for _, l := range lines[at:] {
+		if strings.HasPrefix(l, "libc++abi:") || strings.HasPrefix(l, "terminate called") || strings.HasPrefix(l, "  what():") {
+			kept = append(kept, l)
+		}
+	}
+	return strings.Join(kept, "\n")
 }
 
 // cpuNote is what to tell the person when a program ended because the processor does not know one of its instructions.

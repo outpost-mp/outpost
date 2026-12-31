@@ -46,7 +46,8 @@ type taskSummary struct {
 	GroupID       string     `json:"group_id,omitempty"`
 	AutoResume    bool       `json:"auto_resume,omitempty"` // interrupted, resuming on its own once its node is back
 	ProjectPaused bool       `json:"project_paused,omitempty"`
-	CapKind       string     `json:"cap_kind,omitempty"` // paused_cap: "monthly", "project", "credit" or "down" (tasks.go)
+	ReadingPull   bool       `json:"reading_pull,omitempty"` // while fixing: it reviews its own pull request
+	CapKind       string     `json:"cap_kind,omitempty"`     // paused_cap: "monthly", "project", "credit" or "down" (tasks.go)
 	// Resolved: marked resolved and nothing happened since (no new message,
 	// no later end, not running and not waiting on the person).
 	Resolved bool `json:"resolved,omitempty"`
@@ -54,7 +55,8 @@ type taskSummary struct {
 
 func (t *Task) summaryLocked() taskSummary {
 	s := taskSummary{ID: t.ID, Title: t.Title, Status: t.Status, Planner: t.Planner, CostUSD: t.CostUSD, CapUSD: t.CapUSD,
-		ProjectID: t.ProjectID, ChatID: t.ChatID, Total: len(t.Subtasks), TestStatus: t.TestStatus, Created: t.Created, Ended: t.Ended, ResultBytes: t.ResultBytes, Round: t.Round, Updated: t.Created, Pinned: t.Pinned, GroupID: t.GroupID, AutoResume: t.AutoResume, ProjectPaused: t.ProjectPaused, CapKind: t.CapKind}
+		ProjectID: t.ProjectID, ChatID: t.ChatID, Total: len(t.Subtasks), TestStatus: t.TestStatus, Created: t.Created, Ended: t.Ended, ResultBytes: t.ResultBytes, Round: t.Round, Updated: t.Created, Pinned: t.Pinned, GroupID: t.GroupID, AutoResume: t.AutoResume, ProjectPaused: t.ProjectPaused, CapKind: t.CapKind,
+		ReadingPull: t.CIBack != nil && t.CIBack.Review}
 	switch {
 	case t.Status == "interrupted" && t.AutoResume:
 		s.NeedsYou = false // resuming on its own
@@ -1037,7 +1039,14 @@ func (c *Controller) handleCancelTask(w http.ResponseWriter, r *http.Request) {
 	if cancel != nil {
 		cancel()
 	}
+	if c.stopReview(t) {
+		t.waitStopped()
+		c.loanKick.fire()
+		writeJSON(w, 200, map[string]bool{"ok": true})
+		return
+	}
 	t.setStatus("cancelled")
+	t.endReviewOnly()
 	c.askKick.fire()
 	if !t.running() {
 		// Interrupted by a restart, or never started: no run ends that would see to its models (task_loans.go).
@@ -1306,6 +1315,9 @@ func (c *Controller) restartTask(t *Task, status, from, note string) {
 		t.setStatus("awaiting_approval")
 	default:
 		t.setStatus("running")
+		t.mu.Lock()
+		t.goOn = true // an agent that asked something before a restart goes on from there
+		t.mu.Unlock()
 		c.startTask(t, c.execTask)
 	}
 	t.mu.Lock()
@@ -1395,6 +1407,10 @@ func (t *Task) carryRequestLocked() {
 func (c *Controller) startTask(t *Task, fn func(ctx context.Context, t *Task)) {
 	t.mu.Lock()
 	owner := t.Owner
+	if !t.goOn && t.closeKeptLocked() { // other work than what asked
+		t.saveLocked()
+	}
+	t.goOn = false
 	t.mu.Unlock()
 	if lost, off := c.taskProjectLost(t), c.accountOff(owner); lost || off { // every round starts here, also a queued or resumed one: see projectlost.go
 		why := "the task's owner no longer has access to its project"
@@ -1448,7 +1464,7 @@ func (c *Controller) startTask(t *Task, fn func(ctx context.Context, t *Task)) {
 				t.setStatus("failed")
 			}
 			t.mu.Lock()
-			if taskEnded(t.Status) && !t.deleted && t.settleSubtasksLocked() { // stopped or failed with subtasks under way (tasks_rerun.go)
+			if closed := taskEnded(t.Status) && t.closeKeptLocked(); taskEnded(t.Status) && !t.deleted && (t.settleSubtasksLocked() || closed) { // stopped or failed with subtasks under way (tasks_rerun.go)
 				t.saveLocked()
 			}
 			t.mu.Unlock()

@@ -159,11 +159,27 @@ class H(BaseHTTPRequestHandler):
         if thread_text is not None:
             return self.send(200, {"id": "msg_th", "type": "message", "role": "assistant", "model": body["model"],
                 "content": [{"type": "text", "text": thread_text}], "stop_reason": "end_turn", "usage": {"input_tokens": 900, "output_tokens": 40}})
+        # Outpost reading its own pull request (finishpr.py): one fault in the first change, settled by "# reviewed".
+        first = json.dumps(body["messages"][0])
+        said = None
+        if "You review a change before it is merged" in sys0:
+            bad = "wordcount/core.py" in first and "+# re" not in first
+            said = {"notes": "", "findings": [{"file": "wordcount/core.py", "line": "+def count_words(text):", "problem": "The file does not say that it was reviewed."}] if bad else []}
+        elif "You read documentation as somebody" in sys0: said = {"notes": "", "findings": []}
+        elif "does everything that was asked for" in sys0: said = {"points": []}
+        elif "says that it has a fault" in sys0: said = {"why": "Looked.", "real": "+# re" not in first}
+        if said is not None:
+            return self.send(200, {"id": "msg_rv", "type": "message", "role": "assistant", "model": body["model"],
+                "content": [{"type": "text", "text": json.dumps(said)}], "stop_reason": "end_turn", "usage": {"input_tokens": 900, "output_tokens": 40}})
         if body.get("tools"):
             # Agent mode: list and read, write the fix, run the tests, then say what was done.
             n = len(body["messages"])
-            if n == 1: content = [tool_use(1, "list_files"), tool_use(2, "read_file", path="wordcount/core.py")]
-            elif n == 3: content = [tool_use(3, "write_file", path="wordcount/core.py", content=FIXED + ("# repaired\n" if "after this task's change was merged" in json.dumps(body["messages"][0]) else ""))]
+            ask = "ask while fixing" in first and any(t["name"] == "ask_user" for t in body["tools"])  # askrestart.py: one question before the write
+            if ask and n > 3: n -= 2
+            elif ask and n == 3: n = 0
+            if n == 0: content = [tool_use(5, "ask_user", question="Split words on whitespace only?", options=["Yes", "No"])]
+            elif n == 1: content = [tool_use(1, "list_files"), tool_use(2, "read_file", path="wordcount/core.py")]
+            elif n == 3: content = [tool_use(3, "write_file", path="wordcount/core.py", content=FIXED + ("# repaired\n" if "after this task's change was merged" in first else "# reviewed\n" if "A review of this change" in first else ""))]
             elif n == 5: content = [tool_use(4, "run", command="python3 -m unittest discover -s tests")]
             else: content = [{"type": "text", "text": "count_words gave every word a count of 1; it now adds up repeats."}]
             return self.send(200, {"id": "msg_t", "type": "message", "role": "assistant", "model": body["model"], "content": content,

@@ -537,7 +537,7 @@ type cliTaskView struct {
 // pendingAsk is the oldest question a working agent is waiting on (it waits until someone answers), or nil.
 func (t *cliTaskView) pendingAsk() (id, question string, options []string, ok bool) {
 	switch t.Status {
-	case "done", "failed", "cancelled", "awaiting_answers", "awaiting_approval", "interrupted":
+	case "done", "failed", "cancelled", "awaiting_answers", "awaiting_approval":
 		return "", "", nil, false // no worker runs now; an older controller may still mark a question pending
 	}
 	for _, m := range t.Messages {

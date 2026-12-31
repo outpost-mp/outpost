@@ -114,6 +114,8 @@ func (f *fakeForge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintf(w, `{"iid":1,"state":%q,"sha":%q,"merge_commit_sha":null,"squash_commit_sha":%q,"target_branch":"dev"}`, map[bool]string{true: "merged", false: "opened"}[f.merged], f.head, f.as)
 	case r.Method == "GET" && path == pulls+"/1":
 		fmt.Fprintf(w, `{"number":1,"merged":%v,"merge_commit_sha":%q,"head":{"sha":%q},"base":{"ref":"dev"}}`, f.merged, f.as, f.head)
+	case r.Method == "GET" && path == pulls+"/2": // the watch asks whether it conflicts
+		w.WriteHeader(404)
 	default:
 		f.bad = append(f.bad, r.Method+" "+path)
 		w.WriteHeader(404)

@@ -213,6 +213,9 @@ const Guard = (() => {
     // Back and Forward work while a dialog is open. It belongs to the page that went away: its buttons would act on a
     // task or folder that is no longer open.
     if (!isNew && page + '/' + pageArg !== at) for (const o of [...document.querySelectorAll('.overlay:not(.hidden):not(#modal-nset)')].reverse()) { if (o.id === 'modal-ask') askFinish(false); else closeModal(o.id); }
+    // A task's Files window can be left open on the way to another page (Ctrl+K goes there with a new entry). Its
+    // task is not the open one any more, so a file picked in it would ask for no task at all.
+    if (fbCtx.kind === 'task' && !$('modal-files').classList.contains('hidden') && curTask() !== fbTask) closeModal('modal-files');
     if (isNew && place() !== was) scrollTo(0, 0);
   }
   async function onHashChange() {

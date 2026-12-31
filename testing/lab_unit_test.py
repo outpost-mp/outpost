@@ -1330,6 +1330,65 @@ class ModelLibrary(unittest.TestCase):
             lib.put_back({"id": "a", "name": "a"}, "m", "own", {"name": "own"}, True)
         self.assertEqual((lab.failures, state["loaded"], state["asked"]), ([], "own", "own"))
 
+    def test_slow_model(self):
+        """A slow model is not asked everything, and one that never answers counts as failing instead of being asked for ever."""
+        now, took, code = [0.0], [700], [200]
+
+        def call(method, path, body=None, timeout=30):
+            now[0] += min(took[0], timeout)
+            return code[0], {"choices": [{"message": {"content": "yes"}}], "error": "timed out"}
+        lib = model_library.Library(types.SimpleNamespace(call=call), [], os.path.join(tempfile.mkdtemp(), "r.json"))
+        asks = [("q", lambda t: t == "yes")] * 5
+        with unittest.mock.patch.object(time, "monotonic", lambda: now[0]):
+            self.assertIn("2 of 2 right, the other 3 not asked", lib.quiz("m", asks, 4)[0])
+            took[0] = 10
+            self.assertEqual(lib.quiz("m", asks, 4)[0], "5 of 5 right")
+            code[0] = 0
+            with self.assertRaises(model_library.NotNow):
+                lib.ask("m", "q")
+            took[0] = 9999
+            with self.assertRaisesRegex(model_library.Failed, "within 30 minutes"):
+                lib.ask("m", "q")
+
+    def test_waits_for_the_speed_test(self):
+        """A node that still measures the new model's speed would refuse the first question."""
+        busy = [{"benching": True}, {"heartbeat": {"inference_busy": 1}}, {}]
+        looks = []
+
+        def call(method, path, body=None, timeout=30):
+            now = dict(busy[min(max(len(looks) - 1, 0), 2)])
+            looks.append(1)
+            hb = {"loaded_model": "m", "inference_ready": True, **now.pop("heartbeat", {})}
+            return 200, {"nodes": [{"id": "a", "heartbeat": hb, **now}]}
+        lib = model_library.Library(types.SimpleNamespace(call=call), [], os.path.join(tempfile.mkdtemp(), "r.json"))
+        with unittest.mock.patch.object(time, "sleep"):
+            lib.wait_ready({"id": "a"}, "m")
+        self.assertEqual(len(looks), 4)
+
+    def test_unload_that_answers_late(self):
+        """Only a node that did not get its own model back counts as a failure, which ends the run."""
+        for works in (True, False):
+            with self.subTest(works=works):
+                state = {"loaded": "m", "asked": "m"}
+
+                def call(method, path, body=None, timeout=30):
+                    if path.endswith("/unload"):
+                        if works:
+                            state.update(loaded="", asked="")
+                        return 0, {"error": "timed out"}
+                    if path.endswith("/load"):
+                        if not works:
+                            return 0, {"error": "timed out"}
+                        state.update(loaded=body["name"], asked=body["name"])
+                    return 200, {"nodes": [self.node("a", heartbeat={"loaded_model": state["loaded"], "inference_ready": True},
+                                                     load_prefs={"name": state["asked"]} if state["asked"] else None)]}
+                lab = types.SimpleNamespace(call=call, failures=[], say=lambda *a: None)
+                lab.fail = lab.failures.append
+                lib = model_library.Library(lab, [], os.path.join(tempfile.mkdtemp(), "r.json"))
+                with unittest.mock.patch.object(time, "sleep"):
+                    lib.put_back({"id": "a", "name": "a"}, "m", "own", {"name": "own"}, True)
+                self.assertEqual((state["loaded"], bool(lab.failures)), ("own", False) if works else ("m", True))
+
     def test_helper_copy_leaves_the_own_model_alone(self):
         own = self.node("a", heartbeat={"loaded_model": "own", "inference_ready": True}, load_prefs={"name": "own"})
         posts = []

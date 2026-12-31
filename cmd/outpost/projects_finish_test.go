@@ -1,14 +1,19 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -29,11 +34,15 @@ type finishHub struct {
 	faults   int               // merges and new pull requests to answer with a server error first
 	broken   string            // the commit whose checks cannot be read
 	lost     bool              // those were made nevertheless
+	judge    bool              // say whether each pull request conflicts, and run no checks on one that does
 	merges   []map[string]string
 	pulls    []*hubPull
 	asked    []string // POSTs other than those
+	claim    bool     // say that every pull request conflicts, whatever git says
 	// mergeChecks are what the check says on the commits the next merges make; green after those.
 	mergeChecks []string
+	// say answers the model calls; nil: a review that finds nothing, and no fix.
+	say func(system, user string) string
 }
 
 type hubPull struct {
@@ -83,6 +92,11 @@ func (h *finishHub) serve(w http.ResponseWriter, r *http.Request) {
 	case p == "/pulls" && r.Method == "POST":
 		var m map[string]string
 		_ = json.NewDecoder(r.Body).Decode(&m)
+		if slices.ContainsFunc(h.pulls, func(pr *hubPull) bool { return !pr.merged && pr.head == m["head"] }) {
+			w.WriteHeader(422)
+			io.WriteString(w, `{"message":"A pull request already exists"}`)
+			return
+		}
 		h.pulls = append(h.pulls, &hubPull{head: m["head"], base: m["base"], title: m["title"], body: m["body"]})
 		w.WriteHeader(201)
 		fmt.Fprintf(w, `{"number":%d,"html_url":"https://github.com/o/r/pull/%[1]d"}`, len(h.pulls))
@@ -128,8 +142,12 @@ func (h *finishHub) serve(w http.ResponseWriter, r *http.Request) {
 		if !pr.merged {
 			sha, state = gitT(h.t, h.bare, "rev-parse", pr.head), "open"
 		}
-		b, _ := json.Marshal(map[string]any{"number": n, "state": state, "merged": pr.merged, "merge_commit_sha": pr.mergeSHA, "mergeable_state": firstNonEmpty(h.state, "clean"),
-			"head": map[string]any{"ref": pr.head, "sha": sha, "repo": map[string]any{"full_name": "o/r"}}, "base": map[string]any{"ref": pr.base}})
+		answer := map[string]any{"number": n, "state": state, "merged": pr.merged, "merge_commit_sha": pr.mergeSHA, "mergeable_state": firstNonEmpty(h.state, "clean"),
+			"head": map[string]any{"ref": pr.head, "sha": sha, "repo": map[string]any{"full_name": "o/r"}}, "base": map[string]any{"ref": pr.base}}
+		if !pr.merged && (h.claim || h.judge && h.conflicts(pr)) {
+			answer["mergeable"], answer["mergeable_state"] = false, "dirty"
+		}
+		b, _ := json.Marshal(answer)
 		_, _ = w.Write(b)
 	case strings.HasSuffix(p, "/check-runs"):
 		sha := strings.Split(p, "/")[2]
@@ -139,6 +157,12 @@ func (h *finishHub) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		if sha == h.broken {
 			w.WriteHeader(502)
+			return
+		}
+		if h.judge && slices.ContainsFunc(h.pulls, func(pr *hubPull) bool {
+			return !pr.merged && gitT(h.t, h.bare, "rev-parse", pr.head) == sha && h.conflicts(pr)
+		}) {
+			io.WriteString(w, `{"check_runs":[]}`)
 			return
 		}
 		switch {
@@ -164,6 +188,14 @@ func (h *finishHub) serve(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// conflicts tries the merge as the server would.
+func (h *finishHub) conflicts(pr *hubPull) bool {
+	cmd := exec.Command("git", "merge-tree", "--write-tree", pr.base, pr.head)
+	cmd.Dir = h.bare
+	var exit *exec.ExitError
+	return errors.As(cmd.Run(), &exit) && exit.ExitCode() == 1
+}
+
 // finishFixture is a project that merges by itself, on a hub.
 func finishFixture(t *testing.T) (*Controller, *Project, *finishHub) {
 	t.Helper()
@@ -174,6 +206,21 @@ func finishFixture(t *testing.T) (*Controller, *Project, *finishHub) {
 	c := testController(t)
 	p, bare, seed := treeProject(t, c)
 	h := &finishHub{t: t, bare: bare, seed: seed, checks: map[string]string{}}
+	c.settings.AgentOff = true
+	c.nodes = map[string]*NodeRec{"n": {ID: "n", Name: "gpu-box", LoadPrefs: &ModelLoad{Name: "m", Ctx: 32768}}}
+	c.lives = hbLives(map[string]*Heartbeat{"n": {LoadedModel: "m", InferenceRdy: true}})
+	c.inferStub = func(_ context.Context, _ string, spec InferenceSpec) (*InferenceOutput, error) {
+		h.mu.Lock()
+		say := h.say
+		h.mu.Unlock()
+		system, user := spec.Messages[0].Content, spec.Messages[len(spec.Messages)-1].Content
+		if say != nil {
+			if s := say(system, user); s != "" {
+				return &InferenceOutput{Text: s}, nil
+			}
+		}
+		return &InferenceOutput{Text: map[string]string{pullReviewSystem: `{"findings":[]}`, pullDocsSystem: `{"findings":[]}`, pullNamesSystem: `{"findings":[]}`, pullAskSystem: `{"points":[]}`, remarkSystem: `{"why":"seen","real":true}`}[system]}, nil
+	}
 	srv := httptest.NewServer(http.HandlerFunc(h.serve))
 	t.Cleanup(srv.Close)
 	t.Setenv("OUTPOST_GITHUB_API", srv.URL)
@@ -187,7 +234,8 @@ func finishFixture(t *testing.T) (*Controller, *Project, *finishHub) {
 func finishedTask(t *testing.T, c *Controller, p *Project, id, file string) *Task {
 	t.Helper()
 	tk := treeTask(t, c, p, id, "Change "+file)
-	tk.Title, tk.TestStatus = "Change "+file, "passed"
+	tk.Title, tk.TestStatus, tk.Planner, tk.Plan = "Change "+file, "passed", "node:n", &Plan{Title: "x"}
+	t.Cleanup(func() { ciWatching.Delete(tk.ID); stopTaskAndWait(tk) })
 	prepare(t, c, tk)
 	writeAt(t, filepath.Join(tk.repoDir(), file), "new\n")
 	tk.setStatus("done")
@@ -403,6 +451,7 @@ func TestFinishAroundPeople(t *testing.T) {
 	writeAt(t, filepath.Join(b.repoDir(), "b.txt"), "better\n")
 	c.exportRound(b, p)
 	waitEvent(t, b, "is in dev")
+	waitEvent(t, b, "The checks on dev passed") // else the watch on dev may still ask the server after the test
 	says := 0
 	for _, m := range b.Messages {
 		if m.Finish == finishOnMsg && strings.HasPrefix(m.Text, "Outpost merges it") {
@@ -411,5 +460,37 @@ func TestFinishAroundPeople(t *testing.T) {
 	}
 	if says != 2 {
 		t.Errorf("said %d times that it merges by itself, want 2\n%s", says, taskEvents(b))
+	}
+}
+
+// A pull request from before the owner turned merging on is reviewed and merged after a click.
+func TestFinishAnOlderPullRequest(t *testing.T) {
+	c, p, h := finishFixture(t)
+	grant := p.Finish
+	p.Finish = nil
+	a := finishedTask(t, c, p, "task_aaaaaa", "a.txt")
+	c.exportRound(a, p)
+	waitEvent(t, a, "passed")
+	a.waitStopped()
+	p.mu.Lock()
+	p.Finish = grant
+	p.mu.Unlock()
+	var read atomic.Bool
+	h.set(func() { h.say = func(system, _ string) string { read.Store(true); return "" } })
+	r := httptest.NewRequest("POST", "/api/tasks/"+a.ID+"/finish", strings.NewReader(`{"on":true}`))
+	r.SetPathValue("id", a.ID)
+	c.mu.Lock()
+	c.sessions = map[sessKey]savedSession{sessionKey("s1"): savedSession{time.Now().Add(time.Hour), sessionMeta{User: ownerID(p.Owner), Created: time.Now()}}}
+	c.mu.Unlock()
+	r.AddCookie(&http.Cookie{Name: "outpost_session", Value: "s1"})
+	w := httptest.NewRecorder()
+	c.taskAct(c.handleTaskFinish)(w, r)
+	if w.Code != 200 {
+		t.Fatal(w.Code, w.Body)
+	}
+	waitEvent(t, a, "once its checks are green and its own review")
+	waitEvent(t, a, "Merged by itself")
+	if merged, _ := h.count(); merged != 1 || !read.Load() {
+		t.Errorf("%d merged, read %v", merged, read.Load())
 	}
 }

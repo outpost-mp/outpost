@@ -4,6 +4,7 @@ package main
 // controller, after an update for instance, carries on waiting for the checks.
 
 import (
+	"context"
 	"encoding/json"
 	"log"
 	"os"
@@ -21,6 +22,8 @@ type ciWatch struct {
 	Since time.Time `json:"since"`
 	// Base: it watches the base branch after the task's merge, not the task's own branch (projects_finish_base.go).
 	Base *baseWatch `json:"base,omitempty"`
+	// Review: what Task.CIBack goes back from is a reading of the pull request, not a fix after failing checks.
+	Review bool `json:"review,omitempty"`
 }
 
 // watchFrom goes on with a watch, whichever kind it is.
@@ -98,6 +101,7 @@ func (c *Controller) resumeCIWatches() {
 		if back == nil {
 			b, err := os.ReadFile(ciWatchFile(t))
 			if err != nil {
+				go c.offerStuckCI(context.Background(), t)
 				continue
 			}
 			if json.Unmarshal(b, &w) != nil {
@@ -107,6 +111,7 @@ func (c *Controller) resumeCIWatches() {
 		p := c.getProject(t.ProjectID)
 		if w.SHA == "" && w.Base == nil || p == nil || time.Since(w.Since) > ciResumeMaxAge && !p.paused.Load() {
 			dropCIWatch(t, w.key())
+			t.closeFixAsk()
 			continue
 		}
 		t.mu.Lock()
@@ -118,6 +123,9 @@ func (c *Controller) resumeCIWatches() {
 				time.Sleep(time.Second)
 			}
 			c.watchFrom(t, p, w)
+			if t.idle() && !p.paused.Load() { // no fix began, so the one before the restart has nothing left to ask
+				t.closeFixAsk()
+			}
 		}()
 	}
 }

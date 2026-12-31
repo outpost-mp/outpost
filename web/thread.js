@@ -341,15 +341,22 @@ function msgItem(t, m, liveQuestions, livePlan) {
     return { key, cls: 'from-user', html: `<div class="bubble-row">${btn}<div class="bubble">${m.quotes ? quotedRequest(m) : tag + mdTyped(m.text)}${pics}${edited}</div></div>` };
   }
   if (m.ci_more && t.ci_stopped === m.ci_more && t.status === 'done') return { key, cls: 'event-row', html: `<span>${esc(m.text)}</span><div class="event-acts"><button class="small" data-act="task-ci-more">Try again</button><button type="button" class="link-btn" data-act="task-ci-limit" data-project="${esc(t.project_id)}">Change the limit…</button></div>` };
+  if (m.remarks) return { key, cls: 'card-row', html: `<div class="card-msg"><div class="card-head">${esc(m.text)}</div><ul class="review-remarks">${m.remarks.map((r) => `<li dir="auto">${r.file ? `<code>${esc(r.file)}</code> ${esc(r.problem)}<pre>${esc(r.quote)}</pre>` : `${esc(r.problem)}<pre>${esc(r.quote)}</pre>`}</li>`).join('')}</ul></div>` };
   if (m.git_retry && t.git_retry && t.status === 'done' && m.id === (t.messages || []).findLast((x) => x.git_retry).id) return { key, cls: 'event-row event-bad', html: `<span>${esc(m.text)}</span><div class="event-acts"><button class="small" data-act="task-push">Try again</button></div>` };
   if (m.finish && !m.superseded && (!t.merged_sha || t.base_watch) && m.id === (t.messages || []).findLast((x) => x.finish).id) { // merging by itself (projects_finish.go)
     const kept = t.finish_off || t.finish_stopped, act = kept ? (t.status === 'done' ? 'on' : '') : 'off';
     if (act) return { key, cls: 'event-row', html: `<span>${esc(m.text)}</span><div class="event-acts"><button class="small" data-act="task-finish-${act}">${kept ? (t.finish_off && !t.base_watch ? 'Merge it when green' : 'Look again') : 'Leave it to me'}</button></div>` };
   }
+  if (/^Pull request: https?:/.test(m.text || '') && t.pr && !t.merged_sha && t.status === 'done' && !m.superseded && t.review_only !== t.round) {
+    const merges = (projectById(t.project_id) || {}).finish_pulls, said = (t.messages || []).some((x) => x.finish);
+    const acts = (merges && !said ? '<button class="small" data-act="task-finish-on">Merge it when green</button>' : '') // opened before merging by itself was turned on
+      + (t.git_branch && !(merges && said && !t.finish_off && !t.finish_stopped) ? '<button class="small" data-act="task-review" title="Outpost reads the pull request and fixes what it finds. It never merges it.">Review it</button>' : '');
+    if (acts) return { key, cls: 'event-row', html: `<span>${esc(m.text)}</span><div class="event-acts">${acts}</div>` };
+  }
   if (m.role === 'event' || m.kind === 'event') return { key, cls: 'event-row' + (/but the push failed|^Pull request: (?!https?:)/.test(m.text || '') ? ' event-bad' : ''), html: `<span>${esc(m.text)}</span>` };
   switch (m.kind) {
     case 'questions': return { key, cls: 'card-row', html: questionsCard(m, liveQuestions) };
-    case 'agent_question': return { key, cls: 'card-row', html: agentQuestionCard(m) };
+    case 'agent_question': return { key, cls: 'card-row', html: agentQuestionCard(m, t.status === 'interrupted') };
     case 'plan': return { key, cls: 'card-row', html: planCard(t, m, livePlan) };
     case 'result': return { key, cls: 'card-row', html: resultCard(t, m) };
     case 'shots': case 'mockup': return { key, cls: 'card-row', html: shotsCard(t, m, msgs_lastMockup(t) === m.id) };
@@ -418,13 +425,13 @@ function questionsCard(m, live) {
 }
 
 // A question an agent asked while working; the answer goes straight back to it.
-function agentQuestionCard(m) {
+function agentQuestionCard(m, stopped) {
   const q = (m.questions || [])[0] || { question: m.text, options: [] };
   if (!m.pending) return `<div class="card-msg quiet"><div class="card-head">A worker asked</div><p class="ask-text">${esc(q.question)}</p></div>`;
   const opts = (q.options || []).map((o) => `<button class="small" data-act="task-agent-answer" data-msg="${esc(m.id)}" data-answer="${esc(o)}">${esc(o)}</button>`).join('');
   return `<div class="card-msg"><div class="card-head">A worker needs a decision</div><p class="ask-text">${esc(q.question)}</p>
     ${opts ? `<div class="card-actions">${opts}</div>` : ''}
-    <div class="card-actions"><input class="opt-other" id="aq-${esc(m.id)}" placeholder="Your answer…" aria-label="Your answer"><button class="primary" data-act="task-agent-answer" data-msg="${esc(m.id)}">Send answer</button><span class="hint">Only that worker waits; the rest keeps going.</span></div></div>`;
+    <div class="card-actions"><input class="opt-other" id="aq-${esc(m.id)}" placeholder="Your answer…" aria-label="Your answer"><button class="primary" data-act="task-agent-answer" data-msg="${esc(m.id)}">Send answer</button>${stopped ? '' : '<span class="hint">Only that worker waits; the rest keeps going.</span>'}</div></div>`;
 }
 
 // Editing the plan (server rules: tasks_rerun.go). planEdit holds the draft while the editor is open.
@@ -630,6 +637,7 @@ function progressCard(t) {
   if (t.activity) phase = '';   // the "Tests and fixes" card below says it in more detail
   else if (t.status === 'testing') phase = 'Running the tests…';
   else if (t.status === 'building') phase = 'Building…';
+  else if (readingPull(t)) phase = 'Reviewing its own pull request.';
   else if (t.status === 'fixing') phase = t.try_now ? `Tests failed; starting over another way (try ${t.try_now}).` : `Tests failed; fixing (round ${t.fix_rounds + 1} of ${t.max_fix_rounds || 3}). The fixer reads, edits and re-runs on its own.`;
   else if (t.status === 'running' && !t.workers_online) phase = 'Waiting for a node with a model ready. Load one on the Nodes page.';
   const head = t.status === 'running' || t.status === 'testing' || t.status === 'building' || t.status === 'fixing'
@@ -650,8 +658,8 @@ function activityCard(t) {
     const dur = x.status === 'running' ? `<span data-since="${start}"></span>` : fmtDur((new Date(x.end).getTime() - new Date(x.start).getTime()) / 1000);
     return `<li class="${ACT_CLS[x.status] || 'p-done'}"><span class="p-ico" aria-hidden="true">${ACT_ICO[x.status] || ''}</span><span class="p-title" dir="auto">${esc(x.text)}</span><span class="p-who">${dur}</span></li>`;
   }).join('');
-  const round = t.status === 'fixing' || t.fix_rounds ? ` · fix round ${Math.min(a.round, a.max_rounds)} of ${a.max_rounds}` : '';
-  return `<div class="card-msg progress activity"><div class="card-head">Tests and fixes${t.try_now ? ` · try ${t.try_now}` : ''}${round}</div>
+  const round = readingPull(t) ? '' : t.status === 'fixing' || t.fix_rounds ? ` · fix round ${Math.min(a.round, a.max_rounds)} of ${a.max_rounds}` : '';
+  return `<div class="card-msg progress activity"><div class="card-head">${readingPull(t) ? 'Review' : 'Tests and fixes'}${t.try_now ? ` · try ${t.try_now}` : ''}${round}</div>
     <ul class="p-list">${rows}</ul>${a.stall ? `<p class="card-note stall">⚠ ${esc(a.stall)}</p>` : ''}</div>`;
 }
 function tickElapsed() {
@@ -860,10 +868,18 @@ function statusCard(t) {
         const node = state && state.nodes.find((n) => 'node:' + n.id === t.planner);
         return { key: 'tail-resuming', cls: 'from-planner', html: `<div class="said thinking">The controller restarted. Picking up where it stopped as soon as ${node ? esc(nodeName(node)) : 'its node'} is back with its model loaded; finished subtasks are kept<span class="dots" aria-hidden="true"><i></i><i></i><i></i></span></div>` };
       }
+      if (stoppedAsking(t)) {
+        return { key: 'tail-int-ask', cls: 'card-row', html: `<div class="card-msg"><div class="card-head">Waiting for your answer</div><p>The controller restarted while this task waited for you. It goes on where it stopped once you answer the question above.</p></div>` };
+      }
       return { key: 'tail-int', cls: 'card-row', html: `<div class="card-msg warn"><div class="card-head">Interrupted</div><p>The controller restarted while this task was active. Tasks on a local planner resume on their own when a node is ready (unless turned off in Settings); otherwise Resume picks up where it stopped; finished subtasks are kept.</p>
         <div class="card-actions"><button class="primary" data-act="task-resume">Resume</button></div></div>` };
   }
   return null;
+}
+
+// The controller restarted while an agent waited for an answer: the answer carries the task on, no Resume is needed.
+function stoppedAsking(t) {
+  return t.status === 'interrupted' && t.paused_from !== 'paused_cap' && (t.messages || []).some((m) => m.kind === 'agent_question' && m.pending);
 }
 
 function renderComposer(t) {
@@ -877,6 +893,7 @@ function renderComposer(t) {
     interrupted: ['Ask for something new…', 'Resume first to finish the current request; a message starts a new one on these files.'],
   };
   if (resuming(t)) modes.interrupted = ['Ask for something new…', 'It resumes on its own; a message starts a new request on these files instead.'];
+  else if (stoppedAsking(t)) modes.interrupted = ['Ask for something new…', 'Answer the question first to finish the current request; a message starts a new one on these files.'];
   modes.testing = modes.building = modes.fixing = modes.running;
   const [ph, hint] = modes[t.status] || ['Ask for a follow-up change…', 'Builds on this project\'s files: the planner plans only what changes.'];
   if (box.placeholder !== ph) box.placeholder = ph;
@@ -1216,6 +1233,7 @@ async function taskAction(act, el) {
       case 'task-resume': await post(`/api/tasks/${id}/resume`); toast('Trying again'); break;
       case 'task-push': await post(`/api/tasks/${id}/push`); toast('Trying again'); break;
       case 'task-ci-more': await post(`/api/tasks/${id}/ci-more`); toast('Trying again'); break;
+      case 'task-review': await post(`/api/tasks/${id}/review`); toast('Reviewing it'); break;
       case 'task-finish-off': await post(`/api/tasks/${id}/finish`, { on: false }); toast('It waits for you now'); break;
       case 'task-finish-on': await post(`/api/tasks/${id}/finish`, { on: true }); toast('Looking at it again'); break;
       case 'task-ci-limit': openPjSettings(el.dataset.project, '', 'checks'); break;

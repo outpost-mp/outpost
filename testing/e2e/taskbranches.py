@@ -116,10 +116,29 @@ async def main():
         await pg.route(f"**/api/tasks/{tids[0]}", with_pr)
         await pg.reload(); await pg.wait_for_selector("#tv-git a[href$='/pull/12']")
         assert "#12" in await pg.inner_text("#tv-git")
-        box = lambda q: pg.evaluate("(q) => { const r = document.querySelector(q).getBoundingClientRect(); return [r.left, r.right]; }", q)
-        assert (await box("#tv-git"))[1] <= (await box("#tv-files-btn"))[0] + 1, "the header overlaps"
+        # In a pane the header is two rows (the task's buttons, then its title), so only boxes on one another overlap. At
+        # every width the pane can have, no button's words wrap and none of them leaves the pane.
+        for w in (380, 461, 480, 541, 640):
+            await pg.evaluate("(w) => document.getElementById('pj-wrap').style.setProperty('--pj-panel-w', w + 'px')", w)
+            await pg.wait_for_timeout(200)
+            bad = await pg.evaluate("""() => {
+              const all = ['#tv-title', '#tv-status', '#tv-git', '#tv-spend', '#tv-files-btn', '[data-act=task-activity]', '#tv-download', '#tv-more']
+                .map((q) => [q, document.querySelector('.page-task ' + q).getBoundingClientRect()]).filter(([, r]) => r.width);
+              const pane = document.querySelector('.page-task').getBoundingClientRect(), out = [];
+              for (const [i, [q, a]] of all.entries()) {
+                if (a.left < pane.left - 1 || a.right > pane.right + 1) out.push(q + ' leaves the pane');
+                if (a.height > 34) out.push(q + ' wraps');
+                for (const [p, b] of all.slice(i + 1)) if (a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1) out.push(q + ' lies on ' + p);
+              }
+              return out; }""")
+            assert not bad, f"the header of a {w} pixel pane: {bad}"
+        await pg.evaluate("() => document.getElementById('pj-wrap').style.removeProperty('--pj-panel-w')")
         await shot("3-task-branch")
         await pg.unroute(f"**/api/tasks/{tids[0]}")
+        # The task's Files window goes when another page is opened over it (Ctrl+K does): a file picked there asked for no task.
+        await pg.click("#tv-files-btn"); await pg.wait_for_selector("#modal-files:visible")
+        await pg.evaluate("() => { location.hash = '#/projects'; }"); await pg.wait_for_selector("#modal-files", state="hidden", timeout=5000)
+        await pg.goto(U + "/#/tasks/" + tids[0]); await pg.wait_for_selector("#tv-title:visible")
         # A follow-up stays on the branch, with what came into dev since.
         commit("later.txt", "later\n")
         await call("POST", f"/api/tasks/{tids[0]}/messages", {"text": "Also count characters."})

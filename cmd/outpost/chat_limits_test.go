@@ -173,7 +173,7 @@ func TestNodeCallAsksAgainWithoutThinking(t *testing.T) {
 		t.Fatalf("out %+v err %v specs %+v", out, err, specs)
 	}
 	specs = nil
-	if _, err := c.nodeCall(context.Background(), tk, "n1", llmRequest{User: "u", MaxTokens: 8000, JSONSchema: json.RawMessage(`{}`)}, false); err != nil || len(specs) != 1 || specs[0].Params.ThinkBudget != 0 {
+	if _, err := c.nodeCall(context.Background(), tk, "n1", llmRequest{User: "u", MaxTokens: 8000, JSONSchema: json.RawMessage(`{}`)}, false); err != nil || len(specs) != 1 || specs[0].Params.ThinkBudget != 0 || !specs[0].Params.NoThink {
 		t.Fatalf("a call held to a JSON schema has no thinking to limit: %v %+v", err, specs)
 	}
 }

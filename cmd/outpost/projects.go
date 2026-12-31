@@ -345,7 +345,9 @@ func (c *Controller) execTask(ctx context.Context, t *Task) {
 	done := t.Status == "done"
 	t.mu.Unlock()
 	if done && p.GitURL != "" {
-		c.exportRound(t, p)
+		if !c.exportRound(t, p) {
+			c.watchAgain(t, p)
+		}
 	}
 }
 

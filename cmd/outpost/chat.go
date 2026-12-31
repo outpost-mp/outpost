@@ -1039,6 +1039,7 @@ func (c *Controller) beginAnswerLocked(ch *Chat, alts []ChatAlt, ver int) {
 				}
 				asked, own := false, ""
 				if next := c.askAgain(ch.ID, msg.Text); next != nil {
+					sc.hold = next.hold
 					if again, said := c.askNodeAgain(capCtx, ch.ID, pref, hist, msg.Text, next.prompt); again != "" {
 						msg.Text, asked, msg.Calls = again, true, kept.list()
 					} else {

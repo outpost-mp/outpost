@@ -120,7 +120,7 @@ func (c *Controller) handleTaskFinish(w http.ResponseWriter, r *http.Request) {
 	if !req.On {
 		t.mu.Lock()
 		was := t.FinishOff
-		t.FinishOff, t.FinishStopped = true, ""
+		t.FinishOff, t.FinishStopped, t.ReviewOnly = true, "", 0
 		t.saveLocked()
 		t.mu.Unlock()
 		if !was {
@@ -169,11 +169,18 @@ func (c *Controller) handleTaskFinish(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	t.mu.Lock()
-	t.FinishOff, t.FinishStopped = false, ""
+	t.FinishOff, t.FinishStopped, t.ReviewOnly = false, "", 0
+	if t.SelfReview != nil {
+		t.SelfReview.Fixes = 0
+	}
 	round, link := t.Round, t.PR
+	text := "Looking at the pull request again. Outpost merges it once its checks are green."
+	if !slices.ContainsFunc(t.Messages, func(m TaskMessage) bool { return m.Finish != "" }) { // opened before it was turned on
+		text = finishOnText(t.GitBase)
+	}
 	t.saveLocked()
 	t.mu.Unlock()
-	t.addMsg(TaskMessage{Role: "event", Kind: "event", Finish: finishOnMsg, FinishPR: link, Text: "Looking at the pull request again. Outpost merges it once its checks are green."})
+	t.addMsg(TaskMessage{Role: "event", Kind: "event", Finish: finishOnMsg, FinishPR: link, Text: text})
 	sha := strings.TrimSpace(head)
 	if v, ok := ciWatching.Load(t.ID); !ok || v != sha { // else the watch that runs sees the change
 		c.rewatchCI(t, p, sha, round, 0)
@@ -186,6 +193,10 @@ const (
 	finishStoppedMsg = "stopped" // it was not, with a button to look again
 )
 
+func finishOnText(base string) string {
+	return "Outpost merges it into " + base + " by itself once its checks are green and its own review finds nothing more to fix."
+}
+
 // finishes reports whether this task's pull request is one that Outpost merges by itself.
 func (c *Controller) finishes(t *Task, p *Project) bool {
 	p.mu.Lock()
@@ -196,7 +207,7 @@ func (c *Controller) finishes(t *Task, p *Project) bool {
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return !t.FinishOff && t.PR != "" && owns(t.Owner, p.Owner)
+	return !t.FinishOff && !t.reviewOnlyLocked() && t.PR != "" && owns(t.Owner, p.Owner)
 }
 
 // finishSay tells the thread, after a push, that the pull request will be merged by itself: once, and again after Outpost
@@ -219,11 +230,14 @@ func (c *Controller) finishSay(t *Task, p *Project) {
 	if said == finishOnMsg+" "+pr {
 		return
 	}
-	t.addMsg(TaskMessage{Role: "event", Kind: "event", Finish: finishOnMsg, FinishPR: pr, Text: "Outpost merges it into " + t.GitBase + " by itself once its checks are green."})
+	t.addMsg(TaskMessage{Role: "event", Kind: "event", Finish: finishOnMsg, FinishPR: pr, Text: finishOnText(t.GitBase)})
 }
 
 // finishStopped says why Outpost does not merge the pull request, with the button that has it look again.
 func (c *Controller) finishStopped(t *Task, round int, sha, why string) {
+	if c.reviewStopped(t, round, why) {
+		return
+	}
 	t.mu.Lock()
 	if t.Round != round {
 		t.mu.Unlock()
@@ -325,8 +339,8 @@ func (c *Controller) lookToFinish(ctx context.Context, h codeHost, p *Project, t
 		return l
 	}
 	switch {
-	case pr.Conflicts:
-		l.stop = fmt.Sprintf("it has conflicts with %s. A follow-up starts by bringing the branch up to date", pr.Base)
+	case pr.Conflicts: // the watch sees it at its next look, and solves it (projects_conflicts.go)
+		return finishLook{pr: pr, wait: "it has conflicts with " + pr.Base, patience: ciDeadline}
 	case pr.Behind:
 		l.behind = true
 	case pr.Unsettled && h.Label() == "GitHub":
@@ -404,6 +418,23 @@ func (c *Controller) finish(h codeHost, p *Project, t *Task, sha string, round i
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	l := c.lookToFinish(ctx, h, p, t, sha)
+	if l.wait == "" && l.stop == "" && !l.behind && !l.merged {
+		look, done := context.WithTimeout(context.Background(), 2*time.Minute)
+		ok, err := c.reviewed(look, p, t, sha)
+		late := look.Err() != nil
+		done()
+		switch {
+		case late:
+			l.wait, l.patience = "it took too long to see what the pull request changes", ciNoChecks
+		case err != nil:
+			l.stop = "Outpost could not see what the pull request changes: " + firstLine(err.Error(), 200)
+		case ok:
+		case c.startReview(t, p, sha, round):
+			return true // it watches again when it is through
+		default:
+			l.wait, l.patience = "the task is working again", ciDeadline
+		}
+	}
 	if l.wait == "" && l.stop == "" && !l.behind {
 		before := ""
 		if !l.merged && h.MergeMethod(ctx) == "rebase" { // else the merge is one commit, which knows what was before it
@@ -552,7 +583,7 @@ func (c *Controller) finishUpdate(p *Project, t *Task, round int) (pushed bool, 
 		n, err := c.mergeRemote(ctx, p, t, t.GitBase, t.GitBranch)
 		flattenRepoLinks(t.repoDir())
 		if err != nil {
-			return 0, fmt.Errorf("it has conflicts with the newest %s", t.GitBase)
+			return 0, nil // a conflict: the watch solves it once the server says so (projects_conflicts.go)
 		}
 		return n, nil
 	}()

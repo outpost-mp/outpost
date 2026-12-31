@@ -24,7 +24,10 @@ CPU node, unified memory on an Apple Silicon Mac):
 
 Mixture-of-experts models (names with A3B, A4B or A10B, and gpt-oss) read only a few billion weights per token,
 so they run much faster on a CPU than their size suggests. Models marked **Vision** read images: their vision
-projector file (`mmproj`) is downloaded with them and passed to llama-server automatically. Most of the newer
+projector file (`mmproj`) is downloaded with them and passed to llama-server automatically. When the model runs on the processor (a node without a usable graphics
+card, a card measured slower than the processor, or **GPU layers** 0), the picture part runs there too
+(`--no-mmproj-offload`): an old card can crash on it. Add `--mmproj-offload` to the model's extra arguments to
+put it on the card anyway. Most of the newer
 models (Qwen3.5, Qwen3.6, Qwen3.8, Gemma 4, gpt-oss) need a current llama.cpp build. Outpost knows which llama.cpp build each kind of model needs, and
 keeps that in mind for every node: see [When a model needs a newer llama.cpp](#when-a-model-needs-a-newer-llamacpp). When you add a model, choose where it lives:
 - **Add · nodes download** (default): each node downloads it from Hugging Face when you load it.

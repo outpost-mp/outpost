@@ -33,6 +33,7 @@ type TaskMessage struct {
 	Shots     []Shot      `json:"shots,omitempty"`  // shots, mockup: rendered pages (see visual.go)
 	Round     int         `json:"round"`
 	Pending   bool        `json:"pending,omitempty"`   // agent_question: waiting for the user's answer
+	Told      bool        `json:"told,omitempty"`      // agent_question: the project chat has heard of it (agent_keep.go)
 	For       string      `json:"for,omitempty"`       // agent_answer: the question it answers
 	Subtask   string      `json:"subtask,omitempty"`   // agent messages: which subtask they belong to
 	Stats     *roundStats `json:"stats,omitempty"`     // result: the one-line summary (stats.go)
@@ -40,6 +41,7 @@ type TaskMessage struct {
 	Finish    string      `json:"finish,omitempty"`    // event: about merging by itself, finishOnMsg or finishStoppedMsg (projects_finish.go)
 	FinishPR  string      `json:"finish_pr,omitempty"` // finishOnMsg: which pull request
 	GitRetry  bool        `json:"git_retry,omitempty"` // its push or pull request failed: a button tries it again
+	Remarks   []prRemark  `json:"remarks,omitempty"`   // what Outpost found in its own pull request
 	// Editing a message (see tasks_edit.go) keeps the old branch: everything from the
 	// edited message on is marked Superseded and left in the thread, dimmed, and the
 	// edited text is appended as a new message with Edited set.
@@ -637,6 +639,7 @@ func (c *Controller) handleAgentAnswer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	t.logf("info", "Answer to the agent: %s", firstLine(req.Answer, 200))
+	c.goOnAnswered(t)
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 

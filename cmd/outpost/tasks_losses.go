@@ -450,7 +450,7 @@ func (t *Task) contentNow(rel string) (string, bool) {
 }
 
 // changedSince pairs a file's old text with what is there now. A file that is gone was deleted by the plan or a person,
-// which is not a loss; one that the plan moved is compared at its new place.
+// which is not a loss, unless an agent did it (Task.Dropped); one that the plan moved is compared at its new place.
 func (t *Task) changedSince(plan *Plan, rel, before string) (changedFile, bool) {
 	if after, ok := t.contentNow(rel); ok {
 		return changedFile{path: rel, before: before, after: after}, true
@@ -458,6 +458,14 @@ func (t *Task) changedSince(plan *Plan, rel, before string) (changedFile, bool) 
 	if to := plan.renamedTo(rel); to != "" {
 		if after, ok := t.contentNow(to); ok {
 			return changedFile{path: to, before: before, after: after}, true
+		}
+	}
+	t.mu.Lock()
+	dropped := slices.Contains(t.Dropped, shortRel(rel))
+	t.mu.Unlock()
+	if p, err := safeJoinLexical(t.repoDir(), rel); dropped && err == nil {
+		if _, err := os.Lstat(p); os.IsNotExist(err) {
+			return changedFile{path: rel, before: before}, true
 		}
 	}
 	return changedFile{}, false
