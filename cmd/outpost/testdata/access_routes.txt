@@ -304,6 +304,7 @@ admin                    POST /api/models/adopt
 admin                    POST /api/models/upload
 admin                    POST /api/models/url-check
 admin                    POST /api/models/{name}/pause
+admin                    POST /api/models/{name}/manual
 admin                    POST /api/models/{name}/pin
 admin                    POST /api/models/{name}/release
 admin                    POST /api/models/{name}/resume

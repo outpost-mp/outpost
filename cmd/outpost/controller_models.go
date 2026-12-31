@@ -409,12 +409,15 @@ type ModelRec struct {
 	// limit). Only a person pins: the Pin button, or adopting files found on a disk (which may be the only
 	// copy). PinnedAt is when; a record that says pinned without it was pinned by an older version's rule
 	// (everything added by hand, and every older record), not by a person, and loads as unpinned.
-	Pinned     bool       `json:"pinned"`
-	PinnedAt   *time.Time `json:"pinned_at,omitempty"`
-	Source     string     `json:"source,omitempty"`
-	SourceURLs []string   `json:"source_urls,omitempty"`
-	WantSHA    string     `json:"want_sha256,omitempty"` // optional SHA-256 the user gave for a single-file URL download
-	AllowLocal bool       `json:"allow_local,omitempty"` // the URL may name an address on the local network
+	Pinned   bool       `json:"pinned"`
+	PinnedAt *time.Time `json:"pinned_at,omitempty"`
+	// LoadManually is an admin's choice whether only a person may load the model; nil goes by its name (model_manual.go).
+	LoadManually *bool    `json:"load_manually,omitempty"`
+	ManualOnly   bool     `json:"manual_only,omitempty"` // filled in for the UI: what holds now
+	Source       string   `json:"source,omitempty"`
+	SourceURLs   []string `json:"source_urls,omitempty"`
+	WantSHA      string   `json:"want_sha256,omitempty"` // optional SHA-256 the user gave for a single-file URL download
+	AllowLocal   bool     `json:"allow_local,omitempty"` // the URL may name an address on the local network
 	// Source "share": the files stay in a network folder (model_share.go): Share is its ID in the settings,
 	// ShareDir the model's folder inside it ("/" separators). Offline is set while that folder does not answer.
 	Share    string `json:"share,omitempty"`

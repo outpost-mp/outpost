@@ -164,7 +164,9 @@ func (c *Controller) planTaskModels(t *Task, join bool) (swaps, kept []ModelSwap
 		}
 		if hb != nil {
 			pc.Current = hb.LoadedModel
-			pc.CurBytes = c.loadedModelBytesLocked(id)
+			if !c.manualOnlyLocked(hb.LoadedModel) { // the task does not use such a model, however big it is
+				pc.CurBytes = c.loadedModelBytesLocked(id)
+			}
 		}
 		if pc.OptIn && !pc.Busy {
 			opts, _ := c.loadOptionsFor(id, 3)
@@ -340,6 +342,9 @@ func (c *Controller) loadForTask(ctx context.Context, id, name, task string) err
 	c.mu.Unlock()
 	if m == nil {
 		return errors.New("the model is not in the library: add it on the Models page")
+	}
+	if task != "" && c.isManualOnly(name) {
+		return errManualOnly
 	}
 	ml := ModelLoad{Name: name, Ctx: m.Ctx}
 	if task != "" {

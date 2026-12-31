@@ -133,6 +133,7 @@ type Task struct {
 	// AfterPlan: a paid planner makes only the plan; "auto" or "node:<id>" takes over once it is approved
 	// (planner_handover.go). PlannedBy is who made the plan, after that.
 	AfterPlan    string          `json:"after_plan,omitempty"`
+	AutoPlanner  bool            `json:"auto_planner,omitempty"` // Auto chose Planner, not a person (namedWorkers)
 	PlannedBy    string          `json:"planned_by,omitempty"`
 	Review       bool            `json:"review"` // a second node reviews each subtask
 	ClaudeModel  string          `json:"claude_model"`

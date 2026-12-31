@@ -491,10 +491,10 @@ func (c *Controller) startFollowUp(t *Task, text string, imgNames []string, mixe
 // startFollowUpMsg is startFollowUp for a message that is already made; note, when set, is a line under it.
 func (c *Controller) startFollowUpMsg(t *Task, m TaskMessage, note string) {
 	t.endTry()
-	next, local := c.localAfter(t) // stopped before its node took over: the follow-up is not paid for either
+	next, byAuto, local := c.localAfter(t) // stopped before its node took over: the follow-up is not paid for either
 	t.mu.Lock()
 	if local {
-		t.Planner, t.AfterPlan, t.EstimateUSD = next, "", 0
+		t.Planner, t.AutoPlanner, t.AfterPlan, t.EstimateUSD = next, byAuto, "", 0
 	}
 	t.Round++
 	t.Asked, t.Steering, t.Touched = false, nil, nil

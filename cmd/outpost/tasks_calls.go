@@ -32,8 +32,9 @@ func (t *Task) switchedWhilePlanning(was string) bool {
 // OpenRouter it enforces the soft cap: the task pauses before a call that would exceed it and waits
 // for the user to raise the cap or switch to a local planner.
 func (c *Controller) plannerCall(ctx context.Context, t *Task, req llmRequest) (*llmResponse, error) {
-	waited := false
+	waited, said := false, false
 	for {
+		woke := c.nodeWake.wait() // before the look, so a heartbeat in between still wakes us
 		t.mu.Lock()
 		planner, model, orModel, cap, owner := t.Planner, t.ClaudeModel, t.ORModel, t.CapUSD, t.Owner
 		t.mu.Unlock()
@@ -41,6 +42,19 @@ func (c *Controller) plannerCall(ctx context.Context, t *Task, req llmRequest) (
 			node, err := c.plannerNode(t, planner)
 			if err == errPlannerMoved {
 				continue // another call of this task chose the new planner meanwhile: use that one
+			}
+			if err == errPlannerByHand {
+				if !said {
+					said = true
+					t.logf("warn", "Waiting: %s now runs a model that is only used when it is picked by name. Load another model on a node, or pick this node as the task's planner.", c.nodeLabel(strings.TrimPrefix(planner, "node:")))
+				}
+				select {
+				case <-ctx.Done():
+					return nil, errCancelled
+				case <-woke:
+				case <-time.After(5 * time.Second):
+				}
+				continue
 			}
 			if err != nil {
 				return nil, err
@@ -478,6 +492,8 @@ func (c *Controller) nodeCall(ctx context.Context, t *Task, nodeID string, req l
 			return nil, err
 		}
 		defer c.releaseNode(nodeID)
+	} else if err := c.takenByHand(t, nodeID); err != nil {
+		return nil, err
 	}
 	temp := req.Temperature
 	user := ChatMessage{Role: "user", Content: req.User}
@@ -662,6 +678,9 @@ func (c *Controller) loadedModelBytesLocked(id string) int64 {
 	return 0
 }
 
+// errPlannerByHand: somebody loaded a model on the planner's node that Auto does not use, and no other node is ready.
+var errPlannerByHand = errors.New("no node has a model ready that Auto may use")
+
 // errPlannerMoved: the task's planner changed while plannerNode looked for a new one.
 var errPlannerMoved = errors.New("the task's planner changed meanwhile")
 
@@ -678,11 +697,18 @@ func (c *Controller) nodeKnown(id string) bool {
 // failed with "node is offline". Now the node Auto would pick takes over, and with none ready the task says so at once.
 func (c *Controller) plannerNode(t *Task, planner string) (string, error) {
 	id := strings.TrimPrefix(planner, "node:")
-	if c.nodeKnown(id) {
+	known := c.nodeKnown(id)
+	t.mu.Lock()
+	byAuto := t.AutoPlanner && t.Planner == planner
+	t.mu.Unlock()
+	if known && !(byAuto && c.nodeByHand(id)) {
 		return id, nil
 	}
 	next, err := c.autoPlanner()
 	if err != nil {
+		if known {
+			return "", errPlannerByHand
+		}
 		return "", errors.New("the node that planned this task was removed from the cluster, and no other node has a model ready: load a model on a node, then send your message again")
 	}
 	t.mu.Lock()
@@ -690,10 +716,14 @@ func (c *Controller) plannerNode(t *Task, planner string) (string, error) {
 		t.mu.Unlock()
 		return "", errPlannerMoved
 	}
-	t.Planner = next
+	t.Planner, t.AutoPlanner = next, true
 	t.saveLocked()
 	t.mu.Unlock()
 	next = strings.TrimPrefix(next, "node:")
+	if known {
+		t.logf("info", "%s now runs a model that is only used when it is picked by name, so %s plans from now on.", c.nodeLabel(id), c.nodeLabel(next))
+		return next, nil
+	}
 	t.logf("info", "The node that planned this task was removed from the cluster, so %s plans from now on.", c.nodeLabel(next))
 	return next, nil
 }
