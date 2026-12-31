@@ -3,10 +3,12 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -32,6 +34,7 @@ type finishHub struct {
 	faults   int               // merges and new pull requests to answer with a server error first
 	broken   string            // the commit whose checks cannot be read
 	lost     bool              // those were made nevertheless
+	judge    bool              // say whether each pull request conflicts, and run no checks on one that does
 	merges   []map[string]string
 	pulls    []*hubPull
 	asked    []string // POSTs other than those
@@ -138,8 +141,12 @@ func (h *finishHub) serve(w http.ResponseWriter, r *http.Request) {
 		if !pr.merged {
 			sha, state = gitT(h.t, h.bare, "rev-parse", pr.head), "open"
 		}
-		b, _ := json.Marshal(map[string]any{"number": n, "state": state, "merged": pr.merged, "merge_commit_sha": pr.mergeSHA, "mergeable_state": firstNonEmpty(h.state, "clean"),
-			"head": map[string]any{"ref": pr.head, "sha": sha, "repo": map[string]any{"full_name": "o/r"}}, "base": map[string]any{"ref": pr.base}})
+		answer := map[string]any{"number": n, "state": state, "merged": pr.merged, "merge_commit_sha": pr.mergeSHA, "mergeable_state": firstNonEmpty(h.state, "clean"),
+			"head": map[string]any{"ref": pr.head, "sha": sha, "repo": map[string]any{"full_name": "o/r"}}, "base": map[string]any{"ref": pr.base}}
+		if h.judge && !pr.merged && h.conflicts(pr) {
+			answer["mergeable"], answer["mergeable_state"] = false, "dirty"
+		}
+		b, _ := json.Marshal(answer)
 		_, _ = w.Write(b)
 	case strings.HasSuffix(p, "/check-runs"):
 		sha := strings.Split(p, "/")[2]
@@ -149,6 +156,12 @@ func (h *finishHub) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		if sha == h.broken {
 			w.WriteHeader(502)
+			return
+		}
+		if h.judge && slices.ContainsFunc(h.pulls, func(pr *hubPull) bool {
+			return !pr.merged && gitT(h.t, h.bare, "rev-parse", pr.head) == sha && h.conflicts(pr)
+		}) {
+			io.WriteString(w, `{"check_runs":[]}`)
 			return
 		}
 		switch {
@@ -172,6 +185,14 @@ func (h *finishHub) serve(w http.ResponseWriter, r *http.Request) {
 	default:
 		w.WriteHeader(404)
 	}
+}
+
+// conflicts tries the merge as the server would.
+func (h *finishHub) conflicts(pr *hubPull) bool {
+	cmd := exec.Command("git", "merge-tree", "--write-tree", pr.base, pr.head)
+	cmd.Dir = h.bare
+	var exit *exec.ExitError
+	return errors.As(cmd.Run(), &exit) && exit.ExitCode() == 1
 }
 
 // finishFixture is a project that merges by itself, on a hub.

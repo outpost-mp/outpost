@@ -863,6 +863,15 @@ func (c *Controller) reviewRun(ctx context.Context, t *Task, p *Project, sha str
 		stopped("the task's files are no longer those of the commit that was checked")
 		return
 	}
+	// A conflict is solved first: the reading then sees what would really be merged.
+	if h, err := c.host(ctx, p); err == nil {
+		if merge, _ := c.conflictState(ctx, h, p, t, sha); merge == mergeConflict {
+			t.actEnd("warn", "The pull request conflicts with "+t.GitBase+": that is solved first")
+			t.endCIRun(round)
+			c.rewatchCI(t, p, sha, round, 0)
+			return
+		}
+	}
 	files, sum, err := c.pullChange(ctx, p, t, sha)
 	if err != nil {
 		stopped("Outpost could not see what the pull request changes: " + firstLine(err.Error(), 200))

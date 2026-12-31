@@ -470,7 +470,7 @@ func (c *Controller) watchCIFrom(t *Task, p *Project, sha string, round int, sta
 	if len(short) > 8 {
 		short = short[:8]
 	}
-	announced, held, passed := false, false, false
+	announced, held, passed, clashHeld := false, false, false, false
 	var fin finisher
 	// stay says why there is nothing to merge by itself after a result that is not green.
 	stay := func(why string) {
@@ -497,8 +497,32 @@ func (c *Controller) watchCIFrom(t *Task, p *Project, sha string, round int, sta
 			res, err = h.Checks(ctx, sha)
 		}
 		cancel()
-		if err != nil || res.None || res.Pending || len(res.Failed)+len(res.Ended) > 0 || res.Unread != "" {
+		// A pull request that conflicts with its base gets no checks, and its old ones say nothing about the merge.
+		merge := mergeFine
+		if h != nil {
+			ctx, cancel = context.WithTimeout(context.Background(), time.Minute)
+			merge, _ = c.conflictState(ctx, h, p, t, sha)
+			cancel()
+		}
+		if err != nil || res.None || res.Pending || len(res.Failed)+len(res.Ended) > 0 || res.Unread != "" || merge != mergeFine {
 			fin.greens = 0
+		}
+		if merge == mergeConflict {
+			if !c.projectPaused(p.ID) {
+				c.conflictFound(t, p, sha, round)
+				return
+			}
+			if !clashHeld {
+				clashHeld = true
+				note("info", "The pull request conflicts with %s. The project is paused, so solving it waits for Resume.", t.GitBase)
+			}
+			time.Sleep(ciPoll)
+			continue
+		}
+		// Not finished while the server may still find a conflict, for as long as that is likely.
+		if merge == mergeUnknown && err == nil && !res.Pending && len(res.Failed)+len(res.Ended) == 0 && time.Since(start) < 2*ciNoChecks {
+			time.Sleep(ciPoll)
+			continue
 		}
 		switch {
 		case errors.Is(err, errNoHost):
