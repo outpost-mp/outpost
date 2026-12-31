@@ -53,7 +53,9 @@ func endLeftoverHelpers() {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	// -x without -a: this user's processes only, with or without a terminal.
-	out, err := exec.CommandContext(ctx, "/bin/ps", "-x", "-ww", "-o", "pid=,ppid=,stat=,command=").Output()
+	ps := exec.CommandContext(ctx, "/bin/ps", "-x", "-ww", "-o", "pid=,ppid=,stat=,command=")
+	ps.WaitDelay = childWaitDelay
+	out, err := ps.Output()
 	if err != nil {
 		log.Printf("tray: cannot look for old menu bar helpers: %v", explainErr(err))
 		return
