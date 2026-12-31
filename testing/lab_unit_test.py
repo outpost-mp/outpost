@@ -1313,9 +1313,13 @@ class ModelLibrary(unittest.TestCase):
 
     def test_lists(self):
         """The lists in the repository have names of their own, and no two files that macOS and Windows would take for one."""
-        for name in ("model_library_all.json", "model_library_first_batch.json"):
+        seen = set()
+        for name in ("model_library_all.json", "model_library_first_batch.json", "model_library_more.json", "model_library_later.json"):
             with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), name), encoding="utf-8") as f:
                 todo = json.load(f)
+            if "first" not in name:  # the first batch is a part of the first list; the others share nothing
+                self.assertEqual(seen & {m["name"] for m in todo}, set())
+                seen |= {m["name"] for m in todo}
             self.assertEqual(len({m["name"] for m in todo}), len(todo))
             for m in todo:
                 files = [x.lower() for x in [*(m.get("files") or []), m.get("mmproj") or ""] if x]
