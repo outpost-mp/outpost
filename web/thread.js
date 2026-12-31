@@ -356,7 +356,7 @@ function msgItem(t, m, liveQuestions, livePlan) {
   if (m.role === 'event' || m.kind === 'event') return { key, cls: 'event-row' + (/but the push failed|^Pull request: (?!https?:)/.test(m.text || '') ? ' event-bad' : ''), html: `<span>${esc(m.text)}</span>` };
   switch (m.kind) {
     case 'questions': return { key, cls: 'card-row', html: questionsCard(m, liveQuestions) };
-    case 'agent_question': return { key, cls: 'card-row', html: agentQuestionCard(m) };
+    case 'agent_question': return { key, cls: 'card-row', html: agentQuestionCard(m, t.status === 'interrupted') };
     case 'plan': return { key, cls: 'card-row', html: planCard(t, m, livePlan) };
     case 'result': return { key, cls: 'card-row', html: resultCard(t, m) };
     case 'shots': case 'mockup': return { key, cls: 'card-row', html: shotsCard(t, m, msgs_lastMockup(t) === m.id) };
@@ -425,13 +425,13 @@ function questionsCard(m, live) {
 }
 
 // A question an agent asked while working; the answer goes straight back to it.
-function agentQuestionCard(m) {
+function agentQuestionCard(m, stopped) {
   const q = (m.questions || [])[0] || { question: m.text, options: [] };
   if (!m.pending) return `<div class="card-msg quiet"><div class="card-head">A worker asked</div><p class="ask-text">${esc(q.question)}</p></div>`;
   const opts = (q.options || []).map((o) => `<button class="small" data-act="task-agent-answer" data-msg="${esc(m.id)}" data-answer="${esc(o)}">${esc(o)}</button>`).join('');
   return `<div class="card-msg"><div class="card-head">A worker needs a decision</div><p class="ask-text">${esc(q.question)}</p>
     ${opts ? `<div class="card-actions">${opts}</div>` : ''}
-    <div class="card-actions"><input class="opt-other" id="aq-${esc(m.id)}" placeholder="Your answer…" aria-label="Your answer"><button class="primary" data-act="task-agent-answer" data-msg="${esc(m.id)}">Send answer</button><span class="hint">Only that worker waits; the rest keeps going.</span></div></div>`;
+    <div class="card-actions"><input class="opt-other" id="aq-${esc(m.id)}" placeholder="Your answer…" aria-label="Your answer"><button class="primary" data-act="task-agent-answer" data-msg="${esc(m.id)}">Send answer</button>${stopped ? '' : '<span class="hint">Only that worker waits; the rest keeps going.</span>'}</div></div>`;
 }
 
 // Editing the plan (server rules: tasks_rerun.go). planEdit holds the draft while the editor is open.
@@ -868,10 +868,18 @@ function statusCard(t) {
         const node = state && state.nodes.find((n) => 'node:' + n.id === t.planner);
         return { key: 'tail-resuming', cls: 'from-planner', html: `<div class="said thinking">The controller restarted. Picking up where it stopped as soon as ${node ? esc(nodeName(node)) : 'its node'} is back with its model loaded; finished subtasks are kept<span class="dots" aria-hidden="true"><i></i><i></i><i></i></span></div>` };
       }
+      if (stoppedAsking(t)) {
+        return { key: 'tail-int-ask', cls: 'card-row', html: `<div class="card-msg"><div class="card-head">Waiting for your answer</div><p>The controller restarted while this task waited for you. It goes on where it stopped once you answer the question above.</p></div>` };
+      }
       return { key: 'tail-int', cls: 'card-row', html: `<div class="card-msg warn"><div class="card-head">Interrupted</div><p>The controller restarted while this task was active. Tasks on a local planner resume on their own when a node is ready (unless turned off in Settings); otherwise Resume picks up where it stopped; finished subtasks are kept.</p>
         <div class="card-actions"><button class="primary" data-act="task-resume">Resume</button></div></div>` };
   }
   return null;
+}
+
+// The controller restarted while an agent waited for an answer: the answer carries the task on, no Resume is needed.
+function stoppedAsking(t) {
+  return t.status === 'interrupted' && t.paused_from !== 'paused_cap' && (t.messages || []).some((m) => m.kind === 'agent_question' && m.pending);
 }
 
 function renderComposer(t) {
@@ -885,6 +893,7 @@ function renderComposer(t) {
     interrupted: ['Ask for something new…', 'Resume first to finish the current request; a message starts a new one on these files.'],
   };
   if (resuming(t)) modes.interrupted = ['Ask for something new…', 'It resumes on its own; a message starts a new request on these files instead.'];
+  else if (stoppedAsking(t)) modes.interrupted = ['Ask for something new…', 'Answer the question first to finish the current request; a message starts a new one on these files.'];
   modes.testing = modes.building = modes.fixing = modes.running;
   const [ph, hint] = modes[t.status] || ['Ask for a follow-up change…', 'Builds on this project\'s files: the planner plans only what changes.'];
   if (box.placeholder !== ph) box.placeholder = ph;

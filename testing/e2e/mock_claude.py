@@ -174,7 +174,11 @@ class H(BaseHTTPRequestHandler):
         if body.get("tools"):
             # Agent mode: list and read, write the fix, run the tests, then say what was done.
             n = len(body["messages"])
-            if n == 1: content = [tool_use(1, "list_files"), tool_use(2, "read_file", path="wordcount/core.py")]
+            ask = "ask while fixing" in first and any(t["name"] == "ask_user" for t in body["tools"])  # askrestart.py: one question before the write
+            if ask and n > 3: n -= 2
+            elif ask and n == 3: n = 0
+            if n == 0: content = [tool_use(5, "ask_user", question="Split words on whitespace only?", options=["Yes", "No"])]
+            elif n == 1: content = [tool_use(1, "list_files"), tool_use(2, "read_file", path="wordcount/core.py")]
             elif n == 3: content = [tool_use(3, "write_file", path="wordcount/core.py", content=FIXED + ("# repaired\n" if "after this task's change was merged" in first else "# reviewed\n" if "A review of this change" in first else ""))]
             elif n == 5: content = [tool_use(4, "run", command="python3 -m unittest discover -s tests")]
             else: content = [{"type": "text", "text": "count_words gave every word a count of 1; it now adds up repeats."}]

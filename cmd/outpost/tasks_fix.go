@@ -120,9 +120,132 @@ func (c *Controller) testRounds(ctx context.Context, t *Task, plan *Plan, ref *r
 		t.mu.Unlock()
 	}
 	t.actClear()
-	for round := 0; ; round++ {
+	round, stuck := 0, false // stuck: a fix round that went on after a restart changed nothing
+	// fix is one fix round. over is set when it ends the rounds. back is the question it goes on from (agent_keep.go).
+	fix := func(said, output string, onlyOld bool, onlyOldReport string, back *keptAsk) (end testsEnd, over bool, err error) {
+		if c.holdForProject(t) {
+			return endStopped, true, nil
+		}
+		t.logf("warn", "%s; fix round %d of %d.", said, round+1, t.fixLimit())
+		if !t.statusUnlessStopped(ctx, "fixing") {
+			return endStopped, true, nil
+		}
+		t.actBegin(fmt.Sprintf("Fix round %d of %d: the planner is reading the failures", round+1, t.fixLimit()), "")
+		if gone := agentSees(t.repoDir(), t.deletedFiles()); len(gone) > 0 {
+			output += "\n(This change deleted " + someOf(gone) + ". What replaces them must behave the same; read_file still shows what they had.)"
+		}
+		t.mu.Lock()
+		t.roundSaid = ""
+		t.mu.Unlock()
+		var testsWere map[string]string
+		request := roundRequestText(t)
+		if ref == nil && !askedTestsRe.MatchString(request) { // a later try's tests are the referee's to hold
+			testsWere = t.testFilesNow()
+			if back != nil && back.Tests != nil {
+				testsWere = back.Tests
+			}
+		}
+		t.mu.Lock()
+		t.testsWere = testsWere
+		t.mu.Unlock()
+		changed, err := c.fixOnce(ctx, t, plan, withFormatNote(cmd, fmtCmd), output, history, round)
+		if err != nil {
+			switch {
+			case errors.Is(err, errCancelled) || ctx.Err() != nil:
+				return endStopped, true, nil
+			case isNodeProblem(err) && c.waitPlannerBack(ctx, t, err, &plannerRetries):
+				round--
+				return 0, false, nil
+			case ctx.Err() != nil: // stopped while it waited for the planner's node
+				return endStopped, true, nil
+			case errors.Is(err, errFixUnfinished) && round+1 < t.fixLimit():
+				t.mu.Lock()
+				t.FixRounds++
+				said := t.roundSaid
+				t.mu.Unlock()
+				history = append(history, fmt.Sprintf("round %d changed nothing: it was stopped or cut off first, so think briefly and change the file early", round+1)+roundReport(said))
+				t.actEnd("warn", fmt.Sprintf("Fix round %d ended before changing a file", round+1))
+				t.logf("warn", "Fix round %d ended before changing a file; going on to the next round.", round+1)
+				return 0, false, nil
+			case errors.Is(err, errFixUnfinished): // the last round: nothing left to try
+			default:
+				return endBroken, true, err
+			}
+		}
+		if len(changed) == 0 && onlyOld { // the round looked and found nothing of this task's to fix
+			t.mu.Lock()
+			t.TestStatus = "passed"
+			t.BeforeNote = onlyOldReport
+			t.mu.Unlock()
+			t.actEnd("ok", fmt.Sprintf("Fix round %d: nothing of this task's to fix", round+1))
+			t.logf("warn", "%s", onlyOldReport)
+			return endPassed, true, nil
+		}
+		if len(changed) == 0 && back != nil { // whether an old failure is all that is left, only the tests can say now
+			stuck = true
+			t.actEnd("bad", fmt.Sprintf("Fix round %d: no file was changed", round+1))
+			return 0, false, nil
+		}
+		if len(changed) == 0 {
+			t.mu.Lock()
+			t.TestStatus = "failing"
+			t.mu.Unlock()
+			t.actEnd("bad", fmt.Sprintf("Fix round %d: no file was changed", round+1))
+			t.logf("warn", "Fix round %d changed no file. The result is available with the failing tests.", round+1)
+			return endFailing, true, nil
+		}
+		t.mu.Lock()
+		t.FixRounds++
+		said = t.roundSaid
+		t.mu.Unlock()
+		history = append(history, fmt.Sprintf("round %d changed %s", round+1, strings.Join(changed, ", "))+roundReport(said))
+		t.actEnd("ok", fmt.Sprintf("Fix round %d changed %s", round+1, strings.Join(changed, ", ")))
+		t.logf("info", "Fix round %d changed: %s", round+1, strings.Join(changed, ", "))
+		if tests := changedTests(changed); len(tests) > 0 {
+			t.logf("warn", "Fix round %d also changed tests (%s). Check that they still expect what you asked for.", round+1, strings.Join(tests, ", "))
+		}
+		rewritten, what := t.rewrittenTests(testsWere, changed, request)
+		if len(rewritten) == 0 {
+			return 0, false, nil
+		}
+		// A weak model bends the tests to fit its code. They are put back once, on a free planner only: a paid one's round
+		// costs money. The same change made again stands, as a test can be wrong.
+		if !challenged && !t.cloudPlanner() {
+			challenged = true
+			for _, f := range rewritten {
+				if err := t.writeFile(f, testsWere[f]); err != nil {
+					return endBroken, true, err
+				}
+			}
+			history[len(history)-1] += fmt.Sprintf(". It also changed what the tests expect (%s). Those tests were put back. Fix the code, not the tests. Change an expected value only if what the user asked for shows that the old one is wrong", what)
+			t.logf("warn", "Fix round %d changed what the tests expect (%s). They are put back, to see whether the code can be fixed instead.", round+1, someOf(rewritten))
+			round-- // the round does not count; this happens once
+			return 0, false, nil
+		}
+		t.mu.Lock()
+		for _, f := range rewritten {
+			if !slices.Contains(t.TestsRewritten, f) {
+				t.TestsRewritten = append(t.TestsRewritten, f)
+			}
+		}
+		t.mu.Unlock()
+		return 0, false, nil
+	}
+	for ; ; round++ {
 		if ctx.Err() != nil || c.holdForProject(t) {
 			return endStopped, nil
+		}
+		if back := t.keptFor(keepFix); back != nil && ref == nil && c.agentEnabled() {
+			// Its agent asked something, and the controller or the planner's node was away since: it goes on from there. The
+			// tests would only say again what it was told, or pass on work it has not finished.
+			round, failed = back.Fix, true
+			t.mu.Lock()
+			output := t.TestOutput
+			t.mu.Unlock()
+			if end, over, err := fix("Going on from the open question", output, false, "", back); over {
+				return end, err
+			}
+			continue
 		}
 		if compileOnly {
 			testCmd, fmtCmd, cmd, compileOnly = choose() // a fix round may have added the first tests
@@ -328,101 +451,16 @@ func (c *Controller) testRounds(ctx context.Context, t *Task, plan *Plan, ref *r
 		if timedOut != "" {
 			said = timedOut
 		}
-		if c.holdForProject(t) {
-			return endStopped, nil
-		}
-		t.logf("warn", "%s; fix round %d of %d.", said, round+1, t.fixLimit())
-		if !t.statusUnlessStopped(ctx, "fixing") {
-			return endStopped, nil
-		}
-		t.actBegin(fmt.Sprintf("Fix round %d of %d: the planner is reading the failures", round+1, t.fixLimit()), "")
-		if gone := agentSees(t.repoDir(), t.deletedFiles()); len(gone) > 0 {
-			output += "\n(This change deleted " + someOf(gone) + ". What replaces them must behave the same; read_file still shows what they had.)"
-		}
-		t.mu.Lock()
-		t.roundSaid = ""
-		t.mu.Unlock()
-		var testsWere map[string]string
-		request := roundRequestText(t)
-		if ref == nil && !askedTestsRe.MatchString(request) { // a later try's tests are the referee's to hold
-			testsWere = t.testFilesNow()
-		}
-		changed, err := c.fixOnce(ctx, t, plan, withFormatNote(cmd, fmtCmd), output, history, round)
-		if err != nil {
-			switch {
-			case errors.Is(err, errCancelled) || ctx.Err() != nil:
-				return endStopped, nil
-			case isNodeProblem(err) && c.waitPlannerBack(ctx, t, err, &plannerRetries):
-				round--
-				continue
-			case ctx.Err() != nil: // stopped while it waited for the planner's node
-				return endStopped, nil
-			case errors.Is(err, errFixUnfinished) && round+1 < t.fixLimit():
-				t.mu.Lock()
-				t.FixRounds++
-				said := t.roundSaid
-				t.mu.Unlock()
-				history = append(history, fmt.Sprintf("round %d changed nothing: it was stopped or cut off first, so think briefly and change the file early", round+1)+roundReport(said))
-				t.actEnd("warn", fmt.Sprintf("Fix round %d ended before changing a file", round+1))
-				t.logf("warn", "Fix round %d ended before changing a file; going on to the next round.", round+1)
-				continue
-			case errors.Is(err, errFixUnfinished): // the last round: nothing left to try
-			default:
-				return endBroken, err
-			}
-		}
-		if len(changed) == 0 && onlyOld { // the round looked and found nothing of this task's to fix
-			t.mu.Lock()
-			t.TestStatus = "passed"
-			t.BeforeNote = onlyOldReport
-			t.mu.Unlock()
-			t.actEnd("ok", fmt.Sprintf("Fix round %d: nothing of this task's to fix", round+1))
-			t.logf("warn", "%s", onlyOldReport)
-			return endPassed, nil
-		}
-		if len(changed) == 0 {
+		if stuck {
 			t.mu.Lock()
 			t.TestStatus = "failing"
 			t.mu.Unlock()
-			t.actEnd("bad", fmt.Sprintf("Fix round %d: no file was changed", round+1))
-			t.logf("warn", "Fix round %d changed no file. The result is available with the failing tests.", round+1)
+			t.logf("warn", "Fix round %d changed no file. The result is available with the failing tests.", round)
 			return endFailing, nil
 		}
-		t.mu.Lock()
-		t.FixRounds++
-		said = t.roundSaid
-		t.mu.Unlock()
-		history = append(history, fmt.Sprintf("round %d changed %s", round+1, strings.Join(changed, ", "))+roundReport(said))
-		t.actEnd("ok", fmt.Sprintf("Fix round %d changed %s", round+1, strings.Join(changed, ", ")))
-		t.logf("info", "Fix round %d changed: %s", round+1, strings.Join(changed, ", "))
-		if tests := changedTests(changed); len(tests) > 0 {
-			t.logf("warn", "Fix round %d also changed tests (%s). Check that they still expect what you asked for.", round+1, strings.Join(tests, ", "))
+		if end, over, err := fix(said, output, onlyOld, onlyOldReport, nil); over {
+			return end, err
 		}
-		rewritten, what := t.rewrittenTests(testsWere, changed, request)
-		if len(rewritten) == 0 {
-			continue
-		}
-		// A weak model bends the tests to fit its code. They are put back once, on a free planner only: a paid one's round
-		// costs money. The same change made again stands, as a test can be wrong.
-		if !challenged && !t.cloudPlanner() {
-			challenged = true
-			for _, f := range rewritten {
-				if err := t.writeFile(f, testsWere[f]); err != nil {
-					return endBroken, err
-				}
-			}
-			history[len(history)-1] += fmt.Sprintf(". It also changed what the tests expect (%s). Those tests were put back. Fix the code, not the tests. Change an expected value only if what the user asked for shows that the old one is wrong", what)
-			t.logf("warn", "Fix round %d changed what the tests expect (%s). They are put back, to see whether the code can be fixed instead.", round+1, someOf(rewritten))
-			round-- // the round does not count; this happens once
-			continue
-		}
-		t.mu.Lock()
-		for _, f := range rewritten {
-			if !slices.Contains(t.TestsRewritten, f) {
-				t.TestsRewritten = append(t.TestsRewritten, f)
-			}
-		}
-		t.mu.Unlock()
 	}
 }
 
@@ -463,8 +501,13 @@ func changedTests(changed []string) []string {
 // fixOnce asks the planner for one fix of a failing run: as an agent with tools when agent mode is
 // on and the model supports it, else with a single request that answers in file blocks. It returns
 // the files it changed. shownCmd is the command text for the prompts.
-func (c *Controller) fixOnce(ctx context.Context, t *Task, plan *Plan, shownCmd, output string, history []string, round int) ([]string, error) {
-	var changed []string
+func (c *Controller) fixOnce(ctx context.Context, t *Task, plan *Plan, shownCmd, output string, history []string, round int) (changed []string, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			defer crashAfterCleanup("fixOnce", p)()
+		}
+		t.endKept(ctx, keepFix, err)
+	}()
 	aid := t.theFixAid()
 	if c.agentEnabled() && !aid.plain {
 		ch, err := c.agentFix(ctx, t, plan, shownCmd, output, history, round)

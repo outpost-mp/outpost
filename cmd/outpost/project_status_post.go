@@ -330,7 +330,9 @@ func taskStatusItem(t *Task) StatusItem {
 		switch t.Status {
 		case "paused_cap", "interrupted": // why it stopped and what to do, as the task itself says it
 			si.Line = "It is waiting on you."
-			if t.PausedWhy != "" {
+			if t.Status == "interrupted" && si.Ask != nil && t.PausedFrom != "paused_cap" { // a restart left its question open
+				si.Line = clip(oneLine(si.Ask.Questions[0].Question), statusLineLen)
+			} else if t.PausedWhy != "" {
 				si.Line = "Paused. " + t.PausedWhy
 			} else if t.PausedSaid != "" {
 				si.Line = t.PausedSaid

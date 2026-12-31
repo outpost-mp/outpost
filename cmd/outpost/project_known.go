@@ -472,6 +472,7 @@ func (c *Controller) answerTaskKnown(t *Task) bool {
 		if t.deliverAnswerFor(card.Msg, all[0].Answer, all[0]) != nil {
 			return true // answered or gone meanwhile
 		}
+		c.goOnAnswered(t)
 	} else if t.staleCard("questions", card.Msg) {
 		return true
 	} else if code, _ := c.answerQuestionsFor(t, answers, "", "", all); code != 200 {
