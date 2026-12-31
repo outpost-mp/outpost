@@ -14,3 +14,8 @@ A second round after the full run: in a project thread with the pane open, the t
 squeezed to nothing by the project's name (seen in WebKit with the wider fonts GitHub's machines have); it now keeps
 room and the project's name is cut first. finishpr.py no longer assumes pull request numbers, and one Go test read a
 task without its lock.
+
+A third round: in a narrow bar a project thread now hides the project's name, as a phone does, so the thread's name has
+room whatever the font; on a phone the list behind a model's file warnings no longer runs off the screen; a member who
+followed a link to an admin's settings section could have their settings search emptied a moment later. Two tests
+from the same day were wrong (again_project.py, plannerpick.py).

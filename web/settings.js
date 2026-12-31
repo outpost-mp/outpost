@@ -24,6 +24,9 @@ function shownPlanner(p) {
   };
   links.forEach((a, i) => a.addEventListener('click', (e) => {
     e.preventDefault();
+    // A link can lead a member to an admin's section ("Open Settings → Tasks"). Left open, the next news about the
+    // account moved them to another one, and emptied the search they were typing in by then.
+    if (a.hasAttribute('data-admin') && document.body.classList.contains('is-user')) return;
     show(i);
     if (typeof page !== 'undefined' && page === 'settings') scrollTo({ top: 0 });
   }));

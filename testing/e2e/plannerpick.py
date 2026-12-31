@@ -21,7 +21,8 @@ async def main():
             await pg.wait_for_function("() => !!state && !!me")
             return pg
         async def task_mode(pg):
-            await pg.goto(U + "/#/chat"); await pick_mode(pg, "task"); await pg.wait_for_selector("#pick-btn", state="visible")
+            await pg.goto(U + "/#/chat"); await pg.wait_for_function("() => page === 'chat' && !chatProject")
+            await pick_mode(pg, "task"); await pg.wait_for_selector("#pick-btn", state="visible")
         label = lambda pg: pg.evaluate("() => document.getElementById('pick-btn').getAttribute('aria-label')")
         async def pick_paid(pg, key="claude:claude-sonnet-5-6"):
             await pg.click("#pick-btn"); await pg.wait_for_selector("#pick-menu [data-pick]")

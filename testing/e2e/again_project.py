@@ -270,14 +270,14 @@ async def late_lists(pg, a, b):
     there = await pg.evaluate(f"pjConvs.some((x) => x.id === '{c}')"); await pg.unroute("**/api/chats?project=*")
     assert not there, "the deleted thread is back in the list"
 
-async def test_negative_cap(pg):
+async def test_negative_cap(pg, a, b):
     """Saving a project with a negative monthly spending cap is refused."""
-    await project(pg, "Negative Cap Test")
-    await pg.click('[data-act="pj-settings"]')
-    await pg.fill('#pj-set-cap', '-1')
-    await pg.click('[data-act="project-save"]')
-    await pg.locator('.toast').first.wait_for(state='visible', timeout=3000)
-    assert 'cannot be negative' in await pg.locator('.toast').first.inner_text()
+    pid = await project(pg, "Negative Cap Test")
+    await opened(pg, pid); await pg.evaluate("(p) => openPjSettings(p)", pid)
+    await pg.click("#pj-set-body [data-psec=models]"); await pg.fill("#pj-set-cap", "-1")
+    await pg.click("#pj-set-body [data-act=project-save]")
+    await until(pg, "document.body.innerText.includes('cannot be negative')")
+    await pg.evaluate("() => closeModal('modal-pj-settings')")
 
 ALL = (starter, late_task, cards, settings, too_long, new_project, duplicate, remember, pr_draft, member, groups, tryout, plan_after, late_lists, pane_task, pane_parent, moved, test_negative_cap)
 
