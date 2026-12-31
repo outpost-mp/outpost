@@ -723,6 +723,7 @@ func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *proj
 	}
 	askedAgain, own := false, ""
 	if next := c.askAgain(pc.chatID, text); next != nil { // step holds a paid model to the spending caps
+		scope.hold = next.hold
 		sys := system
 		if webOn {
 			sys += projectResearchHelp
@@ -866,7 +867,7 @@ func (c *Controller) projectBlocks(p *Project, chatID, text string, scope offerS
 		taskOwner = ch.Owner
 		ch.mu.Unlock()
 	}
-	hold := ""
+	hold := scope.hold
 	if tainted {
 		hold = taintedHold
 	}

@@ -41,6 +41,7 @@ var (
 // nextAsk is what an answer that started nothing is asked once more, and how Outpost then starts the work itself.
 type nextAsk struct {
 	prompt string
+	hold   string                                    // why the plan of what this answer starts waits, when it does
 	own    func(text, again string) (string, string) // the answer to go on with, and a note when it starts something
 }
 
@@ -57,14 +58,14 @@ func (c *Controller) askAgain(chatID, text string) *nextAsk {
 		return next
 	}
 	if claimsStart(text) {
-		return &nextAsk{sayStartAgain, func(text, again string) (string, string) { return c.startOwnWords(chatID, text, again) }}
+		return &nextAsk{prompt: sayStartAgain, own: func(text, again string) (string, string) { return c.startOwnWords(chatID, text, again) }}
 	}
 	if !c.isMainChat(chatID) {
 		return nil
 	}
 	switch {
 	case saysGo(owner) && !asksForPlan(owner) && asksBack(text) && askFirst(owner) == "":
-		return &nextAsk{goAheadAgain, func(text, again string) (string, string) {
+		return &nextAsk{prompt: goAheadAgain, own: func(text, again string) (string, string) {
 			asked := c.unstartedPlanAsk(chatID)
 			if asked == "" || again == "" { // nobody could be asked again
 				return text, ""
@@ -72,7 +73,7 @@ func (c *Controller) askAgain(chatID, text string) *nextAsk {
 			return startBlock(asked), goAheadNote // its question goes: the planner asks what it has to know
 		}}
 	case asksForPlan(owner) && ordersPlan(owner) && !asksBack(text) && !unreadBlock(text):
-		return &nextAsk{planTaskAgain, func(text, again string) (string, string) {
+		return &nextAsk{prompt: planTaskAgain, own: func(text, again string) (string, string) {
 			if again == "" || !plainOrder(owner, planWorkRe) {
 				return text, ""
 			}
