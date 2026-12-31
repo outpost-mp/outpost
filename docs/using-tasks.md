@@ -907,10 +907,8 @@ The **base branch** is where work starts from and where pull requests go, for ex
 default branch. A branch to commit to that does not exist yet is made from it. You can change it later in the project's settings: the name is
 looked up in the repository first, the working branch moves to the new base if it has no work of its own yet (nothing uncommitted,
 no commits, not pushed), and otherwise it stays and only new pull requests go to the new base.
-Without the next option nothing is pulled after the first clone, so edits made on the remote afterwards are not seen, all tasks
+Without the next option nothing is pulled after the first clone (the one exception is a push refused because of a workflow file, below), so edits made on the remote afterwards are not seen, all tasks
 share one branch, and one task works at a time.
-
-**A push refused because of a workflow file.** GitHub sometimes refuses a push because a workflow file in the repository changed after the task started, even though the task itself did not touch it. When this happens, Outpost fetches the newest base branch, merges it into the task's branch, runs the project's tests once, and pushes again without force. The task's branch moves only after that push succeeds. If the task changed a workflow file itself, if the merge conflicts, if the tests fail, or if the second push is refused again, Outpost stops and explains what happened. The task stays finished, and you can push it yourself with your own sign-in, start a new task, or ask for a follow-up where the task has its own branch.
 
 **A branch for each task.** With *give each task its own branch* on (typing an HTTPS token for a new repository ticks it, together with pushing and pull requests, unless you touched one of the three; it needs
 pushing), every new task in the project gets its own copy of the repository's files:
@@ -930,6 +928,8 @@ pushing), every new task in the project gets its own copy of the repository's fi
 
 If others push to the branch while a task works (GitHub's *Update branch* button does), their commits are merged in before the task's work is pushed; they are never overwritten. If both changed
 the same lines nothing is pushed, and the thread says so. A push that failed is made up for by the next request, also when that one changes no files. This holds without a branch for each task too.
+
+**A push refused because of a workflow file.** GitHub sometimes refuses a push because a workflow file in the repository changed after the task started, even though the task itself did not touch it. When this happens, Outpost fetches the newest base branch, merges it into a temporary copy of the task's branch, runs the project's tests once, and pushes again without force. The task's branch moves only after that push succeeds. If the task changed a workflow file itself, if the merge conflicts, if the tests fail or cannot run, or if the second push is refused again, Outpost stops and explains what happened. The task stays finished, and you can push it yourself with your own sign-in, start a new task, or ask for a follow-up where the task has its own branch. This also holds without a branch for each task.
 
 Turning it on for a project that already has tasks loses nothing: older tasks keep the shared branch, and work in the project's files that is not
 committed or not pushed stays where it is (saving says so), but new tasks do not have it. Tasks of people the project is shared with get a branch too, which is not pushed.
