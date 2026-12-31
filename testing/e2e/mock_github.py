@@ -5,7 +5,7 @@
 #
 # Tokens say what happens: "good" may do everything, "readonly" may read but not push or open pull requests,
 # "nochecks" may not read checks, anything else is refused. The file <folder>/checks says what every commit's
-# checks say: "success" (default), "failure", "pending" or "none". The file <folder>/comments holds what reviewers
+# checks say: "success" (default), "failure", "pending" or "none", <folder>/checks-<commit> what that one's say. The file <folder>/comments holds what reviewers
 # wrote on every pull request, as {"lines": [...], "reviews": [...], "talk": [...]} in the API's own shape.
 import base64, json, os, re, subprocess, sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -29,11 +29,13 @@ def comments(kind):
         return []
 
 
-def checks():
-    try:
-        return open(ROOT + "/checks").read().strip()
-    except OSError:
-        return "success"
+def checks(sha=""):
+    for name in ["/checks-" + sha, "/checks"] if re.fullmatch("[0-9a-f]{40}", sha) else ["/checks"]:
+        try:
+            return open(ROOT + name).read().strip()
+        except OSError:
+            pass
+    return "success"
 
 
 class H(BaseHTTPRequestHandler):
@@ -151,7 +153,7 @@ class H(BaseHTTPRequestHandler):
             git(repo, "update-ref", "refs/heads/" + p["base"], sha)
             p.update(merged=True, state="closed", merge_sha=sha, sha=v["head"]["sha"])
             return self.send(200, {"merged": True, "sha": sha})
-        state = checks()
+        state = checks(rest.split("/")[2] if rest.startswith("/commits/") else "")
         if rest.startswith("/commits/") or rest.startswith("/actions/"):
             if tok == "nochecks":
                 return self.send(403, no)

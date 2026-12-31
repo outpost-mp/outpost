@@ -160,7 +160,8 @@ func TestForgeChecks(t *testing.T) {
 		{"GitLab passed", kindGitLab, map[string][]string{glURL: {`200 [{"id":9,"name":"test","status":"success"}]`}, "GET " + glAPI + "/repository/commits/abc/merge_requests": {`200 []`}}, ciResult{}},
 	} {
 		h, _ := cannedHost(t, x.kind, x.say)
-		if got, err := h.Checks(ctx, "abc"); err != nil || !reflect.DeepEqual(got, x.want) {
+		got, err := h.Checks(ctx, "abc")
+		if got.Passed = nil; err != nil || !reflect.DeepEqual(got, x.want) {
 			t.Errorf("%s: %+v, %v", x.name, got, err)
 		}
 	}

@@ -39,6 +39,7 @@ type TaskMessage struct {
 	CIMore    string      `json:"ci_more,omitempty"`   // event: CI fixing stopped on this commit (projects_ci.go)
 	Finish    string      `json:"finish,omitempty"`    // event: about merging by itself, finishOnMsg or finishStoppedMsg (projects_finish.go)
 	FinishPR  string      `json:"finish_pr,omitempty"` // finishOnMsg: which pull request
+	GitRetry  bool        `json:"git_retry,omitempty"` // its push or pull request failed: a button tries it again
 	// Editing a message (see tasks_edit.go) keeps the old branch: everything from the
 	// edited message on is marked Superseded and left in the thread, dimmed, and the
 	// edited text is appended as a new message with Edited set.
@@ -503,6 +504,7 @@ func (c *Controller) startFollowUpMsg(t *Task, m TaskMessage, note string) {
 	t.Looked = false
 	t.BuildStatus, t.BuildOutput = "", ""
 	t.Declined = false
+	t.FixFor, t.BaseWatch, t.CIBack = "", nil, nil
 	t.addMsgLocked(m)
 	if note != "" {
 		t.addMsgLocked(TaskMessage{Role: "event", Kind: "event", Text: note})

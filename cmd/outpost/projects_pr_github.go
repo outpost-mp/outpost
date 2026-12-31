@@ -71,7 +71,7 @@ func (h githubHost) api(ctx context.Context, method, path string, in, out any) (
 	client := &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	resp, err := client.Do(hr)
 	if err != nil {
-		return 0, "", errors.New(strings.ReplaceAll(err.Error(), h.token, "***"))
+		return 0, "", noAnswer{strings.ReplaceAll(err.Error(), h.token, "***")}
 	}
 	defer resp.Body.Close()
 	b, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
@@ -154,6 +154,8 @@ func (h githubHost) Merge(ctx context.Context, n int, sha, method string) error 
 		return errors.New("its branch changed just now, so it was not merged: ask again to see the new state")
 	case status == 401 || status == 403 || status == 404:
 		return errors.New("GitHub refused: the project's token may not merge in this repository (it needs write access to contents and pull requests)")
+	case status == 429 || status >= 500:
+		return hostRefused{status, err.Error()}
 	case msg != "":
 		return fmt.Errorf("GitHub refused: %s", msg)
 	case status == 0:

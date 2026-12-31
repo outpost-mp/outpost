@@ -184,6 +184,7 @@ func (h forgeHost) Checks(ctx context.Context, sha string) (ciResult, error) {
 		name := firstNonEmpty(s.Name, s.Context)
 		switch s.Status {
 		case "success", "warning":
+			res.Passed = append(res.Passed, name)
 		case "skipped", "manual": // it did not run and is not going to by itself
 			continue
 		case "failed", "failure", "error":

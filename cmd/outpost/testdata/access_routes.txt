@@ -397,6 +397,7 @@ own:task                 POST /api/tasks/{id}/answers
 own:task                 POST /api/tasks/{id}/approve  # a plan held for a click: a browser, or a token made with "May approve held plans"
 own:task,lost            POST /api/tasks/{id}/cancel
 own:task                 POST /api/tasks/{id}/ci-more
+own:task                 POST /api/tasks/{id}/push
 own:task                 POST /api/tasks/{id}/finish
 own:task,owner/session   POST /api/tasks/{id}/comments/fix  # the owner's own click: no token
 own:task                 POST /api/tasks/{id}/commit  # a result held because most of a file is gone: a browser, or a token made with "May approve held plans"

@@ -341,9 +341,10 @@ function msgItem(t, m, liveQuestions, livePlan) {
     return { key, cls: 'from-user', html: `<div class="bubble-row">${btn}<div class="bubble">${m.quotes ? quotedRequest(m) : tag + mdTyped(m.text)}${pics}${edited}</div></div>` };
   }
   if (m.ci_more && t.ci_stopped === m.ci_more && t.status === 'done') return { key, cls: 'event-row', html: `<span>${esc(m.text)}</span><div class="event-acts"><button class="small" data-act="task-ci-more">Try again</button><button type="button" class="link-btn" data-act="task-ci-limit" data-project="${esc(t.project_id)}">Change the limit…</button></div>` };
-  if (m.finish && !m.superseded && !t.merged_sha && m.id === (t.messages || []).findLast((x) => x.finish).id) { // merging by itself (projects_finish.go)
+  if (m.git_retry && t.git_retry && t.status === 'done' && m.id === (t.messages || []).findLast((x) => x.git_retry).id) return { key, cls: 'event-row event-bad', html: `<span>${esc(m.text)}</span><div class="event-acts"><button class="small" data-act="task-push">Try again</button></div>` };
+  if (m.finish && !m.superseded && (!t.merged_sha || t.base_watch) && m.id === (t.messages || []).findLast((x) => x.finish).id) { // merging by itself (projects_finish.go)
     const kept = t.finish_off || t.finish_stopped, act = kept ? (t.status === 'done' ? 'on' : '') : 'off';
-    if (act) return { key, cls: 'event-row', html: `<span>${esc(m.text)}</span><div class="event-acts"><button class="small" data-act="task-finish-${act}">${kept ? (t.finish_off ? 'Merge it when green' : 'Look again') : 'Leave it to me'}</button></div>` };
+    if (act) return { key, cls: 'event-row', html: `<span>${esc(m.text)}</span><div class="event-acts"><button class="small" data-act="task-finish-${act}">${kept ? (t.finish_off && !t.base_watch ? 'Merge it when green' : 'Look again') : 'Leave it to me'}</button></div>` };
   }
   if (m.role === 'event' || m.kind === 'event') return { key, cls: 'event-row' + (/but the push failed|^Pull request: (?!https?:)/.test(m.text || '') ? ' event-bad' : ''), html: `<span>${esc(m.text)}</span>` };
   switch (m.kind) {
@@ -1213,6 +1214,7 @@ async function taskAction(act, el) {
       case 'task-local': await post(`/api/tasks/${id}/resume`, { planner: $('ta-local').value }); toast('Continuing with the local planner'); break;
       case 'task-start-now': await post(`/api/tasks/${id}/start-now`); toast('Starting'); break;
       case 'task-resume': await post(`/api/tasks/${id}/resume`); toast('Trying again'); break;
+      case 'task-push': await post(`/api/tasks/${id}/push`); toast('Trying again'); break;
       case 'task-ci-more': await post(`/api/tasks/${id}/ci-more`); toast('Trying again'); break;
       case 'task-finish-off': await post(`/api/tasks/${id}/finish`, { on: false }); toast('It waits for you now'); break;
       case 'task-finish-on': await post(`/api/tasks/${id}/finish`, { on: true }); toast('Looking at it again'); break;

@@ -1,6 +1,6 @@
 ---
 title: Outpost finishes its own pull requests
-status: Merging by itself built (this PR); watching the base branch and self-review next; untested on real GitHub
+status: Merging by itself (PR 1300) and repairing the base branch built; self-review next; untested on real GitHub
 size: L
 manual: Go tests on a stand-in GitHub in front of a real git repository (projects_finish_test.go); a real server and token need a hand check.
 ---
@@ -12,3 +12,13 @@ proof that Outpost can work on its own repository with local models.
 takes part in the decision. Every condition is looked at twice, the second time with `actMu` held right before the merge: the exact commit pushed and seen green (two looks in a
 row), open, unchanged files, no commits by others, no open review comment, no change to the files that define the checks, no outside text in the task, the second
 server's runs. A refused merge is tried three times. `POST /api/projects/{id}/finish` and `POST /api/tasks/{id}/finish`.
+
+**Repairing the base branch** (`projects_finish_base.go`): after its merge the task watches the checks of the merge commit. What failed before the merge too (looked up on the
+last 6 commits before it) is left alone, a failure is run again once, a newer commit that passes ends it, cancelled checks move on to the newest commit. A repair is a new
+round of the task on a branch started over from the newest base, with the change and the logs shown to the planner, and goes through the same tests, checks and merge rules. At most
+3 in a row, one repairing task per project. A restart or a pause in the middle takes the unfinished repair back and goes on from the watch (`Task.CIBack`).
+Not covered: a branch that turns red because two changes only fail together is repaired by whichever of the two tasks looks first.
+
+**Server errors** (`projects_git_retry.go`): found on the first real run, where GitHub answered 500 to a new pull request and nobody tried again. A push, a new pull request and a
+merge are tried up to 4 more times with growing waits when the server gave no answer, a 5xx or a 429; a refusal is not. What is still missing is kept in `Task.GitRetry`
+(`POST /api/tasks/{id}/push`, the **Try again** button).

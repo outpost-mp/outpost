@@ -178,7 +178,7 @@ func (h repoHost) call(ctx context.Context, method, rawURL string, in, out any) 
 	}
 	resp, err := updClient().Do(req)
 	if err != nil {
-		return 0, "", errors.New(h.scrub(err.Error()))
+		return 0, "", noAnswer{h.scrub(err.Error())}
 	}
 	defer resp.Body.Close()
 	b, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
@@ -315,6 +315,12 @@ func (h repoHost) openPull(ctx context.Context, pr pullRequest) (string, error) 
 
 // findPull is the address of the open pull request from a branch of the repository, or "".
 func (h repoHost) findPull(ctx context.Context, head string) string {
+	link, _ := h.lookForPull(ctx, head)
+	return link
+}
+
+// lookForPull is findPull that tells "there is none" from "the server did not say".
+func (h repoHost) lookForPull(ctx context.Context, head string) (string, error) {
 	q := url.Values{"state": {"open"}}
 	switch h.src.Kind {
 	case kindGitHub:
@@ -327,21 +333,21 @@ func (h repoHost) findPull(ctx context.Context, head string) string {
 		q.Set("limit", "50")
 	}
 	var open []pullAnswer
-	if h.get(ctx, h.pullsAPI()+"?"+q.Encode(), &open) != nil {
-		return ""
+	if err := h.get(ctx, h.pullsAPI()+"?"+q.Encode(), &open); err != nil {
+		return "", err
 	}
 	if h.src.Kind == kindGitea {
 		for _, a := range open {
 			if a.Head.Ref == head && strings.EqualFold(a.Head.Repo.Name, h.src.Path) {
-				return h.link(a)
+				return h.link(a), nil
 			}
 		}
-		return ""
+		return "", nil
 	}
 	if len(open) != 1 {
-		return ""
+		return "", nil
 	}
-	return h.link(open[0])
+	return h.link(open[0]), nil
 }
 
 // pullFacts is what became of a pull request.
