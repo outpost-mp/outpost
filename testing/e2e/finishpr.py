@@ -74,8 +74,12 @@ async def main():
                 assert t["status"] != "failed", t.get("error")
                 await pg.wait_for_timeout(500)
             raise AssertionError("no pull request")
+        # A pull request from before the switch was on is taken up with a click.
+        await call("POST", f"/api/projects/{pid}/finish", {"on": False})
         one = await pr_of("Build a word counter CLI.")
-        await pg.goto(U + "/#/tasks/" + one)
+        await call("POST", f"/api/projects/{pid}/finish", {"on": True})
+        await pg.goto(U + "/#/tasks/" + one); await pg.reload()
+        await pg.click(".event-row:has-text('Pull request: ') >> text=Merge it when green")
         await pg.wait_for_selector("text=by itself once its checks are green")
         await pg.wait_for_timeout(1000); await shot("waiting")
         await pg.click("[data-act=task-finish-off]")

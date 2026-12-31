@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -196,7 +197,7 @@ func finishFixture(t *testing.T) (*Controller, *Project, *finishHub) {
 				return &InferenceOutput{Text: s}, nil
 			}
 		}
-		return &InferenceOutput{Text: map[string]string{pullReviewSystem: `{"findings":[]}`, pullAskSystem: `{"points":[]}`, remarkSystem: `{"why":"seen","real":true}`}[system]}, nil
+		return &InferenceOutput{Text: map[string]string{pullReviewSystem: `{"findings":[]}`, pullDocsSystem: `{"findings":[]}`, pullAskSystem: `{"points":[]}`, remarkSystem: `{"why":"seen","real":true}`}[system]}, nil
 	}
 	srv := httptest.NewServer(http.HandlerFunc(h.serve))
 	t.Cleanup(srv.Close)
@@ -436,5 +437,37 @@ func TestFinishAroundPeople(t *testing.T) {
 	}
 	if says != 2 {
 		t.Errorf("said %d times that it merges by itself, want 2\n%s", says, taskEvents(b))
+	}
+}
+
+// A pull request from before the owner turned merging on is reviewed and merged after a click.
+func TestFinishAnOlderPullRequest(t *testing.T) {
+	c, p, h := finishFixture(t)
+	grant := p.Finish
+	p.Finish = nil
+	a := finishedTask(t, c, p, "task_aaaaaa", "a.txt")
+	c.exportRound(a, p)
+	waitEvent(t, a, "passed")
+	a.waitStopped()
+	p.mu.Lock()
+	p.Finish = grant
+	p.mu.Unlock()
+	var read atomic.Bool
+	h.set(func() { h.say = func(system, _ string) string { read.Store(true); return "" } })
+	r := httptest.NewRequest("POST", "/api/tasks/"+a.ID+"/finish", strings.NewReader(`{"on":true}`))
+	r.SetPathValue("id", a.ID)
+	c.mu.Lock()
+	c.sessions[sessionKey("s1")] = savedSession{time.Now().Add(time.Hour), sessionMeta{User: ownerID(p.Owner), Created: time.Now()}}
+	c.mu.Unlock()
+	r.AddCookie(&http.Cookie{Name: "outpost_session", Value: "s1"})
+	w := httptest.NewRecorder()
+	c.taskAct(c.handleTaskFinish)(w, r)
+	if w.Code != 200 {
+		t.Fatal(w.Code, w.Body)
+	}
+	waitEvent(t, a, "once its checks are green and its own review")
+	waitEvent(t, a, "Merged by itself")
+	if merged, _ := h.count(); merged != 1 || !read.Load() {
+		t.Errorf("%d merged, read %v", merged, read.Load())
 	}
 }

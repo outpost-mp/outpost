@@ -165,8 +165,9 @@ class H(BaseHTTPRequestHandler):
         if "You review a change before it is merged" in sys0:
             bad = "wordcount/core.py" in first and "+# re" not in first
             said = {"notes": "", "findings": [{"file": "wordcount/core.py", "line": "+def count_words(text):", "problem": "The file does not say that it was reviewed."}] if bad else []}
+        elif "You read documentation as somebody" in sys0: said = {"notes": "", "findings": []}
         elif "does everything that was asked for" in sys0: said = {"points": []}
-        elif "Somebody says that a change has a fault" in sys0: said = {"why": "Looked.", "real": "+# re" not in first}
+        elif "says that it has a fault" in sys0: said = {"why": "Looked.", "real": "+# re" not in first}
         if said is not None:
             return self.send(200, {"id": "msg_rv", "type": "message", "role": "assistant", "model": body["model"],
                 "content": [{"type": "text", "text": json.dumps(said)}], "stop_reason": "end_turn", "usage": {"input_tokens": 900, "output_tokens": 40}})

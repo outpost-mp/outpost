@@ -238,5 +238,5 @@ func TestRepairInProgress(t *testing.T) {
 }
 
 func isReview(system string) bool {
-	return system == pullReviewSystem || system == pullAskSystem || system == remarkSystem
+	return system == pullReviewSystem || system == pullDocsSystem || system == pullAskSystem || system == remarkSystem
 }

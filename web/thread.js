@@ -347,6 +347,8 @@ function msgItem(t, m, liveQuestions, livePlan) {
     const kept = t.finish_off || t.finish_stopped, act = kept ? (t.status === 'done' ? 'on' : '') : 'off';
     if (act) return { key, cls: 'event-row', html: `<span>${esc(m.text)}</span><div class="event-acts"><button class="small" data-act="task-finish-${act}">${kept ? (t.finish_off && !t.base_watch ? 'Merge it when green' : 'Look again') : 'Leave it to me'}</button></div>` };
   }
+  if (/^Pull request: https?:/.test(m.text || '') && t.pr && !t.merged_sha && t.status === 'done' && !m.superseded && ((projectById(t.project_id) || {}).finish_pulls) && !(t.messages || []).some((x) => x.finish)) // opened before merging by itself was turned on
+    return { key, cls: 'event-row', html: `<span>${esc(m.text)}</span><div class="event-acts"><button class="small" data-act="task-finish-on">Merge it when green</button></div>` };
   if (m.role === 'event' || m.kind === 'event') return { key, cls: 'event-row' + (/but the push failed|^Pull request: (?!https?:)/.test(m.text || '') ? ' event-bad' : ''), html: `<span>${esc(m.text)}</span>` };
   switch (m.kind) {
     case 'questions': return { key, cls: 'card-row', html: questionsCard(m, liveQuestions) };

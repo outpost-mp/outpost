@@ -174,9 +174,13 @@ func (c *Controller) handleTaskFinish(w http.ResponseWriter, r *http.Request) {
 		t.SelfReview.Fixes = 0
 	}
 	round, link := t.Round, t.PR
+	text := "Looking at the pull request again. Outpost merges it once its checks are green."
+	if !slices.ContainsFunc(t.Messages, func(m TaskMessage) bool { return m.Finish != "" }) { // opened before it was turned on
+		text = finishOnText(t.GitBase)
+	}
 	t.saveLocked()
 	t.mu.Unlock()
-	t.addMsg(TaskMessage{Role: "event", Kind: "event", Finish: finishOnMsg, FinishPR: link, Text: "Looking at the pull request again. Outpost merges it once its checks are green."})
+	t.addMsg(TaskMessage{Role: "event", Kind: "event", Finish: finishOnMsg, FinishPR: link, Text: text})
 	sha := strings.TrimSpace(head)
 	if v, ok := ciWatching.Load(t.ID); !ok || v != sha { // else the watch that runs sees the change
 		c.rewatchCI(t, p, sha, round, 0)
@@ -188,6 +192,10 @@ const (
 	finishOnMsg      = "on"      // TaskMessage.Finish: it will be merged by itself, with a button to leave it to the person
 	finishStoppedMsg = "stopped" // it was not, with a button to look again
 )
+
+func finishOnText(base string) string {
+	return "Outpost merges it into " + base + " by itself once its checks are green and its own review finds nothing more to fix."
+}
 
 // finishes reports whether this task's pull request is one that Outpost merges by itself.
 func (c *Controller) finishes(t *Task, p *Project) bool {
@@ -222,7 +230,7 @@ func (c *Controller) finishSay(t *Task, p *Project) {
 	if said == finishOnMsg+" "+pr {
 		return
 	}
-	t.addMsg(TaskMessage{Role: "event", Kind: "event", Finish: finishOnMsg, FinishPR: pr, Text: "Outpost merges it into " + t.GitBase + " by itself once its checks are green and its own review finds nothing more to fix."})
+	t.addMsg(TaskMessage{Role: "event", Kind: "event", Finish: finishOnMsg, FinishPR: pr, Text: finishOnText(t.GitBase)})
 }
 
 // finishStopped says why Outpost does not merge the pull request, with the button that has it look again.

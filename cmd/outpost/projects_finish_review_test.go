@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -306,5 +307,57 @@ func TestAskedFor(t *testing.T) {
 		if askedFor(ask, quote) != want {
 			t.Errorf("%q: want %v", quote, want)
 		}
+	}
+}
+
+func TestDocPassages(t *testing.T) {
+	long := strings.Repeat("Earlier words. ", 60)
+	files, _ := splitChange("diff --git a/a.md b/a.md\n--- a/a.md\n+++ b/a.md\n@@ -1,3 +1,3 @@\n # Head\n-" + long + "The check reads it. It never blocks.\n+" + long + "The check reads it. Such files are refused. It never blocks.\n last\n" +
+		"@@ -20,3 +20,4 @@\n one\n+added\n \n two\n@@ -40,3 +41,2 @@\n x\n-gone\n y\ndiff --git a/a.go b/a.go\n--- a/a.go\n+++ b/a.go\n@@ -1 +1 @@\n-a\n+b\n")
+	got := docPassages(files, 9000)
+	for _, want := range []string{"The check reads it.\n[NEW Such files are refused. NEW]\nIt never blocks.", "one\n[NEW added NEW]\n\ntwo"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("no %q in\n%s", want, got)
+		}
+	}
+	if strings.Count(got, "[NEW") != 2 || strings.Contains(got, "a.go") || len(got) > 1500 {
+		t.Error(got)
+	}
+	if docPassages(files, 600) == got || docPassages(files[1:], 9000) != "" {
+		t.Error("room and other files")
+	}
+}
+
+func TestTestsBeside(t *testing.T) {
+	dir := t.TempDir()
+	for _, f := range []string{"a/load.go", "a/load_test.go", "a/loader_test.go", "a/down.go", "py/calc.py", "py/tests/test_calc.py"} {
+		writeAt(t, filepath.Join(dir, f), "x")
+	}
+	for in, want := range map[string]string{"a/load.go": "a/load_test.go", "a/down.go": "", "py/calc.py": "py/tests/test_calc.py", "a/load.go a/load_test.go": "", "gone/load.go": ""} {
+		var files []pullFile
+		for _, p := range strings.Fields(in) {
+			files = append(files, pullFile{Path: p, Text: "+x"})
+		}
+		_, got, _ := strings.Cut(testsBeside(dir, files), "touches: ")
+		if got != want {
+			t.Errorf("%s: %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestWidened(t *testing.T) {
+	short := []pullFile{{Path: "a.go", Text: "aaaa", Sum: "1"}, {Path: "b.go", Text: "bbbb"}, {Path: "c.md", Text: "cccc"}, {Path: "go.sum", Text: "dddd"}}
+	whole := []pullFile{{Path: "a.go", Text: strings.Repeat("a", 90), Sum: "2"}, {Path: "b.go", Text: strings.Repeat("b", 40)}, {Path: "c.md", Text: strings.Repeat("c", 9)}, {Path: "go.sum", Text: "ddddddd"}}
+	sizes := func(room int) (n []int) {
+		for _, f := range widened(short, whole, room) {
+			n = append(n, len(f.Text))
+		}
+		return n
+	}
+	if all, some, none := sizes(200), sizes(100), sizes(5); !slices.Equal(all, []int{90, 40, 4, 4}) || !slices.Equal(some, []int{4, 40, 4, 4}) || !slices.Equal(none, []int{4, 4, 4, 4}) {
+		t.Error(all, some, none)
+	}
+	if widened(short, whole, 200)[0].Sum != "1" || short[0].Text != "aaaa" {
+		t.Error("the sums and the list given stay as they are")
 	}
 }
