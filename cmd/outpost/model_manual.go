@@ -70,8 +70,8 @@ func (c *Controller) isManualOnly(name string) bool {
 // nodeByHandLocked: the node runs, or comes back with, a model that only answers when it is picked by name. c.mu must be held.
 func (c *Controller) nodeByHandLocked(id string) bool {
 	name := c.chatNodeModelLocked(id)
-	if n := c.nodes[id]; name == "" && c.peekLiveLocked(id).hb == nil && n != nil && n.LoadPrefs != nil {
-		name = n.LoadPrefs.Name // asleep since before the controller started
+	if n := c.nodes[id]; name == "" && c.peekLiveLocked(id).conn == nil && n != nil && n.LoadPrefs != nil {
+		name = n.LoadPrefs.Name // away, for example asleep since before the controller started: what it comes back with
 	}
 	return c.manualOnlyLocked(name)
 }
@@ -139,6 +139,23 @@ func (c *Controller) namedWorkers(t *Task) (all, one []string) {
 	return all, one
 }
 
+// names says whether a person chose the node for the task: as its planner, or for one of its subtasks.
+func (t *Task) names(id string) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return !t.AutoPlanner && t.Planner == "node:"+id ||
+		slices.ContainsFunc(t.Subtasks, func(s *SubtaskState) bool { return s.Prefer == id })
+}
+
+// takenByHand ends a task's call on a node where somebody loaded a model meanwhile that has to be picked by name. The
+// code makes it a problem of the node, so the subtask goes to another one (isNodeProblem).
+func (c *Controller) takenByHand(t *Task, id string) error {
+	if !c.nodeByHand(id) || t.names(id) {
+		return nil
+	}
+	return errf("model_missing", true, "%s now runs a model that is only used when it is picked by name", c.nodeLabel(id))
+}
+
 // POST /api/models/{name}/manual {"manual": true}: an admin's choice for the model, in place of what its name says.
 func (c *Controller) handleModelManual(w http.ResponseWriter, r *http.Request) {
 	defer c.modelSavedNow(r.PathValue("name")) // before the answer leaves, once c.mu is free (asyncwrite.go)
@@ -149,23 +166,26 @@ func (c *Controller) handleModelManual(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]string{"error": msgBadRequest})
 		return
 	}
+	name, note := r.PathValue("name"), ""
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	m, ok := c.models[r.PathValue("name")]
+	m, ok := c.models[name]
+	if ok {
+		m.LoadManually = req.Manual
+		c.saveModelLocked(m)
+		for _, rc := range roleLineup(c.settings.Roles) {
+			if *req.Manual && note == "" && (rc.Model == name || slices.Contains(rc.Fallbacks, name)) {
+				note = "The " + roleTitle(rc.Role) + " role names this model, and no longer loads it. Pick another one for it under Ready models."
+			}
+		}
+	}
+	c.mu.Unlock()
 	if !ok {
 		writeJSON(w, 404, map[string]string{"error": gone("model")})
 		return
 	}
-	m.LoadManually = req.Manual
-	c.saveModelLocked(m)
 	out := map[string]any{"ok": true}
-	if *req.Manual {
-		for _, rc := range roleLineup(c.settings.Roles) {
-			if rc.Model == m.Name || slices.Contains(rc.Fallbacks, m.Name) {
-				out["note"] = "The " + roleTitle(rc.Role) + " role names this model, and no longer loads it. Pick another one for it under Ready models."
-				break
-			}
-		}
+	if note != "" {
+		out["note"] = note
 	}
 	writeJSON(w, 200, out)
 }

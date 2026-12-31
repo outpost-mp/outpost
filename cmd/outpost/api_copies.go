@@ -81,14 +81,11 @@ func (c *Controller) startCopy(ctx context.Context, model string, waited time.Du
 		return
 	}
 	// A sleeping node that has the model loaded is the better second copy: wake it instead.
-	var has func(string) bool
+	pref := "auto"
 	if model != "" {
-		has = func(id string) bool { return c.chatNodeModel(id) == model }
+		pref = chatModelPref + model
 	}
-	if model == "" {
-		has = c.autoWant("auto", nil)
-	}
-	waking := c.wakeSleepersFor("auto", has)
+	waking := c.wakeSleepersFor(pref, c.autoWant(pref, nil))
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if waking {

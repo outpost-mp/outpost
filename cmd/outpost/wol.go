@@ -145,10 +145,10 @@ const wakeEvery = 10 * time.Minute
 // so whatever waits calls this again and again: a node's hours may open, or a packet get lost. since is when it began to
 // wait (zero: just now). A node that went to sleep after that without a model, or paused, was awake and of no use: waking
 // it again would only switch the machine on and off all night.
-func (c *Controller) wakeForWork(label string, since time.Time) {
+func (c *Controller) wakeForWork(label string, since time.Time, named func(string) bool) {
 	c.mu.Lock()
 	now := time.Now()
-	var ids []string
+	var ids, hand []string
 	for id, n := range c.nodes {
 		if !c.settings.WakeForWork && n.AsleepSince == nil { // a node Outpost put to sleep is woken whatever the setting says
 			continue
@@ -165,9 +165,18 @@ func (c *Controller) wakeForWork(label string, since time.Time) {
 		if hb := c.peekLiveLocked(id).hb; hb != nil && !since.IsZero() && n.AsleepSince != nil && n.AsleepSince.After(since) && (hb.Paused || hb.LoadedModel == "") {
 			continue
 		}
+		if c.nodeByHandLocked(id) {
+			hand = append(hand, id)
+			continue
+		}
 		ids = append(ids, id)
 	}
 	c.mu.Unlock()
+	for _, id := range hand { // Auto passes over its model: woken only for a task that a person gave the node
+		if named != nil && named(id) {
+			ids = append(ids, id)
+		}
+	}
 	for _, id := range ids {
 		if err := c.wakeNodeAs(id, false); err != nil {
 			log.Printf("waking node %s for a waiting task: %v", id, explainErr(err))

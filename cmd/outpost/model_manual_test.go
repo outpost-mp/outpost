@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func setManual(c *Controller, name string, on bool) {
@@ -271,8 +272,61 @@ func TestTasksAndAManualModel(t *testing.T) {
 	c.liveLocked("n2").conn = nil
 	c.mu.Unlock()
 	auto.Planner = "node:n"
-	if id, err := c.plannerNode(auto, "node:n"); err == nil || !strings.Contains(err.Error(), "by name") {
+	if id, err := c.plannerNode(auto, "node:n"); err != errPlannerByHand {
 		t.Errorf("no other node: %q %v", id, err)
+	}
+	// With no other node the planner's call waits, and goes on when one has a model again.
+	asked := make(chan string, 1)
+	c.inferStub = func(_ context.Context, node string, _ InferenceSpec) (*InferenceOutput, error) {
+		asked <- node
+		return &InferenceOutput{Text: "ok"}, nil
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := c.plannerCall(context.Background(), auto, llmRequest{User: "hi", MaxTokens: 100})
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		t.Fatalf("the planner's call did not wait: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	c.mu.Lock()
+	c.liveLocked("n2").conn = c.peekLiveLocked("n").conn
+	c.mu.Unlock()
+	c.nodeWake.fire()
+	if err := <-done; err != nil || <-asked != "n2" {
+		t.Errorf("after the wait: %v", err)
+	}
+	// Somebody loads the model on a node where a subtask is under way: the subtask goes elsewhere.
+	other := &Task{ID: "o", dir: t.TempDir(), Planner: "claude"}
+	if _, err := c.nodeCall(context.Background(), other, "n", llmRequest{User: "hi", MaxTokens: 100}, false); err == nil || !isNodeProblem(err) {
+		t.Errorf("a subtask's call: %v", err)
+	}
+	other.Subtasks = []*SubtaskState{{ID: "s1", Status: "running", Prefer: "n"}}
+	if _, err := c.nodeCall(context.Background(), other, "n", llmRequest{User: "hi", MaxTokens: 100}, false); err != nil {
+		t.Errorf("a subtask sent there: %v", err)
+	}
+}
+
+// After a restart of the controller a sleeping node is known only by its saved load settings.
+func TestAManualModelsNodeSleepsOn(t *testing.T) {
+	c, _, _ := byNameMux(t)
+	now := time.Now()
+	c.mu.Lock()
+	c.nodes["n"].LoadPrefs, c.nodes["n"].AsleepSince = &ModelLoad{Name: byNameModel}, &now
+	c.liveLocked("n").conn, c.liveLocked("n").hb = nil, nil
+	byHand := func() bool { c.mu.Lock(); defer c.mu.Unlock(); return c.nodeByHandLocked("n") }
+	c.mu.Unlock()
+	if byHand() {
+		t.Error("an ordinary model")
+	}
+	setManual(c, byNameModel, true)
+	if !byHand() {
+		t.Error("not known while it sleeps")
+	}
+	if c.wakeSleepersFor("auto", c.autoWant("auto", nil)) {
+		t.Error("woken for Auto")
 	}
 }
 

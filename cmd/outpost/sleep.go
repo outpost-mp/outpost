@@ -358,7 +358,7 @@ func (c *Controller) wakeSleepersFor(pref string, want func(string) bool) bool {
 	if want != nil {
 		keep := ids[:0]
 		for _, id := range ids {
-			if c.hbOf(id) == nil || want(id) { // with no heartbeat to judge by, waking is the cheap mistake
+			if c.hbOf(id) == nil && !(prefAuto(pref) && c.nodeByHand(id)) || want(id) { // with no heartbeat to judge by, waking is the cheap mistake
 				keep = append(keep, id)
 			}
 		}

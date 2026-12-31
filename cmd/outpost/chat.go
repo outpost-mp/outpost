@@ -1830,6 +1830,7 @@ func (c *Controller) acquireNodeWhere(ctx context.Context, pref string, want fun
 // the line has not moved for wait, or in any case after lineLongest(wait). order, when given, says which free node is
 // taken first.
 func (c *Controller) acquireInLine(ctx context.Context, spot *lineSpot, pref string, want func(string) bool, noneErr error, wait time.Duration, order func([]string) []string) (string, error) {
+	picked := pref
 	model, byModel := strings.CutPrefix(pref, chatModelPref)
 	also := want // what is left to ask of a node that has the model
 	if byModel {
@@ -1872,7 +1873,7 @@ func (c *Controller) acquireInLine(ctx context.Context, spot *lineSpot, pref str
 			told = n
 			tell(n)
 		}
-		if len(cands) == 0 && !c.nodeMayBecomeReady(pref, want) && !c.wakeSleepersFor(pref, want) {
+		if len(cands) == 0 && !c.nodeMayBecomeReady(pref, want) && !c.wakeSleepersFor(picked, also) {
 			// Nothing online could answer, so waiting only hides the problem.
 			if err := c.pickedNodeAway(pref); err != nil {
 				return "", err
