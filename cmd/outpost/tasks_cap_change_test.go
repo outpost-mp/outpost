@@ -17,11 +17,11 @@ func TestHandleTaskCap(t *testing.T) {
 			t.Fatalf("%s: %d %v", bad, w.Code, tk.CapUSD)
 		}
 	}
-	tk.Status, tk.capWaiting = "paused_cap", map[int]string{1: ""}
+	tk.Status, tk.capWaiting = "paused_cap", map[int]string{1: ""} // CapKind "": its own cap
 	if w := post(c, c.handleTaskCap, "t1", `{"cap_usd":9}`); w.Code != 409 || tk.CapUSD != 5 {
 		t.Fatalf("paused at its cap: %d %v", w.Code, tk.CapUSD)
 	}
-	tk.capWaiting = map[int]string{1: "monthly"}
+	tk.capWaiting, tk.CapKind = map[int]string{1: "monthly", 2: ""}, "monthly"
 	if w := post(c, c.handleTaskCap, "t1", `{"cap_usd":9}`); w.Code != 200 || tk.CapUSD != 9 {
 		t.Fatalf("paused at the monthly cap: %d %v", w.Code, tk.CapUSD)
 	}

@@ -1104,7 +1104,8 @@ func (c *Controller) handleTaskCap(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	t.mu.Lock()
-	if t.Status == "paused_cap" && t.waitsAtLocked("") {
+	// When it shows another pause (the monthly cap, no credit), a call that also waits here wakes with that Resume.
+	if t.Status == "paused_cap" && t.CapKind == "" {
 		t.mu.Unlock()
 		writeJSON(w, 409, map[string]string{"error": "this task is paused at its cap: raise it with Raise cap and continue"})
 		return
@@ -1113,6 +1114,7 @@ func (c *Controller) handleTaskCap(w http.ResponseWriter, r *http.Request) {
 	t.CapUSD = req.CapUSD
 	t.saveLocked()
 	t.mu.Unlock()
+	c.holds.wake() // a call waiting for another to end may have room now
 	t.logf("info", "Spending cap changed from %s to %s.", fmtUSD(was), fmtUSD(req.CapUSD))
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }

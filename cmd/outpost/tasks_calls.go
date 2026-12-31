@@ -94,6 +94,12 @@ func (c *Controller) plannerCall(ctx context.Context, t *Task, req llmRequest) (
 			continue
 		}
 		if release == nil {
+			t.mu.Lock()
+			raised := kind == "" && t.CapUSD != cap // changed from the top bar since it was read (handleTaskCap)
+			t.mu.Unlock()
+			if raised {
+				continue // not asleep under a cap it now passes
+			}
 			if err := c.pauseForCap(ctx, t, est, kind); err != nil {
 				return nil, err
 			}
