@@ -27,7 +27,7 @@ async def run():
         await pg.wait_for_selector(".sched-card button[data-sched-act=save]")
         text = await pg.inner_text(".sched-card")
         assert "Every Monday at 09:00, controller time" in text and "DEPENDENCIES.md" in text, text
-        assert not [t for t in await pg.evaluate(GET, "/api/templates") if t.get("schedule")], "saved without a click"
+        assert not [t for t in await pg.evaluate(GET, "/api/templates") if t.get("schedule") and t["request"].get("project") == pid], "saved without a click"
         await asyncio.sleep(1); await pg.screenshot(path=OUT + "light.png")
         url = pg.url
         dark = await open_as(viewport={"width": 1440, "height": 900}, device_scale_factor=2, color_scheme="dark")
@@ -39,8 +39,8 @@ async def run():
         assert over <= 0, "the phone page is %d px too wide" % over
         await pg.click(".sched-card button[data-sched-act=save]")
         await pg.wait_for_function("() => document.querySelector('.sched-card').innerText.includes('Saved.')")
-        saved = [t for t in await pg.evaluate(GET, "/api/templates") if t.get("schedule")]
-        assert len(saved) == 1 and saved[0]["request"]["project"] == pid and saved[0]["request"]["planner"] == "auto" and saved[0].get("next_run"), saved
+        saved = [t for t in await pg.evaluate(GET, "/api/templates") if t.get("schedule") and t["request"].get("project") == pid]
+        assert len(saved) == 1 and saved[0]["request"]["planner"] == "auto" and saved[0].get("next_run"), saved
         await asyncio.sleep(1); await pg.screenshot(path=OUT + "saved.png")
         await pg.click(".sched-card a"); await pg.wait_for_function("() => location.hash === '#/scheduled' && document.body.innerText.includes('Check dependencies')")
         await b.close()

@@ -107,12 +107,12 @@ async def main():
 
         # Pause all: banner, badge, and Resume all
         await pg.click("#sc-pause-all")
-        await pg.wait_for_selector(".sc-banner")
+        await pg.wait_for_selector("#sc-banner .sc-banner")
         assert await pg.get_attribute("#sc-pause-all", "aria-checked") == "true"
         assert "all paused" in await pg.text_content(row(a))
         await pg.screenshot(path=OUT + f"page-paused-all-{SCHEME}.png", full_page=True)
-        await pg.click(".sc-banner [data-act=sc-pause-all]")
-        await pg.wait_for_selector(".sc-banner", state="detached")
+        await pg.click("#sc-banner [data-act=sc-pause-all]")
+        await pg.wait_for_selector("#sc-banner .sc-banner", state="detached")
 
         # ⋯ menu: Edit request
         await pg.click(f"{row(a)} [data-act=sc-menu]")
