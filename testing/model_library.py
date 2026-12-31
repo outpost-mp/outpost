@@ -707,7 +707,10 @@ class Library:
         now = lab_pool._find(lab_pool._state(lab), node["name"]) or {}
         op = lab_pool._op(lab_pool._state(lab), node["id"])
         # Stopped while the model was still being copied or started: Outpost refuses the node's own model until that load is ended.
-        starting = op.get("op") == "model.load" and op.get("target") == name and op.get("state") not in ("ready", "failed")
+        # A copy that is "done" is followed by the start, so only a failed one ends it. A helper model runs
+        # beside the node's own, so its copy takes nothing away.
+        over = {"model.load": ("ready", "failed"), "model.push": ("failed",)}.get(op.get("op"))
+        starting = not helper and over is not None and op.get("target") == name and op.get("state") not in over
         if had != name and (starting or lab_pool._loaded(now) == name):
             try:
                 lab_bench._unload(lab, node, 300)

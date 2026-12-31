@@ -7,16 +7,22 @@ let mgTimer = 0;
 let mgFresh = 0; // when a bot was just connected: look again soon, until it says whether it works
 const mgHow = {
   telegram: {
-    steps: 'In Telegram, open <b>@BotFather</b>, send <code>/newbot</code>, choose a name, and copy the token it gives you.',
+    steps: 'In the Telegram app, search for <a href="https://t.me/BotFather" target="_blank" rel="noopener noreferrer">@BotFather</a> and open that chat. It has a blue check mark; look-alikes without one are fakes. Send it <code>/newbot</code>, choose a name and then a username ending in <b>bot</b>, and copy the token it gives you.',
     place: '123456789:AA…', open: 'Open Telegram', cmd: '/start ', at: '@',
     sees: 'Task titles, plan steps, questions, your messages, the answers and every file you ask for pass through Telegram\'s servers and stay in that chat there. Bot chats are not end-to-end encrypted. Deleting a task or a chat in Outpost does not delete what was already sent.',
   },
   discord: {
-    steps: 'Open the <a href="https://discord.com/developers/applications" target="_blank" rel="noopener noreferrer">Discord developer portal</a>, select <b>New Application</b>, open its <b>Bot</b> page, select <b>Reset Token</b> and copy the token. Nothing else there needs changing.',
+    steps: 'In a web browser, not the Discord app, open the <a href="https://discord.com/developers/applications" target="_blank" rel="noopener noreferrer">Discord developer portal</a>, select <b>New Application</b>, open its <b>Bot</b> page, select <b>Reset Token</b> and copy the token. Nothing else there needs changing.',
     place: 'MTIz….Gabc….…', open: 'Open the bot in Discord', cmd: '', at: '',
     sees: 'Task titles, plan steps, questions, your messages, the answers and every file you ask for pass through Discord\'s servers and stay in that chat there. Messages to bots are not end-to-end encrypted. Deleting a task or a chat in Outpost does not delete what was already sent.',
   },
 };
+// What is sent without being asked for (msgLink.Send).
+const mgSend = [
+  ['needs', 'Replies plus what needs me', 'Everything about tasks you start or answer there. For anything else, only questions, plans to approve, pauses and failures.'],
+  ['replies', 'Only replies', 'Answers to what you send there, and everything about tasks you start or answer there. Nothing else.'],
+  ['all', 'Everything', 'Every event selected under Notifications.'],
+];
 const mgWho = (l) => `<b>${esc(l.name)}</b>${l.handle ? ` <span class="muted">(@${esc(l.handle)})</span>` : ''}`;
 const mgLast = (l) => (l.last && !l.last.startsWith('0001') ? 'last message ' + ago(l.last) : 'no message yet');
 
@@ -32,7 +38,8 @@ function mgAccount(a) {
   }
   if (a.me) {
     return `<div class="mg-row"><span>${mgWho(a.me)} <span class="muted">· linked ${ago(a.me.linked)} · ${mgLast(a.me)}</span></span><span class="spacer"></span><button type="button" class="small" data-mg="test">Send test</button><button type="button" class="small danger" data-mg="unlink">Unlink…</button></div>
-      <p class="hint">You get the events selected under Notifications, about your own tasks.${me.role === 'admin' ? ' As an admin you also get the ones about nodes, models and updates.' : ''} Send <code>/help</code> to the bot to see what else it does.</p>`;
+      <label class="lbl" for="mg-send-${a.id}">Send me</label><select id="mg-send-${a.id}" data-mg-send>${mgSend.map(([v, n]) => `<option value="${v}"${v === a.me.send ? ' selected' : ''}>${n}</option>`).join('')}</select>
+      <p class="hint">${(mgSend.find(([v]) => v === a.me.send) || mgSend[0])[2]} Task updates follow the events selected under Notifications.${me.role === 'admin' && a.me.send !== 'replies' ? ' As an admin you also get node, model, backup and update failures.' : ''} Send <code>/help</code> to the bot to see what else it does.</p>`;
   }
   return `<div class="mg-row"><button type="button" class="primary" data-mg="link">Link my account</button><span class="muted">Gives you a code to send to the bot.</span></div>`;
 }
@@ -82,6 +89,7 @@ document.querySelectorAll('.mg-card').forEach((card) => {
     try { const r = await post(url + path, body || {}); if (r.apps) { mgApps = r.apps; mgRender(); } if (said) toast(said); return true; } catch (e) { toast(e.message); mgLoad(); return false; }
   };
   card.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.id === 'mg-tok-' + app) { e.preventDefault(); card.querySelector('[data-mg=connect]').click(); } });
+  card.addEventListener('change', (e) => { if (e.target.matches('[data-mg-send]')) go('/send', { send: e.target.value }, 'Saved'); });
   card.addEventListener('click', async (e) => {
     const b = e.target.closest('[data-mg]'); if (!b || b.disabled) return;
     const name = (mgApps.find((a) => a.id === app) || {}).name || app;
