@@ -168,3 +168,79 @@ func TestUnconfirmedConflictIsSaid(t *testing.T) {
 		t.Error(taskEvents(tk))
 	}
 }
+
+// A conflict that comes after the watch ended is noticed later: a planner on a node solves it, a paid one is asked first.
+func TestLaterConflictIsNoticed(t *testing.T) {
+	for name, paid := range map[string]bool{"node": false, "paid": true} {
+		t.Run(name, func(t *testing.T) { laterConflict(t, paid) })
+	}
+}
+
+func laterConflict(t *testing.T, paid bool) {
+	c, p, h := finishFixture(t)
+	h.judge, p.Finish = true, nil
+	h.say = func(system, _ string) string {
+		if system == conflictSystem {
+			return solved("theirs\nnew")
+		}
+		return ""
+	}
+	tk := finishedTask(t, c, p, "task_aaaaaa", "a.txt")
+	c.exportRound(tk, p)
+	waitEvent(t, tk, "the checks on")
+	head := gitT(t, h.bare, "rev-parse", tk.GitBranch)
+	c.clashSweep(t.Context(), time.Now()) // nothing moved
+	commitTo(t, h.seed, "dev", "a.txt", "theirs\n")
+	if paid {
+		tk.Planner = "claude"
+	}
+	c.clashSweep(t.Context(), time.Now())
+	if !paid {
+		eventually(t, "the push", func() bool { return gitT(t, h.bare, "rev-parse", tk.GitBranch) != head && tk.idle() })
+		waitWatchEnds(t, tk)
+		if got := gitT(t, h.bare, "show", tk.GitBranch+":a.txt"); got != "theirs\nnew" {
+			t.Errorf("the branch has %q\n%s", got, taskEvents(tk))
+		}
+		return
+	}
+	if !hasEvent(tk, "press Try again") || tk.CIStopped != head {
+		t.Fatal(tk.CIStopped, taskEvents(tk))
+	}
+	before := len(taskEvents(tk))
+	c.clashSweep(t.Context(), time.Now())
+	if _, on := ciWatching.Load(tk.ID); on || len(taskEvents(tk)) != before || gitT(t, h.bare, "rev-parse", tk.GitBranch) != head {
+		t.Error("it went on unasked", taskEvents(tk))
+	}
+}
+
+// What was given up on is not tried again when the base moves on, and what was left to a person is not merged.
+func TestLaterConflictKeepsToWhatWasSaid(t *testing.T) {
+	c, p, h, tk := clashFixture(t, "I cannot.")
+	c.exportRound(tk, p)
+	waitEvent(t, tk, "Outpost did not solve it")
+	before := taskEvents(tk)
+	commitTo(t, h.seed, "dev", "other.txt", "x\n")
+	c.clashSweep(t.Context(), time.Now())
+	waitWatchEnds(t, tk)
+	if taskEvents(tk) != before {
+		t.Error("tried again:", taskEvents(tk))
+	}
+
+	h.say = func(system, _ string) string {
+		if system == conflictSystem {
+			return solved("theirs\nnew")
+		}
+		return ""
+	}
+	head := gitT(t, h.bare, "rev-parse", tk.GitBranch)
+	tk.mu.Lock()
+	tk.CIStopped, tk.FinishStopped = "", head // left to a person for another reason
+	tk.mu.Unlock()
+	commitTo(t, h.seed, "dev", "more.txt", "x\n")
+	c.clashSweep(t.Context(), time.Now())
+	eventually(t, "the push", func() bool { return gitT(t, h.bare, "rev-parse", tk.GitBranch) != head && tk.idle() })
+	waitWatchEnds(t, tk)
+	if m, _ := h.count(); m != 0 || !tk.FinishOff {
+		t.Error("merged, or not left to the person:", taskEvents(tk))
+	}
+}

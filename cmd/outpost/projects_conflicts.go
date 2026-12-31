@@ -82,6 +82,12 @@ func (c *Controller) conflictStop(t *Task, round int, sha, why string) {
 	rest := fmt.Sprintf("conflicts with %s, and Outpost did not solve it: %s. Take %s into %s by hand, or send a follow-up", base, why, base, branch)
 	msg := fmt.Sprintf("Pull request #%d %s.", pullNumberOf(link), rest)
 	t.logf("warn", "%s", msg)
+	t.mu.Lock()
+	if t.Round == round {
+		t.CIStopped = sha // the later look (projects_conflicts_later.go) does not try this commit again
+		t.saveLocked()
+	}
+	t.mu.Unlock()
 	p := c.getProject(t.ProjectID)
 	switch {
 	case p != nil && c.finishes(t, p):

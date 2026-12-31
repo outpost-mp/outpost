@@ -177,6 +177,7 @@ type Task struct {
 	CIRound        int      `json:"ci_round,omitempty"`
 	CIFixRun       int      `json:"ci_fix_run,omitempty"` // the round a CI fix runs for, until it ends (firstEnd)
 	CITried        []string `json:"ci_tried,omitempty"`   // what the fix attempts of CIRound did (projects_ci_fix.go)
+	ClashBase      string   `json:"clash_base,omitempty"` // the base commit its pull request was last asked about (projects_conflicts_later.go)
 	CIStopped      string   `json:"ci_stopped,omitempty"` // the commit whose failing checks are no longer being fixed (handleCIMore)
 	CIBack         *ciWatch `json:"ci_back,omitempty"`    // while a fix after failing checks has changed nothing yet: the watch to go back to (takeBackLocked)
 	GitRetry       string   `json:"git_retry,omitempty"`  // "push" or "pull": what did not reach the git server (projects_git_retry.go)

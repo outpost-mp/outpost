@@ -34,5 +34,7 @@ merge are tried up to 4 more times with growing waits when the server gave no an
 
 **Solving conflicts** (`projects_conflicts.go`): a server runs no checks on a pull request that conflicts with its base, and the watch used to end with "no checks, so nothing to watch". The watch now reads the pull
 request at every look. A conflict counts only when the fetched base has commits the branch lacks. The task merges the base in (`diff3`), has the planner solve one place at a time, commits, tests and pushes, as one
-of the CI fix attempts. The merge is committed or taken back before the run goes on. Shared-branch projects (no branch per task) are not covered, and a conflict that appears after the watch ended is picked up by
-**Review it**. Untested with a real model and a real server.
+of the CI fix attempts. The merge is committed or taken back before the run goes on. Shared-branch projects (no branch per task) are not covered. Untested with a real model and a real server.
+
+A conflict that appears after the watch ended is looked for every 30 minutes (`projects_conflicts_later.go`), only after the base branch moved (`Task.ClashBase`). A node's planner solves it by itself; a paid one
+waits for **Try again**.

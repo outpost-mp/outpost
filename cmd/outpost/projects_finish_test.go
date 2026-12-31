@@ -451,6 +451,7 @@ func TestFinishAroundPeople(t *testing.T) {
 	writeAt(t, filepath.Join(b.repoDir(), "b.txt"), "better\n")
 	c.exportRound(b, p)
 	waitEvent(t, b, "is in dev")
+	waitEvent(t, b, "The checks on dev passed") // else the watch on dev may still ask the server after the test
 	says := 0
 	for _, m := range b.Messages {
 		if m.Finish == finishOnMsg && strings.HasPrefix(m.Text, "Outpost merges it") {
