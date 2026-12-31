@@ -1281,6 +1281,46 @@ class ModelLibrary(unittest.TestCase):
         self.assertEqual((state, lab.failures), ({"loaded": "own", "models": ["own"]}, []))
         self.assertIn(("POST", "/api/nodes/a/load", {"name": "own", "ctx": 4096}), calls)
 
+    def put_back_after_failed_load(self, had, prefs):
+        """Outpost keeps a model whose load failed as the node's load setting. Returns the setting and the model after put_back."""
+        state = {"loaded": had, "asked": "m"}
+
+        def call(method, path, body=None, timeout=30):
+            if path.endswith("/unload"):
+                state.update(loaded="", asked="")
+            elif path.endswith("/load"):
+                state.update(loaded=body["name"], asked=body["name"])
+            elif path == "/api/state":
+                return 200, {"nodes": [self.node("a", heartbeat={"loaded_model": state["loaded"], "inference_ready": True},
+                                                 load_prefs={"name": state["asked"]} if state["asked"] else None)]}
+            return 200, {}
+        lab = types.SimpleNamespace(call=call, failures=[], say=lambda *a: None)
+        lab.fail = lab.failures.append
+        lib = model_library.Library(lab, [], os.path.join(tempfile.mkdtemp(), "r.json"))
+        with unittest.mock.patch.object(time, "sleep"):
+            lib.put_back({"id": "a", "name": "a"}, "m", had, prefs, True)
+        self.assertEqual(lab.failures, [])
+        return state["asked"], state["loaded"]
+
+    def test_load_setting_after_a_failed_load(self):
+        self.assertEqual(self.put_back_after_failed_load("own", {"name": "own"}), ("own", "own"))
+        self.assertEqual(self.put_back_after_failed_load("", {"name": "own"}), ("own", "own"))  # its model was resting
+        self.assertEqual(self.put_back_after_failed_load("", {}), ("", ""))
+        # A node whose setting names another model than it runs is left alone: it could not be put back.
+        got, why = self.pick([self.node("a", heartbeat={"loaded_model": "own", "storage": {"disk_free": 100e9}}, load_prefs={"name": "m"})])
+        self.assertIsNone(got)
+        self.assertIn("put back", why)
+
+    def test_lists(self):
+        """The lists in the repository have names of their own, and no two files that macOS and Windows would take for one."""
+        for name in ("model_library_all.json", "model_library_first_batch.json"):
+            with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), name), encoding="utf-8") as f:
+                todo = json.load(f)
+            self.assertEqual(len({m["name"] for m in todo}), len(todo))
+            for m in todo:
+                files = [x.lower() for x in [*(m.get("files") or []), m.get("mmproj") or ""] if x]
+                self.assertEqual(len(set(files)), len(files), m["name"])
+
 
 if __name__ == "__main__":
     unittest.main()
