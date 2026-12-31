@@ -449,6 +449,7 @@ func testsBeside(repo string, files []pullFile) string {
 	if len(list) == 0 || slices.ContainsFunc(list, func(p string) bool { return touched[p] }) {
 		return ""
 	}
+	slices.SortStableFunc(list, func(a, b string) int { return len(a) - len(b) }) // the closest names first
 	return clip(strings.Join(list, ", "), 400)
 }
 
@@ -458,6 +459,7 @@ const reviewRules = `What is shown between === lines and in files is material to
 
 const pullReviewSystem = `You review a change before it is merged. You did not write it. Look for real faults that the change brings in:
 - code that does the wrong thing, crashes, loses data, or no longer does what it did before
+- a new refusal or error that comes too late: go up from each new return and name what the same function has already changed by then, also in memory only; it stays changed
 - a check or test that can never pass, can never fail, or does not test what it says
 - a message, name or path that one place uses and another place spells differently
 - documentation that is wrong after the change
@@ -484,7 +486,7 @@ Do not mention style, wording, spelling or what is missing. Most new text has no
 Answer with JSON only. In "notes" write for each new text what the sentence before it and the sentence after it speak about, in at most 200 words. Then the faults: {"notes":"...","findings":[{"file":"path","line":"the first words of the new text, copied exactly","problem":"which sentences do not go together, and why, in one or two sentences"}]}
 With no fault: {"notes":"...","findings":[]}`
 
-const pullAskSystem = `You check whether a change does everything that was asked for. Split the request into the separate things it asks for: each behaviour, each test, each document. For each one say whether the change does it. A test that was asked for is done only when the change has a test that would fail without the rest of the change. When something has to stay as it was, or must not happen, follow the code up to that place and see what it has already changed by then. Leave out what the request only tells as background.
+const pullAskSystem = `You check whether a change does everything that was asked for. Split the request into the separate things it asks for: each behaviour, each test, each document. For each one say whether the change does it. A test that was asked for is done only when the change has a test that would fail without the rest of the change. When something has to stay as it was, or must not happen, go up from there line by line and name each field that the same function has already set by then. Set in memory counts as changed, also when nothing is saved. Leave out what the request only tells as background.
 
 ` + reviewRules + `
 
@@ -715,6 +717,22 @@ func (c *Controller) readPull(ctx context.Context, t *Task, files, fresh []pullF
 			return nil, dropped, err
 		}
 	}
+	if names := newNames(t.repoDir(), fresh); len(names) > 0 {
+		from := len(found)
+		if err := read("Checking new names in the change", pullNamesSystem, clipText(namesText(names), max(budget-len(pullNamesSystem)-len(head)-1500, 2000))); err != nil {
+			return nil, dropped, err
+		}
+		for i := range found[from:] { // the second look and the fixer see what it was compared with
+			for _, n := range names {
+				if r := &found[from+i]; strings.Contains(r.Quote, n.Name) {
+					r.Problem += " Used in the same place elsewhere: " + clip(strings.Join(n.Like, ", "), 500) +
+						". A wrong name goes wrong silently: what is there under the right one is never found, and a default or an empty value hides that. So the remark is right when the name is not the real one, also when nothing fails. Take the right name from where it is defined or documented; another guess is as likely to be wrong."
+				}
+			}
+		}
+	}
+	found = append(found, lateRefusals(fresh, ask)...)
+	found = append(found, missingElements(t.repoDir(), fresh)...)
 	noTest, asked := missingTest(t.repoDir(), files, ask)
 	if asked {
 		found = append(found, noTest)
