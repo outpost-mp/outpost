@@ -344,6 +344,12 @@ func (c *Controller) waitingCommits(ctx context.Context, p *Project, t *Task, br
 		out, _ := c.taskGit(ctx, p, t, args...)
 		return strings.TrimSpace(out)
 	}
+	t.mu.Lock()
+	missing := t.GitRetry != ""
+	t.mu.Unlock()
+	if missing {
+		return true
+	}
 	if n, _ := strconv.Atoi(run("rev-list", "--count", "HEAD", "--not", "--remotes=origin")); n == 0 {
 		return false
 	}
@@ -414,7 +420,7 @@ func (c *Controller) startOver(ctx context.Context, p *Project, t *Task, st pull
 	}
 	t.mu.Lock()
 	t.PR, t.PRFrom = "", t.Round
-	t.MergedSHA, t.GitOthers, t.FinishStopped = "", false, ""
+	t.MergedSHA, t.GitOthers, t.FinishStopped, t.GitRetry = "", false, "", ""
 	t.saveLocked()
 	t.mu.Unlock()
 	t.gitNote("info", "The last pull request was merged, so this request goes on from the newest %s and gets a pull request of its own.", t.GitBase)

@@ -1,7 +1,7 @@
 # Outpost finishes its own pull requests, against the stand-in GitHub (mock_github.py): the owner ticks "Merge it when its
 # checks are green", a task's pull request waits while its checks run and is then merged without a click. Another task's is
-# left to the person with its button, and is merged after "Merge it when green". Takes about two minutes: the checks are looked at
-# every 30 seconds.
+# left to the person with its button, and is merged after "Merge it when green". The checks on main then fail, so the task repairs it with a second pull request.
+# Takes about five minutes: the checks are looked at every 30 seconds.
 import asyncio, os, shutil, subprocess
 from playwright.async_api import async_playwright
 from pwlaunch import launch, console_noise
@@ -84,6 +84,12 @@ async def main():
         await pg.click("[data-act=task-finish-on]")
         await pg.wait_for_selector("text=is in main. Merged by itself", timeout=120000); await shot("merged")
         assert "wordcount" in git(REPO, "ls-tree", "--name-only", "main")
+        # What it merged turns main red: a repair, its own pull request, and green in the end.
+        with open(E + "github/checks-" + git(REPO, "rev-parse", "main"), "w") as f: f.write("failure")
+        await pg.wait_for_selector("text=Repair 1 of 3", timeout=120000); await shot("base-red")
+        await pg.wait_for_selector("text=Pull request #2 is in main. Merged by itself", timeout=180000); await shot("base-repaired")
+        assert "# repaired" in git(REPO, "show", "main:wordcount/core.py")
+        await pg.wait_for_selector("text=The checks on main passed after pull request #2", timeout=150000); await shot("base-green")
         assert not await pg.locator("[data-act^=task-finish]").count()
         os.remove(E + "github/checks")
         await call("DELETE", "/api/projects/" + pid)

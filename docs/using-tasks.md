@@ -987,7 +987,12 @@ The thread says *Not merged*, with the reason and **Look again**, and you are no
 - the task read web pages, quotes a review comment, or was steered by a program over MCP, so its work may follow somebody else's words;
 - it has conflicts with the base branch. Where the repository merges only up-to-date branches, Outpost brings the branch up to date itself, up to 5 times, and waits for the checks again.
 
-Pausing the project holds merges until Resume. Changing the base branch, the repository or the owner ends the permission. Check scripts that live elsewhere in the repository (a `Makefile`, a test
+**After the merge** the task watches the checks of the base branch. When one fails there that did not fail before the merge, Outpost has it run once more, in case
+it was chance (on GitHub, with a token that has *Actions* write). If it still fails, the planner reads its log and the merged change, and repairs it in the same task: a new pull request from the newest
+base branch, which is tested and merged the same way. After 3 repairs in a row that did not help, or when the planner finds nothing to change, the thread says the branch *is still red*, with **Look again**, and you are notified.
+A check that failed before the merge too is left alone, as is one that a newer commit has repaired. When the merge's own checks were cancelled and a newer commit is red, it may be somebody else's work: the thread says so, and **Look again** repairs it. What a person merged is not watched, and only one task of a project repairs the branch at a time. **Leave it to me** ends the watch.
+
+Pausing the project holds merges and repairs until Resume. Changing the base branch, the repository or the owner ends the permission. Check scripts that live elsewhere in the repository (a `Makefile`, a test
 script) are ordinary files to Outpost: protect them with a required review on the server if a task must not change them unseen.
 
 **Is it green? Merge it.** In a project's chat the project's **owner** can ask about the project's own pull requests

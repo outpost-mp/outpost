@@ -202,7 +202,7 @@ func TestPauseTakesBackACIFixThatChangedNothing(t *testing.T) {
 	p := pausedProject(t, c)
 	tk := pauseTask(t, c, "t1", "queued")
 	tk.Round, tk.CIFixRun, tk.CIFixes = 1, 1, 1
-	tk.ciPending = &ciPending{p: p, sha: "abc", round: 1}
+	tk.CIBack = &ciWatch{SHA: "abc", Round: 1}
 	if err := c.pauseProject(p, "", false); err != nil {
 		t.Fatal(err)
 	}

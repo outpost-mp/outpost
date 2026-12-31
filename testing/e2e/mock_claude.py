@@ -163,7 +163,7 @@ class H(BaseHTTPRequestHandler):
             # Agent mode: list and read, write the fix, run the tests, then say what was done.
             n = len(body["messages"])
             if n == 1: content = [tool_use(1, "list_files"), tool_use(2, "read_file", path="wordcount/core.py")]
-            elif n == 3: content = [tool_use(3, "write_file", path="wordcount/core.py", content=FIXED)]
+            elif n == 3: content = [tool_use(3, "write_file", path="wordcount/core.py", content=FIXED + ("# repaired\n" if "after this task's change was merged" in json.dumps(body["messages"][0]) else ""))]
             elif n == 5: content = [tool_use(4, "run", command="python3 -m unittest discover -s tests")]
             else: content = [{"type": "text", "text": "count_words gave every word a count of 1; it now adds up repeats."}]
             return self.send(200, {"id": "msg_t", "type": "message", "role": "assistant", "model": body["model"], "content": content,

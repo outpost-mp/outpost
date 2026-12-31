@@ -75,6 +75,8 @@ type ciResult struct {
 	Failed  []ciFailure
 	Ended   []string // cancelled, or given up by GitHub: neither passed nor failed
 	Unread  string   // what the token could not read: a result without it is never the whole answer
+	Passed  []string // skipped ones are not among them
+	Unnamed bool     // some passed whose names the server was not asked for
 }
 
 func githubAPI() string {
@@ -189,6 +191,8 @@ func ciChecks(ctx context.Context, repo, token, sha string) (ciResult, error) {
 			continue
 		}
 		switch r.Conclusion {
+		case "success", "neutral":
+			res.Passed = append(res.Passed, r.Name)
 		case "cancelled", "stale":
 			res.Ended = append(res.Ended, r.Name)
 		case "failure", "timed_out", "startup_failure", "action_required":
@@ -206,6 +210,8 @@ func ciChecks(ctx context.Context, repo, token, sha string) (ciResult, error) {
 		switch s.State {
 		case "pending":
 			res.Pending = true
+		case "success":
+			res.Passed = append(res.Passed, s.Context)
 		case "failure", "error":
 			res.Failed = append(res.Failed, ciFailure{Name: s.Context, Text: s.Description})
 		}
@@ -237,6 +243,8 @@ func ciActions(ctx context.Context, repo, token, sha string, res *ciResult) (int
 			continue
 		}
 		switch r.Conclusion {
+		case "success", "neutral":
+			res.Unnamed = true // a run, not its jobs
 		case "cancelled", "stale":
 			res.Ended = append(res.Ended, r.Name)
 		case "failure", "timed_out", "startup_failure", "action_required":
@@ -427,7 +435,7 @@ func (c *Controller) watchCIFrom(t *Task, p *Project, sha string, round int, sta
 	// The note goes when the watch ends, but not when a newer push has written its own.
 	defer func() {
 		if ciWatching.CompareAndDelete(t.ID, sha) {
-			dropCIWatch(t)
+			dropCIWatch(t, sha)
 		}
 	}()
 	note := func(level, f string, a ...any) {
@@ -554,14 +562,12 @@ func (c *Controller) ciFailed(t *Task, p *Project, sha string, round int, names,
 	}
 	n := t.CIFixes
 	if n < limit {
+		t.CIBack = &ciWatch{SHA: sha, Round: round}
+		t.CIStopped = ""
 		t.CIFixes++
 		t.CIFixRun = round
 		t.Status = "queued" // it may wait for the project; a follow-up can no longer start beside it
 		t.saveLocked()
-	}
-	if n < limit {
-		t.ciPending = &ciPending{p: p, sha: sha, round: round}
-		t.CIStopped = ""
 	}
 	t.mu.Unlock()
 	if n >= limit {
@@ -572,50 +578,83 @@ func (c *Controller) ciFailed(t *Task, p *Project, sha string, round int, names,
 	c.startTask(t, func(ctx context.Context, t *Task) { c.ciFixRun(ctx, t, p, sha, round, names, text, n, limit, runs) })
 }
 
-// ciPending is a CI fix that was started and has not changed a file yet.
-type ciPending struct {
-	p     *Project
-	sha   string
-	round int
+// takeBackLocked undoes the start of a fix that has not changed a file yet (Task.CIBack): the task is done again, the
+// attempt is not counted, and the watch that started it is returned, to be gone on with. The failing checks' logs live
+// only in the run, so holding it as a task would lose them. nil when there is nothing to take back. t.mu is held.
+func (t *Task) takeBackLocked() *ciWatch {
+	w := t.CIBack
+	if w == nil || t.CIFixRun == 0 || t.CIFixRun != t.Round {
+		return nil
+	}
+	if w.Base != nil { // it was a round of its own, which has not done anything
+		t.Round, t.BaseFixes = w.Round, t.BaseFixes-1
+		t.BaseFixIn, t.FixFor = t.Round, ""
+		t.GitRound, t.PRFrom = min(t.GitRound, t.Round), min(t.PRFrom, t.Round)
+		t.MergedSHA = w.Base.Head // its branch may have started over already; it still has nothing that is not merged
+	} else {
+		t.CIFixes = max(t.CIFixes-1, 0)
+	}
+	t.CIFixRun = 0
+	t.Status = "done"
+	return w
 }
 
-// dropPendingCIFix takes back a CI fix that a pause caught before it changed anything: the task is done again,
-// the attempt is not counted, and the checks are watched anew, which starts the fix once the project is resumed. The
-// failing checks' logs live only in the run, so holding it as a task would lose them. t.mu is held.
+// dropPendingCIFix takes back a fix that a pause caught before it changed anything. The checks are watched anew, which
+// starts the fix once the project is resumed. t.mu is held.
 func (c *Controller) dropPendingCIFix(t *Task) bool {
-	f := t.ciPending
-	if f == nil || t.CIFixRun != f.round || t.Round != f.round {
+	w := t.takeBackLocked()
+	if w == nil {
 		return false
 	}
-	t.ciPending = nil
-	t.CIFixRun, t.CIFixes = 0, max(t.CIFixes-1, 0)
-	t.Status = "done"
+	t.CIBack = nil
 	t.saveLocked()
-	c.rewatchCI(t, f.p, f.sha, f.round, 0)
+	go func() {
+		if p := c.getProject(t.ProjectID); p != nil {
+			c.rewatch(t, p, *w, 0)
+		}
+	}()
 	return true
+}
+
+// endCIRun ends the run of a fix that left everything as it was. A newer round has its own status.
+func (t *Task) endCIRun(round int) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.Round == round {
+		now := time.Now()
+		t.Status, t.Ended, t.CIFixRun, t.CIBack = "done", &now, 0, nil
+		t.saveLocked()
+	}
 }
 
 // rewatchCI watches a commit again after an attempt that left it as it was, after wait.
 func (c *Controller) rewatchCI(t *Task, p *Project, sha string, round int, wait time.Duration) {
+	c.rewatch(t, p, ciWatch{SHA: sha, Round: round}, wait)
+}
+
+func (c *Controller) rewatch(t *Task, p *Project, w ciWatch, wait time.Duration) {
+	key := w.key()
 	go func() {
 		// The watch that started the fix may still be ending, and would take the new one's note with it.
 		for end := time.Now().Add(time.Minute); time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
-			if v, _ := ciWatching.Load(t.ID); v != sha {
+			if v, _ := ciWatching.Load(t.ID); v != key {
 				break
 			}
 		}
+		w.Since = time.Now()
 		if wait > 0 {
-			saveCIWatch(t, ciWatch{SHA: sha, Round: round, Since: time.Now()}) // a restart during the wait goes on
+			saveCIWatch(t, w) // a restart during the wait goes on
 			time.Sleep(wait)
 			// A follow-up may have pushed meanwhile: its watch is the one to keep.
 			t.mu.Lock()
 			cur := t.Round
 			t.mu.Unlock()
-			if v, ok := ciWatching.Load(t.ID); cur != round || !t.idle() || ok && v != sha {
+			if v, ok := ciWatching.Load(t.ID); cur != w.Round || !t.idle() || ok && v != key {
 				return
 			}
+			w.Since = time.Now()
 		}
-		c.watchCI(t, p, sha, round)
+		c.watchFrom(t, p, w)
 	}()
 }
 
@@ -684,15 +723,7 @@ func (c *Controller) ciFixRun(ctx context.Context, t *Task, p *Project, sha stri
 	if c.holdForProject(t) {
 		return
 	}
-	finish := func() {
-		t.mu.Lock()
-		if t.Round == round { // a newer round has its own status
-			now := time.Now()
-			t.Status, t.Ended, t.CIFixRun = "done", &now, 0
-			t.saveLocked()
-		}
-		t.mu.Unlock()
-	}
+	finish := func() { t.endCIRun(round) }
 	done := func(msg string) {
 		finish()
 		t.logf("warn", "%s", msg)
@@ -752,7 +783,8 @@ func (c *Controller) ciFixRun(ctx context.Context, t *Task, p *Project, sha stri
 		return
 	}
 	t.mu.Lock()
-	t.ciPending = nil // from here on a pause holds the task like any other: Resume tests and pushes what was changed
+	t.CIBack = nil // from here on a pause holds the task like any other: Resume tests and pushes what was changed
+	t.saveLocked()
 	t.mu.Unlock()
 	t.actEnd("ok", "CI fix changed "+strings.Join(changed, ", "))
 	t.logf("info", "CI fix changed: %s", strings.Join(changed, ", "))
