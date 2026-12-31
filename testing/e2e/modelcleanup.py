@@ -1,5 +1,5 @@
 # Models page: the Last used column, the File warning fold of a model whose file is not a GGUF (the rig's
-# stub files), and the cluster-wide Clean up… dialog (nothing is unused on a fresh rig, so it says so).
+# stub files), Only load manually in a row's menu, and the cluster-wide Clean up… dialog (nothing is unused on a fresh rig, so it says so).
 import asyncio, os
 E = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
 S = E + "shots/modelcleanup/"
@@ -33,6 +33,28 @@ async def main():
         await pg.click("details.chk summary >> nth=0")
         assert "GGUF header" in await pg.inner_text("details.chk[open] .holders-list")
         await pg.screenshot(path=S + "library.png")
+        # Only load manually: off for this model, turned on from its ⋯ menu; Auto then says why it does not answer.
+        await pg.click("#models-list details.menu summary >> nth=0")
+        box = pg.locator("#models-list [data-manual]").first
+        assert not await box.is_checked()
+        await box.check()
+        await pg.wait_for_selector("#models-list .mtag >> text=Manual")
+        assert await pg.locator("#models-list [data-manual]").first.is_checked()
+        await pg.screenshot(path=S + "manual.png")
+        said = await pg.evaluate("""async () => {
+          const j = (o) => ({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(o) });
+          const id = (await (await fetch('/api/chats', j({ text: 'hello', node: 'auto' }))).json()).id;
+          for (let i = 0; i < 40; i++) {
+            const c = await (await fetch('/api/chats/' + id)).json(), m = (c.messages || []).at(-1);
+            if (!c.busy && m && m.role === 'assistant') return m.error || m.text;
+            await new Promise((r) => setTimeout(r, 250));
+          }
+          return 'no answer';
+        }""")
+        assert "Only load manually" in said, said
+        await pg.locator("#models-list [data-manual]").first.uncheck()
+        await pg.wait_for_selector("#models-list .mtag >> text=Manual", state="detached")
+        await pg.keyboard.press("Escape")
         # Clean up…
         await pg.click("#clean-all-open")
         await pg.wait_for_selector("#clean-all-list >> text=Nothing has gone unused")

@@ -3,7 +3,7 @@ title: Only load manually
 status: Built (this PR); untested on the real cluster
 size: M
 release: 1.0
-manual: Covered by unit tests (model_manual_test.go); on the cluster, load an abliterated model by hand and send a message on Auto
+e2e: modelcleanup.py
 ---
 The owner asked that abliterated models are never loaded by Outpost itself, only by a person. Each chat model has **Only load manually** in its row's menu in the library (`POST /api/models/{name}/manual`, admins only), saved as `ModelRec.LoadManually`; without a choice it goes by the name: abliterated, obliterated, uncensored or heretic in the model's name, label, repository, file or address (`manualWords` in `model_manual.go`).
 
