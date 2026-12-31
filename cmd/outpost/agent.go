@@ -149,6 +149,8 @@ type agentRun struct {
 	unfinished bool
 	// mustWrite: the run is there to change files; ending without a change gets one reminder.
 	mustWrite bool
+	// keepTests: the run is there to make tests or checks pass, so it deletes no test.
+	keepTests bool
 	calls     int           // most tool calls
 	limit     time.Duration // most active time
 
@@ -308,6 +310,8 @@ func (a *agentRun) execute(ctx context.Context, call toolCall) string {
 		a.noteWritten(p)
 		a.noteSeen(p, s("content"))
 		return fmt.Sprintf("wrote %s (%d bytes)", p, len(content))
+	case "delete_file":
+		return a.deleteFile(ctx, cleanRel(s("path")))
 	case "run":
 		cmd := strings.TrimSpace(s("command"))
 		out := a.run(ctx, cmd)
@@ -692,8 +696,8 @@ const runsTestsItself = "Outpost runs the whole test command itself after your c
 
 // ---------- asking the user ----------
 
-// unattendedAnswer is the reply to ask_user in a task a schedule started.
-const unattendedAnswer = "Nobody is watching this task (a schedule started it), so nobody can answer. Decide yourself with a sensible default, carry on, and say what you assumed in your final answer."
+// unattendedAnswer is the reply to ask_user when nobody is there to answer (nobodyWatches).
+const unattendedAnswer = "Nobody is watching this run (a schedule started it, or Outpost is finishing its own pull request), so nobody can answer. Decide yourself with a sensible default, carry on, and say what you assumed in your final answer."
 
 // ask posts a question in the thread and waits for the answer. The wait does
 // not count against the agent's time limit.
@@ -703,14 +707,15 @@ func (a *agentRun) ask(ctx context.Context, question string, options []string) (
 		return "", errors.New("question is required")
 	}
 	t := a.t
-	t.mu.Lock()
-	unattended := t.Unattended
-	t.mu.Unlock()
-	if unattended {
-		// A schedule started this task and nobody is there to answer. Waiting
-		// would hold the task forever, and every later run of the schedule
-		// would be skipped as "still going".
-		t.logf("info", "%s wanted to ask (%s); nobody is watching this scheduled run, so it decides itself.", a.label, firstLine(question, 200))
+	if a.c.nobodyWatches(t) {
+		// Waiting would hold the task forever: every later run of a schedule would be skipped as "still going", and a
+		// pull request that was to be reviewed or merged would stay as it is.
+		t.logf("info", "%s wanted to ask (%s); nobody is watching this run, so it decides itself.", a.label, firstLine(question, 200))
+		t.mu.Lock()
+		if !t.Unattended { // the thread is read later
+			t.addMsgLocked(TaskMessage{Role: "event", Kind: "event", Text: "Outpost went on without an answer, because it finishes this pull request by itself. It wanted to ask: " + firstLine(question, 300)})
+		}
+		t.mu.Unlock()
 		return unattendedAnswer, nil
 	}
 	ch := make(chan string, 1)
@@ -910,7 +915,7 @@ func (a *agentRun) lastTry(ctx context.Context) (done bool, err error) {
 		for _, call := range resp.Calls {
 			var out string
 			switch call.Name {
-			case "list_files", "read_file", "search", "edit_file", "write_file", "append_file":
+			case "list_files", "read_file", "search", "edit_file", "write_file", "append_file", "delete_file":
 				a.Calls++
 				a.t.logf("info", "%s: %s %s", a.label, call.Name, firstLine(call.Args, 140))
 				a.noteCall(call, "")
@@ -1039,7 +1044,7 @@ func (a *agentRun) loop(ctx context.Context) error {
 			note := ""
 			switch call.Name {
 			case "ask_user":
-			case "edit_file", "write_file", "append_file":
+			case "edit_file", "write_file", "append_file", "delete_file":
 				if !strings.HasPrefix(out, "error:") {
 					clear(same)
 					break
@@ -1144,7 +1149,7 @@ func (c *Controller) agentEnabled() bool {
 
 const agentFixSystem = `You are the lead engineer integrating code written by several small models. The project's tests fail. Find the cause and fix it, working like a developer at a terminal.
 
-You have tools: list_files, read_file and search to look around, edit_file to change part of a file that exists (old_text copied exactly from read_file, new_text; it must match one place, so include a line or two of context), write_file to create a file or rewrite a small one (always the complete new content; for a long new file write the first part, then add the rest with append_file in short calls), run to execute a command on a build node (each run starts from a fresh copy of the project, so chain setup and tests with &&), and ask_user only if a decision is truly the user's. You have at most 30 tool calls and 20 minutes.
+You have tools: list_files, read_file and search to look around, edit_file to change part of a file that exists (old_text copied exactly from read_file, new_text; it must match one place, so include a line or two of context), write_file to create a file or rewrite a small one (always the complete new content; for a long new file write the first part, then add the rest with append_file in short calls), delete_file to remove a file that should not exist any more, run to execute a command on a build node (each run starts from a fresh copy of the project, so chain setup and tests with &&), and ask_user only if a decision is truly the user's. You have at most 30 tool calls and 20 minutes.
 
 Your whole world is the project folder: every run starts inside it, and nothing else exists on the build node. Use relative paths only. Never run find or ls on /, never cd elsewhere, never use ../ or /tmp; such commands are refused. If the project has no tests folder or test files, it has no tests: do not search for them, just say so in your answer.
 
@@ -1176,10 +1181,10 @@ func (c *Controller) agentFix(ctx context.Context, t *Task, plan *Plan, cmd, out
 	}
 	b.WriteString("\nProject files:\n" + clipText(listFilesText(t.repoDir(), ""), 6000))
 	b.WriteString(t.steeringText())
-	tools := c.withBrowseTool(t, c.withDocsTool(t, "", []agentTool{toolListFiles, toolReadFile, toolSearch, toolEditFile, toolWriteFile, toolAppendFile, toolRun, toolAskUser}))
+	tools := c.withBrowseTool(t, c.withDocsTool(t, "", []agentTool{toolListFiles, toolReadFile, toolSearch, toolEditFile, toolWriteFile, toolAppendFile, toolDeleteFile, toolRun, toolAskUser}))
 	a := c.newAgent(t, "", fmt.Sprintf("Fix round %d", round+1), agentFixSystem+c.toolsPrompt(), b.String(), "", tools)
 	t.mu.Lock()
-	a.mustWrite = !t.mayChangeNothing
+	a.mustWrite, a.keepTests = !t.mayChangeNothing, true
 	t.mu.Unlock()
 	if err := a.loop(ctx); err != nil {
 		return a.Written, err
@@ -1236,7 +1241,7 @@ When you are done, answer with a short report: what you found, with file paths a
 // planner could not split the request, so one agent does all of it.
 const agentSoloSystem = `You are a software engineer working alone on a request, like a developer at a terminal. The request could not be split into a plan, so you do all of it yourself.
 
-You have tools: list_files, read_file and search to look through the project, edit_file to change part of a file that exists (old_text copied exactly from read_file, new_text; it must match one place, so include a line or two of context), write_file to create a file or rewrite a small one (always the complete new content; for a long new file write the first part, then add the rest with append_file in short calls), run to execute a command on a build node (each run starts from a fresh copy of the project; chain steps with &&), and ask_user only if a decision is truly the person's. You have at most 30 tool calls and 20 minutes.
+You have tools: list_files, read_file and search to look through the project, edit_file to change part of a file that exists (old_text copied exactly from read_file, new_text; it must match one place, so include a line or two of context), write_file to create a file or rewrite a small one (always the complete new content; for a long new file write the first part, then add the rest with append_file in short calls), delete_file to remove a file that should not exist any more, run to execute a command on a build node (each run starts from a fresh copy of the project; chain steps with &&), and ask_user only if a decision is truly the person's. You have at most 30 tool calls and 20 minutes.
 
 Method: look at what exists, make the changes the request asks for and nothing more, add a README.md if the project has none, and run the code or its tests to check your work. Use relative paths only. Keep each tool call short.
 
@@ -1263,7 +1268,7 @@ func (c *Controller) investigate(ctx context.Context, t *Task, spec PlanSubtask,
 	base := []agentTool{toolListFiles, toolReadFile, toolSearch, toolRun, toolAskUser}
 	if spec.Edits {
 		system = agentSoloSystem
-		base = []agentTool{toolListFiles, toolReadFile, toolSearch, toolEditFile, toolWriteFile, toolAppendFile, toolRun, toolAskUser}
+		base = []agentTool{toolListFiles, toolReadFile, toolSearch, toolEditFile, toolWriteFile, toolAppendFile, toolDeleteFile, toolRun, toolAskUser}
 	}
 	tools := c.withBrowseTool(t, c.withDocsTool(t, node, base))
 	label := fmt.Sprintf("%s · %s", t.Title, spec.ID)
@@ -1354,6 +1359,8 @@ func (a *agentRun) noteCall(call toolCall, out string) {
 		doing, did = "searching the project's documents for "+firstLine(s("query"), 60), "searched the project's documents for "+firstLine(s("query"), 60)
 	case "write_file", "edit_file", "append_file":
 		doing, did = "editing "+s("path"), "edited "+s("path")
+	case "delete_file":
+		doing, did = "deleting "+s("path"), "deleted "+s("path")
 	case "run":
 		doing, did = "running "+firstLine(s("command"), 80), "ran "+firstLine(s("command"), 80)
 	case "browse":

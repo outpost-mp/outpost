@@ -370,7 +370,7 @@ cleared when you send it, delete the task, press **Discard draft**, or sign out.
 
 Fix rounds and `investigate` subtasks get tools instead of one-shot answers:
 `list_files`, `read_file` (whole or a line range), `search` (regular expression), `edit_file`,
-`write_file`, `append_file`, `run` and `ask_user`. The agent reads the failing test, opens the file it points at, changes it and
+`write_file`, `append_file`, `delete_file`, `run` and `ask_user`. The agent reads the failing test, opens the file it points at, changes it and
 runs the tests again, the way you would at a terminal. Each run is limited to **30 tool calls and
 20 minutes**, an investigation to 12 and 8 (time spent waiting for your answer does not count); at the limit,
 or after the same call three times with nothing changed, the agent is asked for a short summary and the round
@@ -382,6 +382,10 @@ continues with whatever it changed. Investigations a plan would run side by side
   matches none, the agent is told the nearest line, and if it matches several, which lines. `write_file` stays
   for new files and small rewrites, and refuses to cut a file of more than 40 lines to under half its size
   unless the call says `"shrink": true`.
+- **`delete_file`** deletes one project file, such as a second copy. The deletion is part of the change: it is committed, and **Undo**
+  brings the file back. It refuses folders, `.git`, what `.outpostignore` hides, a longer file the agent has not read, and, in a fix
+  round, tests. When a long file that was there before is deleted and its text went nowhere else, [you decide](#big-files-and-results-that-lose-text)
+  before it is committed; where nobody is watching, it is not deleted, and the agent says that it could go.
 - **`run`** executes a command on an exec-enabled node with a fresh copy of the project, on a node
   that has the tools the command names (see the Nodes page). Nothing persists between runs, so the
   agent chains steps with `&&`. A command that names a folder outside the project (`/tmp`, `../`) is not run (regular expressions and comments in `node -e` code are not read as folders); a
@@ -397,7 +401,8 @@ continues with whatever it changed. Investigations a plan would run side by side
   cannot fetch anything beyond `localhost`: besides blocking names, the driver checks every request, so a page cannot reach a machine by its numeric address either (those requests are listed under failed requests as `blocked …`). Opening the app's address needs working loopback: a node whose strict sandbox could not get a network namespace (it blocks TCP with kernel rules, localhost included) is skipped for app targets, and the agent is told to open project files instead; file targets work in every sandbox mode. No pictures go to the model, no logins or cookies are kept, and it
   does not run in chat, only in agent mode.
 - **`ask_user`** posts a question in the thread with optional buttons. Only that subtask waits;
-  other subtasks keep going. A fix round has the whole task waiting. If the controller restarts
+  other subtasks keep going. A fix round has the whole task waiting. Nobody is asked in a scheduled run, or while Outpost
+  [reviews or merges a pull request by itself](#review-it): the agent decides, and the thread or the log notes the question. If the controller restarts
   while a question is open, resuming the task starts that step again.
 - **Investigate subtasks.** When a request needs digging first, the planner may add up to two
   subtasks with `kind: investigate`. A worker node reads, searches and runs commands (it cannot
@@ -988,6 +993,7 @@ task's thread says so when the pull request opens, with **Leave it to me** to ke
 asked for, and fixes what it finds. The fix is tested, pushed and checked like any other, then what is new is read again, up to 3 rounds of fixes. The thread lists what was found. It works with
 local models: a remark counts only when it quotes a line of the change or words of your request exactly, each one is looked at a second time (by another node, when one with a model about as good is free) and dropped when
 it does not hold, and a dropped one is not raised again. It is still a model's review: a small model misses faults. Changed documents are read once more alone. When you asked for a test and there are tests beside the changed code, Outpost itself looks whether one of them was changed or added. Names that are nowhere else in the repository (a key in a file format, a header) are compared with the ones used in the same place, because models make such names up. It also looks for browser tests that wait for an element no page has, and, when you wrote that something stays as it was, for a refusal that comes after it was changed. Generated files (`vendor/`, lock files, minified code) are not read.
+While Outpost reviews, repairs and merges by itself, it asks you nothing: an agent that has a question decides itself, and the thread shows what it wanted to ask. A command that your project wants you to approve first is skipped then, and the pull request waits for you with that reason.
 Bringing the branch up to date does not start a new review. With a paid planner, the review counts toward the task's spending cap.
 
 <a id="review-it"></a>**Review it, without a merge.** A finished task's pull request also has **Review it** beside its address, whether merging by itself is on or off. The task then does the same review and the

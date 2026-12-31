@@ -254,6 +254,8 @@ type Task struct {
 	Held   bool              `json:"held,omitempty"`
 	LossOK map[string]string `json:"loss_ok,omitempty"`
 	Wanted map[string]string `json:"wanted,omitempty"`
+	// Dropped: files from before this task that an agent deleted. One that was long counts as a loss, unlike what a plan deletes.
+	Dropped []string `json:"dropped,omitempty"`
 	// FileWait: its plan is ready, and another task of the project has the same files (projects_samefiles.go). FilesRound
 	// is the round this task got its files for, FilesNow the round the person started without waiting, and PRFrom the
 	// first round whose work is not merged yet.
