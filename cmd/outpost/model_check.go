@@ -305,3 +305,19 @@ func (c *Controller) checkHFHeader(ctx context.Context, repo, hf string) ([]stri
 	}
 	return gguf.Check(resp.Body, 0), nil
 }
+
+// hasCaseCollision checks if any two filenames differ only in capitalization.
+func hasCaseCollision(files []string) (bool, string) {
+	lower := make(map[string]int, len(files))
+	for i, f := range files {
+		key := strings.ToLower(filepath.Base(f))
+		if prev, ok := lower[key]; ok {
+			if f != files[prev] {
+				return true, "Model files have case-colliding names (e.g., Model.gguf and model.gguf). This causes silent overwrites on case-insensitive filesystems like macOS. Please rename one of the files to a unique name."
+			}
+		} else {
+			lower[key] = i
+		}
+	}
+	return false, ""
+}

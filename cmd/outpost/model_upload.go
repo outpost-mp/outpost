@@ -144,8 +144,12 @@ func (c *Controller) handleUploadStart(w http.ResponseWriter, r *http.Request) {
 	for i, f := range files {
 		modelFiles[i] = ModelFile{Path: f.Name}
 	}
-	if hasCaseCollision(modelFiles) {
-		writeJSON(w, 400, map[string]string{"error": "Model rejected: file names differ only in capitalization (e.g. Model.gguf and model.gguf). This causes silent overwrites on case-insensitive filesystems like macOS."})
+	var names []string
+	for _, f := range modelFiles {
+		names = append(names, f.Path)
+	}
+	if collide, msg := hasCaseCollision(names); collide {
+		writeJSON(w, 400, map[string]string{"error": msg})
 		return
 	}
 	name := req.Name
@@ -201,7 +205,7 @@ func (c *Controller) handleUploadStart(w http.ResponseWriter, r *http.Request) {
 	m.BytesDone = got
 	c.models[name] = m
 	c.saveModelLocked(m)
-	names := make([]string, len(m.Files))
+	names = make([]string, len(m.Files))
 	for i, f := range m.Files {
 		names[i] = f.Path
 	}
@@ -460,9 +464,9 @@ func (c *Controller) finishUploadProgress(m *ModelRec, name string) bool {
 	return ready
 }
 
-// hasCaseCollision reports whether any two file names in the list differ
+// hasCaseCollisionFiles reports whether any two file names in the list differ
 // only in capitalization. It is case-insensitive comparison of basenames.
-func hasCaseCollision(files []ModelFile) bool {
+func hasCaseCollisionFiles(files []ModelFile) bool {
 	lower := make(map[string]int, len(files))
 	for i, f := range files {
 		key := strings.ToLower(filepath.Base(f.Path))

@@ -904,6 +904,15 @@ func validSplitMode(v *string) bool {
 	return false
 }
 
+// checkPoolModelCaseCollision checks if a model's files have case-colliding names.
+func checkPoolModelCaseCollision(m *ModelRec) (bool, string) {
+	var names []string
+	for _, f := range m.Files {
+		names = append(names, f.Path)
+	}
+	return hasCaseCollision(names)
+}
+
 // validCPUMoe accepts "" (automatic), "off", "all" or a layer count from 1 to 999.
 func validCPUMoe(v string) bool {
 	if v == "" || v == "all" || v == moeOff {

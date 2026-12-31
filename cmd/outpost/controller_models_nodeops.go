@@ -733,6 +733,15 @@ func (c *Controller) ensureModelOnNode(ctx context.Context, id string, m *ModelR
 			log.Printf("node %s: copy of %s from other nodes failed (%v); using the usual route", id, m.Name, explainErr(err))
 		}
 	}
+	if m != nil {
+		var names []string
+		for _, f := range m.Files {
+			names = append(names, f.Path)
+		}
+		if collide, msg := hasCaseCollision(names); collide {
+			return fmt.Errorf("%s", msg)
+		}
+	}
 	if !c.nodeHasModel(id, m.Name) && m.Storage == "direct" && m.Repo == "" {
 		return fmt.Errorf("%s was found on another node and could not be copied from it; it has no download address: bring that node online, or upload the file under Add a model", m.Name)
 	}

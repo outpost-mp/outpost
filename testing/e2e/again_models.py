@@ -146,6 +146,17 @@ async def two_models(pg):
     await pg.route(path_is("/api/models"), patch)
     await go(pg, "models"); await until(pg, "!!document.querySelector('[data-act=model-sampling][data-name=again-two]')")
 
+async def test_case_collision_rejection(pg):
+    # Two files that differ only in capitalization must be refused, and the model must not enter the library.
+    await go(pg, "models"); await pg.click("#madd-t-up")
+    f = lambda n: {"name": n, "mimeType": "application/octet-stream", "buffer": b"GGUF"}
+    await pg.set_input_files("#up-files", [f("Model.gguf"), f("model.gguf")])
+    await pg.click("#up-start")
+    await until(pg, "$('up-status').textContent.includes('case-colliding') || $('up-status').textContent.includes('case-insensitive')")
+    assert "case-colliding" in await pg.text_content("#up-status") or "case-insensitive" in await pg.text_content("#up-status"), await pg.text_content("#up-status")
+    assert not await pg.evaluate("() => fetch('/api/models').then(r => r.json()).then(d => d.models.some(m => m.files.some(f => f.name.toLowerCase() === 'model.gguf')))"), "model was added to the library"
+    await pg.unroute_all()
+
 async def sampling_other(pg):
     # Save for one model, then open another's settings: the first answer closed the second dialog with what was typed in it.
     await two_models(pg)
@@ -320,7 +331,7 @@ async def adv_kept(pg):
     assert key == "sk-ant-typed" and skipped == "sk-ant-typed", f"after Next {key!r}, after Skip {skipped!r}"
     assert own == "", "a skipped step keeps what was typed"
 
-STEPS = [usage_typed, usage_late, usage_user, hf_late, url_late, url_add, upload_next, sampling_other, tier_kept, clean_closed, cancel_seen, waits_said,
+STEPS = [usage_typed, usage_late, usage_user, hf_late, url_late, url_add, upload_next, test_case_collision_rejection, sampling_other, tier_kept, clean_closed, cancel_seen, waits_said,
          upload_failed, drop_user, wiz_token_kept, wiz_skip_where, wiz_next_skip, join_code, wiz_load_again, wiz_local_closed, adv_kept]
 
 async def main():
