@@ -852,7 +852,7 @@ sections have unsaved changes. **Repository** and **Skills** are shown to the ow
 | Section | What is in it |
 | --- | --- |
 | **General** | Name, instructions, **Draft from the files**, and **Delete project…** |
-| **Repository** | The repository, its token or SSH key, the base branch, what happens when a task finishes (push, pull request, a branch for each task) and, for an admin who owns the project, checks on another server. Before a repository is connected: the form that connects one |
+| **Repository** | The repository, its token or SSH key, the base branch, what happens when a task finishes (push, pull request, a branch for each task, [merging by itself](#merge-by-itself)) and, for an admin who owns the project, checks on another server. Before a repository is connected: the form that connects one |
 | **Models & spending** | Planner, Claude model, monthly spending cap |
 | **Checks** | Setup command, format or lint check, test command, fix rounds, test time limit, peer review |
 | **Skills** | The skills in the project's own files, to read and approve ([below](#repository-skills)); its buttons work at once, without **Save** |
@@ -974,6 +974,21 @@ counts as an attempt (the token needs *Actions* read and write). When the fixing
 **Try again**, which gives a fresh set of attempts, and **Change the limit**. A follow-up also starts a fresh count. Checks that were cancelled count as neither passed nor failed: the thread
 names them and the watch ends. A saved task that runs next, triggers and the project chat follow the end of the request itself, not the end of a CI fix, with one exception: when the next saved task did not start only because the tests failed, it starts once a CI fix makes them pass. The fix is skipped if you started a follow-up or the branch moved on. The
 watch is noted on the controller, so it carries on after a restart. On GitLab a job that may fail does not count, nor one that waits for a person to start it. The logs of failed jobs come from GitHub Actions, GitLab and Gitea 1.25 or newer; from Forgejo and older Gitea the fix gets only the check's name and its one-line description. Not used for projects without a token, or on servers whose checks Outpost does not follow ([table](#git-servers)).
+
+<a id="merge-by-itself"></a>**Merge by itself.** Off until the project's **owner** ticks **Project settings → Repository → Merge it when its checks are green**
+(in the web page only; an API token cannot turn it on). It needs pushing, pull requests and a branch for each task. Outpost then merges the pull requests of the
+owner's own tasks into the base branch, with no model deciding: it merges exactly the commit it pushed, and only after its checks were seen green twice in a row. The
+task's thread says so when the pull request opens, with **Leave it to me** to keep that one for yourself. The merge is noted in the thread, the project chat and the audit log.
+The thread says *Not merged*, with the reason and **Look again**, and you are notified, when
+- the checks failed for good, were cancelled, could not all be read (see *Watching CI* for tokens), or there are none;
+- the task's own tests or build fail, a command it wanted was not approved, or it left files gone;
+- it changes files that say what the checks do (`.github/`, `.gitea/`, `.gitlab-ci.yml` and the like), because those could turn the checks green;
+- somebody else pushed to its branch, a reviewer asks for changes or left an unresolved comment on a line, or a rule of the repository (a required review) is not met;
+- the task read web pages, quotes a review comment, or was steered by a program over MCP, so its work may follow somebody else's words;
+- it has conflicts with the base branch. Where the repository merges only up-to-date branches, Outpost brings the branch up to date itself, up to 5 times, and waits for the checks again.
+
+Pausing the project holds merges until Resume. Changing the base branch, the repository or the owner ends the permission. Check scripts that live elsewhere in the repository (a `Makefile`, a test
+script) are ordinary files to Outpost: protect them with a required review on the server if a task must not change them unseen.
 
 **Is it green? Merge it.** In a project's chat the project's **owner** can ask about the project's own pull requests
 and have one merged. *Own* means the branch is in the project's repository (never a fork) and it is the project's branch or

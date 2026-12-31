@@ -722,6 +722,7 @@ func (c *Controller) controllerRoutes() *http.ServeMux {
 	mux.HandleFunc("DELETE /api/tasks/{id}/queued/{note}", c.auth(c.handleRemoveQueued))
 	mux.HandleFunc("POST /api/tasks/{id}/answers", c.auth(c.taskAct(c.handleTaskAnswers)))
 	mux.HandleFunc("POST /api/tasks/{id}/agent-answer", c.auth(c.handleAgentAnswer))
+	mux.HandleFunc("POST /api/tasks/{id}/finish", c.auth(c.taskAct(c.handleTaskFinish)))
 	mux.HandleFunc("POST /api/tasks/{id}/ci-more", c.auth(c.taskAct(c.handleCIMore)))
 	mux.HandleFunc("POST /api/tasks/{id}/cancel", c.auth(c.taskAct(c.handleCancelTask)))
 	mux.HandleFunc("POST /api/tasks/{id}/start-now", c.auth(c.taskAct(c.handleStartNow)))

@@ -540,6 +540,7 @@ func (c *Controller) exportRound(t *Task, p *Project) (watching bool) {
 			if t.GitBranch != "" {
 				t.mu.Lock()
 				t.PR = u
+				t.MergedSHA = ""
 				t.saveLocked()
 				t.mu.Unlock()
 			}
@@ -548,6 +549,10 @@ func (c *Controller) exportRound(t *Task, p *Project) (watching bool) {
 			p.mu.Unlock()
 			_ = p.save()
 			note("info", "Pull request: %s", u)
+			if c.finishes(t, p) {
+				t.logf("info", "Outpost merges the pull request by itself once it is clean.")
+				t.addMsg(TaskMessage{Role: "event", Kind: "event", Finish: finishOnMsg, Text: "Outpost merges it into " + base + " by itself once its checks are green."})
+			}
 		}
 	}
 	return watching

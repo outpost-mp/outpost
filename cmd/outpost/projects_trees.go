@@ -288,6 +288,12 @@ func (c *Controller) mergeRemote(ctx context.Context, p *Project, t *Task, branc
 	if err != nil || n == 0 {
 		return 0, nil
 	}
+	if branch == t.GitBranch { // everything of the task's is in HEAD, so these are somebody else's
+		t.mu.Lock()
+		t.GitOthers = true
+		t.saveLocked()
+		t.mu.Unlock()
+	}
 	// A Stop does not end git in the middle of these: they take a moment and would leave a half-merged copy.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
 	defer cancel()
@@ -408,6 +414,7 @@ func (c *Controller) startOver(ctx context.Context, p *Project, t *Task, st pull
 	}
 	t.mu.Lock()
 	t.PR, t.PRFrom = "", t.Round
+	t.MergedSHA, t.GitOthers, t.FinishStopped = "", false, ""
 	t.saveLocked()
 	t.mu.Unlock()
 	t.gitNote("info", "The last pull request was merged, so this request goes on from the newest %s and gets a pull request of its own.", t.GitBase)
