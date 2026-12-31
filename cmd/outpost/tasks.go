@@ -536,7 +536,7 @@ func (c *Controller) loadTasks() {
 			t.PausedFrom = t.Status
 			t.Status = "interrupted"
 			t.settleSubtasksLocked()
-			msg := "The controller restarted while this task was active. Click Resume to continue where it stopped."
+			msg := restartStopped
 			t.AutoResume = autoResumeEligible(t) && !c.settings.AutoResumeOff
 			if t.AutoResume {
 				msg = "The controller restarted while this task was active. It resumes on its own once a node with a loaded model is back."
@@ -544,6 +544,8 @@ func (c *Controller) loadTasks() {
 			if t.PausedWhy != "" { // the card is gone with the run; the thread keeps why it waited
 				msg += " Before that it was paused: " + t.PausedWhy
 				t.PausedWhy = ""
+			} else if t.PausedFrom == "paused_cap" && t.PausedSaid != "" {
+				msg += " Before that: " + t.PausedSaid // Resume alone would stop at the same cap
 			}
 			// A task that waited at a cap keeps its own Resume.
 			if p := c.projects[t.ProjectID]; p != nil && p.paused.Load() && t.PausedFrom != "paused_cap" {
@@ -566,7 +568,8 @@ func (c *Controller) loadTasks() {
 			// Interrupted by an earlier restart and still waiting: keep waiting
 			// only if it may resume on its own.
 			if t.AutoResume && (!autoResumeEligible(t) || c.settings.AutoResumeOff) {
-				t.AutoResume = false
+				t.AutoResume, t.PausedSaid = false, restartStopped
+				stopped = append(stopped, t)
 				t.saveLocked()
 			}
 		default:
@@ -588,7 +591,7 @@ func (c *Controller) loadTasks() {
 		t.migrateMessages()
 		c.tasks[t.ID] = t
 	}
-	for _, t := range stopped {
-		c.pauseToChat(t)
-	}
+	c.stoppedAtStart = stopped
 }
+
+const restartStopped = "The controller restarted while this task was active. Click Resume to continue where it stopped."

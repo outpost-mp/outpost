@@ -75,5 +75,6 @@ func TestPausedTaskIsToldInTheProjectChat(t *testing.T) {
 	tk.saveLocked()
 	tk.mu.Unlock()
 	c.loadTasks()
+	c.tellStopped()
 	waitPosted(t, main, "Click Resume")
 }

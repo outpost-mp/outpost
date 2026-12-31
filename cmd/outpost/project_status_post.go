@@ -148,6 +148,9 @@ func (c *Controller) statusPostFor(parent string, items []threadReport) *StatusP
 	}
 	for _, it := range items {
 		in[it.id] = true
+		if it.needs && it.task != nil && c.getTask(it.id) == nil {
+			continue // deleted since: its title does not come back
+		}
 		post.outside = post.outside || it.outside || works[it.id].outside
 		if it.task != nil {
 			post.outside = post.outside || c.taskOutside(it.task)

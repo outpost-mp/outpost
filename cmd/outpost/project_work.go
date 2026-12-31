@@ -330,6 +330,13 @@ func (c *Controller) pauseToChat(t *Task) {
 	}
 }
 
+// tellStopped brings the tasks that this start left waiting for Resume to their project chats.
+func (c *Controller) tellStopped() {
+	for _, t := range c.stoppedAtStart {
+		c.pauseToChat(t)
+	}
+}
+
 // postStatus puts a status list in the project chat without asking a model: nothing has to be thought about, or the
 // model has already had its turns (maxAutoSteps). It waits while the chat is answering.
 func (c *Controller) postStatus(chatID string, items []threadReport) {
