@@ -142,3 +142,29 @@ func TestConflictHunks(t *testing.T) {
 		t.Error("an answer without the marker lines was taken")
 	}
 }
+
+// A file git does not merge line by line is left in the worktree as one side alone: that is no merge.
+func TestConflictWithoutMarkersIsLeft(t *testing.T) {
+	c, p, h := finishFixture(t)
+	h.judge, p.Finish = true, nil
+	commitTo(t, h.seed, "dev", ".gitattributes", "a.txt -merge\n")
+	tk := finishedTask(t, c, p, "task_aaaaaa", "a.txt")
+	commitTo(t, h.seed, "dev", "a.txt", "theirs\n")
+	c.exportRound(tk, p)
+	waitEvent(t, tk, "git does not merge a.txt line by line")
+}
+
+// A server that goes on saying "conflict" where there is nothing to take in is not taken for "no checks".
+func TestUnconfirmedConflictIsSaid(t *testing.T) {
+	c, p, h := finishFixture(t)
+	none := ciNoChecks
+	ciNoChecks = 40 * time.Millisecond
+	t.Cleanup(func() { ciNoChecks = none })
+	p.Finish, h.claim, h.running = nil, true, false
+	tk := finishedTask(t, c, p, "task_aaaaaa", "a.txt")
+	c.exportRound(tk, p)
+	waitEvent(t, tk, "the server says so, but Outpost could not fetch a newer dev")
+	if strings.Contains(taskEvents(tk), "has no checks") || strings.Contains(taskEvents(tk), "passed") {
+		t.Error(taskEvents(tk))
+	}
+}

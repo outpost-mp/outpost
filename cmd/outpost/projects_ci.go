@@ -482,6 +482,7 @@ func (c *Controller) watchCIFrom(t *Task, p *Project, sha string, round int, sta
 	}
 	announced, held, passed, clashHeld := false, false, false, false
 	var fin finisher
+	var doubt time.Time // since when it is not clear whether the pull request conflicts
 	// stay says why there is nothing to merge by itself after a result that is not green.
 	stay := func(why string) {
 		if c.finishes(t, p) {
@@ -514,7 +515,7 @@ func (c *Controller) watchCIFrom(t *Task, p *Project, sha string, round int, sta
 			merge, _ = c.conflictState(ctx, h, p, t, sha)
 			cancel()
 		}
-		if err != nil || res.None || res.Pending || len(res.Failed)+len(res.Ended) > 0 || res.Unread != "" || merge != mergeFine {
+		if err != nil || res.None || res.Pending || len(res.Failed)+len(res.Ended) > 0 || res.Unread != "" || merge == mergeConflict {
 			fin.greens = 0
 		}
 		if merge == mergeConflict {
@@ -529,10 +530,22 @@ func (c *Controller) watchCIFrom(t *Task, p *Project, sha string, round int, sta
 			time.Sleep(ciPoll)
 			continue
 		}
-		// Not finished while the server may still find a conflict, for as long as that is likely.
-		if merge == mergeUnknown && err == nil && !res.Pending && len(res.Failed)+len(res.Ended) == 0 && time.Since(start) < 2*ciNoChecks {
-			time.Sleep(ciPoll)
-			continue
+		// Not finished while the server may still find a conflict, or says there is one that cannot be confirmed yet.
+		if merge == mergeFine {
+			doubt = time.Time{}
+		} else if err == nil && !res.Pending && len(res.Failed)+len(res.Ended) == 0 {
+			if doubt.IsZero() {
+				doubt = time.Now()
+			}
+			if time.Since(doubt) < 2*ciNoChecks {
+				fin.greens = 0
+				time.Sleep(ciPoll)
+				continue
+			}
+			if merge == mergeClaimed {
+				c.conflictStop(t, round, sha, "the server says so, but Outpost could not fetch a newer "+t.GitBase+" to take in")
+				return
+			}
 		}
 		switch {
 		case errors.Is(err, errNoHost):

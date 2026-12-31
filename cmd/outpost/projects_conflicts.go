@@ -35,6 +35,7 @@ type mergeState int
 const (
 	mergeFine     mergeState = iota // it can be merged, or nothing says otherwise
 	mergeUnknown                    // the server has not worked it out, or did not answer
+	mergeClaimed                    // the server says it conflicts, but the base has nothing new here, or could not be fetched
 	mergeConflict                   // it conflicts with the base branch, which has commits the branch lacks
 )
 
@@ -64,11 +65,11 @@ func (c *Controller) conflictState(ctx context.Context, h codeHost, p *Project, 
 	// The server may still be saying what was true before the last push: only a base with something new to take in
 	// counts.
 	if c.newestBase(p, base) == "" {
-		return mergeUnknown, pr
+		return mergeClaimed, pr
 	}
 	out, err := c.taskGit(ctx, p, t, "rev-list", "--count", sha+"..refs/remotes/origin/"+base)
 	if n, _ := strconv.Atoi(strings.TrimSpace(out)); err != nil || n == 0 {
-		return mergeUnknown, pr
+		return mergeClaimed, pr
 	}
 	return mergeConflict, pr
 }
@@ -215,7 +216,6 @@ func (c *Controller) conflictRun(ctx context.Context, t *Task, p *Project, plan 
 	}
 	t.actEnd("ok", said)
 	t.gitNote("info", "%s. Now the tests run.", said)
-	t.touch(names...)
 	c.testAndFix(ctx, t)
 	t.mu.Lock()
 	finished := t.Status == "done"
@@ -235,8 +235,9 @@ func (c *Controller) conflictRun(ctx context.Context, t *Task, p *Project, plan 
 }
 
 type conflictFile struct {
-	path string
-	text string // with the markers; after solveConflicts, solved
+	path   string
+	text   string // with the markers until solved
+	solved bool
 }
 
 // startConflictMerge merges the newest base branch into the task's branch and leaves the conflicting files for
@@ -250,6 +251,14 @@ func (c *Controller) startConflictMerge(ctx context.Context, p *Project, t *Task
 	c.dropMerge(ctx, p, t)
 	if c.halfMerged(p, t) { // a run that was killed while it wrote the solved files
 		_, _ = c.taskGit(ctx, p, t, "reset", "--quiet", "--hard")
+	}
+	// A run that was killed or paused right after it committed its merge: the merge is made again.
+	if first, err := c.taskGit(ctx, p, t, "rev-parse", "--verify", "-q", "HEAD^1"); err == nil && strings.TrimSpace(first) == sha {
+		if _, err := c.taskGit(ctx, p, t, "rev-parse", "--verify", "-q", "HEAD^2"); err == nil {
+			if st, err := c.taskGit(ctx, p, t, "status", "--porcelain"); err == nil && strings.TrimSpace(st) == "" {
+				_, _ = c.taskGit(ctx, p, t, "reset", "--quiet", "--hard", sha)
+			}
+		}
 	}
 	if !c.unchangedSince(ctx, p, t, sha) {
 		return nil, errors.New("the task's files are no longer those of the commit on the pull request")
@@ -310,6 +319,10 @@ func (c *Controller) startConflictMerge(ctx context.Context, p *Project, t *Task
 		if strings.IndexByte(string(b), 0) >= 0 || ignored(path) {
 			return nil, fmt.Errorf("%s is not a file a model may read and write as text", name)
 		}
+		// Without markers (a file .gitattributes keeps git from merging) the text is one side alone, not a merge.
+		if _, err := conflictHunks(strings.Split(string(b), "\n")); err != nil {
+			return nil, fmt.Errorf("git does not merge %s line by line", name)
+		}
 		files = append(files, conflictFile{path: path, text: string(b)})
 	}
 	return files, nil
@@ -325,7 +338,8 @@ func (c *Controller) commitConflictMerge(ctx context.Context, p *Project, t *Tas
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
 	defer cancel()
 	for _, f := range files {
-		if err := t.writeFile(f.path, f.text); err != nil {
+		// Not t.writeFile: it would keep the text with the markers for Undo. The merge is not undone with a round.
+		if err := writeRepoFile(t.repoDir(), f.path, f.text); err != nil {
 			return err
 		}
 		if _, err := c.taskGit(ctx, p, t, "add", "--", ":(literal)"+f.path); err != nil {
@@ -411,6 +425,10 @@ func linesLost(h conflictHunk, got []string) string {
 	if len(b) == 0 {
 		return firstNonEmpty(missing(o), missing(th))
 	}
+	// An answer that is empty, or what was there before both changes, drops both.
+	if len(o) > 0 && len(th) > 0 && (len(g) == 0 || slices.Equal(g, b)) {
+		return firstNonEmpty(missing(o), missing(th), clip(o[0], 200))
+	}
 	if slices.Equal(g, o) && !slices.Equal(th, b) {
 		return missing(th)
 	}
@@ -454,8 +472,8 @@ func (c *Controller) solveConflicts(ctx context.Context, t *Task, plan *Plan, fi
 		f := &files[i]
 		name := clip(oneLine(f.path), 120)
 		lines := strings.Split(f.text, "\n")
-		if !strings.Contains(f.text, "<<<<<<<") {
-			continue // solved already
+		if f.solved {
+			continue
 		}
 		hunks, err := conflictHunks(lines)
 		if err != nil {
@@ -481,7 +499,7 @@ func (c *Controller) solveConflicts(ctx context.Context, t *Task, plan *Plan, fi
 		for n := len(hunks) - 1; n >= 0; n-- {
 			lines = slices.Concat(lines[:hunks[n].from], solved[n], lines[hunks[n].to:])
 		}
-		f.text = strings.Join(lines, "\n")
+		f.text, f.solved = strings.Join(lines, "\n"), true
 	}
 	return nil
 }

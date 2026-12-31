@@ -1015,7 +1015,7 @@ The thread says *Not merged*, with the reason and **Look again**, and you are no
 the server whether the pull request still merges. When it does not, the task takes the newest base branch in, has the planner solve each conflicting place, runs the tests and pushes, and the new commit's checks are watched
 as usual. A commit of a conflicting pull request is never taken as green or as "has no checks". Each time counts as one of the fix attempts after failing checks, and a paid planner's calls count toward the spending caps.
 An answer that drops one side's lines is asked for again; where both sides only added lines and the planner still drops some, Outpost keeps both, one after the other. It gives up, leaves the branch as it was and says why in the
-thread when a file was deleted on one side and changed on the other, is binary, too large or hidden from models, when there are more than 10 such files or 30 places, or when the planner's answer cannot be used.
+thread when a file was deleted on one side and changed on the other, is binary, too large, hidden from models or set not to be merged line by line, when there are more than 10 such files or 30 places, or when the planner's answer cannot be used.
 When the watch is already over (the checks were green and the base branch moved on later), **Review it** solves the conflict first and then reviews.
 
 **After the merge** the task watches the checks of the base branch. When one fails there that did not fail before the merge, Outpost has it run once more, in case

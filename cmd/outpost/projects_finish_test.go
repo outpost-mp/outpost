@@ -38,6 +38,7 @@ type finishHub struct {
 	merges   []map[string]string
 	pulls    []*hubPull
 	asked    []string // POSTs other than those
+	claim    bool     // say that every pull request conflicts, whatever git says
 	// mergeChecks are what the check says on the commits the next merges make; green after those.
 	mergeChecks []string
 	// say answers the model calls; nil: a review that finds nothing, and no fix.
@@ -143,7 +144,7 @@ func (h *finishHub) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		answer := map[string]any{"number": n, "state": state, "merged": pr.merged, "merge_commit_sha": pr.mergeSHA, "mergeable_state": firstNonEmpty(h.state, "clean"),
 			"head": map[string]any{"ref": pr.head, "sha": sha, "repo": map[string]any{"full_name": "o/r"}}, "base": map[string]any{"ref": pr.base}}
-		if h.judge && !pr.merged && h.conflicts(pr) {
+		if !pr.merged && (h.claim || h.judge && h.conflicts(pr)) {
 			answer["mergeable"], answer["mergeable_state"] = false, "dirty"
 		}
 		b, _ := json.Marshal(answer)
