@@ -32,6 +32,9 @@ func TestAskAgainForWorkLeftInTheChat(t *testing.T) {
 		"go ahead with nothing planned":  {[]ChatMsg{u("Merge PR 12"), a("Sure?"), u("Go ahead")}, "Squash it?", goAheadAgain, ""},
 		"go ahead, done by a tool":       {[]ChatMsg{u("Merge PR 12"), a("Sure?"), u("Go ahead")}, "Merged.", "", ""},
 		"don't go ahead":                 {[]ChatMsg{u(planCLI), a("JSON or CSV?"), u("JSON, but don't go ahead yet")}, "Colors?", "", ""},
+		"asks whether it was built":      {[]ChatMsg{u(planCLI), a(prose), u("Did you build it?")}, "No, shall I?", "", ""},
+		"go ahead with something else":   {[]ChatMsg{u(planCLI), a(prose), u("Should PR 12 be merged?"), a("Want me to merge it?"), u("Go ahead")}, "Squash?", goAheadAgain, ""},
+		"shown the plan that waits":      {[]ChatMsg{u("Show me the plan for the command line")}, prose, "", ""},
 		"plain talk":                     {[]ChatMsg{u("What does stats.py do?")}, "It adds numbers.", "", ""},
 	} {
 		set(main, x.msgs...)
@@ -49,7 +52,7 @@ func TestAskAgainForWorkLeftInTheChat(t *testing.T) {
 	}
 	// What the second one starts: a plan that waits, or the work with what they answered.
 	set(main, u(planCLI))
-	text, _ := c.askAgain(main.ID, prose).own(prose, "")
+	text, _ := c.askAgain(main.ID, prose).own(prose, "no")
 	m := c.projectBlocks(p, main.ID, text, offerScope{project: p}, false)
 	if len(m.Threads) != 1 || !strings.Contains(m.Text, "Add cli.py") {
 		t.Fatalf("%+v", m)
@@ -58,7 +61,7 @@ func TestAskAgainForWorkLeftInTheChat(t *testing.T) {
 		t.Errorf("the plan does not wait: %+v", tk)
 	}
 	set(main, u(planCLI), a("JSON or CSV output?"), u("JSON, and sort the keys. Go ahead."))
-	text, _ = c.askAgain(main.ID, "Colors?").own("Colors?", "")
+	text, _ = c.askAgain(main.ID, "Colors?").own("Colors?", "no")
 	m = c.projectBlocks(p, main.ID, text, offerScope{project: p}, false)
 	if len(m.Threads) != 1 || strings.Contains(m.Text, "Colors?") {
 		t.Fatalf("%+v", m)
@@ -78,7 +81,7 @@ func TestMadeUpApprovalIsCorrected(t *testing.T) {
 	now := time.Now()
 	done.Status, done.Approved = "done", &now
 	said := c.projectBlocks(p, main.ID, "mean was approved by you but not run.", offerScope{project: p}, false).Text
-	if !strings.HasPrefix(said, `**Not approved by you yet:** "mean". Nothing`) || strings.Contains(said, `"median"`) {
+	if !strings.HasPrefix(said, `**Not approved by you yet:** "mean". Such`) || strings.Contains(said, `"median"`) {
 		t.Errorf("%q", said)
 	}
 	if s := c.projectBlocks(p, main.ID, "mean waits for you.", offerScope{project: p}, false).Text; s != "mean waits for you." {

@@ -29,6 +29,8 @@ const (
 var (
 	// planWorkRe: a sentence that orders a plan of some work, by its verb.
 	planWorkRe = regexp.MustCompile(`(?i)^(?:(?:please|pls|now|then|next|also|first|ok(?:ay)?|(?:can|could|would|will) you|i(?:['’]d| would) like you to|i (?:want|need) you to|let['’]?s)[\s,:]+)*(?:plan (?:how|the|a|an|my|our|adding|changing|out)\b|(?:make|write|draft|create|prepare|give me|show me) (?:me )?(?:(?:a|an|the|short|quick|detailed|rough|implementation) )*plan\b)`)
+	// shownPlanRe: a plan that is there already.
+	shownPlanRe = regexp.MustCompile(`(?i)\b(?:give|show) me (?:the|your)\b`)
 	// goNowRe: they want the work itself, now.
 	goNowRe    = regexp.MustCompile(`(?i)\bgo ahead\b|\bstart (?:now|building|working|it)\b|\b(?:build|implement) (?:it|that|this)\b`)
 	holdBackRe = regexp.MustCompile(`(?i)\b(?:not|don['’]?t|never|before|until|unless|once|if)\b`)
@@ -58,17 +60,17 @@ func (c *Controller) askAgain(chatID, text string) *nextAsk {
 		return nil
 	}
 	switch {
-	case goNowRe.MatchString(owner) && !holdBackRe.MatchString(owner) && !asksForPlan(owner) && asksBack(text) && askFirst(owner) == "":
-		return &nextAsk{goAheadAgain, func(text, _ string) (string, string) {
+	case saysGo(owner) && !asksForPlan(owner) && asksBack(text) && askFirst(owner) == "":
+		return &nextAsk{goAheadAgain, func(text, again string) (string, string) {
 			asked := c.unstartedPlanAsk(chatID)
-			if asked == "" {
+			if asked == "" || again == "" { // nobody could be asked again
 				return text, ""
 			}
 			return startBlock(asked), goAheadNote // its question goes: the planner asks what it has to know
 		}}
 	case asksForPlan(owner) && ordersPlan(owner) && !asksBack(text) && !unreadBlock(text):
-		return &nextAsk{planTaskAgain, func(text, _ string) (string, string) {
-			if !plainOrder(owner, planWorkRe) {
+		return &nextAsk{planTaskAgain, func(text, again string) (string, string) {
+			if again == "" || !plainOrder(owner, planWorkRe) {
 				return text, ""
 			}
 			return strings.TrimSpace(text) + "\n\n" + startBlock("Plan only\n"+strings.TrimSpace(owner)), planTaskNote
@@ -79,11 +81,20 @@ func (c *Controller) askAgain(chatID, text string) *nextAsk {
 
 func startBlock(s string) string { return "[start task]\n" + s + "\n[/start task]" }
 
-func ordersPlan(s string) bool { return slices.ContainsFunc(saidSentences(s), planWorkRe.MatchString) }
+func ordersPlan(s string) bool {
+	return slices.ContainsFunc(saidSentences(s), func(x string) bool { return planWorkRe.MatchString(x) && !shownPlanRe.MatchString(x) })
+}
+
+// saysGo reports whether the owner wants the work itself now. "Did you build it?" is a question.
+func saysGo(s string) bool {
+	return !holdBackRe.MatchString(s) && slices.ContainsFunc(saidSentences(s), func(x string) bool {
+		return goNowRe.MatchString(x) && (!strings.HasSuffix(x, "?") || liftAskRe.MatchString(x))
+	})
+}
 
 // unstartedPlanAsk is the request for the planner after "Go ahead": the plan the owner had asked for in the project chat,
 // for which nothing was started since, with what they said after it and the question each of those followed. "" without
-// one that can be understood by itself.
+// one that can be understood by itself, or when they talked about something else in between.
 func (c *Controller) unstartedPlanAsk(chatID string) string {
 	ch := c.getChat(chatID)
 	if ch == nil {
@@ -93,6 +104,8 @@ func (c *Controller) unstartedPlanAsk(chatID string) string {
 	msgs := slices.Clone(ch.Messages)
 	ch.mu.Unlock()
 	var later []string
+	newest := ""                  // the answer that the last message followed
+	answers, goes := false, false // the message after this one: it answers a question, it says to go ahead
 	for i, m := range slices.Backward(msgs) {
 		if len(m.Tasks)+len(m.Threads) > 0 || m.Outside || m.Auto != "" || m.Status != nil {
 			return "" // something was started, or came in between: what "go ahead" is for is not sure
@@ -105,14 +118,22 @@ func (c *Controller) unstartedPlanAsk(chatID string) string {
 			return ""
 		}
 		if ordersPlan(text) {
-			if !plainOrder(text, planWorkRe) || len(later) == 0 {
+			// With more talk in between, the last question must be about this plan too.
+			if len(later) == 0 || !answers && !goes || !plainOrder(text, planWorkRe) || len(later) > 1 && !sharesWork(workWords(text), workWords(newest)) {
 				return ""
 			}
 			slices.Reverse(later)
 			return "The owner asked for this plan:\n" + text + "\n\nThen they said to do the work:\n" + strings.Join(later, "\n")
 		}
+		if len(later) > 0 && !answers {
+			return "" // they began to talk about something else
+		}
 		line := "- " + oneLine(text)
-		if i > 0 && msgs[i-1].Role == "assistant" && asksBack(msgs[i-1].Text) {
+		if len(later) == 0 && i > 0 {
+			newest = msgs[i-1].Text
+		}
+		answers, goes = i > 0 && msgs[i-1].Role == "assistant" && asksBack(msgs[i-1].Text), saysGo(text)
+		if answers {
 			line += fmt.Sprintf(" (after they were asked: %s)", oneLine(questionText(msgs[i-1])))
 		}
 		if later = append(later, clip(line, 1000)); len(later) > 4 {
@@ -150,14 +171,14 @@ func (c *Controller) notApprovedNote(p *Project, uid, text string) string {
 	case more > 0:
 		names = append(names, fmt.Sprintf("%d more", more))
 	}
-	return "**Not approved by you yet:** " + strings.Join(names, ", ") + ". Nothing of it is built before you approve it."
+	return "**Not approved by you yet:** " + strings.Join(names, ", ") + ". Such a plan is not built before you approve it."
 }
 
 // approvalFactLocked tells the model who approved a task's plan. t.mu is held.
 func (t *Task) approvalFactLocked() string {
 	switch {
 	case t.Status == "awaiting_approval":
-		return ", its plan is NOT approved and nothing of it is built"
+		return ", the plan that waits is NOT approved and not built"
 	case t.Approved != nil && t.SelfStarted == t.Round:
 		return ", started by itself, the owner approved no plan"
 	}

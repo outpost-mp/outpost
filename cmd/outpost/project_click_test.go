@@ -178,7 +178,9 @@ func TestOnlyTheModelSaysPlanFirst(t *testing.T) {
 		"Add median() to stats.py with tests": false, "Now add mean() and mode() to stats.py.": false, "Fix the typo in the README": false,
 		"Add median(), but show me how first": true, "Let me see what you would change in stats.py": true, "What would the change to stats.py look like?": true,
 		"Werk das bitte aus, aber noch nichts umsetzen": true, "Voeg median toe aan stats.py, maar bouw nog niets": true, "Ajoute median, mais ne code rien": true,
-		"Añade median a stats.py": true, "median を追加して": true, "Update de README": true, "Prepare a proposal for stats.py": true,
+		"Añade median a stats.py": true, "median を追加して": true, "Update de README": true,
+		"Add median() to stats.py and run it by me": true, "Walk me through the changes to stats.py": true, "Give a preview of the change to stats.py": true,
+		"Voeg add() toe aan stats.py, toon vooraf de wijziging": true, "Add median() to stats.py. Which files does that change?": true, "Prepare a proposal for stats.py": true,
 	} {
 		if got := mayWantPlan(text); got != may {
 			t.Errorf("%q: %v", text, got)

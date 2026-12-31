@@ -94,15 +94,18 @@ func (c *Controller) ownerAsksPlan(chatID string) bool {
 
 var (
 	// maybePlanRe: words that may ask for a plan or for waiting. Wide on purpose: a mark counts beside any of them.
-	maybePlanRe    = regexp.MustCompile(`(?i)plan|\b(?:propos\w*|outlin\w*|draft\w*|design\w*|sketch\w*|approach\w*|suggest\w*|ideas?|steps?|options?|strateg\w*|roadmap|yet|first|before|until|till|unless|later|wait\w*|hold|pause|only|just|approv\w*|confirm\w*|review\w*|agree\w*|permission|consent|sign[- ]?off|ok|okay|go-ahead|ask|discuss\w*|think|thoughts?|consider\w*|would|could|how|show me|tell me|explain\w*|describe\w*|let me|let['’]?s see|i want to see|check with|do not|don['’]?t|not|never|without|no)\b`)
-	plainEnglishRe = regexp.MustCompile(`(?i)\b(?:the|and|with|to|from|that|this|should|which|please|too|add|build|write|make|change|remove|rename|create|delete|move)\b`)
+	maybePlanRe    = regexp.MustCompile(`(?i)plan|\b(?:propos\w*|outlin\w*|draft\w*|design\w*|sketch\w*|approach\w*|suggest\w*|ideas?|steps?|options?|strateg\w*|roadmap|yet|first|before|until|till|unless|later|wait\w*|hold|pause|only|just|approv\w*|confirm\w*|review\w*|agree\w*|permission|consent|sign[- ]?off|ok|okay|go-ahead|ask|discuss\w*|think|thoughts?|consider\w*|would|could|how|show me|tell me|explain\w*|describe\w*|let me|let['’]?s see|i want to see|check with|do not|don['’]?t|not|never|without|no|preview\w*|walk|look|prior|will|what|which|see|me)\b|\?`)
+	plainEnglishRe = regexp.MustCompile(`(?i)\b(?:the|and|with|to|from|that|this|should|too)\b`)
+	// codeWordRe: names in code and files, which are no words of the owner's language.
+	codeWordRe = regexp.MustCompile(`\S*(?:[()_/\\]|\w\.\w)\S*|` + "`[^`]*`")
 	// otherTongueRe: small words of other languages in plain letters, most of them for "not", "yet", "first" and "but".
-	otherTongueRe = regexp.MustCompile(`(?i)\b(?:nicht|noch|erst|zuerst|aber|bitte|und|der|die|das|nur|nog|niet|niets|geen|eerst|maar|het|een|de|en|ne|pas|encore|avant|mais|le|la|les|et|un|une|el|los|las|y|pero|todavia|aun|primero|antes|sin|solo|nao|ainda|mas|sem|primeiro|non|ancora|prima|ma|il|di|senza|ikke|endnu|enda|inte|bara|kun|forst|og|och|men|ei|viela|nie|jeszcze|najpierw|ale|jangan|dulu|belum|chua|dung|henuz|once|ama|nu|inca)\b`)
+	otherTongueRe = regexp.MustCompile(`(?i)\b(?:nicht|noch|aan|toe|wat|toon|zeig|zeige|mir|mig|meg|mij|vis|visa|muestrame|montre|mostra|erst|zuerst|aber|bitte|und|der|die|das|nur|nog|niet|niets|geen|eerst|maar|het|een|de|en|ne|pas|encore|avant|mais|le|la|les|et|un|une|el|los|las|y|pero|todavia|aun|primero|antes|sin|solo|nao|ainda|mas|sem|primeiro|non|ancora|prima|ma|il|di|senza|ikke|endnu|enda|inte|bara|kun|forst|og|och|men|ei|viela|nie|jeszcze|najpierw|ale|jangan|dulu|belum|chua|dung|henuz|once|ama|nu|inca)\b`)
 )
 
 // mayWantPlan reports whether text may ask for a plan, or to wait, in words that asksForPlan does not know.
 func mayWantPlan(text string) bool {
 	text = knownFenceRe.ReplaceAllString(text, "\n")
+	text = codeWordRe.ReplaceAllString(text, " ")
 	other := strings.ContainsFunc(text, func(r rune) bool { return r > unicode.MaxASCII && unicode.IsLetter(r) })
 	return other || maybePlanRe.MatchString(text) || otherTongueRe.MatchString(text) || !plainEnglishRe.MatchString(text)
 }
