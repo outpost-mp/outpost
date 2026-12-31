@@ -703,9 +703,18 @@ class Library:
             if hb.get("llama_error"):
                 raise Failed("llama.cpp stopped: " + hb["llama_error"][:300])
             if hb.get("loaded_model") == name and hb.get("inference_ready"):
-                return
+                break
             time.sleep(POLL)
-        raise Failed("loaded, but not ready to answer within 5 minutes")
+        else:
+            raise Failed("loaded, but not ready to answer within 5 minutes")
+        # Outpost measures a newly loaded model's speed by itself, which on a slow node takes longer than a chat waits for a free one.
+        time.sleep(POLL * 4)
+        end = time.time() + 1800
+        while time.time() < end:
+            n = next((x for x in self.ok("GET", "/api/state").get("nodes") or [] if x["id"] == node["id"]), {})
+            if not (n.get("benching") or n.get("running_jobs") or (n.get("heartbeat") or {}).get("inference_busy")):
+                return
+            time.sleep(POLL * 2)
 
     def put_back(self, node, name, had, prefs, was_there, helper=False):
         import lab_bench

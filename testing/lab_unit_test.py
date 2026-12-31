@@ -1350,6 +1350,21 @@ class ModelLibrary(unittest.TestCase):
             with self.assertRaisesRegex(model_library.Failed, "within 30 minutes"):
                 lib.ask("m", "q")
 
+    def test_waits_for_the_speed_test(self):
+        """A node that still measures the new model's speed would refuse the first question."""
+        busy = [{"benching": True}, {"heartbeat": {"inference_busy": 1}}, {}]
+        looks = []
+
+        def call(method, path, body=None, timeout=30):
+            now = dict(busy[min(max(len(looks) - 1, 0), 2)])
+            looks.append(1)
+            hb = {"loaded_model": "m", "inference_ready": True, **now.pop("heartbeat", {})}
+            return 200, {"nodes": [{"id": "a", "heartbeat": hb, **now}]}
+        lib = model_library.Library(types.SimpleNamespace(call=call), [], os.path.join(tempfile.mkdtemp(), "r.json"))
+        with unittest.mock.patch.object(time, "sleep"):
+            lib.wait_ready({"id": "a"}, "m")
+        self.assertEqual(len(looks), 4)
+
     def test_unload_that_answers_late(self):
         """Only a node that did not get its own model back counts as a failure, which ends the run."""
         for works in (True, False):
