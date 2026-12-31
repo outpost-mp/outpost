@@ -127,7 +127,13 @@ async def menu_edit_like_button(pg, chat, pid):  # W1-6
     msgs = [{"id": "u1", "role": "user", "text": "started a thread", "threads": ["t1"]}, {"id": "a1", "role": "assistant", "text": "ok"}]
     await saved_chat(pg, chat, msgs)
     assert await pg.locator("#chat-msgs [data-edit=u1]").count() == 0, "setup: the button under the message is there"
-    await pg.locator("#chat-msgs .bubble[data-mid=u1]").click(button="right", position={"x": 5, "y": 5})
+    try: await pg.locator("#chat-msgs .bubble[data-mid=u1]").click(button="right", position={"x": 5, "y": 5})
+    except Exception as e:
+        print("WHY", str(e)[-1500:])
+        for _ in range(3):
+            print("BOX", await pg.evaluate("() => { const b = document.querySelector('#chat-msgs .bubble[data-mid=u1]'); const r = b && b.getBoundingClientRect(); return [location.hash, page, r && [r.x, r.y, r.width, r.height], b && getComputedStyle(b).visibility, b && b.closest('.hidden') && b.closest('.hidden').id, document.querySelector('#chat-msgs').innerHTML.slice(0, 400)] }"))
+            await pg.wait_for_timeout(700)
+        raise
     await pg.wait_for_selector("#chat-ctx")
     assert await pg.locator("#chat-ctx [data-ctx-edit]").count() == 0, "the menu offers Edit and resend for a started message"
     await pg.keyboard.press("Escape")

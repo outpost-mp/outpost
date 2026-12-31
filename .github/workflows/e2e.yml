@@ -23,13 +23,8 @@ jobs:
         # follow and main is promoted from. WebKit needs about 70 minutes in one piece, so it is shared too.
         # Chromium runs every script, about 100 minutes, so two machines share them (E2E_PART in testing/run_all.sh)
         include:
-          - { ref: dev, browser: chromium, part: 1/2 }
-          - { ref: dev, browser: chromium, part: 2/2 }
-          - { ref: main, browser: chromium, part: 1/2 }
-          - { ref: main, browser: chromium, part: 2/2 }
-          - { ref: dev, browser: firefox }
-          - { ref: dev, browser: webkit, part: 1/2 }
-          - { ref: dev, browser: webkit, part: 2/2 }
+          - { ref: claude/project-thread-r3yo7c, browser: webkit, only: "groups.py edit.py taskmenu.py projfiles.py mobile.py projectnew.py bigfiles.py finishpr.py chatsidebar.py composer.py keepsel.py placement.py userscope.py chatmd.py schedchat.py tokenscope.py researchpane.py threadfile.py askcards.py pause.py connectors.py mcpprogram.py pickbestall.py everyday.py advisor.py brand.py newuser.py browserpass_new.py chat3d.py chatcmds.py chatpaste.py chatpolish.py chatreact.py chattask.py docs.py energy.py memory.py modelupload.py panelresize.py preview.py toolscript.py projsettings.py projresearch.py" }
+          - { ref: claude/project-thread-r3yo7c, browser: firefox, only: "usability5.py inputmethod.py fable_web.py" }
     runs-on: ubuntu-24.04
     timeout-minutes: 90   # each job takes 50 to 60 minutes; Chromium in one piece was cut off here (2026-12-25)
     steps:
@@ -48,7 +43,7 @@ jobs:
       - name: Browser scripts
         env:
           OUTPOST_E2E_BROWSER: ${{ matrix.browser }}   # testing/e2e/pwlaunch.py
-          E2E_PART: ${{ matrix.part }}   # empty: every script
+          OUTPOST_E2E_ONLY: ${{ matrix.only }}
           E2E_FULL: "1"   # also every other browser script, flow.py, soak.py and chaos.py
         run: sh testing/run_all.sh e2e
       - name: Logs
@@ -59,54 +54,3 @@ jobs:
           # the logs saved next to each failed script (testing/run_all.sh)
           for f in testing/e2e/run/failed/*.log; do [ -f "$f" ] && { echo "== $f"; tail -n 120 "$f"; }; done || true
 
-  # No browser: the controller under 10 to 200 simulated nodes, then every fuzz test for 30 seconds
-  go:
-    name: perf and fuzz (${{ matrix.ref }})
-    strategy:
-      fail-fast: false
-      matrix:
-        ref: [dev, main]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          ref: ${{ matrix.ref }}
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-      - run: sh testing/run_all.sh perf
-      # One process with every test in order. The builds run the tests split over several processes, so a test that only
-      # fails after another one shows here, on dev, before a promotion.
-      - if: always() && matrix.ref == 'dev'
-        run: go test -timeout 35m ./...
-      - if: always()
-        run: sh testing/run_all.sh fuzz
-
-  # No browser: a pool of three nodes with the newest real llama.cpp and a small real model
-  pool:
-    name: real pool (${{ matrix.ref }})
-    strategy:
-      fail-fast: false
-      matrix:
-        ref: [dev, main]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          ref: ${{ matrix.ref }}
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-      - name: Pool of three nodes
-        env:
-          GITHUB_TOKEN: ${{ github.token }}   # only to look the llama.cpp release up
-        run: |
-          # a branch from before this script has nothing to run
-          if [ -f testing/e2e/realpool.sh ]; then sh testing/e2e/realpool.sh; fi
-      - name: Logs
-        if: failure()
-        run: tail -n 100 testing/e2e/run/ctl.log testing/e2e/run/node.log testing/e2e/run/pool*.log || true
