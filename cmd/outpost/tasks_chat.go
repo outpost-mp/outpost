@@ -505,7 +505,7 @@ func (c *Controller) startFollowUpMsg(t *Task, m TaskMessage, note string) {
 	t.Looked = false
 	t.BuildStatus, t.BuildOutput = "", ""
 	t.Declined = false
-	t.FixFor, t.BaseWatch, t.CIBack, t.ReviewOnly = "", nil, nil, false
+	t.FixFor, t.BaseWatch, t.CIBack = "", nil, nil
 	t.addMsgLocked(m)
 	if note != "" {
 		t.addMsgLocked(TaskMessage{Role: "event", Kind: "event", Text: note})

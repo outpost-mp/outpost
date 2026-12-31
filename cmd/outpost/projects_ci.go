@@ -453,10 +453,13 @@ func (c *Controller) watchCIFrom(t *Task, p *Project, sha string, round int, sta
 		if r := recover(); r != nil {
 			defer crashAfterCleanup("the watch on a task's checks", r)()
 		}
-		c.waitToReview(t, p, sha, round)
+		waited := c.waitToReview(t, p, sha, round)
 		if ciWatching.CompareAndDelete(t.ID, sha) {
 			dropCIWatch(t, sha)
 			c.reviewNext(t, p, sha, round)
+			if waited && c.finishes(t, p) { // the owner chose the merge instead, and took this for a watch that still looks
+				c.rewatchCI(t, p, sha, round, 0)
+			}
 		}
 	}()
 	note := func(level, f string, a ...any) {
@@ -744,6 +747,15 @@ func (c *Controller) ciFixRun(ctx context.Context, t *Task, p *Project, sha stri
 	if c.holdForProject(t) {
 		return
 	}
+	goesOn := false // the checks are watched again
+	defer func() {
+		if r := recover(); r != nil {
+			defer crashAfterCleanup("a fix after failing checks", r)()
+		}
+		if !goesOn && ctx.Err() == nil && t.idle() {
+			c.reviewStopped(t, round, "its checks failed, and the fix for them was not pushed")
+		}
+	}()
 	finish := func() { t.endCIRun(round) }
 	done := func(msg string) {
 		finish()
@@ -828,6 +840,7 @@ func (c *Controller) ciFixRun(ctx context.Context, t *Task, p *Project, sha stri
 			if err == nil {
 				t.ciRemember("attempt %d changed nothing and the checks were run again. If you read this, they failed again, so the cause is real: change the file that has it", attempt+1)
 				done("CI fix: the planner proposed no change, so the failed checks are running again.")
+				goesOn = true
 				c.rewatchCI(t, p, sha, round, ciPoll)
 				return
 			}
@@ -839,6 +852,7 @@ func (c *Controller) ciFixRun(ctx context.Context, t *Task, p *Project, sha stri
 			return
 		}
 		if c.holdForProject(t) {
+			goesOn = true // after the pause
 			return
 		}
 		attempt++
@@ -865,6 +879,7 @@ func (c *Controller) ciFixRun(ctx context.Context, t *Task, p *Project, sha stri
 	t.mu.Unlock()
 	if finished && ctx.Err() == nil {
 		if c.exportRound(t, p) { // commits and pushes, which starts a new watch
+			goesOn = true
 			return
 		}
 		msg := "CI fix: nothing new was pushed, so the checks will not run again by themselves."

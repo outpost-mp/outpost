@@ -347,7 +347,7 @@ function msgItem(t, m, liveQuestions, livePlan) {
     const kept = t.finish_off || t.finish_stopped, act = kept ? (t.status === 'done' ? 'on' : '') : 'off';
     if (act) return { key, cls: 'event-row', html: `<span>${esc(m.text)}</span><div class="event-acts"><button class="small" data-act="task-finish-${act}">${kept ? (t.finish_off && !t.base_watch ? 'Merge it when green' : 'Look again') : 'Leave it to me'}</button></div>` };
   }
-  if (/^Pull request: https?:/.test(m.text || '') && t.pr && !t.merged_sha && t.status === 'done' && !m.superseded && !t.review_only) {
+  if (/^Pull request: https?:/.test(m.text || '') && t.pr && !t.merged_sha && t.status === 'done' && !m.superseded && t.review_only !== t.round) {
     const merges = (projectById(t.project_id) || {}).finish_pulls, said = (t.messages || []).some((x) => x.finish);
     const acts = (merges && !said ? '<button class="small" data-act="task-finish-on">Merge it when green</button>' : '') // opened before merging by itself was turned on
       + (t.git_branch && !(merges && said && !t.finish_off && !t.finish_stopped) ? '<button class="small" data-act="task-review" title="Outpost reads the pull request and fixes what it finds. It never merges it.">Review it</button>' : '');

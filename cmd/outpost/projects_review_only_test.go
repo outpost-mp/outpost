@@ -2,6 +2,7 @@ package main
 
 import (
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -151,4 +152,60 @@ func TestReviewOnlyWaitsForTheWatch(t *testing.T) {
 	if merged, _ := h.count(); merged != 0 || reads.Load() != 1 {
 		t.Errorf("%d merged, %d readings", merged, reads.Load())
 	}
+}
+
+// Every way out says so and leaves nothing behind that starts a review later: a fix after failing checks that is
+// not made, and a new request. When the owner chooses the merge during a pause, the merge comes.
+func TestReviewOnlyEnds(t *testing.T) {
+	start := func(t *testing.T) (*Controller, *Project, *finishHub, *Task, string) {
+		c, p, h := finishFixture(t)
+		a := finishedTask(t, c, p, "task_aaaaaa", "a.txt")
+		a.FinishOff = true
+		c.exportRound(a, p)
+		waitEvent(t, a, "CI: the checks on")
+		sha := gitT(t, h.bare, "rev-parse", a.GitBranch)
+		h.set(func() { h.checks[sha] = "" })
+		c.rewatchCI(a, p, sha, a.Round, 0)
+		waitFor(t, func() bool { _, on := ciWatching.Load(a.ID); return on })
+		if w := askReview(c, a.ID); w.Code != 200 {
+			t.Fatal(w.Code, w.Body)
+		}
+		return c, p, h, a, sha
+	}
+	t.Run("the checks are not fixed", func(t *testing.T) {
+		_, _, h, a, sha := start(t)
+		writeAt(t, filepath.Join(a.repoDir(), "a.txt"), "by hand\n") // no longer what was checked, so it is not fixed
+		h.set(func() { h.checks[sha] = "failure" })
+		waitEvent(t, a, "The review of the pull request stopped: its checks failed")
+		a.waitStopped()
+		if a.reviewOnly() || !a.idle() {
+			t.Errorf("%s\n%s", a.Status, taskEvents(a))
+		}
+	})
+	t.Run("a new round", func(t *testing.T) {
+		_, _, _, a, _ := start(t)
+		a.mu.Lock()
+		a.Round++
+		a.mu.Unlock()
+		if a.reviewOnly() {
+			t.Error("the review goes on in the next round")
+		}
+		waitWatchEnds(t, a)
+	})
+	t.Run("the merge instead, during a pause", func(t *testing.T) {
+		_, p, h, a, sha := start(t)
+		p.paused.Store(true)
+		h.set(func() { h.checks = map[string]string{} })
+		waitFor(t, func() bool { return strings.Count(taskEvents(a), "passed.") == 2 })
+		time.Sleep(20 * time.Millisecond) // it now waits for the end of the pause
+		a.mu.Lock()
+		a.FinishOff, a.ReviewOnly = false, 0 // as handleTaskFinish does
+		a.mu.Unlock()
+		time.Sleep(20 * time.Millisecond)
+		p.paused.Store(false)
+		waitEvent(t, a, "The checks on dev passed after pull request #1")
+		if merged, _ := h.count(); merged != 1 {
+			t.Errorf("%s: %d merged", sha, merged)
+		}
+	})
 }

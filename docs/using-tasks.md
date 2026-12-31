@@ -992,8 +992,8 @@ Bringing the branch up to date does not start a new review. With a paid planner,
 
 <a id="review-it"></a>**Review it, without a merge.** A finished task's pull request also has **Review it** beside its address, whether merging by itself is on or off. The task then does the same review and the
 same rounds of fixes on its own branch, and stops there: it never merges, even when merging is turned on meanwhile. It starts at once, or when the checks that are still running are through; it does not
-need green checks. Each click reads the whole change again. The thread ends with *found nothing to fix. It is not merged* or with the reason why the review stopped. Anyone who may work on the task can use it, also a
-script with an API token: `POST /api/tasks/{id}/review`. While Outpost is already on its way to merge the pull request, the button is not there, because it reviews it anyway; **Leave it to me** brings it back.
+need green checks. Each click reads the whole change again. The thread ends with *found nothing to fix. It is not merged* or with the reason why the review stopped. It is for tasks of the project's owner, whose git token pushes the fixes, and works from a
+script with an API token too: `POST /api/tasks/{id}/review`. While Outpost is already on its way to merge the pull request, the button is not there, because it reviews it anyway; **Leave it to me** brings it back.
 
 The thread says *Not merged*, with the reason and **Look again**, and you are notified, when
 - the review could not be used, still finds a fault after 3 rounds, or the fix for one changed nothing;

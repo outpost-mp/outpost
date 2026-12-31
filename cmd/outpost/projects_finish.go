@@ -120,7 +120,7 @@ func (c *Controller) handleTaskFinish(w http.ResponseWriter, r *http.Request) {
 	if !req.On {
 		t.mu.Lock()
 		was := t.FinishOff
-		t.FinishOff, t.FinishStopped, t.ReviewOnly = true, "", false
+		t.FinishOff, t.FinishStopped, t.ReviewOnly = true, "", 0
 		t.saveLocked()
 		t.mu.Unlock()
 		if !was {
@@ -169,7 +169,7 @@ func (c *Controller) handleTaskFinish(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	t.mu.Lock()
-	t.FinishOff, t.FinishStopped, t.ReviewOnly = false, "", false
+	t.FinishOff, t.FinishStopped, t.ReviewOnly = false, "", 0
 	if t.SelfReview != nil {
 		t.SelfReview.Fixes = 0
 	}
@@ -207,7 +207,7 @@ func (c *Controller) finishes(t *Task, p *Project) bool {
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return !t.FinishOff && !t.ReviewOnly && t.PR != "" && owns(t.Owner, p.Owner)
+	return !t.FinishOff && !t.reviewOnlyLocked() && t.PR != "" && owns(t.Owner, p.Owner)
 }
 
 // finishSay tells the thread, after a push, that the pull request will be merged by itself: once, and again after Outpost
@@ -235,19 +235,12 @@ func (c *Controller) finishSay(t *Task, p *Project) {
 
 // finishStopped says why Outpost does not merge the pull request, with the button that has it look again.
 func (c *Controller) finishStopped(t *Task, round int, sha, why string) {
+	if c.reviewStopped(t, round, why) {
+		return
+	}
 	t.mu.Lock()
 	if t.Round != round {
 		t.mu.Unlock()
-		return
-	}
-	if t.ReviewOnly {
-		t.ReviewOnly = false
-		t.saveLocked()
-		t.mu.Unlock()
-		msg := "The review of the pull request stopped: " + why + "."
-		t.logf("warn", "%s", msg)
-		t.addMsg(TaskMessage{Role: "event", Kind: "event", Text: msg})
-		c.notifyTask(t, "failed", "Its pull request needs a look. "+msg)
 		return
 	}
 	t.FinishStopped = sha

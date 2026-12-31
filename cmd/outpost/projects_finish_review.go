@@ -820,6 +820,12 @@ func (c *Controller) startReviewHeld(t *Task, p *Project, sha string, round int)
 	t.saveLocked()
 	t.mu.Unlock()
 	c.startTask(t, func(ctx context.Context, t *Task) { c.reviewRun(ctx, t, p, sha, round) })
+	t.mu.Lock()
+	refused := t.Status == "cancelled" // the thread says why
+	t.mu.Unlock()
+	if refused {
+		t.endReviewOnly()
+	}
 	return true
 }
 
@@ -1065,6 +1071,9 @@ func (c *Controller) reviewRun(ctx context.Context, t *Task, p *Project, sha str
 	t.mu.Lock()
 	finished := t.Status == "done"
 	t.mu.Unlock()
+	if !finished && ctx.Err() == nil && t.idle() {
+		c.reviewStopped(t, round, "the task failed after the fix for what it found")
+	}
 	if finished && ctx.Err() == nil && !c.exportRound(t, p) {
 		c.finishStopped(t, round, sha, "what Outpost's own review changed was not pushed")
 	}

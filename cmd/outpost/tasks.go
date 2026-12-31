@@ -183,7 +183,7 @@ type Task struct {
 	// Merging by itself (projects_finish.go).
 	FinishOff       bool          `json:"finish_off,omitempty"`     // the person keeps this pull request
 	FinishStopped   string        `json:"finish_stopped,omitempty"` // the commit Outpost stopped at
-	ReviewOnly      bool          `json:"review_only,omitempty"`    // a person asked for the review alone: never merged while this is set
+	ReviewOnly      int           `json:"review_only,omitempty"`    // the round whose pull request a person has reviewed alone: never merged meanwhile
 	FinishUpdates   int           `json:"finish_updates,omitempty"` // times the base was merged in, in round FinishUpdatesIn
 	FinishUpdatesIn int           `json:"finish_updates_in,omitempty"`
 	MergedSHA       string        `json:"merged_sha,omitempty"` // the head of its pull request when it was merged; "" once a new one begins

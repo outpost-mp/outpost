@@ -1046,6 +1046,7 @@ func (c *Controller) handleCancelTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	t.setStatus("cancelled")
+	t.endReviewOnly()
 	c.askKick.fire()
 	if !t.running() {
 		// Interrupted by a restart, or never started: no run ends that would see to its models (task_loans.go).

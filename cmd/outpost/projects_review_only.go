@@ -8,32 +8,56 @@ import (
 
 // A review that a person asks for, without a merge: the same reading and the same fixes as before a merge by itself
 // (projects_finish_review.go), for a project that does not merge by itself or a pull request a person keeps.
-// Task.ReviewOnly is set from the click to the end of the last round, and while it is set finishes is false.
+// Task.ReviewOnly is set from the click to the end of the last reading, and while it is set finishes is false. It holds
+// the task's round, so it means nothing any more once a person has the task do something else.
 
 func (t *Task) reviewOnly() bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return t.ReviewOnly
+	return t.reviewOnlyLocked()
+}
+
+func (t *Task) reviewOnlyLocked() bool { return t.ReviewOnly != 0 && t.ReviewOnly == t.Round }
+
+// reviewStopped ends a review that a person asked for alone and says why. False: there is none in this round.
+func (c *Controller) reviewStopped(t *Task, round int, why string) bool {
+	t.mu.Lock()
+	if t.Round != round || !t.reviewOnlyLocked() {
+		t.mu.Unlock()
+		return false
+	}
+	t.ReviewOnly = 0
+	t.saveLocked()
+	t.mu.Unlock()
+	msg := "The review of the pull request stopped: " + why + "."
+	t.logf("warn", "%s", msg)
+	t.addMsg(TaskMessage{Role: "event", Kind: "event", Text: msg})
+	c.notifyTask(t, "failed", "Its pull request needs a look. "+msg)
+	return true
 }
 
 func (t *Task) endReviewOnly() {
 	t.mu.Lock()
-	t.ReviewOnly = false
-	t.saveLocked()
+	if t.ReviewOnly != 0 {
+		t.ReviewOnly = 0
+		t.saveLocked()
+	}
 	t.mu.Unlock()
 }
 
-// waitToReview keeps a watch that is through while a pause holds the review that comes next.
-func (c *Controller) waitToReview(t *Task, p *Project, sha string, round int) {
+// waitToReview keeps a watch that is through while a pause holds the review that comes next, and reports whether it did.
+func (c *Controller) waitToReview(t *Task, p *Project, sha string, round int) (waited bool) {
 	for c.projectPaused(p.ID) {
 		t.mu.Lock()
-		waits := t.ReviewOnly && t.Round == round && !t.deleted
+		waits := t.reviewOnlyLocked() && t.Round == round && !t.deleted
 		t.mu.Unlock()
 		if v, _ := ciWatching.Load(t.ID); !waits || v != sha || !t.idle() {
-			return
+			return waited
 		}
+		waited = true
 		time.Sleep(ciPoll)
 	}
+	return waited
 }
 
 // reviewNext reads the pull request once nothing is left to watch on it, whatever the checks said. After failing ones the
@@ -90,7 +114,7 @@ func (c *Controller) handleTaskReview(w http.ResponseWriter, r *http.Request) {
 		refuse(409, "this task is working again")
 		return
 	}
-	t.ReviewOnly = true
+	t.ReviewOnly = round
 	if t.SelfReview != nil { // everything is read again; what is open stays open until its file changes
 		rv := *t.SelfReview
 		rv.Fixes, rv.Clean, rv.Files = 0, "", nil
