@@ -103,7 +103,12 @@ async def main():
         # What it merged turns main red: a repair, its own pull request, and green in the end.
         with open(E + "github/checks-" + git(REPO, "rev-parse", "main"), "w") as f: f.write("failure")
         await pg.wait_for_selector("text=Repair 1 of 3", timeout=120000); await shot("base-red")
-        await pg.wait_for_selector("text=Pull request #2 is in main. Merged by itself", timeout=240000); await shot("base-repaired")
+        try: await pg.wait_for_selector("text=Pull request #2 is in main. Merged by itself", timeout=240000)
+        except Exception:
+            t = await call("GET", "/api/tasks/" + one)
+            print("TASK", t["status"], t.get("pr"), t.get("merged_sha"), json.dumps([m.get("text", "")[:200] for m in t["messages"][-14:]], indent=1), json.dumps({k: v for k, v in t.items() if "finish" in k or "review" in k or "repair" in k or "base" in k}))
+            raise
+        await shot("base-repaired")
         assert "# repaired" in git(REPO, "show", "main:wordcount/core.py")
         await pg.wait_for_selector("text=The checks on main passed after pull request #2", timeout=150000); await shot("base-green")
         assert not await pg.locator("[data-act^=task-finish]").count()

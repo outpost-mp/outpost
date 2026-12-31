@@ -47,7 +47,8 @@ async def main():
             await pg.goto(home)
             await pg.wait_for_selector("#chat-msgs .rs-lane.rs-working", timeout=60000)
             # (the lanes come with the conversation, its name in the bar with the list of conversations: either may be first)
-            await pg.wait_for_function("() => document.getElementById('chat-title').innerText.includes('How does the Hermes AI agent framework work')")
+            try: await pg.wait_for_function("() => document.getElementById('chat-title').innerText.includes('How does the Hermes AI agent framework work')", timeout=20000)
+            except Exception: print("TITLE", await pg.evaluate("() => { const e = document.getElementById('chat-title'); return [e.innerText, e.textContent, e.getClientRects().length, getComputedStyle(e).textOverflow, chatCur && chatCur.title, location.hash] }")); raise
             assert await pg.locator("#chat-stop:not(.hidden)").count() == 1
             await pg.wait_for_selector("#chat-msgs .rs-lane.rs-done", timeout=60000)
             await pg.screenshot(path=S + "lanes-light.png")
