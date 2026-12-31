@@ -534,6 +534,9 @@ type projectReq struct {
 func (c *Controller) applyProjectReq(p *Project, req projectReq) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if req.MonthlyCapUSD != nil && *req.MonthlyCapUSD < 0 {
+		return errors.New("monthly spending cap cannot be negative")
+	}
 	if n := strings.TrimSpace(req.Name); n != "" {
 		p.Name = n
 	}
@@ -544,9 +547,6 @@ func (c *Controller) applyProjectReq(p *Project, req projectReq) error {
 		p.ClaudeModel = strings.TrimSpace(*req.ClaudeModel)
 	}
 	if req.MonthlyCapUSD != nil {
-		if *req.MonthlyCapUSD < 0 {
-			return errors.New("monthly spending cap cannot be negative")
-		}
 		p.MonthlyCapUSD = *req.MonthlyCapUSD
 	}
 	if req.Review != nil {

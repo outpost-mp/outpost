@@ -275,7 +275,7 @@ async def test_negative_cap(pg):
     await project(pg, "Negative Cap Test")
     await pg.click('[data-act="pj-settings"]')
     await pg.fill('#pj-set-cap', '-1')
-    await pg.click('[data-act="pj-save"]')
+    await pg.click('[data-act="project-save"]')
     await pg.locator('.toast').first.wait_for(state='visible', timeout=3000)
     assert 'cannot be negative' in await pg.locator('.toast').first.inner_text()
 
