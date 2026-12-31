@@ -153,7 +153,8 @@ type Task struct {
 	CompileOnly  bool            `json:"compile_only,omitempty"`  // skipped: only compileCheck ran, and it succeeded
 	TestsNotRun  bool            `json:"tests_not_run,omitempty"` // skipped: there was a command, and nothing could run it
 	TestOutput   string          `json:"test_output,omitempty"`
-	FixNote      string          `json:"fix_note,omitempty"` // what the last fix round said, while the tests still fail: a follow-up is told
+	BeforeNote   string          `json:"before_note,omitempty"` // which tests failed before the task changed anything (tasks_before.go)
+	FixNote      string          `json:"fix_note,omitempty"`    // what the last fix round said, while the tests still fail: a follow-up is told
 	roundSaid    string          // the same of the round that is running
 	testTook     time.Duration   // how long the last test run took; 0 before the first one
 	TestRan      string          `json:"test_ran,omitempty"`     // the command of the last test run and the node it ran on
@@ -268,11 +269,14 @@ type Task struct {
 	FileOpsFor   *time.Time `json:"file_ops_for,omitempty"`
 	FileOpsRound int        `json:"file_ops_round,omitempty"`
 	// Stalled: no sign of life for stallAfter (tasks_stalled.go); memory only.
-	Stalled   bool            `json:"-"`
-	appDown   bool            // the app did not start for its screenshots this round: tried again once the tests pass (testAndFix)
-	thinkCuts map[string]int  // per node: calls whose thinking was thrown away at its limit (nodeCall)
-	toolTried map[string]bool // versions of tools a node was asked to install for this task, and lines logged once (tool_needs.go); mu
-	stallNote time.Time       // time of the stall warning event, so it is not counted as life
+	Stalled          bool            `json:"-"`
+	testedBefore     *beforeRun      // the tests on the unchanged files, while the task runs
+	mayChangeNothing bool            // only old failures are left, so a fix round need not write
+	beforeTold       string          // what the fix rounds are told about it
+	appDown          bool            // the app did not start for its screenshots this round: tried again once the tests pass (testAndFix)
+	thinkCuts        map[string]int  // per node: calls whose thinking was thrown away at its limit (nodeCall)
+	toolTried        map[string]bool // versions of tools a node was asked to install for this task, and lines logged once (tool_needs.go); mu
+	stallNote        time.Time       // time of the stall warning event, so it is not counted as life
 
 	// A task with a branch and files of its own (projects_trees.go). GitBranch and GitBase never change; GitRound is the
 	// last round its files were made or brought up to date for, 0 while there are none. PR is its open pull request.

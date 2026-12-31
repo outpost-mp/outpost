@@ -264,6 +264,7 @@ type savedTry struct {
 	Touched     []string               `json:"touched"`
 	TestOutput  string                 `json:"test_output"`
 	TestRan     string                 `json:"test_ran"`
+	BeforeNote  string                 `json:"before_note"`
 	FixNote     string                 `json:"fix_note"`
 	FixRounds   int                    `json:"fix_rounds"`
 	TestsEdited []string               `json:"tests_edited"`
@@ -322,7 +323,7 @@ func (t *Task) setAside(n int) error {
 		}
 	}
 	t.mu.Lock()
-	s.Touched, s.TestOutput, s.TestRan = slices.Clone(t.Touched), t.TestOutput, t.TestRan
+	s.Touched, s.TestOutput, s.TestRan, s.BeforeNote = slices.Clone(t.Touched), t.TestOutput, t.TestRan, t.BeforeNote
 	s.FixNote, s.FixRounds, s.TestsEdited = t.FixNote, t.FixRounds, slices.Clone(t.TestsEdited)
 	t.mu.Unlock()
 	b, err := json.Marshal(s)
@@ -436,6 +437,7 @@ func (t *Task) backToBest() error {
 	defer t.mu.Unlock()
 	if s != nil {
 		t.Touched, t.TestOutput, t.TestRan, t.FixNote, t.FixRounds, t.TestsEdited = s.Touched, s.TestOutput, s.TestRan, s.FixNote, s.FixRounds, s.TestsEdited
+		t.BeforeNote = s.BeforeNote
 		t.TestStatus, t.CompileOnly, t.TestsNotRun = "failing", false, false
 		for i := range t.Tries {
 			if t.Tries[i].Result == "" {
@@ -779,6 +781,7 @@ func (c *Controller) howTriesFailed(t *Task) string {
 		out = "…" + strings.ToValidUTF8(out[len(out)-4000:], "")
 	}
 	fmt.Fprintf(&b, "\nThe last test output of the best of them:\n%s\n", withFocus(t.TestOutput, out))
+	b.WriteString(t.beforeTold)
 	if t.FixNote != "" {
 		b.WriteString("\nWhat its last fix round reported: " + clip(oneLine(t.FixNote), maxFixSaid) + "\n")
 	}

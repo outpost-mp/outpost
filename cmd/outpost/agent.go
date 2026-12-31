@@ -1162,8 +1162,11 @@ func (c *Controller) agentFix(ctx context.Context, t *Task, plan *Plan, cmd, out
 	if len(shown) > 8000 {
 		shown = "…" + strings.ToValidUTF8(shown[len(shown)-8000:], "")
 	}
-	shown = withFocus(output, shown)
-	fmt.Fprintf(&b, "\nTest output:\n%s\n", shown)
+	old := t.beforeToldText()
+	if old == "" { // else the first failure may be one that was there before
+		shown = withFocus(output, shown)
+	}
+	fmt.Fprintf(&b, "\nTest output:\n%s%s\n", shown, old)
 	if len(history) > 0 {
 		b.WriteString("\nEarlier fix rounds (the tests still failed after each):\n")
 		for _, h := range history {
@@ -1174,7 +1177,9 @@ func (c *Controller) agentFix(ctx context.Context, t *Task, plan *Plan, cmd, out
 	b.WriteString(t.steeringText())
 	tools := c.withBrowseTool(t, c.withDocsTool(t, "", []agentTool{toolListFiles, toolReadFile, toolSearch, toolEditFile, toolWriteFile, toolAppendFile, toolRun, toolAskUser}))
 	a := c.newAgent(t, "", fmt.Sprintf("Fix round %d", round+1), agentFixSystem+c.toolsPrompt(), b.String(), "", tools)
-	a.mustWrite = true
+	t.mu.Lock()
+	a.mustWrite = !t.mayChangeNothing
+	t.mu.Unlock()
 	if err := a.loop(ctx); err != nil {
 		return a.Written, err
 	}

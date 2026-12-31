@@ -48,7 +48,7 @@ func (c *Controller) testAndFix(ctx context.Context, t *Task) {
 	}
 	t.mu.Lock()
 	plan := t.Plan
-	t.Tries, t.TryBest, t.TestsEdited = nil, 0, nil
+	t.Tries, t.TryBest, t.TestsEdited, t.testedBefore = nil, 0, nil, nil
 	t.mu.Unlock()
 	tests, unread := t.roundTests() // before a fix round changes them
 	end, err := c.testRounds(ctx, t, plan, nil)
@@ -94,6 +94,7 @@ func (c *Controller) testRounds(ctx context.Context, t *Task, plan *Plan, ref *r
 	testCmd, fmtCmd, cmd, compileOnly := choose()
 	t.mu.Lock()
 	t.CompileOnly, t.TestsNotRun, t.FixNote = false, false, "" // a report of an earlier run's last round no longer holds
+	t.BeforeNote, t.beforeTold = "", ""
 	t.mu.Unlock()
 	if cmd == "" {
 		t.mu.Lock()
@@ -235,6 +236,42 @@ func (c *Controller) testRounds(ctx context.Context, t *Task, plan *Plan, ref *r
 				return endStopped, nil
 			}
 		}
+		onlyOld, onlyOldReport := false, ""
+		if !passed && err == nil && !compileOnly && !strings.HasPrefix(output, appBrokenSaid) {
+			request := roundRequestText(t)
+			t.mu.Lock()
+			before := t.testedBefore
+			t.mu.Unlock()
+			if before == nil && ref == nil && !askedTestsRe.MatchString(request) {
+				before = c.testsBefore(ctx, t, node, c.setupArgv(node, c.ownSetupCommand(t, plan) != "", c.setupCommand(t, plan), testCmd), testCmd)
+				if ctx.Err() != nil {
+					return endStopped, nil
+				}
+				t.mu.Lock()
+				t.testedBefore = before
+				t.mu.Unlock()
+			}
+			if before != nil && before.ran && !before.passed {
+				now := readFailures(strings.TrimSpace(out.StdoutTail + "\n" + out.StderrTail))
+				old, differ, own := againstBefore(before, now, request)
+				maybeAsked := askedFixRe.MatchString(request)
+				onlyOld = now.complete && len(old) > 0 && len(differ) == 0 && len(own) == 0 && !runStopsEarly(testCmd, fmtCmd)
+				// A request to fix something may be about one of them: one fix round looks before they are set aside.
+				passed = onlyOld && (!maybeAsked || round > 0)
+				if onlyOld {
+					onlyOldReport = beforeReport(before, old, differ, true, maybeAsked)
+				}
+				t.mu.Lock()
+				t.BeforeNote = beforeReport(before, old, differ, passed, maybeAsked)
+				t.beforeTold = beforeTold(before, old, differ, maybeAsked)
+				t.mayChangeNothing = onlyOld && maybeAsked
+				t.mu.Unlock()
+			}
+		} else {
+			t.mu.Lock()
+			t.BeforeNote, t.beforeTold, t.mayChangeNothing = "", "", false
+			t.mu.Unlock()
+		}
 		if passed && ref != nil && !compileOnly {
 			back, edited, err := t.putTestsBack(ref)
 			if err != nil {
@@ -267,6 +304,8 @@ func (c *Controller) testRounds(ctx context.Context, t *Task, plan *Plan, ref *r
 			t.mu.Unlock()
 			if compileOnly {
 				t.logf("info", "The code compiles. There are no tests, so none were run.")
+			} else if note := t.beforeNote(); note != "" {
+				t.logf("warn", "%s", note)
 			} else {
 				t.logf("info", "Tests passed.")
 			}
@@ -325,6 +364,15 @@ func (c *Controller) testRounds(ctx context.Context, t *Task, plan *Plan, ref *r
 			default:
 				return endBroken, err
 			}
+		}
+		if len(changed) == 0 && onlyOld { // the round looked and found nothing of this task's to fix
+			t.mu.Lock()
+			t.TestStatus = "passed"
+			t.BeforeNote = onlyOldReport
+			t.mu.Unlock()
+			t.actEnd("ok", fmt.Sprintf("Fix round %d: nothing of this task's to fix", round+1))
+			t.logf("warn", "%s", onlyOldReport)
+			return endPassed, nil
 		}
 		if len(changed) == 0 {
 			t.mu.Lock()
@@ -409,7 +457,10 @@ func (c *Controller) fixOnce(ctx context.Context, t *Task, plan *Plan, shownCmd,
 	if limit := budget / 3; len(shown) > limit && limit > 0 {
 		shown = "…" + strings.ToValidUTF8(shown[len(shown)-limit:], "")
 	}
-	shown = withFocus(output, shown)
+	old := t.beforeToldText()
+	if old == "" { // else the first failure may be one that was there before
+		shown = withFocus(output, shown)
+	}
 	var earlier strings.Builder
 	if len(history) > 0 {
 		earlier.WriteString("\n\nEarlier fix rounds (the tests still failed after each):\n")
@@ -417,7 +468,7 @@ func (c *Controller) fixOnce(ctx context.Context, t *Task, plan *Plan, shownCmd,
 			earlier.WriteString("- " + h + "\n")
 		}
 	}
-	asked := fixRequest(t, budget)
+	asked := fixRequest(t, budget) + old
 	files := repoSnapshotFirst(t.repoDir(), budget-len(asked)-len(shown)-earlier.Len()-4000, output)
 	user := t.instructionsBlock() + c.limitsBlock(t) + fmt.Sprintf("Project: %s\n%s\n%s\nTest command: %s\n\nTest output:\n%s%s\n\nProject files:\n%s",
 		plan.Title, plan.Summary, asked, shownCmd, shown, earlier.String(), files) + t.steeringText()
