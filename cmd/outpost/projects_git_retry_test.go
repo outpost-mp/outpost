@@ -38,9 +38,21 @@ func TestPullRequestThatFailedGetsAButton(t *testing.T) {
 	h.faults = 100
 	a := finishedTask(t, c, p, "task_aaaaaa", "a.txt")
 	c.exportRound(a, p)
-	last := a.Messages[len(a.Messages)-1]
-	if h.faults != 100-1-len(hostWaits) || a.GitRetry != "pull" || !last.GitRetry || !strings.HasPrefix(last.Text, "Pull request: GitHub answered") {
-		t.Fatalf("%d faults left, %q, %+v", h.faults, a.GitRetry, last)
+	// The checks of the pushed commit are watched meanwhile, and what they say may already stand below the failure.
+	waitEvent(t, a, "CI: the checks on")
+	var failed TaskMessage
+	a.mu.Lock()
+	for _, m := range a.Messages {
+		if strings.HasPrefix(m.Text, "Pull request: GitHub answered") {
+			failed = m
+		}
+	}
+	retry := a.GitRetry
+	a.mu.Unlock()
+	var left int
+	h.set(func() { left = h.faults })
+	if left != 100-1-len(hostWaits) || retry != "pull" || !failed.GitRetry {
+		t.Fatalf("%d faults left, %q, %+v", left, retry, failed)
 	}
 	press := func() int {
 		r := httptest.NewRequest("POST", "/api/tasks/"+a.ID+"/push", nil)

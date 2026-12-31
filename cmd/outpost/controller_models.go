@@ -691,6 +691,14 @@ func (c *Controller) handleAddModel(w http.ResponseWriter, r *http.Request) {
 			}
 			m.HFFiles = append(m.HFFiles, req.MMProj)
 		}
+		local := make([]string, len(m.HFFiles)) // they are kept in one folder, without the repo's own
+		for i, f := range m.HFFiles {
+			local[i] = path.Base(f)
+		}
+		if msg := caseCollision(local); msg != "" {
+			writeJSON(w, 400, map[string]string{"error": msg})
+			return
+		}
 		m.Name = req.Name
 		if m.Name == "" {
 			m.Name = modelNameFromFile(req.Files[0])

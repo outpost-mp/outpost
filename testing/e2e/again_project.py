@@ -270,16 +270,17 @@ async def late_lists(pg, a, b):
     there = await pg.evaluate(f"pjConvs.some((x) => x.id === '{c}')"); await pg.unroute("**/api/chats?project=*")
     assert not there, "the deleted thread is back in the list"
 
-async def test_negative_cap(pg):
-    """Saving a project with a negative monthly spending cap is refused."""
-    await project(pg, "Negative Cap Test")
-    await pg.click('[data-act="pj-settings"]')
-    await pg.fill('#pj-set-cap', '-1')
-    await pg.click('[data-act="project-save"]')
-    await pg.locator('.toast').first.wait_for(state='visible', timeout=3000)
-    assert 'cannot be negative' in await pg.locator('.toast').first.inner_text()
+async def negative_cap(pg, a, b):
+    # A negative monthly spending cap was saved as no cap at all.
+    await opened(pg, a); await pg.evaluate("(p) => openPjSettings(p)", a)
+    cap = pg.locator("#pj-set-cap")
+    if not await cap.is_visible(): await pg.click("[data-psec=models]")
+    await cap.fill("-1"); await pg.click("[data-act=project-save]")
+    await until(pg, "$('toast').textContent.includes('cannot be negative')")
+    assert not await pg.evaluate("(p) => api('/api/projects').then((l) => l.find((x) => x.id === p).monthly_cap_usd || 0)", a), "the cap changed"
+    await pg.evaluate("() => closeModal('modal-pj-settings')")
 
-ALL = (starter, late_task, cards, settings, too_long, new_project, duplicate, remember, pr_draft, member, groups, tryout, plan_after, late_lists, pane_task, pane_parent, moved, test_negative_cap)
+ALL = (starter, late_task, cards, settings, too_long, new_project, duplicate, remember, pr_draft, member, groups, tryout, plan_after, late_lists, pane_task, pane_parent, moved, negative_cap)
 
 async def main():
     async with async_playwright() as p:
