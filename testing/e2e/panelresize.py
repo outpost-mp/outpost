@@ -70,35 +70,55 @@ async def main():
             await pg.screenshot(path=OUT + f"after-{scheme}.png")
             h = pg.locator("#pj-panel .side-resize")
             assert await h.count() == 1
-            assert abs(await pw(pg, "#pj-panel") - 380) < 2, await pw(pg, "#pj-panel")
+            assert abs(await pw(pg, "#pj-panel") - 480) < 2, await pw(pg, "#pj-panel")
+            # the page redraws while the edge is held (nothing saved yet): the width stays under the pointer
+            box = await h.bounding_box()
+            x, y = box["x"] + box["width"] / 2, box["y"] + 300
+            await pg.mouse.move(x, y); await pg.mouse.down(); await pg.mouse.move(x - 100, y)
+            held = await pw(pg, "#pj-panel")
+            await pg.evaluate("renderProjectPage(); window.dispatchEvent(new Event('resize'))")
+            assert abs(await pw(pg, "#pj-panel") - held) < 2 and held > 570, (held, await pw(pg, "#pj-panel"))
+            await pg.mouse.move(x, y); await pg.mouse.up()
+            await h.dblclick()
             # drag left widens
             await drag(pg, h, -220)
             w = await pw(pg, "#pj-panel")
-            assert 590 < w < 610, w
+            assert 690 < w < 710, w
             await h.hover()
             await pg.screenshot(path=OUT + f"after-wide-{scheme}.png")
             # clamped: the main column keeps 420 px, the panel at most 760
             await drag(pg, h, -900)
-            top = min(760, await pw(pg, "#pj-wrap") - 420)
+            top = min(1200, await pw(pg, "#pj-wrap") - 420)
             assert abs(await pw(pg, "#pj-panel") - top) < 2, (await pw(pg, "#pj-panel"), top)
             await drag(pg, h, 900)
-            assert abs(await pw(pg, "#pj-panel") - 280) < 2, await pw(pg, "#pj-panel")
+            assert abs(await pw(pg, "#pj-panel") - 380) < 2, await pw(pg, "#pj-panel")
             await pg.mouse.move(700, 400)
             await pg.screenshot(path=OUT + f"after-narrow-{scheme}.png")
             # keyboard: arrows on the focused handle, Enter resets
             await h.focus()
             await pg.keyboard.press("ArrowLeft"); await pg.keyboard.press("Shift+ArrowLeft")
-            assert abs(await pw(pg, "#pj-panel") - (280 + 16 + 64)) < 2
-            assert await h.get_attribute("aria-valuenow") == "360"
+            assert abs(await pw(pg, "#pj-panel") - (380 + 16 + 64)) < 2
+            assert await h.get_attribute("aria-valuenow") == "460"
             await pg.keyboard.press("Enter")
-            assert abs(await pw(pg, "#pj-panel") - 380) < 2
+            assert abs(await pw(pg, "#pj-panel") - 480) < 2
             # remembered after a reload; double-click resets
             await drag(pg, h, -120)
             await pg.reload(); await pg.wait_for_selector(".pj-row")
-            assert abs(await pw(pg, "#pj-panel") - 500) < 2, await pw(pg, "#pj-panel")
+            assert abs(await pw(pg, "#pj-panel") - 600) < 2, await pw(pg, "#pj-panel")
             await pg.locator("#pj-panel .side-resize").dblclick()
-            assert abs(await pw(pg, "#pj-panel") - 380) < 2
+            assert abs(await pw(pg, "#pj-panel") - 480) < 2
             assert await pg.evaluate("localStorage.getItem('outpost.pjPanelW')") is None
+            # one width: the list, a task in the pane and back
+            await drag(pg, pg.locator("#pj-panel .side-resize"), -100)
+            kept = await pw(pg, "#pj-panel")
+            await pg.locator("#pj-panel .pj-row .pj-row-t").first.click()
+            await pg.wait_for_selector("#pj-wrap.pane-task")
+            assert abs(await pw(pg, "#pj-panel") - kept) < 2, (kept, await pw(pg, "#pj-panel"))
+            await drag(pg, pg.locator("#pj-panel .side-resize"), -60)
+            kept = await pw(pg, "#pj-panel")
+            await pg.click("#pj-pane-back"); await pg.wait_for_selector("#pj-wrap:not(.pane-task)")
+            assert abs(await pw(pg, "#pj-panel") - kept) < 2, (kept, await pw(pg, "#pj-panel"))
+            await pg.locator("#pj-panel .side-resize").dblclick()
             # narrower than 900 px the Threads panel is an overlay: no handle, fixed width (860 px and below it is full width)
             await pg.set_viewport_size({"width": 880, "height": 800})
             await pg.goto(U + "/#/projects/" + pid); await pg.wait_for_selector("#pj-name")
