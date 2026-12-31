@@ -716,16 +716,19 @@ func (a *agentRun) ask(ctx context.Context, question string, options []string) (
 		return "", errors.New("question is required")
 	}
 	t := a.t
-	id, answer, answered := a.askedBefore(question)
+	alone := a.c.nobodyWatches(t)
+	t.mu.Lock()
+	id, answer, answered := a.askedBeforeLocked(question) // under one lock with the wait below, or an answer could fall between
+	if answered || alone {
+		if !answered && id != "" {
+			t.closeAskLocked(id)
+		}
+		t.mu.Unlock()
+	}
 	if answered {
 		return answer, nil
 	}
-	if a.c.nobodyWatches(t) {
-		if id != "" {
-			t.mu.Lock()
-			t.closeAskLocked(id)
-			t.mu.Unlock()
-		}
+	if alone {
 		// Waiting would hold the task forever: every later run of a schedule would be skipped as "still going", and a
 		// pull request that was to be reviewed or merged would stay as it is.
 		t.logf("info", "%s wanted to ask (%s); nobody is watching this run, so it decides itself.", a.label, firstLine(question, 200))
@@ -737,7 +740,6 @@ func (a *agentRun) ask(ctx context.Context, question string, options []string) (
 		return unattendedAnswer, nil
 	}
 	ch := make(chan string, 1)
-	t.mu.Lock()
 	if t.asks == nil {
 		t.asks = map[string]chan string{}
 	}
@@ -746,6 +748,11 @@ func (a *agentRun) ask(ctx context.Context, question string, options []string) (
 		t.addMsgLocked(TaskMessage{Role: "assistant", Kind: "agent_question", Text: question, Pending: true, Subtask: a.subtask,
 			Questions: []Question{{ID: "aq", Question: question, Options: options}}})
 		id = t.Messages[len(t.Messages)-1].ID
+	}
+	for i := range t.Messages {
+		if t.Messages[i].ID == id {
+			t.Messages[i].Pending = true
+		}
 	}
 	t.asks[id] = ch
 	if st := t.subtaskIfAny(a.subtask); st != nil {
@@ -762,6 +769,7 @@ func (a *agentRun) ask(ctx context.Context, question string, options []string) (
 			if !a.c.answerTaskKnown(t) {
 				a.c.threadTaskNeeds(t)
 			}
+			t.askTold(id)
 		}()
 	}
 	defer func() {
@@ -791,6 +799,14 @@ func (a *agentRun) ask(ctx context.Context, question string, options []string) (
 		t.mu.Unlock()
 		return "", errCancelled
 	case ans := <-ch:
+		// The controller is about to be replaced: what the agent began now would be cut off, and done again afterwards.
+		for a.c.restarting() {
+			select {
+			case <-ctx.Done():
+				return "", errCancelled
+			case <-time.After(holdPoll):
+			}
+		}
 		return ans, nil
 	}
 }
@@ -1035,14 +1051,14 @@ func (a *agentRun) loop(ctx context.Context) error {
 				out = clipText(out, a.resCap)
 			}
 			a.msgs = append(a.msgs, agentMsg{Role: "tool", CallID: call.ID, Text: out + note})
+			if a.kept != "" { // it has its answer: a restart from here on does no call of this step a second time
+				a.keepAsk(a.kept, 0)
+			}
 			a.t.mu.Lock()
 			if st := a.t.subtaskIfAny(a.subtask); st != nil {
 				st.AgentCalls = a.Calls
 			}
 			a.t.mu.Unlock()
-		}
-		if a.kept != "" { // it has its answer, and the results since then are not lost by a restart either
-			a.keepAsk(a.kept, 0)
 		}
 		return nil
 	}
@@ -1242,7 +1258,9 @@ func (c *Controller) agentFix(ctx context.Context, t *Task, plan *Plan, cmd, out
 	a := c.newAgent(t, "", fmt.Sprintf("Fix round %d", round+1), agentFixSystem+c.toolsPrompt(), b.String(), "", tools)
 	t.mu.Lock()
 	a.mustWrite, a.keepTests = !t.mayChangeNothing, true
-	a.keep, a.fix = keepFix, round
+	if a.fix = round; t.TryNow == 0 { // a restart puts the files of a further try back: nothing to go on from
+		a.keep = keepFix
+	}
 	t.mu.Unlock()
 	if err := a.loop(ctx); err != nil {
 		return a.Written, err

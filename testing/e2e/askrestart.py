@@ -16,7 +16,7 @@ def paid(t): return t.get("claude_calls") or 0
 
 def waiting():
     """A task of the stand-in planner whose fixer asks one thing (whether to split on whitespace) and waits."""
-    tid = chaos.call("POST", "/api/tasks", {"prompt": "Build a word counter CLI.", "planner": "claude"})["id"]
+    tid = chaos.call("POST", "/api/tasks", {"prompt": "Build a word counter CLI. (ask while fixing)", "planner": "claude"})["id"]
 
     def there():
         t = task(tid)
@@ -26,7 +26,7 @@ def waiting():
             chaos.call("POST", f"/api/tasks/{tid}/approve", {})
         assert t["status"] not in ("done", "failed", "interrupted"), f"the task is {t['status']} and never asked: {t.get('error')}"
         return any(m.get("pending") for m in asked(t))
-    chaos.until("the agent to ask", there, 150)
+    chaos.until("the agent to ask", there, 60)
     return tid
 
 
@@ -58,7 +58,7 @@ async def main():
         await pg.screenshot(path=E + "chat/ask-after-restart.png")
         assert paid(task(tid)) == paid(before), "a restart paid for something"
         await yes.click()
-        await pg.wait_for_function("document.querySelector('#tv-status').innerText.includes('Done')", timeout=120000)
+        await pg.wait_for_selector("#tv-status:has-text('Done')", timeout=90000)
         t = task(tid)
         assert t["test_status"] == "passed" and len(asked(t)) == len(asked(before)), (t["test_status"], len(asked(t)))
         assert not errors, errors

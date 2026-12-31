@@ -33,6 +33,7 @@ type TaskMessage struct {
 	Shots     []Shot      `json:"shots,omitempty"`  // shots, mockup: rendered pages (see visual.go)
 	Round     int         `json:"round"`
 	Pending   bool        `json:"pending,omitempty"`   // agent_question: waiting for the user's answer
+	Told      bool        `json:"told,omitempty"`      // agent_question: the project chat has heard of it (agent_keep.go)
 	For       string      `json:"for,omitempty"`       // agent_answer: the question it answers
 	Subtask   string      `json:"subtask,omitempty"`   // agent messages: which subtask they belong to
 	Stats     *roundStats `json:"stats,omitempty"`     // result: the one-line summary (stats.go)

@@ -595,7 +595,7 @@ func (c *Controller) loadTasks() {
 			t.Events = append(t.Events, TaskEvent{Time: time.Now(), Level: "warn", Text: msg})
 			if t.PausedSaid = ""; !t.AutoResume && !t.ProjectPaused {
 				t.PausedSaid = msg
-				if !asked { // the question itself was told when it was asked
+				if !asked || t.tellAskLocked() { // else the question itself was told when it was asked
 					stopped = append(stopped, t)
 				}
 			}

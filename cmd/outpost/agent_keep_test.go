@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -106,7 +107,7 @@ func (r *askRig) untilAsked(t *testing.T, tk *Task) (id string) {
 	t.Helper()
 	until(t, tk, "asked", func() bool {
 		for _, m := range tk.Messages {
-			if m.Pending && tk.asks[m.ID] != nil && tk.kept[m.ID] != nil {
+			if m.Pending && m.Told && tk.asks[m.ID] != nil && tk.kept[m.ID] != nil {
 				id = m.ID
 			}
 		}
@@ -412,5 +413,74 @@ func TestALocalTaskWaitsForTheAnswerToo(t *testing.T) {
 	r.c, r.task = &Controller{dataDir: filepath.Dir(filepath.Dir(tk.dir)), nodes: r.c.nodes, settings: r.c.settings}, tk
 	if _, tk = r.restarted(t); tk.hasPendingAsk() || tk.keptFor(keepFix) == nil {
 		t.Errorf("open %v, kept %v", tk.hasPendingAsk(), tk.kept)
+	}
+}
+
+// A restart puts the files of a further try back, so a question of its fix round is not kept and holds the update.
+func TestAQuestionInAFurtherTryHoldsTheUpdate(t *testing.T) {
+	r := newAskRig(t, toolReply(toolUse("u2", "ask_user", askDice)))
+	r.task.TryNow = 2
+	r.c.startTask(r.task, func(ctx context.Context, tk *Task) { r.c.testAndFixRoundsOnly(ctx, tk) })
+	until(t, r.task, "asked", func() bool { return len(r.task.asks) == 1 })
+	time.Sleep(50 * time.Millisecond)
+	if !r.c.tasksBusy() || len(r.task.kept) != 0 {
+		t.Error("the try would be lost")
+	}
+}
+
+func (c *Controller) testAndFixRoundsOnly(ctx context.Context, tk *Task) {
+	_, _ = c.testRounds(ctx, tk, tk.Plan, nil)
+}
+
+// An answer that comes while the controller is being replaced is kept, and nothing is begun that would be cut off.
+func TestAnAnswerDuringTheRestartWaits(t *testing.T) {
+	poll := holdPoll
+	holdPoll = 5 * time.Millisecond
+	t.Cleanup(func() { holdPoll = poll })
+	r := newAskRig(t, toolReply(toolUse("u1", "run", `{"command":"echo once"}`), toolUse("u2", "edit_file", `{"path":"dice.py","old_text":"roll = 1","new_text":"roll = 3"}`)), doneReply)
+	r.policy, r.task.ProjectID = "ask_all", "p1"
+	r.wire(r.c)
+	r.c.startTask(r.task, func(ctx context.Context, tk *Task) { r.c.testAndFix(ctx, tk) })
+	id := r.untilAsked(t, r.task)
+	h, err := r.c.holdForTransfers("update everything", "9.9.9", true, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.mu.Lock()
+	runs := len(r.cmds)
+	r.mu.Unlock()
+	answerAgent(t, r.c, id, runOptionYes, 200)
+	time.Sleep(100 * time.Millisecond)
+	r.mu.Lock()
+	ran := len(r.cmds) - runs
+	r.mu.Unlock()
+	if ran != 0 || r.paid() != 1 {
+		t.Fatalf("%d commands, %d paid calls while the controller restarts", ran, r.paid())
+	}
+	_, tk := r.restarted(t)
+	if tk.hasPendingAsk() || tk.keptFor(keepFix) == nil || tk.Status != "interrupted" {
+		t.Errorf("after the restart: open %v, %s", tk.hasPendingAsk(), tk.Status)
+	}
+	r.c.endHold(h, "failed", "it did not restart") // then the agent goes on here
+	until(t, r.task, "done", func() bool { return r.task.Status == "done" && r.task.TestStatus == "passed" })
+}
+
+// A question the project chat had not heard of when the controller went down is told after it.
+func TestAnUntoldQuestionIsToldAfterTheRestart(t *testing.T) {
+	r := newAskRig(t, toolReply(toolUse("u2", "ask_user", askDice)))
+	r.c.startTask(r.task, func(ctx context.Context, tk *Task) { r.c.testAndFix(ctx, tk) })
+	id := r.untilAsked(t, r.task)
+	told := func() bool {
+		return slices.ContainsFunc(r.task.Messages, func(m TaskMessage) bool { return m.ID == id && m.Told })
+	}
+	until(t, r.task, "told", told)
+	r.task.mu.Lock()
+	for i := range r.task.Messages {
+		r.task.Messages[i].Told = false
+	}
+	r.task.saveLocked()
+	r.task.mu.Unlock()
+	if c, _ := r.restarted(t); len(c.stoppedAtStart) != 1 {
+		t.Errorf("told %d", len(c.stoppedAtStart))
 	}
 }

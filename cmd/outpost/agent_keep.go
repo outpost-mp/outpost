@@ -135,10 +135,9 @@ func (t *Task) closeKeptLocked() bool {
 }
 
 // closeKeptOf is closeKeptLocked for one agent's questions.
-func (t *Task) closeKeptOf(key string) {
+func (t *Task) closeKeptOf(key string) (any bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	any := false
 	for msg, k := range t.kept {
 		if k.Key == key {
 			t.closeAskLocked(msg)
@@ -148,6 +147,47 @@ func (t *Task) closeKeptOf(key string) {
 	if any {
 		t.saveLocked()
 	}
+	return any
+}
+
+// closeFixAsk ends the question of a fix after failing checks that did not start again after a restart.
+func (t *Task) closeFixAsk() {
+	if t.closeKeptOf(keepFix) {
+		t.addMsg(TaskMessage{Role: "event", Kind: "event", Text: "The fix that asked the question above did not start again after the controller restarted, so its answer is not needed any more."})
+	}
+}
+
+// askTold notes that the project chat has heard of a question (loadTasks tells it otherwise).
+func (t *Task) askTold(msg string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for i := range t.Messages {
+		if t.Messages[i].ID == msg && !t.Messages[i].Told {
+			t.Messages[i].Told = true
+			t.saveLocked()
+		}
+	}
+}
+
+// tellAskLocked reports whether an open question was cut off before the project chat heard of it, and notes that it is
+// told now. t.mu is held, or t is not shared yet.
+func (t *Task) tellAskLocked() (tell bool) {
+	for i := range t.Messages {
+		if m := &t.Messages[i]; m.Pending && t.kept[m.ID] != nil && !m.Told {
+			m.Told, tell = true, true
+		}
+	}
+	return tell
+}
+
+// restarting is true from the moment nothing holds the controller's restart any more until it is replaced, or was not.
+func (c *Controller) restarting() bool {
+	if c == nil {
+		return false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return controllerClosing.Load() || c.restartHold.active() && c.restartHold.State == "restarting"
 }
 
 // endKept is deferred around an agent's run: the conversation is kept past it only when the run is to be repeated (its
@@ -186,9 +226,10 @@ func (t *Task) loadKept() {
 		k, err := t.readKept(m.ID)
 		if err != nil || k.Round != t.Round || m.Superseded {
 			m.Pending = false // no agent is waiting after a restart
-			if err == nil {
+			if !errors.Is(err, os.ErrNotExist) {
 				_ = os.Remove(t.keptFile(m.ID))
-			} else if !errors.Is(err, os.ErrNotExist) {
+			}
+			if err != nil && !errors.Is(err, os.ErrNotExist) {
 				log.Printf("task %s: the question %s cannot be gone on with after the restart: %v", t.ID, m.ID, explainErr(err))
 			}
 			continue
@@ -282,15 +323,13 @@ func (a *agentRun) takeUp() (left []toolCall, ok bool) {
 	return left, true
 }
 
-// askedBefore looks whether question is the one the agent is back at. answered: the person has answered it meanwhile;
-// else id is its message, to wait at again, or "" for a new question.
-func (a *agentRun) askedBefore(question string) (id, answer string, answered bool) {
+// askedBeforeLocked looks whether question is the one the agent is back at. answered: the person has answered it meanwhile;
+// else id is its message, to wait at again, or "" for a new question. t.mu is held.
+func (a *agentRun) askedBeforeLocked(question string) (id, answer string, answered bool) {
 	if a.back == "" {
 		return "", "", false
 	}
 	t := a.t
-	t.mu.Lock()
-	defer t.mu.Unlock()
 	back := a.back
 	a.back = ""
 	same := false

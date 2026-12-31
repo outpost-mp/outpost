@@ -183,6 +183,7 @@ func (c *Controller) testRounds(ctx context.Context, t *Task, plan *Plan, ref *r
 		}
 		if len(changed) == 0 && back != nil { // whether an old failure is all that is left, only the tests can say now
 			stuck = true
+			t.actEnd("bad", fmt.Sprintf("Fix round %d: no file was changed", round+1))
 			return 0, false, nil
 		}
 		if len(changed) == 0 {
@@ -454,6 +455,7 @@ func (c *Controller) testRounds(ctx context.Context, t *Task, plan *Plan, ref *r
 			t.mu.Lock()
 			t.TestStatus = "failing"
 			t.mu.Unlock()
+			t.logf("warn", "Fix round %d changed no file. The result is available with the failing tests.", round)
 			return endFailing, nil
 		}
 		if end, over, err := fix(said, output, onlyOld, onlyOldReport, nil); over {

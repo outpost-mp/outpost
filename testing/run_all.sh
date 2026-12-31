@@ -16,7 +16,7 @@
 # CI runs "fast" and "race" (.github/workflows/ci.yml). "e2e" needs Python Playwright
 # and Chromium (see testing/README.md); it stops with an error if they are missing
 # rather than skipping, so a green run always means the scripts ran.
-# E2E_FULL=1 adds every other browser script and the slow ones (flow.py, soak.py, chaos.py, crash.py, drill.py, damage.py, move.py, robot.py, leaks.py).
+# E2E_FULL=1 adds every other browser script and the slow ones (flow.py, soak.py, chaos.py, askrestart.py, crash.py, drill.py, damage.py, move.py, robot.py, leaks.py).
 set -eu
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT"
@@ -154,7 +154,7 @@ e2e() {
 		scripts="$scripts clientlibs.py manytabs.py slowdevice.py"
 		scripts="$scripts read_shared.py read_settings.py read_project.py read_tasks.py read_artifacts.py read_chat.py read_nodes.py read_totals.py inputmethod.py fable_web.py"
 		scripts="$scripts again_page.py again_chat.py again_art.py again_project.py again_tasks.py again_nodes.py again_models.py again_settings.py again_rest.py trustcert.py subtaskrows.py typedtext.py"
-		scripts="$scripts flow.py soak.py chaos.py crash.py drill.py damage.py move.py robot.py gone.py"
+		scripts="$scripts flow.py soak.py chaos.py askrestart.py crash.py drill.py damage.py move.py robot.py gone.py"
 		scripts="$scripts leaks.py"
 	fi
 	# update_rollback.py goes last: it uploads a higher version, which later scripts would show as an available update.
