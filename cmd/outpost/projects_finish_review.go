@@ -35,6 +35,7 @@ const (
 // prRemark is one thing that Outpost found in its own pull request.
 type prRemark struct {
 	File    string `json:"file,omitempty"` // "" when something of the request is missing
+	Kind    string `json:"kind,omitempty"` // remarkNoTest, or "" for a model's
 	Quote   string `json:"quote"`          // a line of the change, or words of the request
 	Problem string `json:"problem"`
 	State   string `json:"state"`         // remarkOpen, remarkFixed or remarkDismissed
@@ -389,8 +390,35 @@ func docPassages(files []pullFile, room int) string {
 	return b.String()
 }
 
-// testsBeside names the tests that exist for the changed files and that the change leaves as they are, as a line for a
-// prompt: whether a test that was asked for is there can hardly be told without them.
+// asksTest finds the words of a request that ask for a test. English only: another language leaves it to the model.
+var asksTest = regexp.MustCompile(`(?im)\b(add|write|include|extend|create)\b[^.!?\n]{0,40}?\btests?(\s*[.,;:!)]|\s*$|\s+(for|that|which|to|and|in|of|too|as|with|when)\b)`)
+
+var asksNoTest = regexp.MustCompile(`(?i)\b(no|not|don't|without|never|skip|remove|delete)\b`)
+
+const remarkNoTest = "test" // prRemark.Kind: found by looking at the files, not by a model
+
+// missingTest is the remark that a test was asked for and none of the tests beside the changed code was touched. Local
+// models took a browser script as the answer, also when they were told not to, so no model decides it.
+func missingTest(repo string, files []pullFile, ask string) (prRemark, bool) {
+	if slices.ContainsFunc(files, func(f pullFile) bool { return isTestPath(f.Path) }) {
+		return prRemark{}, false
+	}
+	quote := ""
+	for _, at := range asksTest.FindAllStringIndex(ask, -1) {
+		if !asksNoTest.MatchString(strings.ToValidUTF8(ask[max(at[0]-12, 0):at[1]], "")) { // "do not add a test"
+			quote = ask[at[0]:at[1]]
+			break
+		}
+	}
+	beside := testsBeside(repo, files)
+	if quote == "" || beside == "" {
+		return prRemark{}, false
+	}
+	return prRemark{Kind: remarkNoTest, Quote: clip(oneLine(quote), 300), State: remarkOpen,
+		Problem: "Missing: a test beside the changed code. These tests of it exist, and the change adds to none of them: " + beside}, true
+}
+
+// testsBeside names the tests that exist for the changed files, or nothing when the change touches one of them.
 func testsBeside(repo string, files []pullFile) string {
 	touched := map[string]bool{}
 	for _, f := range files {
@@ -421,7 +449,7 @@ func testsBeside(repo string, files []pullFile) string {
 	if len(list) == 0 || slices.ContainsFunc(list, func(p string) bool { return touched[p] }) {
 		return ""
 	}
-	return "\nTests beside the changed code, none of which the change touches: " + clipText(strings.Join(list, ", "), 1000)
+	return clip(strings.Join(list, ", "), 400)
 }
 
 // ---------- asking a model ----------
@@ -456,7 +484,7 @@ Do not mention style, wording, spelling or what is missing. Most new text has no
 Answer with JSON only. In "notes" write for each new text what the sentence before it and the sentence after it speak about, in at most 200 words. Then the faults: {"notes":"...","findings":[{"file":"path","line":"the first words of the new text, copied exactly","problem":"which sentences do not go together, and why, in one or two sentences"}]}
 With no fault: {"notes":"...","findings":[]}`
 
-const pullAskSystem = `You check whether a change does everything that was asked for. Split the request into the separate things it asks for: each behaviour, each test, each document. For each one say whether the change does it. A test that was asked for is done only when the change has a test that would fail without the rest of the change, and has it where such code is tested: when tests beside the changed code are listed and none of them was changed or added to, it is not done, even if a browser or end-to-end script was. When something has to stay as it was, or must not happen, follow the code up to that place and see what it has already changed by then. Leave out what the request only tells as background.
+const pullAskSystem = `You check whether a change does everything that was asked for. Split the request into the separate things it asks for: each behaviour, each test, each document. For each one say whether the change does it. A test that was asked for is done only when the change has a test that would fail without the rest of the change. When something has to stay as it was, or must not happen, follow the code up to that place and see what it has already changed by then. Leave out what the request only tells as background.
 
 ` + reviewRules + `
 
@@ -546,6 +574,10 @@ func (c *Controller) secondReader(t *Task) (node string, release func()) {
 
 // checkRemark looks at one remark a second time. more is what the author says about it, if anything.
 func (c *Controller) checkRemark(ctx context.Context, t *Task, files []pullFile, ask string, r prRemark, more string) (real bool, why string, err error) {
+	if r.Kind == remarkNoTest && more == "" {
+		_, real = missingTest(t.repoDir(), files, ask)
+		return real, "The files of the change were compared with the tests beside them.", nil
+	}
 	node, release := c.secondReader(t)
 	real, why, err = c.checkRemarkOn(ctx, t, node, files, ask, r, more)
 	release()
@@ -569,7 +601,7 @@ func (c *Controller) checkRemarkOn(ctx context.Context, t *Task, node string, fi
 		for _, f := range files {
 			names = append(names, f.Path)
 		}
-		fmt.Fprintf(&b, "The remark: the request asks for this, and the change does not do it:\n%s\n%s\n\nThe change touches these files:\n%s\n", r.Quote, r.Problem, clipText(strings.Join(names, "\n"), 3000)+testsBeside(t.repoDir(), files))
+		fmt.Fprintf(&b, "The remark: the request asks for this, and the change does not do it:\n%s\n%s\n\nThe change touches these files:\n%s\n", r.Quote, r.Problem, clipText(strings.Join(names, "\n"), 3000))
 	} else {
 		fmt.Fprintf(&b, "The remark, about %s at this line:\n%s\n\n%s\n", r.File, r.Quote, r.Problem)
 	}
@@ -683,6 +715,10 @@ func (c *Controller) readPull(ctx context.Context, t *Task, files, fresh []pullF
 			return nil, dropped, err
 		}
 	}
+	noTest, asked := missingTest(t.repoDir(), files, ask)
+	if asked {
+		found = append(found, noTest)
+	}
 	// Is something missing? The whole change, not only what is new, answers that.
 	var names, tests []string
 	for _, f := range files {
@@ -691,7 +727,7 @@ func (c *Controller) readPull(ctx context.Context, t *Task, files, fresh []pullF
 			tests = append(tests, f.Path)
 		}
 	}
-	list := "Files in the change:\n" + clipText(strings.Join(names, "\n"), 3000) + "\nTest files among them: " + firstNonEmpty(clipText(strings.Join(tests, ", "), 1000), "none") + testsBeside(t.repoDir(), files) + "\n\n"
+	list := "Files in the change:\n" + clipText(strings.Join(names, "\n"), 3000) + "\nTest files among them: " + firstNonEmpty(clipText(strings.Join(tests, ", "), 1000), "none") + "\n\n"
 	request := "The request:\n" + clipText(ask, min(8000, budget/4)) + "\n\n"
 	all := readingParts(files, max(budget-len(pullAskSystem)-len(list)-len(request)-1500, 2000))
 	change := ""
@@ -710,7 +746,7 @@ func (c *Controller) readPull(ctx context.Context, t *Task, files, fresh []pullF
 		return nil, dropped, err
 	}
 	for _, g := range got.Points {
-		if g.Done {
+		if g.Done || asked && asksTest.MatchString(g.Asked) {
 			continue
 		}
 		if !askedFor(ask, g.Asked) {

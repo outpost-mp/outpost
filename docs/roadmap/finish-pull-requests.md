@@ -16,7 +16,8 @@ server's runs. A refused merge is tried three times. `POST /api/projects/{id}/fi
 **Reviewing its own pull request** (`projects_finish_review.go`): between the green checks and the merge, as a run of the task. What makes it useful with a weak model: the change is read in parts
 that fit the model; a remark must quote a line of the change (or words of the request) exactly or it is dropped; each one left is looked at again, with tools and by another node when one is free, with the task to
 show that it is wrong; a dismissed one is not raised again; the fixer may refuse one, and a third look decides. An answer that cannot be read is asked for once more and then holds the merge: it never counts as
-clean. The review is of the change and not of the commit, so bringing the base branch in does not repeat it. At most 3 rounds of fixes in one request. Left out on purpose: comments on the pull request itself.
+clean. The review is of the change and not of the commit, so bringing the base branch in does not repeat it. At most 3 rounds of fixes in one request. Tried with a 35B model at 2 bits on a change that local models had written, with three known faults: it found the
+browser test that waits for a text nothing shows and (once documents were read alone) the sentence that contradicts its paragraph. It took that browser test for the test that was asked for, also when told not to, so `missingTest` looks for that without a model. Left out on purpose: comments on the pull request itself.
 
 **Repairing the base branch** (`projects_finish_base.go`): after its merge the task watches the checks of the merge commit. What failed before the merge too (looked up on the
 last 6 commits before it) is left alone, a failure is run again once, a newer commit that passes ends it, cancelled checks move on to the newest commit. A repair is a new

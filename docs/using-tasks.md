@@ -983,7 +983,7 @@ task's thread says so when the pull request opens, with **Leave it to me** to ke
 **Before the merge, Outpost reviews the pull request itself.** Once the checks are green, the task's planner reads the whole change and looks for real faults (not style), compares it with what you
 asked for, and fixes what it finds. The fix is tested, pushed and checked like any other, then what is new is read again, up to 3 rounds of fixes. The thread lists what was found. It works with
 local models: a remark counts only when it quotes a line of the change or words of your request exactly, each one is looked at a second time (by another node, when one with a model about as good is free) and dropped when
-it does not hold, and a dropped one is not raised again. It is still a model's review: a small model misses faults. Changed documents are read once more alone, and when tests exist beside the changed code and you asked for a test, one is expected there. Generated files (`vendor/`, lock files, minified code) are not read.
+it does not hold, and a dropped one is not raised again. It is still a model's review: a small model misses faults. Changed documents are read once more alone. When you asked for a test and there are tests beside the changed code, Outpost itself looks whether one of them was changed or added. Generated files (`vendor/`, lock files, minified code) are not read.
 Bringing the branch up to date does not start a new review. With a paid planner, the review counts toward the task's spending cap.
 
 The thread says *Not merged*, with the reason and **Look again**, and you are notified, when

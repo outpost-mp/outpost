@@ -338,8 +338,7 @@ func TestTestsBeside(t *testing.T) {
 		for _, p := range strings.Fields(in) {
 			files = append(files, pullFile{Path: p, Text: "+x"})
 		}
-		_, got, _ := strings.Cut(testsBeside(dir, files), "touches: ")
-		if got != want {
+		if got := testsBeside(dir, files); got != want {
 			t.Errorf("%s: %q, want %q", in, got, want)
 		}
 	}
@@ -359,5 +358,33 @@ func TestWidened(t *testing.T) {
 	}
 	if widened(short, whole, 200)[0].Sum != "1" || short[0].Text != "aaaa" {
 		t.Error("the sums and the list given stay as they are")
+	}
+}
+
+func TestMissingTest(t *testing.T) {
+	dir := t.TempDir()
+	for _, f := range []string{"load.go", "load_test.go", "other.go"} {
+		writeAt(t, filepath.Join(dir, f), "x")
+	}
+	for _, x := range []struct {
+		ask, files string
+		want       bool
+	}{
+		{"Refuse it with a message. Add a test.", "load.go testing/e2e/up.py", true},
+		{"Refuse it, and write a unit test for it", "load.go", true},
+		{"Refuse it. Add a test.", "load.go load_test.go", false},
+		{"Refuse it. Add a test.", "other.go", false}, // nothing there shows where it belongs
+		{"Make the test button blue", "load.go", false},
+		{"Refuse it, and don't add a test", "load.go", false},
+		{"Refuse it and leave the button. No tests.", "load.go", false},
+		{"Add the test button to the page.", "load.go", false},
+	} {
+		var files []pullFile
+		for _, p := range strings.Fields(x.files) {
+			files = append(files, pullFile{Path: p, Text: "+x"})
+		}
+		if r, got := missingTest(dir, files, x.ask); got != x.want || got && !strings.Contains(r.Problem, "load_test.go") {
+			t.Errorf("%q with %s: %v %+v", x.ask, x.files, got, r)
+		}
 	}
 }
