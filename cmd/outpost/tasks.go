@@ -250,7 +250,11 @@ type Task struct {
 	// PlanOnly: the owner asked the project chat for a plan, so the first plan waits for them (project_plan_only.go).
 	PlanOnly bool `json:"plan_only,omitempty"`
 	// OpenAsk: why the first plan waits when it was started while the owner owed an answer (project_open_ask.go).
-	OpenAsk string `json:"open_ask,omitempty"`
+	// OpenAskPlans are the tasks whose plans it waits for, when that is why (project_open_ask_look.go).
+	OpenAsk      string   `json:"open_ask,omitempty"`
+	OpenAskPlans []string `json:"open_ask_plans,omitempty"`
+	// ReplacedBy is the task whose newer plan stopped this one (stopReplacedPlans).
+	ReplacedBy string `json:"replaced_by,omitempty"`
 	// Per-node models (tasks_models.go): load a best-fit model on each opted-in
 	// node before work starts, and put the previous ones back afterwards unless
 	// KeepModels. ModelSwaps is what was done, saved so a resume does not redo it.

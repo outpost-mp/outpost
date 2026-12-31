@@ -9,7 +9,7 @@ import (
 
 // runChatPlan plans a task the project conversation started and returns it
 // once the planner has finished (approved, or waiting for the owner).
-func runChatPlan(t *testing.T, planJSON string, earlier []TaskMessage) *Task {
+func runChatPlan(t *testing.T, planJSON string, earlier []TaskMessage, prep ...func(c *Controller, tk *Task)) *Task {
 	t.Helper()
 	r := newBonRig(t, map[string]string{"n1": "big-32b"})
 	c := r.c
@@ -24,6 +24,9 @@ func runChatPlan(t *testing.T, planJSON string, earlier []TaskMessage) *Task {
 			return &InferenceOutput{Text: "```python\ndef roll():\n    return 4\n```"}, nil
 		}
 		return &InferenceOutput{Text: planJSON}, nil
+	}
+	for _, do := range prep {
+		do(c, tk)
 	}
 	c.startTask(tk, c.planTask)
 	deadline := time.Now().Add(testPatience)
