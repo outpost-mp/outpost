@@ -145,7 +145,7 @@ func (c *Controller) handleProjectOverview(w http.ResponseWriter, r *http.Reques
 	}
 	out.Files = files
 	out.Chat = c.projectChatViewFor(p, c.me(r).ID)
-	out.Events = p.projectEventsCopy()
+	out.Events = c.readablePlannerNotes(p.projectEventsCopy())
 	writeJSONGzip(w, r, 200, out) // over a megabyte in a project with a thousand tasks
 }
 

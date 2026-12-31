@@ -646,6 +646,12 @@ func (c *Controller) handleCreateProject(w http.ResponseWriter, r *http.Request)
 	p := &Project{Schema: projectSchema, Owner: c.me(r).ID, ID: newID("proj"), Created: time.Now(), slot: make(chan struct{}, 1)}
 	p.dir = filepath.Join(c.projectsDir(), p.ID)
 	p.GitURL = strings.TrimSpace(req.GitURL)
+	if req.Planner != nil {
+		if err := c.knownPlanner(strings.TrimSpace(*req.Planner)); err != nil {
+			writeJSON(w, 400, map[string]string{"error": err.Error()})
+			return
+		}
+	}
 	if err := c.checkProjectModel(req.ClaudeModel, ""); err != nil {
 		writeJSON(w, 400, map[string]string{"error": err.Error()})
 		return
@@ -758,6 +764,12 @@ func (c *Controller) handleUpdateProject(w http.ResponseWriter, r *http.Request)
 		writeTextChanged(w, "the project's instructions", oldInstr)
 		return
 	}
+	if req.Planner != nil && strings.TrimSpace(*req.Planner) != oldPlanner {
+		if err := c.knownPlanner(strings.TrimSpace(*req.Planner)); err != nil {
+			writeJSON(w, 400, map[string]string{"error": err.Error()})
+			return
+		}
+	}
 	if err := c.checkProjectModel(req.ClaudeModel, oldModel); err != nil {
 		writeJSON(w, 400, map[string]string{"error": err.Error()})
 		return
@@ -822,10 +834,10 @@ func (c *Controller) handleUpdateProject(w http.ResponseWriter, r *http.Request)
 		c.projectEvent(p, "instructions", "Updated project instructions")
 	}
 	if plannerChanged {
-		if newPlanner == "" {
-			newPlanner = "the default"
-		}
-		c.projectEvent(p, "planner", "Planner changed to "+newPlanner)
+		p.mu.Lock()
+		claudeModel := p.ClaudeModel
+		p.mu.Unlock()
+		c.projectEvent(p, "planner", plannerNoteStart+c.plannerName(newPlanner, claudeModel, true))
 	}
 	note := ""
 	if req.GitBase != nil && *req.GitBase != wasBase {

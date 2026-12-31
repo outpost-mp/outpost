@@ -92,28 +92,29 @@ var controllerFieldGuard = map[string]string{
 // The scan walks each with that lock held until the function lets it go, and fails on a call to one from a place
 // where the lock is not held.
 var fieldGuardHeldByCaller = map[string]string{
-	"settingsChange.modelsLocked":  gMu, // a group of changeSettings, which holds c.mu
-	"settingsChange.updatesLocked": gMu, // the same
-	"Controller.usableNow":         gMu, // "c.mu must be held"
-	"Controller.storageRoom":       gMu, // "c.mu must be held"
-	"Controller.modelCurrent":      gMu, // "c.mu must be held"
-	"Controller.loadOptionsFor":    gMu, // "c.mu must be held"
-	"Controller.loadOptionsTarget": gMu, // loadOptionsFor with a target speed
-	"Controller.sweepOfflineNodes": gMu, // "called from offlineSweeper with c.mu held"
-	"Controller.notifyView":        gMu, // part of the settings view, built under c.mu
-	"Controller.heartbeatView":     gMu, // called by notifyView
-	"Controller.bearerAPIToken":    gMu, // returns an index into c.apiTokens, which only means something under c.mu
-	"embeddingNamesLocked":         gMu,
-	"tplName":                      gMu,
-	"Controller.rankBestFit":       gMu, // "c.mu must be held"
-	"Controller.planOnNodeFilter":  gMu, // "c.mu must be held"
-	"Controller.bestAllRanked":     gMu, // "c.mu must be held"
-	"Controller.chatRoomLocked":    gChat,
-	"Controller.kvLoadLocked":      gKV,
-	"Controller.kvSaveLocked":      gKV,
-	"Controller.saveGroupsLocked":  gGroup,
-	"Controller.saveSharesLocked":  gShare,
-	"Controller.writeAuditLocked":  gAudit,
+	"settingsChange.modelsLocked":   gMu, // a group of changeSettings, which holds c.mu
+	"settingsChange.planningLocked": gMu, // the same
+	"settingsChange.updatesLocked":  gMu, // the same
+	"Controller.usableNow":          gMu, // "c.mu must be held"
+	"Controller.storageRoom":        gMu, // "c.mu must be held"
+	"Controller.modelCurrent":       gMu, // "c.mu must be held"
+	"Controller.loadOptionsFor":     gMu, // "c.mu must be held"
+	"Controller.loadOptionsTarget":  gMu, // loadOptionsFor with a target speed
+	"Controller.sweepOfflineNodes":  gMu, // "called from offlineSweeper with c.mu held"
+	"Controller.notifyView":         gMu, // part of the settings view, built under c.mu
+	"Controller.heartbeatView":      gMu, // called by notifyView
+	"Controller.bearerAPIToken":     gMu, // returns an index into c.apiTokens, which only means something under c.mu
+	"embeddingNamesLocked":          gMu,
+	"tplName":                       gMu,
+	"Controller.rankBestFit":        gMu, // "c.mu must be held"
+	"Controller.planOnNodeFilter":   gMu, // "c.mu must be held"
+	"Controller.bestAllRanked":      gMu, // "c.mu must be held"
+	"Controller.chatRoomLocked":     gChat,
+	"Controller.kvLoadLocked":       gKV,
+	"Controller.kvSaveLocked":       gKV,
+	"Controller.saveGroupsLocked":   gGroup,
+	"Controller.saveSharesLocked":   gShare,
+	"Controller.writeAuditLocked":   gAudit,
 }
 
 // fieldGuardStartOnly lists functions that run before the controller serves anyone (or in a command of their own

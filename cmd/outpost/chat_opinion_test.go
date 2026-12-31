@@ -55,7 +55,8 @@ func TestSecondOpinion(t *testing.T) {
 	c, ch, do, small, big, mu := opinionRig(t)
 	id := ch.msgCopy(1).ID
 	ask := `{"msg_id":"` + id + `"}`
-	if code, body := do("opinion", ask); code != 409 || !strings.Contains(body, "no advisor") {
+	c.settings.Advisor = advisorOff
+	if code, body := do("opinion", ask); code != 409 || !strings.Contains(body, "turned off") {
 		t.Fatalf("off: %d %s", code, body)
 	}
 	if code, _ := do("regenerate", `{"msg_id":"`+id+`","opinion":true}`); code != 409 {
@@ -233,12 +234,12 @@ func TestOpinionPromptFits(t *testing.T) {
 }
 
 func TestNormAdvisor(t *testing.T) {
-	for in, want := range map[string]string{"": "", " model:a ": "model:a", "claude:x": "claude:x", "openrouter:a/b:free": "openrouter:a/b:free", "model:": "", "node:n": "", "nonsense": ""} {
+	for in, want := range map[string]string{"": "", " model:a ": "model:a", "claude:x": "claude:x", "openrouter:a/b:free": "openrouter:a/b:free", "off": "off", "model:": "", "node:n": "", "nonsense": ""} {
 		if got := normAdvisor(in); got != want {
 			t.Errorf("%q: %q, want %q", in, got, want)
 		}
 	}
-	if advisorPaid("") || advisorPaid("model:a") || !advisorPaid("claude:a") || !advisorPaid("openrouter:a") {
+	if advisorPaid("") || advisorPaid("off") || advisorPaid("model:a") || !advisorPaid("claude:a") || !advisorPaid("openrouter:a") {
 		t.Error("advisorPaid")
 	}
 }
@@ -284,5 +285,53 @@ func TestSecondOpinionOnAnAnswerWithAnError(t *testing.T) {
 	}
 	if ch.msgCopy(1).Error == "" {
 		t.Error("the saved answer lost its error")
+	}
+}
+
+// Auto, the default, asks the other loaded model, and says so when there is none.
+func TestSecondOpinionOnAuto(t *testing.T) {
+	c, ch, do, _, big, mu := opinionRig(t)
+	ask := `{"msg_id":"` + ch.msgCopy(1).ID + `"}`
+	if code, body := do("opinion", ask); code != 200 {
+		t.Fatalf("%d %s", code, body)
+	}
+	if op := waitOpinion(t, ch, 1); op.State != "done" || op.Model != "big-one" {
+		t.Fatalf("%+v", op)
+	}
+	mu.Lock()
+	n := len(*big)
+	mu.Unlock()
+	c.mu.Lock()
+	picks := c.advisorPicksLocked()
+	c.lives["big"].hb.Paused = true
+	c.mu.Unlock()
+	if n != 1 || picks["m"] != "big-one" || picks["big-one"] != "m" || picks[""] != "big-one" {
+		t.Fatalf("%d calls, picks %v", n, picks)
+	}
+	if code, body := do("opinion", ask); code != 409 || !strings.Contains(body, "no other model") {
+		t.Fatalf("%d %s", code, body)
+	}
+}
+
+func TestAutoAdvisorPick(t *testing.T) {
+	all := []advisorCandidate{{"qwen3.6-35b", tierLarge, 35}, {"gemma-4-31b", tierLarge, 31}, {"qwen3.5-122b", tierLarge, 122},
+		{"llama-3.2-12b", tierMedium, 12}, {"qwen3.5-4b", tierSmall, 4}}
+	for _, c := range []struct {
+		from   []advisorCandidate
+		writer string
+		tier   int
+		want   string
+	}{
+		{all, "qwen3.5-4b", tierSmall, "model:gemma-4-31b"},
+		{all, "gemma-4-12b", tierMedium, "model:qwen3.5-122b"},
+		{all, "qwen3.5-122b", tierLarge, "model:gemma-4-31b"}, // the other family before more parameters
+		{all, "Claude Opus 5.6", 0, "model:qwen3.5-122b"},
+		{all[3:], "qwen3.6-35b", tierLarge, "model:llama-3.2-12b"},
+		{all[4:], "qwen3.6-35b", tierLarge, ""}, // far smaller than the writer
+		{all[:1], "qwen3.6-35b", tierLarge, ""}, // only the writer
+	} {
+		if got := autoAdvisor(c.from, c.writer, c.tier); got != c.want {
+			t.Errorf("for %s: %q, want %q", c.writer, got, c.want)
+		}
 	}
 }

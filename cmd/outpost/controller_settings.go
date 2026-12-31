@@ -34,7 +34,7 @@ type Settings struct {
 	LocalOnly           bool           `json:"local_only,omitempty"`        // local-only mode: no connection leaves the local network (internal/netguard)
 	LocalNode           bool           `json:"local_node,omitempty"`        // run a node on this controller (controller_localnode.go)
 	WakeForWork         bool           `json:"wake_for_work,omitempty"`     // Wake-on-LAN offline nodes when a task waits for a worker (wol.go)
-	Advisor             string         `json:"advisor,omitempty"`           // advisor.go: "" = off, "model:NAME", "claude:MODEL" or "openrouter:MODEL"
+	Advisor             string         `json:"advisor,omitempty"`           // advisor_model.go: "" = Auto, "off", "model:NAME", "claude:MODEL" or "openrouter:MODEL"
 	DefaultPlanner      string         `json:"default_planner"`             // "auto" (new installs), "auto_api", "claude", "openrouter" or "node:<id>"
 	SchedulesPaused     bool           `json:"schedules_paused,omitempty"`  // Pause all on the Scheduled page (templates.go)
 	AutoOrder           []string       `json:"auto_order,omitempty"`        // providers "Auto (local + API)" tries, in order: local, claude, openrouter; empty = all three in that order
