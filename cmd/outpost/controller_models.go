@@ -397,6 +397,7 @@ type ModelRec struct {
 	TierGuess  string      `json:"tier_guess,omitempty"` // filled in for the UI
 	Shape      *ModelShape `json:"shape,omitempty"`      // from the GGUF header, for the context-size estimate
 	Check      *ModelCheck `json:"check,omitempty"`      // the last background check of its files (model_check.go)
+	meter      *dlMeter    // of the running download (model_speed.go)
 	// Format is "" (GGUF files, run by llama.cpp) or "hf" (a Hugging Face folder: config, tokenizer,
 	// safetensors), which only a node with vLLM installed can load (controller_vllm.go).
 	Format   string   `json:"format,omitempty"`
@@ -780,6 +781,12 @@ func (c *Controller) downloadModel(ctx context.Context, m *ModelRec, gen int) {
 	c.mu.Unlock()
 	c.mu.Lock()
 	urlSrc, urls, allowLocal, wantOne := m.Source == "url", append([]string{}, m.SourceURLs...), m.AllowLocal, m.WantSHA
+	note := &c.hfNote
+	if urlSrc || c.settings.ModelSource != "" { // a mirror's answers say nothing about the Hugging Face account
+		note = nil
+	}
+	m.meter = newDLMeter(note)
+	ctx = withMeter(ctx, m.meter)
 	hfFiles, repos := append([]string{}, m.HFFiles...), make([]string, len(m.HFFiles))
 	for i := range repos {
 		repos[i] = m.repoOf(i)
@@ -893,6 +900,13 @@ func (c *Controller) downloadModel(ctx context.Context, m *ModelRec, gen int) {
 			return
 		}
 		resp.Body.Close()
+		if !urlSrc && base == hfBase() {
+			c.hfNote.see(resp)
+			if resp.StatusCode == http.StatusPaymentRequired {
+				fail(errors.New(hfLimitSpent))
+				return
+			}
+		}
 		if resp.StatusCode == 401 || resp.StatusCode == 403 {
 			fail(fmt.Errorf("%s refused %s (%s); the model may be gated: accept its license on huggingface.co and add a token in Settings", srcName(base), f, resp.Status))
 			return
@@ -1159,6 +1173,7 @@ func downloadAttempt(ctx context.Context, client *http.Client, u, token, part st
 	if err != nil {
 		return false, false, why(hideAddr(err)) // an address may carry a key, and this text is shown to everyone
 	}
+	meterResponse(ctx, resp)
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusPartialContent {
 		code := resp.StatusCode
