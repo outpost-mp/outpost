@@ -645,13 +645,7 @@ func (a *agentRun) run(ctx context.Context, command string) string {
 	execs = capable
 	node := c.leastBusyFrom(execs, a.Calls)
 	inputs, srcs, _ := repoJobInputs(t.repoDir())
-	t.mu.Lock()
-	plan := t.Plan
-	t.mu.Unlock()
-	testCmd := ""
-	if plan != nil {
-		testCmd = firstNonEmpty(c.ownTestCommand(t, plan), strings.TrimSpace(plan.TestCommand))
-	}
+	testCmd := c.agentTestCommand(t)
 	isTest := commandRunsTests(command, testCmd)
 	limit, apart := a.commandLimit(isTest)
 	t.logf("info", "%s: run on %s: %s", a.label, c.nodeLabel(node), commandLine(command, 160))
@@ -1228,7 +1222,11 @@ func (c *Controller) newAgent(t *Task, node, label, system, user, subtask string
 	if t != nil {
 		for _, tool := range tools {
 			if tool.Name == "run" {
-				a.user += "\n" + t.runLimitsNote()
+				if c.agentTestCommand(t) != "" {
+					a.user += "\n" + t.runLimitsNote()
+				} else { // no test command is known, so no command gets the test limit
+					a.user += "\nA command of yours is stopped after " + countOf(int(agentRunLimit/time.Minute), "minute") + ".\n"
+				}
 				break
 			}
 		}

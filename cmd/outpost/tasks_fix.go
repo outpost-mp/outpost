@@ -703,10 +703,7 @@ func (t *Task) keepTestCommand(plan *Plan) {
 // stops the chain, so its output is what the fix round sees). A project with no tests still gets
 // the check. fmtCmd is the check, "" when there is none.
 func (c *Controller) effectiveTestCommand(t *Task, plan *Plan) (cmd, fmtCmd string) {
-	cmd = firstNonEmpty(c.ownTestCommand(t, plan), strings.TrimSpace(plan.TestCommand))
-	if cmd == "" && plan.Fallback && !plan.TestEdited {
-		cmd = usualTestCommand(t.repoDir())
-	}
+	cmd = c.testCommandFor(t, plan)
 	fmtCmd = strings.TrimSpace(c.projectFormatCommand(t))
 	if fmtCmd == "" {
 		return cmd, ""

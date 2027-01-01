@@ -32,6 +32,43 @@ func (t *Task) runLimitsNote() string {
 	return "A command of yours is stopped after " + countOf(int(agentRunLimit/time.Minute), "minute") + ". One that runs the project's tests, all of them or some, may take up to " + countOf(int(t.testLimit()/time.Minute), "minute") + ", and its time does not count towards your time limit. Your test commands have " + countOf(int(t.agentTestBudget()/time.Minute), "minute") + " in all; after that they are stopped after " + countOf(int(agentRunLimit/time.Minute), "minute") + " like any other command, and their time counts.\n"
 }
 
+// testCommandFor is the command that tests the plan's work, without the format check: the project's own, else the
+// plan's, else for a fallback plan the usual one of such a project.
+func (c *Controller) testCommandFor(t *Task, plan *Plan) string {
+	cmd := firstNonEmpty(c.ownTestCommand(t, plan), strings.TrimSpace(plan.TestCommand))
+	if cmd == "" && plan.Fallback && !plan.TestEdited {
+		cmd = usualTestCommand(t.repoDir())
+	}
+	return cmd
+}
+
+// agentTestCommand is testCommandFor the task's plan as it is now, "" without one.
+func (c *Controller) agentTestCommand(t *Task) string {
+	t.mu.Lock()
+	plan := t.Plan
+	t.mu.Unlock()
+	if plan == nil {
+		return ""
+	}
+	return c.testCommandFor(t, plan)
+}
+
+// testArgRe matches an argument that tells a script to test.
+var testArgRe = regexp.MustCompile(`(?i)^(tests?|check)([:_-].*)?$`)
+
+// hasTestArg says whether an argument of the segment, other than the script itself, tells it to test.
+func hasTestArg(segment string) bool {
+	words, target := segmentWords(segment), getSegmentTarget(segment)
+	return len(words) > 1 && slices.ContainsFunc(words[1:], func(w string) bool { return w != target && testArgRe.MatchString(w) })
+}
+
+// isTestSegment says whether a part of the test command is itself a test, not a step before it such as a build.
+func isTestSegment(segment string) bool {
+	target := getSegmentTarget(segment)
+	return isTestRunner(segment) || hasTestArg(segment) ||
+		target != "" && (isTestFilePath(target) || testScriptRe.MatchString(path.Base(target)))
+}
+
 // testScriptRe matches the file name of a script that runs tests or checks.
 var testScriptRe = regexp.MustCompile(`(?i)(^|[_.-])(tests?|check)($|[_.-])`)
 
@@ -50,6 +87,12 @@ func commandRunsTests(command, testCmd string) bool {
 		}
 	}
 
+	// The parts of it that test; all of them where none can be told apart.
+	tests := slices.DeleteFunc(slices.Clone(own), func(s string) bool { return !isTestSegment(s) })
+	if len(tests) == 0 {
+		tests = own
+	}
+
 	for _, segment := range run {
 		if isTestRunner(segment) {
 			return true
@@ -59,7 +102,10 @@ func commandRunsTests(command, testCmd string) bool {
 			continue
 		}
 		// A script the test command runs too, or one named as a test.
-		if slices.ContainsFunc(own, func(s string) bool { return getSegmentTarget(s) == target }) ||
+		// "manage.py test" does not make "manage.py runserver" a test.
+		if slices.ContainsFunc(tests, func(s string) bool {
+			return getSegmentTarget(s) == target && (!hasTestArg(s) || hasTestArg(segment))
+		}) ||
 			isTestFilePath(target) || testNameRe.MatchString(target) || testScriptRe.MatchString(path.Base(target)) {
 			return true
 		}
