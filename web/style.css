@@ -3281,3 +3281,32 @@ mark.rk-odd { background: color-mix(in srgb, var(--warn) 45%, transparent); colo
   #models-list .lib td.mrate { grid-column: 1; } #models-list .lib td.msize { grid-column: 2; text-align: right; }
   #models-list .lib td.mwhere { grid-column: 1; font-size: 12px; }
 }
+
+/* Settings → Import from other apps (importapps.js) */
+.ia-drop { padding: 22px 12px 12px; margin: 12px 0; }
+.ia-drop .hint { margin-bottom: 0; }
+.ia-btns { justify-content: center; margin: 12px 0 4px; }
+.ia-h { font-size: 14px; margin: 18px 0 8px; }
+.ia-apps { border: 1px solid var(--line); border-radius: 10px; }
+.ia-apps details + details { border-top: 1px solid var(--line); }
+.ia-apps summary { padding: 9px 12px; cursor: pointer; font-size: 13.5px; }
+.ia-apps p { margin: 0 12px 10px; font-size: 13px; }
+.ia-had { margin: 12px 0; font-size: 13px; }
+.ia-top { margin: 12px 0; }
+.ia-busy { padding: 18px 0; display: flex; flex-direction: column; gap: 10px; }
+.ia-notes { margin: 6px 0; padding-left: 20px; font-size: 13px; overflow-wrap: anywhere; }
+.ia-sec .section-head { margin: 22px 0 4px; }
+.ia-row .mem-t > span:first-child { color: var(--ink); }
+.ia-sec .section-head input[type=search] { width: 180px; padding: 4px 10px; font-size: 13px; }
+.ia-rep { margin: 0; font-size: 13px; }
+.ia-row { flex-wrap: wrap; padding: 8px 12px; gap: 4px 10px; }
+.ia-row > .check { flex: 1 1 100%; margin: 0; align-items: flex-start; min-width: 0; }
+.ia-row .mem-t > span { display: block; }
+.ia-row .ia-sub { font-size: 12px; margin-top: 2px; }
+.ia-text, .ia-instr { flex: 1 1 100%; margin-left: 24px; min-width: 0; font-size: 13px; }
+.ia-text pre { max-height: 220px; overflow: auto; white-space: pre-wrap; font-size: 12px; }
+.ia-text, .ia-instr, .ia-row > .check { box-sizing: border-box; }
+@media (max-width: 600px) { .ia-row > * { flex: none; align-self: stretch; } }
+.ia-instr select { width: auto; padding: 3px 8px; font-size: 13px; }
+.ia-cmd { font-size: 12px; overflow-wrap: anywhere; }
+.ia-foot { position: sticky; bottom: 0; display: flex; align-items: center; gap: 8px; margin: 18px -2px 0; padding: 12px 2px; background: var(--panel); border-top: 1px solid var(--line); font-size: 13px; z-index: 2; }

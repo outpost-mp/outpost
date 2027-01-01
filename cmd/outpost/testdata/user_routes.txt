@@ -15,6 +15,8 @@ DELETE /api/chats/{id}
 DELETE /api/compare/{id}
 DELETE /api/groups/{id}
 DELETE /api/images/{id}
+DELETE /api/import
+DELETE /api/import/chats
 DELETE /api/memory/{id}
 DELETE /api/projects/{id}
 DELETE /api/projects/{id}/always/{grant}
@@ -51,6 +53,7 @@ GET /api/images/settings
 GET /api/images/{id}
 GET /api/images/{id}/files/{index}
 GET /api/images/{id}/input
+GET /api/import
 GET /api/invite/{token}
 GET /api/me
 GET /api/me/connectors
@@ -59,6 +62,8 @@ GET /api/models
 GET /api/openapi.json
 GET /api/node-history
 GET /api/messaging
+POST /api/import
+POST /api/import/apply
 POST /api/messaging/{app}/confirm
 POST /api/messaging/{app}/link
 POST /api/messaging/{app}/send

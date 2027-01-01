@@ -59,7 +59,7 @@ var controllerFieldGuard = map[string]string{
 	"admitHook": gStart, "pipelineStub": gStart,
 
 	// A type with its own lock, an atomic, or a value made once behind a sync.Once.
-	"vllmUp": gOwn, "conn": gOwn, "mcp": gOwn, "sshs": gOwn, "apis": gOwn, "v1State": gOwn, "opWake": gOwn,
+	"vllmUp": gOwn, "conn": gOwn, "imports": gOwn, "mcp": gOwn, "sshs": gOwn, "apis": gOwn, "v1State": gOwn, "opWake": gOwn,
 	"line": gOwn, "holds": gOwn, "embedTurns": gOwn, "nodeWake": gOwn, "loanKick": gOwn, "askKick": gOwn, "modelShares": gOwn, "hfNote": gOwn, "spend": gOwn, "cmp": gOwn,
 	"tryo": gOwn, "local": gOwn, "captures": gOwn, "loginWake": gOwn, "ownBuildC": gOwn, "sentOnce": gOwn,
 	"nt": gOwn, "msgr": gOwn, "links": gOwn, "move": gOwn, "recovered": gOwn, "lost": gOwn, "asks": gOwn, "check": gOwn, "storage": gOwn,

@@ -46,6 +46,7 @@ or node area has its own prefix, and each test file sits beside the file it test
 | `unsaved.go`, `internal/store/unsaved.go`, `diskroom.go` | Full disks: saves kept in memory until the disk takes them (`keepFile`), refusing what can be done again later (`canSave`), room that is always left (`roomFor`, `watchRoom`) |
 | `cli.go`, `cli_nodes.go`, `cli_models.go`, `cli_saved.go`, `cli_ask.go`, `cli_exec.go`, `cli_extra.go`, `doctor.go`, `diagnostics.go` | The command line client (`outpost status`, `task`, `saved`, `nodes`, `models`, `projects`, `ask`, `exec`, `spending`, `updates`, `completion`), `outpost doctor`, diagnostics download |
 | `cad.go`, `imggen.go`, `gen_input.go`, `picture_models.go`, `research.go`, `weblookup.go`, `websearch.go`, `visual.go` | 3D models, image generation, research mode, web look-ups, screenshots for visual review |
+| `import_apps.go`, `internal/importer`, `web/importapps.js` | Import from other AI apps: the readers save nothing and start nothing; what the person picked is saved by `import_apps.go` |
 | `internal/llm` | Claude and OpenRouter clients, prices, request and tool types |
 | `internal/toolscript` | The interpreter behind the `tool_script` chat tool (vendored Starlark). The controller runs its own binary as `script-child` for each script and ends it when it will not stop; tool calls come back over a pipe (`cmd/outpost/chat_script.go`) |
 | `internal/sandbox` | The command sandbox (Linux Landlock and seccomp, Windows job object). The node runs its own binary as `sandbox-child` |

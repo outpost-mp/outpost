@@ -98,6 +98,7 @@ async function loadSettings() {
   if (autosaves.size) { revWaits = true; return; } // a switch was just ticked and is not sent yet: read again after it is
   settings = got;
   loadPrefs();
+  iaLoad(); // importapps.js
   if (typeof mgLoad === 'function') mgLoad(); // messaging.js
   if (typeof appsLoad === 'function') appsLoad(); // apps.js
   if (typeof ssLoad === 'function') ssLoad(); // sshservers.js: also after a sign-in on this page

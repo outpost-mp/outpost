@@ -24,6 +24,7 @@
     'Backup': 'restore export passphrase nightly',
     'Admin password': 'login reset change password',
     'Idle unload': 'unload ram vram timeout memory',
+    'Import from other apps': 'migrate move switch chatgpt claude gemini copilot grok deepseek mistral perplexity openwebui lm studio cursor codex export history zip',
     'Memory pooling': 'rpc pool vram ram',
   };
   const secs = [...main.querySelectorAll('.set-sec')];

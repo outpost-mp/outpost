@@ -34,6 +34,8 @@ admin/session            DELETE /api/apps/{app}
 admin/session            DELETE /api/apps/{app}/accounts/{id}
 admin/session            DELETE /api/http-apis/{id}
 own:gen                  DELETE /api/images/{id}
+account/session          DELETE /api/import  # the person's own import only
+account/session          DELETE /api/import/chats  # the person's own imported chats
 own:memory               DELETE /api/memory/{id}
 admin                    DELETE /api/model-shares
 admin                    DELETE /api/models/{name}
@@ -105,6 +107,7 @@ admin                    GET /api/links
 admin/session            GET /api/mcp/nodes
 account                  GET /api/me
 account                  GET /api/me/connectors
+account/session          GET /api/import  # the person's own import only
 account                  GET /api/memory
 admin                    GET /api/model-cleanup
 admin                    GET /api/model-shares
@@ -292,6 +295,8 @@ admin/session            POST /api/mcp/install
 admin/session            POST /api/mcp/look
 admin/session            POST /api/mcp/{id}/stop
 account                  POST /api/me/prefs
+account/session          POST /api/import  # the person's own import only
+account/session          POST /api/import/apply
 account                  POST /api/memory
 account                  POST /api/memory/suggestion
 own:memory               POST /api/memory/{id}
