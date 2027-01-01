@@ -77,6 +77,9 @@ func TestBaseRepairsAreLimited(t *testing.T) {
 	}
 	h.mergeChecks = []string{"failure", "failure", "failure", "failure", "failure"}
 	c.exportRound(tk, p)
+	for _, n := range []string{"1", "2", "3", "4"} { // each round has its own wait: on a slow Windows machine four take over 20 s
+		waitEventOnly(t, tk, "Pull request #"+n+" is in dev")
+	}
 	waitEvent(t, tk, "dev is still red after pull request #4")
 	if m, _ := h.count(); m != 1+maxBaseFixes || n.Load() != maxBaseFixes {
 		t.Errorf("%d merges after %d repairs", m, n.Load())

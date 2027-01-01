@@ -1336,7 +1336,7 @@ class ModelLibrary(unittest.TestCase):
 
         def call(method, path, body=None, timeout=30):
             asked.append(body["messages"][0]["content"][0]["text"])
-            return 200, {"choices": [{"message": {"content": "<text>7294</text>" if "docling" in asked[-1] else "what?"}}]}
+            return 200, {"choices": [{"message": {"content": "<text>7 2 9 4</text>" if "docling" in asked[-1] else "what?"}}]}
         lib = model_library.Library(types.SimpleNamespace(call=call), [], os.path.join(tempfile.mkdtemp(), "r.json"))
         self.assertIn("docling", lib.check_loaded({"name": "m", "type": "Document reader", "mmproj": "x"})[0])
         with unittest.mock.patch.object(model_library, "READ_ASKS", ["OCR"]), self.assertRaises(model_library.Failed):
