@@ -122,6 +122,11 @@ type Project struct {
 	LastPush  string `json:"last_push,omitempty"`
 	LastPR    string `json:"last_pr,omitempty"`
 
+	// A repository being connected (projects_connect.go), under mu and not saved: whether its clone is running, and why
+	// the last one failed. The settings window and the chats say so; GitURL is only set once the files are in place.
+	connecting bool
+	connectErr string
+
 	dir   string
 	slot  chan struct{} // holds a token while a task executes in the project's files
 	gitMu sync.Mutex    // one git command at a time that changes what the tasks' copies share; taken after a slot and before mu
@@ -389,6 +394,8 @@ type projectView struct {
 	GitPush       bool                `json:"git_push"`
 	GitPR         bool                `json:"git_pr"`
 	GitTasks      bool                `json:"git_tasks"`
+	GitConnecting bool                `json:"git_connecting,omitempty"`    // a repository is being cloned into it now
+	GitConnectErr string              `json:"git_connect_error,omitempty"` // why the last try to connect one failed
 	FinishPulls   bool                `json:"finish_pulls"`
 	LastPush      string              `json:"last_push"`
 	LastPR        string              `json:"last_pr"`
@@ -445,10 +452,11 @@ func (c *Controller) projectViews(uid string) []projectView {
 		out = append(out, projectView{ID: p.ID, Name: p.Name, Created: p.Created, Planner: p.Planner, ClaudeModel: p.ClaudeModel, MonthlyCapUSD: p.MonthlyCapUSD, Review: p.Review,
 			SetupCommand: p.SetupCommand, TestCommand: p.TestCommand, FormatCommand: p.FormatCommand, AgentCommands: p.AgentCommands, FixRounds: p.FixRounds, TestMinutes: p.TestMinutes, CIFixLimit: p.CIFixLimit, NodeLabel: p.NodeLabel, Instr: p.Instructions, Suggest: append([]ProjectSuggestion(nil), p.Suggestions...), GitURL: p.GitURL, GitBranch: p.GitBranch, GitBase: p.GitBase, GitUser: p.GitUser,
 			GitToken: p.GitTokenEnc != "", GitKey: p.GitKeyEnc != "", GitPush: p.GitPush, GitPR: p.GitPR, GitTasks: p.GitTasks, FinishPulls: p.finishOnLocked(),
-			LastPush: p.LastPush, LastPR: p.LastPR, Pinned: p.Pinned, PausedAt: p.PausedAt, PausedBy: p.PausedBy, Tasks: counts[p.ID], Role: role, SharedWith: len(p.Members)})
+			LastPush: p.LastPush, LastPR: p.LastPR, Pinned: p.Pinned, GitConnecting: p.connecting, GitConnectErr: p.connectErr, PausedAt: p.PausedAt, PausedBy: p.PausedBy, Tasks: counts[p.ID], Role: role, SharedWith: len(p.Members)})
 		if role != "owner" { // the owner's git credentials and settings are not the member's to see
 			v := &out[len(out)-1]
 			v.GitToken, v.GitKey, v.GitUser, v.GitPush, v.GitPR, v.SharedWith = false, false, "", false, false, 0
+			v.GitConnectErr = ""
 			v.MonthlyCapUSD = 0
 			v.SharedBy = sharedBy
 		}

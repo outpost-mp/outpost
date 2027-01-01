@@ -1121,10 +1121,11 @@ function pjModelOptions(own) {
 let pjSetWas = null; // what the settings dialog showed when it was opened
 // The sections of the dialog, and which section each field sits in (for the dot that marks unsaved changes).
 const PJ_SECS = [['general', 'General'], ['repo', 'Repository'], ['models', 'Models &amp; spending'], ['checks', 'Checks'], ['skills', 'Skills'], ['nodes', 'Nodes &amp; permissions']];
-const PJ_SEC_OF = { name: 'general', instructions: 'general', git_push: 'repo', git_pr: 'repo', git_tasks: 'repo', finish_pulls: 'repo', git_base: 'repo', git_token: 'repo', git_ssh_key: 'repo', ci_api: 'repo', ci_repo: 'repo', planner: 'models', claude_model: 'models', monthly_cap_usd: 'models', setup_command: 'checks', format_command: 'checks', test_command: 'checks', fix_rounds: 'checks', test_minutes: 'checks', ci_fix_limit: 'checks', review: 'checks', node_label: 'nodes', agent_commands: 'nodes' };
+const PJ_SEC_OF = { name: 'general', instructions: 'general', git_push: 'repo', git_pr: 'repo', git_tasks: 'repo', finish_pulls: 'repo', git_base: 'repo', git_token: 'repo', git_ssh_key: 'repo', cg_url: 'repo', cg_rest: 'repo', ci_api: 'repo', ci_repo: 'repo', planner: 'models', claude_model: 'models', monthly_cap_usd: 'models', setup_command: 'checks', format_command: 'checks', test_command: 'checks', fix_rounds: 'checks', test_minutes: 'checks', ci_fix_limit: 'checks', review: 'checks', node_label: 'nodes', agent_commands: 'nodes' };
 function pjSetFields(id) {
   const f = (k) => $('pj-set-body').querySelector(`[data-pf=${k}]`);
   const o = { instructions: $('pj-edit-instr').value, review: f('review').checked, fix_rounds: +f('fix_rounds').value, test_minutes: +f('test_minutes').value, ci_fix_limit: +f('ci_fix_limit').value, node_label: f('node_label').value };
+  if (f('cg_url')) { o.cg_url = f('cg_url').value.trim(); o.cg_rest = JSON.stringify(['cg_base', 'cg_branch', 'cg_token', 'cg_key'].map((k) => f(k).value.trim()).concat(['cg_push', 'cg_pr', 'cg_tasks'].map((k) => f(k).checked))); } // Save connects it (pjConnectRepo)
   if (f('git_push')) { o.git_push = f('git_push').checked; o.git_pr = f('git_pr').checked; o.git_tasks = f('git_tasks').checked; o.finish_pulls = f('finish_pulls').checked; o.git_base = f('git_base').value.trim(); o.git_token = f('git_token').value.trim(); }
   if (f('git_ssh_key')) o.git_ssh_key = f('git_ssh_key').value.trim();
   if (f('ci_api')) { o.ci_api = f('ci_api').value; o.ci_repo = f('ci_repo').value.trim(); } // drawn once the controller has answered (ciserver.js)
@@ -1208,7 +1209,7 @@ function openPjSettings(id = pageArg, focus, section) {
     <div class="draft-row"><button type="button" class="small" id="pj-edit-draft" title="The project's planner reads the files and writes a first draft here. Nothing is saved until you press Save.">Draft from the files</button><span class="hint" id="pj-edit-draft-note"></span></div>
     ${(p.suggestions || []).map((s) => `<div class="note u6 nv-note"><span class="nv-grow"><b>Suggested after a failed task:</b> ${esc(s.text)} <span class="muted">(${esc(s.task_title || '')})</span></span><button class="small primary" data-act="project-suggest" data-id="${pid}" data-sid="${esc(s.id)}" data-do="add">Add to instructions</button><button class="small" data-act="project-suggest" data-id="${pid}" data-sid="${esc(s.id)}" data-do="dismiss">Dismiss</button></div>`).join('')}
     ${own ? `<div class="pset-danger"><p class="hint">Deletes the project with its tasks, chat and files. A git remote is not touched.</p><button type="button" class="danger" data-act="project-delete" data-id="${pid}">Delete project…</button></div>` : ''}`;
-  const repo = !own ? '' : p.git_url ? `<div class="pset-repo"><code>${esc(p.git_url)}</code><p class="hint">${p.git_tasks ? 'A branch for each task' : `Commits go to branch <code>${esc(p.git_branch)}</code>`}${p.last_push ? ' · last push ' + ago(p.last_push) : ''}${p.last_pr ? ` · <a href="${esc(p.last_pr)}" target="_blank" rel="noopener">last pull request</a>` : ''}</p></div>
+  const repo = !own ? '' : p.git_url ? `<div class="pset-repo"><code>${esc(p.git_url)}</code>${p.files ? `<p class="hint">Connected · ${p.files} file${p.files === 1 ? '' : 's'}</p>` : '<p class="note warn">Connected, but the project has no files from it. The repository may be empty, or nothing is on its base branch.</p>'}<p class="hint">${p.git_tasks ? 'A branch for each task' : `Commits go to branch <code>${esc(p.git_branch)}</code>`}${p.last_push ? ' · last push ' + ago(p.last_push) : ''}${p.last_pr ? ` · <a href="${esc(p.last_pr)}" target="_blank" rel="noopener">last pull request</a>` : ''}</p></div>
     ${pjSecret('git_token', p.id, 'Access token', p.git_token_set, `<input id="pj-set-token" type="password" data-pf="git_token" data-id="${pid}" aria-label="Access token" placeholder="paste a token" autocomplete="off"><p class="hint">Needed to push and to open pull requests. Stored encrypted.</p><p class="hint tok-help" id="pj-set-token-help"></p>`)}
     ${ssh ? pjSecret('git_ssh_key', p.id, 'SSH private key', p.git_ssh_key_set, `<textarea rows="3" data-pf="git_ssh_key" data-id="${pid}" aria-label="SSH private key" autocomplete="off" spellcheck="false"></textarea>`) : ''}
     <label for="pj-set-base">Base branch</label><input id="pj-set-base" data-pf="git_base" data-id="${pid}" value="${esc(p.git_base || '')}" placeholder="the repository's default branch" autocomplete="off" spellcheck="false"><p class="hint">Work starts from it and pull requests go to it. Empty means the repository's default branch.</p>
@@ -1219,16 +1220,18 @@ function openPjSettings(id = pageArg, focus, section) {
     ${tick('finish_pulls', p.finish_pulls, 'Merge it when its checks are green', 'Outpost merges your tasks\' pull requests into the base branch by itself. Anything unclear waits for you, and each task has a button to keep its pull request for yourself.')}`
     : `<p class="hint pset-top">Not connected to a repository. Connecting clones it and lays this project's files over it as changes. Nothing is pushed until you turn that on.</p>
     <div data-cg="${pid}">
+      ${p.git_connecting ? '<p class="note" role="status">Cloning a repository into this project now. It can take a few minutes; close these settings and open them again to see the result.</p>' : p.git_connect_error ? `<p class="note warn">The last try to connect failed: ${esc(p.git_connect_error)}</p>` : ''}
       <label>Git URL <span class="hint">(https://… or ssh://… or git@host:path)</span></label><input data-pf="cg_url" data-id="${pid}" placeholder="https://github.com/me/repo.git" autocomplete="off">
       <label>Base branch <span class="hint">(work starts from it and pull requests go to it; empty = the repository's default branch)</span></label><input data-pf="cg_base" data-id="${pid}" placeholder="for example dev" autocomplete="off" spellcheck="false">
       <label>Branch to commit to <span class="hint">(made from the base branch if missing; default outpost)</span></label><input data-pf="cg_branch" data-id="${pid}" placeholder="outpost">
-      <label>Access token <span class="hint">(for an HTTPS address; stored encrypted)</span></label><input data-pf="cg_token" data-id="${pid}" type="password" autocomplete="off">
+      <label>Access token <span class="hint">(for an HTTPS address; stored encrypted)</span></label><input data-pf="cg_token" data-id="${pid}" type="password" autocomplete="new-password">
       <p class="hint tok-help" data-pf="cg_help"></p>
       <label>or SSH private key <span class="hint">(optional; stored encrypted)</span></label><textarea rows="3" data-pf="cg_key" data-id="${pid}" autocomplete="off"></textarea>
       <label class="toggle pset-tick"><input type="checkbox" data-pf="cg_push" data-id="${pid}"><span><b>Push each finished round</b></span></label>
       <label class="toggle pset-tick"><input type="checkbox" data-pf="cg_pr" data-id="${pid}"><span><b>Also open a pull request</b>GitHub, GitLab, Gitea or Forgejo. Needs an HTTPS token.</span></label>
       <label class="toggle pset-tick"><input type="checkbox" data-pf="cg_tasks" data-id="${pid}"><span><b>Give each task its own branch</b>From the newest base branch, so tasks can work at the same time.</span></label>
-      <p><button type="button" class="small primary" data-act="project-git-connect" data-id="${pid}">Connect repository</button></p>
+      <p><button type="button" class="small primary" data-act="project-git-connect" data-id="${pid}" ${p.git_connecting ? 'disabled' : ''}>Connect repository</button></p>
+      <div data-pf="cg_state" data-id="${pid}" role="status"></div>
     </div>`;
   const models = `<label for="pj-set-planner">Planner</label>
     <select id="pj-set-planner" data-pf="planner" data-id="${pid}" ${own ? '' : 'disabled title="Only the owner can change the planner"'}><option value="">Default planner (set in Settings → Tasks)</option>${plannerOptions(p.planner || '__none__')}</select>
@@ -1337,6 +1340,28 @@ function pjConvAfterRemove(id) {
   if (page === 'project' && chatWant === id) { pjConvSel = ''; location.hash = '#/projects/' + pageArg; pjConvSync(); }
   pjConvsFetch();
 }
+// Connects the repository named in the settings window: its own button and Save both come here. What happens is said
+// under the button and stays there; a toast alone was gone before a slow clone failed.
+async function pjConnectRepo(id, f, button) {
+  const url = f('cg_url').value.trim();
+  if (!url) { toast('Give the repository URL', 4000); return false; }
+  const state = f('cg_state'), buttons = [button, f('cg_url').closest('[data-cg]').querySelector('[data-act=project-git-connect]')];
+  buttons.forEach((b) => { b.disabled = true; });
+  state.innerHTML = '<p class="note">Cloning the repository… a large one takes a few minutes.</p>';
+  state.scrollIntoView({ block: 'nearest' });
+  try {
+    await post(`/api/projects/${id}/git`, { git_url: url, git_base: f('cg_base').value.trim(), git_branch: f('cg_branch').value.trim(), git_token: f('cg_token').value, git_ssh_key: f('cg_key').value, git_push: f('cg_push').checked, git_pr: f('cg_pr').checked, git_tasks: f('cg_tasks').checked });
+  } catch (x) {
+    buttons.forEach((b) => { b.disabled = false; });
+    state.innerHTML = `<p class="note warn">Not connected: ${esc(x.message)}</p>`;
+    if (!state.isConnected || $('modal-pj-settings').classList.contains('hidden')) toast('The repository was not connected: ' + x.message, 8000);
+    else state.scrollIntoView({ block: 'nearest' });
+    return false;
+  }
+  buttons.forEach((b) => { b.disabled = false; });
+  const pj = projectById(id); if (pj) { pj.git_url = url; delete pj.git_connect_error; }
+  return true;
+}
 async function projectAction(act, el) {
   const id = el.dataset.id;
   const f = (k) => document.querySelector(`#modal-pj-pr [data-pf="${k}"][data-id="${id}"], #modal-pj-settings [data-pf="${k}"][data-id="${id}"]`) || document.querySelector(`[data-pf="${k}"][data-id="${id}"]`);
@@ -1379,15 +1404,14 @@ async function projectAction(act, el) {
     } catch (x) { toast(x.message, 8000); }
     el.disabled = false;
   } else if (act === 'project-git-connect') {
-    const url = f('cg_url').value.trim();
-    if (!url) { toast('Give the repository URL', 4000); return; }
-    el.disabled = true; toast('Cloning the repository…', 3000);
-    try {
-      await post(`/api/projects/${id}/git`, { git_url: url, git_base: f('cg_base').value.trim(), git_branch: f('cg_branch').value.trim(), git_token: f('cg_token').value, git_ssh_key: f('cg_key').value, git_push: f('cg_push').checked, git_pr: f('cg_pr').checked, git_tasks: f('cg_tasks').checked });
-    } catch (x) { el.disabled = false; toast(x.message, 6000); return; }
+    const url = f('cg_url').value.trim(), box = el.closest('[data-cg]');
+    if (!await pjConnectRepo(id, f, el)) return;
     toast('Connected to the repository', 4000);
-    if (el.isConnected && pjSetDirty(id)) el.closest('[data-cg]').innerHTML = `<p class="hint">Connected to <code>${esc(url)}</code>.</p>`; // the dialog stays while something in it is not saved
-    else if (el.isConnected) closeModal('modal-pj-settings'); // or it is another project's by now
+    if (pjSetWas && pjSetWas.id === id) { delete pjSetWas.cg_url; delete pjSetWas.cg_rest; }
+    if (box.isConnected) {
+      box.innerHTML = `<p class="hint">Connected to <code>${esc(url)}</code>.</p>`;
+      if (pjSetDirty(id)) pjSetMarks(id); else closeModal('modal-pj-settings'); // the dialog stays while something in it is not saved
+    }
     setProjects(await api('/api/projects')); refresh();
   } else if (act === 'project-save') {
     const name = $('pj-edit-name').value.trim();
@@ -1398,6 +1422,10 @@ async function projectAction(act, el) {
     const long = 'instructions' in body && pjRulesLong(body.instructions);
     if (long) { toast(long, 6000); pjSetSection('general'); $('pj-edit-instr').focus(); return; }
     if ('instructions' in body) body.was_instructions = was.saved || '';
+    // A repository typed here and saved is connected, after everything else is saved: Save used to drop it.
+    if (('cg_url' in body || 'cg_rest' in body) && !all.cg_url) { toast('Give the repository URL', 5000); pjSetSection('repo'); f('cg_url').focus(); return; }
+    const connect = !!all.cg_url, box = connect ? f('cg_url').closest('[data-cg]') : null;
+    delete body.cg_url; delete body.cg_rest;
     // The other server's workflows are saved by their own call (projects_ci_server.go).
     if ('ci_api' in body || 'ci_repo' in body) {
       await post(`/api/projects/${id}/ci-server`, { api: all.ci_api, repo: all.ci_repo });
@@ -1417,7 +1445,17 @@ async function projectAction(act, el) {
     const pj = projectById(id); if (pj) { Object.assign(pj, body); delete pj.was_instructions; }
     if (pjSetWas && pjSetWas.id === id && Object.keys(body).length) Object.assign(pjSetWas, { ...all, finish_pulls: was.finish_pulls }); // should the next call be refused, the rest is saved
     if (finish) { await post(`/api/projects/${id}/finish`, { on: all.finish_pulls }); if (pj) pj.finish_pulls = all.finish_pulls; }
-    toast(r.note ? 'Saved. ' + r.note : 'Saved', r.note ? 8000 : undefined); if (el.isConnected) closeModal('modal-pj-settings'); renderSidePins(); renderProjects(); renderSideTasks();
+    if (connect) {
+      if (pjSetWas && pjSetWas.id === id) { pjSetWas.cg_url = ''; delete pjSetWas.cg_rest; } // not saved until it is connected
+      const others = Object.keys(body).length > 0;
+      pjSetSection('repo'); // where it says what is happening
+      pjSetMarks(id);
+      if (!await pjConnectRepo(id, f, el)) { if (others) toast('Your other changes were saved. The repository was not connected.', 8000); return; }
+      if (pjSetWas && pjSetWas.id === id) delete pjSetWas.cg_url;
+      box.innerHTML = `<p class="hint">Connected to <code>${esc(all.cg_url)}</code>.</p>`;
+      setProjects(await api('/api/projects'));
+    }
+    toast(r.note ? 'Saved. ' + r.note : connect ? 'Saved and connected to the repository' : 'Saved', r.note ? 8000 : undefined); if (el.isConnected) closeModal('modal-pj-settings'); renderSidePins(); renderProjects(); renderSideTasks();
   } else if (act === 'project-suggest') {
     const add = el.dataset.do === 'add', sid = el.dataset.sid, note = el.closest('.note'), pj = projectById(id) || {};
     const s = (pj.suggestions || []).find((x) => x.id === sid), plus = (t) => ((t || '').trim() + '\n' + (s ? s.text : '')).trim(); // as the controller adds it

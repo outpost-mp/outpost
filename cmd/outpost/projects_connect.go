@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"io/fs"
 	"log"
@@ -31,8 +32,12 @@ func (c *Controller) handleConnectGit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p.mu.Lock()
-	already := p.GitURL != ""
+	already, connecting := p.GitURL != "", p.connecting
 	p.mu.Unlock()
+	if connecting {
+		writeJSON(w, 409, map[string]string{"error": "the repository is still being cloned; give it a few minutes"})
+		return
+	}
 	if already {
 		writeJSON(w, 409, map[string]string{"error": "this project is already connected to a repository"})
 		return
@@ -48,11 +53,32 @@ func (c *Controller) handleConnectGit(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 409, map[string]string{"error": "a task is working in this project; connect the repository when it finishes"})
 		return
 	}
+	// From here every refusal is kept on the project, not only answered: the window that asked may be gone by then.
+	p.mu.Lock()
+	p.connecting, p.connectErr = true, ""
+	p.mu.Unlock()
+	defer func() {
+		if r := recover(); r != nil {
+			defer crashAfterCleanup("connecting a repository", r)()
+		}
+		p.mu.Lock()
+		p.connecting = false
+		p.mu.Unlock()
+	}()
+	fail := func(code int, err error) {
+		p.mu.Lock()
+		p.connectErr = err.Error()
+		p.mu.Unlock()
+		writeJSON(w, code, map[string]string{"error": err.Error()})
+	}
+	// Not the request's context: a reloaded or closed page ended the clone, and the project then said it had timed out.
+	// cloneProject has a time limit of its own.
+	ctx := context.WithoutCancel(r.Context())
 	// A scratch project holds the git settings and does the clone next to the real folder.
 	tmp := &Project{Name: p.Name, GitURL: strings.TrimSpace(req.GitURL), dir: filepath.Join(p.dir, ".connect")}
 	req.Name = ""
 	if err := c.applyProjectReq(tmp, projectReq{GitBranch: req.GitBranch, GitBase: req.GitBase, GitUser: req.GitUser, GitToken: req.GitToken, GitSSHKey: req.GitSSHKey}); err != nil {
-		writeJSON(w, 500, map[string]string{"error": err.Error()})
+		fail(500, err)
 		return
 	}
 	if (req.GitPush != nil && *req.GitPush) || (req.GitPR != nil && *req.GitPR) {
@@ -61,33 +87,34 @@ func (c *Controller) handleConnectGit(w http.ResponseWriter, r *http.Request) {
 	}
 	tmp.GitTasks = req.GitTasks != nil && *req.GitTasks
 	if err := checkGitTasks(tmp.GitTasks, tmp.GitPush, tmp.GitURL); err != nil {
-		writeJSON(w, 400, map[string]string{"error": err.Error()})
+		fail(400, err)
 		return
 	}
 	if tmp.GitPR {
-		if err := checkPulls(r.Context(), tmp.GitURL, tmp.GitTokenEnc != ""); err != nil {
-			writeJSON(w, 400, map[string]string{"error": err.Error()})
+		if err := checkPulls(ctx, tmp.GitURL, tmp.GitTokenEnc != ""); err != nil {
+			fail(400, err)
 			return
 		}
 	}
 	os.RemoveAll(tmp.dir)
 	defer os.RemoveAll(tmp.dir)
 	if err := os.MkdirAll(tmp.dir, 0o700); err != nil {
-		writeJSON(w, 500, map[string]string{"error": err.Error()})
+		fail(500, err)
 		return
 	}
-	if err := c.cloneProject(r.Context(), tmp); err != nil {
-		writeJSON(w, 400, map[string]string{"error": err.Error()})
+	if err := c.cloneProject(ctx, tmp); err != nil {
+		fail(400, err)
 		return
 	}
 	if err := copyFilesBeside(p.repoDir(), tmp.repoDir()); err != nil {
-		writeJSON(w, 500, map[string]string{"error": err.Error()})
+		fail(500, err)
 		return
 	}
 	if err := store.SwapDir(tmp.repoDir(), p.repoDir()); err != nil {
-		writeJSON(w, 500, map[string]string{"error": err.Error()})
+		fail(500, err)
 		return
 	}
+	forgetRepoCount(p.repoDir()) // the settings window would say for some seconds that no files came
 	// The server's host key was learned by the clone: keep it, so the first push checks it instead of
 	// accepting whatever it is shown.
 	if err := os.Rename(filepath.Join(tmp.dir, "known_hosts"), filepath.Join(p.dir, "known_hosts")); err != nil && !os.IsNotExist(err) {
