@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Grades how well the cluster's own models do real project tasks: about 30 requests, each checked by hidden tests.
 
-    python3 testing/grade_tasks.py run [--tasks a,b] [--planner NODE] [--out FILE] [--keep DIR] [--minutes 60] [--label L] [--again]
+    python3 testing/grade_tasks.py run [--tasks a,b] [--planner NODE] [--out FILE] [--keep DIR] [--minutes 60] [--label NODE-LABEL] [--again]
     python3 testing/grade_tasks.py run --keep DIR --request-check ...       also measure the check against the request
     python3 testing/grade_tasks.py request-check DIR [--tasks a,b] [--model NAME] [--no-think] [--out FILE]
                                                               the same for tasks saved earlier with --keep
@@ -11,13 +11,15 @@
 
 Needs OUTPOST_LAB_URL, OUTPOST_LAB_TOKEN and OUTPOST_LAB_FINGERPRINT, as testing/lab_smoke.py. Results go to --out (default
 task-grades.jsonl), one line per task as it ends; a run started again with the same file goes on where it stopped (--again
-runs everything once more). --keep saves each task and its files for a closer look. --request-check measures a check that
-Outpost does not have yet (testing/task_grade/request_check.py): it changes no result, uses only models that are loaded, and
-writes to --out of its own command or DIR/request-checks.jsonl. The set, the checks and how to add a
-task: testing/task_grade/README.md.
+runs everything once more). --label is a NODE label as on the Nodes page, not a name for the run: only nodes that carry it do
+the work, and nothing starts when no online node has it. --keep saves each task and its files for a closer look.
+--request-check measures a check that Outpost does not have yet (testing/task_grade/request_check.py): it changes no result,
+uses only models that are loaded, and writes to --out of its own command or DIR/request-checks.jsonl. The set, the checks and
+how to add a task: testing/task_grade/README.md.
 """
 import json
 import os
+import re
 import sys
 import urllib.error
 import urllib.request
@@ -133,15 +135,18 @@ def main(argv):
         there = [t for t in taskset.load(only) if os.path.exists(os.path.join(argv[1], t.id + ".zip"))]
         print("\n" + "\n".join(request_check.summary([check_kept(checker, t, argv[1], out, say) for t in there])))
         return 0
-    planner = opt("--planner", "auto")
+    planner, label = opt("--planner", "auto"), re.sub("[ _]", "-", opt("--label").strip().lower())  # as Outpost writes labels
+    ns = runner.nodes(api.call("GET", "/api/state")[1] or {}) if planner != "auto" or label else {}
+    if label and (wrong := runner.label_problem(ns, label)):  # every task would wait for such a node until its time is up
+        print(wrong, file=sys.stderr)
+        return 2
     if planner != "auto":
-        ns = runner.nodes(api.call("GET", "/api/state")[1] or {})
         hit = [n["id"] for n in ns.values() if n["name"] == planner]
         if not hit:
             print(f"no node is called {planner}", file=sys.stderr)
             return 2
         planner = "node:" + hit[0]
-    r = runner.Runner(api, api, say, planner, int(opt("--minutes", "60")), opt("--keep"), label=opt("--label"))
+    r = runner.Runner(api, api, say, planner, int(opt("--minutes", "60")), opt("--keep"), label=label)
     r.sweep()
     done = {} if "--again" in argv else {k: v for k, v in latest(read(out)).items() if v["class"] != "not scored"}
     recs, checks, checker = [], [], request_check.Checker(r, opt("--model"), "--no-think" not in argv) if "--request-check" in argv else None
