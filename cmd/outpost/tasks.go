@@ -45,6 +45,7 @@ type Plan struct {
 	Rename       []PlanRename  `json:"rename,omitempty"`      // files to move this round
 	Rewrite      []string      `json:"rewrite,omitempty"`     // existing files the request asks to write anew or make much shorter (tasks_losses.go)
 	Note         string        `json:"note,omitempty"`        // a sentence or two to the user, shown with the plan
+	Differs      []PlanDiff    `json:"differs,omitempty"`     // where the plan goes against the request (tasks_plancheck.go): workers, reviewers and fixers are told
 	Assumptions  []Assumption  `json:"assumptions,omitempty"` // design choices the planner made instead of asking; the plan card lets the user change them
 	// Visual checks (visual.go): what to screenshot after the work.
 	PreviewPage    string `json:"preview_page,omitempty"`    // HTML file to render

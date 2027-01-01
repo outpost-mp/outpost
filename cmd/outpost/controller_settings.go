@@ -58,6 +58,7 @@ type Settings struct {
 	BackupAnew          bool           `json:"backup_anew,omitempty"`     // the passphrase was changed: a copy is made whatever the age of the newest, also after a restart
 	AutoResumeOff       bool           `json:"auto_resume_off,omitempty"` // default is on
 	BestOfN             string         `json:"best_of_n,omitempty"`       // "off", "hard" (default) or "all": extra copies of subtasks on idle nodes, a judge picks one
+	PlanCheck           bool           `json:"plan_check,omitempty"`      // compare a local planner's plan with the request before the work starts (tasks_plancheck.go); off while it is measured, only in the API
 	AgentOff            bool           `json:"agent_off,omitempty"`       // fixers and investigators use single-shot requests instead of tools
 	Instructions        string         `json:"instructions,omitempty"`    // standing rules copied into every new task (OUTPOST.md text)
 	MCPAllowPaid        bool           `json:"mcp_allow_paid,omitempty"`  // tasks started over MCP may use Claude or OpenRouter (mcp_server.go); default local only
@@ -354,7 +355,7 @@ func (c *Controller) settingsView() map[string]any {
 		"default_cap_usd":  c.settings.DefaultCapUSD, "default_planner": c.settings.DefaultPlanner, "advisor": c.settings.Advisor, "auto_order": normAutoOrder(c.settings.AutoOrder), "monthly_cap_usd": c.settings.MonthlyCapUSD, "monthly_cap_asked": c.settings.MonthlyCapAsked,
 		"claude_models": c.settings.claudeModelsView(), "login_failures": fails, "locked_ips": locked,
 		"local_only": c.settings.LocalOnly, "own_net": normOwnNet(c.settings.OwnNet), "wake_for_work": c.settings.WakeForWork, "local_node": c.settings.LocalNode,
-		"auto_resume": !c.settings.AutoResumeOff, "best_of_n": normBestOf(c.settings.BestOfN),
+		"auto_resume": !c.settings.AutoResumeOff, "best_of_n": normBestOf(c.settings.BestOfN), "plan_check": c.settings.PlanCheck,
 		"agent_mode": !c.settings.AgentOff, "web_search": c.settings.WebSearch, "chat_web_search": c.settings.ChatWebSearch, "chat_cluster_tools": !c.settings.ChatClusterToolsOff, "chat_skills": !c.settings.ChatSkillsOff, "chat_search_with": c.settings.ChatSearchWith, "web_allow_private": c.settings.WebAllowPrivate, "connector_oauth": c.settings.ConnectorOAuth, "connector_programs": c.settings.MCPPrograms,
 		"auto_free": !c.settings.AutoFreeOff, "pooling_enabled": c.poolingOnLocked(), "pooling_notice": c.settings.PoolingNotice,
 		"github_repo": c.updShownLocked().URL(), "update_host": c.updShownLocked().label(), "github_repo_default": defaultSource().URL(), "update_host_kind": c.settings.UpdateHostKind, "github_token_set": c.settings.GitHubTokenEnc != "",

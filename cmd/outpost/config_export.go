@@ -133,7 +133,7 @@ var importedSettingFields = map[string]string{
 	"claude_model": "check", "default_cap_usd": "check", "power_price_kwh": "check", "monthly_cap_usd": "check", "local_only": "check", "own_net": "check", "local_node": "check",
 	"wake_for_work": "check", "default_planner": "check", "advisor": "check", "schedules_paused": "check", "auto_order": "check", "openrouter_model": "check",
 	"chat_cluster_tools_off": "check", "chat_skills_off": "check", "skills_off": "keep", "chat_web_search": "check", "chat_search_with": "check", "web_search": "check", "web_allow_private": "keep", "connector_oauth": "keep", "connector_programs": "keep",
-	"auto_resume_off": "check", "best_of_n": "check", "agent_off": "check", "instructions": "check", "mcp_allow_paid": "keep", "mcp_allow_approve": "keep",
+	"auto_resume_off": "check", "best_of_n": "check", "plan_check": "check", "agent_off": "check", "instructions": "check", "mcp_allow_paid": "keep", "mcp_allow_approve": "keep",
 	"memory_off": "check", "keep_model_copies": "check", "setup_wizard": "keep", "model_source": "check", "model_shares": "keep", "model_shares_gone": "keep", "memory_suggest_off": "check", "trusted_proxies": "keep", "api_cors_origins": "keep", "instance_name": "check", "instance_accent": "check",
 	"chat_instructions": "check", "chat_personas": "check", "pooling_enabled": "check", "auto_free_off": "check", "github_updates_off": "check",
 	"github_auto_install": "keep", "github_check_hours": "check", "github_repo": "keep", "update_host_kind": "keep", "llama_build": "check",
