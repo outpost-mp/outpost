@@ -729,6 +729,9 @@ func (c *Controller) loadOnce(ctx context.Context, id string, ml ModelLoad) erro
 func (c *Controller) ensureModelOnNode(ctx context.Context, id string, m *ModelRec) error {
 	// 2. model files: from another node first, checked against the controller's hash
 	if !c.nodeHasModel(id, m.Name) {
+		if msg := caseCollision(modelFileNames(m.Files)); msg != "" { // in the library since before such models were refused
+			return errors.New(msg)
+		}
 		if err := c.copyFromPeers(ctx, id, m); err != nil && ctx.Err() == nil {
 			log.Printf("node %s: copy of %s from other nodes failed (%v); using the usual route", id, m.Name, explainErr(err))
 		}

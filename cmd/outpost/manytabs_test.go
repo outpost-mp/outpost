@@ -106,7 +106,9 @@ func tabsTask(t *testing.T, c *Controller, status string) *Task {
 	t.Helper()
 	tk := &Task{ID: "t1", dir: t.TempDir(), Status: status, Round: 1, Planner: "node:none", Plan: &Plan{Title: "P", Subtasks: []PlanSubtask{{ID: "s1", Title: "a", Instructions: "b", Files: []string{"a.txt"}}}},
 		Messages: []TaskMessage{{ID: "m1", Role: "user", Kind: "text", Text: "x", Round: 1}, {ID: "m2", Role: "assistant", Kind: "plan", Plan: &Plan{Title: "old"}, Superseded: true, Round: 1}, {ID: "m3", Role: "assistant", Kind: "plan", Plan: &Plan{Title: "P"}, Round: 1}}}
+	c.mu.Lock() // a task started earlier in a test may be reading the tasks
 	c.tasks[tk.ID] = tk
+	c.mu.Unlock()
 	return tk
 }
 

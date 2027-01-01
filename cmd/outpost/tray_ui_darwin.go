@@ -10,12 +10,16 @@ package main
 
 import (
 	"bufio"
+	"context"
 	_ "embed"
 	"log"
+	"os"
 	"os/exec"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
+	"time"
 )
 
 //go:embed tray_darwin.js
@@ -43,7 +47,38 @@ func macSend() {
 	}
 }
 
+// endLeftoverHelpers stops helpers that an earlier version of this tray, or one that was ended, left running.
+// It must run before this tray starts anything it will wait for itself.
+func endLeftoverHelpers() {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	// -x without -a: this user's processes only, with or without a terminal.
+	ps := exec.CommandContext(ctx, "/bin/ps", "-x", "-ww", "-o", "pid=,ppid=,stat=,command=")
+	ps.WaitDelay = childWaitDelay
+	out, err := ps.Output()
+	if err != nil {
+		log.Printf("tray: cannot look for old menu bar helpers: %v", explainErr(err))
+		return
+	}
+	self := os.Getpid()
+	kill, reap := leftoverHelpers(string(out), self)
+	for _, pid := range kill {
+		if err := syscall.Kill(pid, syscall.SIGKILL); err != nil {
+			log.Printf("tray: cannot end the old menu bar helper %d: %v", pid, explainErr(err))
+			continue
+		}
+		log.Printf("tray: ended an old menu bar helper (process %d)", pid)
+		var ws syscall.WaitStatus
+		_, _ = syscall.Wait4(pid, &ws, 0, nil) // collects our own child; an error for one that is not
+	}
+	for _, pid := range reap {
+		var ws syscall.WaitStatus
+		_, _ = syscall.Wait4(pid, &ws, syscall.WNOHANG, nil)
+	}
+}
+
 func trayRunUI(onReady func()) {
+	endLeftoverHelpers()
 	cmd := exec.Command("/usr/bin/osascript", "-l", "JavaScript", "-e", trayHelperScript)
 	in, err := cmd.StdinPipe()
 	if err != nil {

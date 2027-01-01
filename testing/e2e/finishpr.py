@@ -101,11 +101,13 @@ async def main():
         assert "wordcount" in git(REPO, "ls-tree", "--name-only", "main")
         assert "# reviewed" in git(REPO, "show", "main:wordcount/core.py")
         # What it merged turns main red: a repair, its own pull request, and green in the end.
+        # The stand-in numbers pull requests across every script of one rig, so the repair's number is the next after this one.
+        repair = int((await call("GET", "/api/tasks/" + one))["pr"].rsplit("/", 1)[1]) + 1
         with open(E + "github/checks-" + git(REPO, "rev-parse", "main"), "w") as f: f.write("failure")
         await pg.wait_for_selector("text=Repair 1 of 3", timeout=120000); await shot("base-red")
-        await pg.wait_for_selector("text=Pull request #2 is in main. Merged by itself", timeout=240000); await shot("base-repaired")
+        await pg.wait_for_selector(f"text=Pull request #{repair} is in main. Merged by itself", timeout=240000); await shot("base-repaired")
         assert "# repaired" in git(REPO, "show", "main:wordcount/core.py")
-        await pg.wait_for_selector("text=The checks on main passed after pull request #2", timeout=150000); await shot("base-green")
+        await pg.wait_for_selector(f"text=The checks on main passed after pull request #{repair}", timeout=150000); await shot("base-green")
         assert not await pg.locator("[data-act^=task-finish]").count()
         os.remove(E + "github/checks")
         await call("DELETE", "/api/projects/" + pid)

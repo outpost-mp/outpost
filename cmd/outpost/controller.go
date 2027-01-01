@@ -479,6 +479,7 @@ func runController(args []string) error {
 	go c.loanLoop()
 	go c.askLoop()
 	go c.treeLoop()
+	go c.clashLoop()
 	go c.backupLoop()
 	go c.heartbeatLoop()
 	go c.netRetryLoop()

@@ -1315,6 +1315,9 @@ func (c *Controller) restartTask(t *Task, status, from, note string) {
 		t.setStatus("awaiting_approval")
 	default:
 		t.setStatus("running")
+		t.mu.Lock()
+		t.goOn = true // an agent that asked something before a restart goes on from there
+		t.mu.Unlock()
 		c.startTask(t, c.execTask)
 	}
 	t.mu.Lock()
@@ -1404,6 +1407,10 @@ func (t *Task) carryRequestLocked() {
 func (c *Controller) startTask(t *Task, fn func(ctx context.Context, t *Task)) {
 	t.mu.Lock()
 	owner := t.Owner
+	if !t.goOn && t.closeKeptLocked() { // other work than what asked
+		t.saveLocked()
+	}
+	t.goOn = false
 	t.mu.Unlock()
 	if lost, off := c.taskProjectLost(t), c.accountOff(owner); lost || off { // every round starts here, also a queued or resumed one: see projectlost.go
 		why := "the task's owner no longer has access to its project"
@@ -1457,7 +1464,7 @@ func (c *Controller) startTask(t *Task, fn func(ctx context.Context, t *Task)) {
 				t.setStatus("failed")
 			}
 			t.mu.Lock()
-			if taskEnded(t.Status) && !t.deleted && t.settleSubtasksLocked() { // stopped or failed with subtasks under way (tasks_rerun.go)
+			if closed := taskEnded(t.Status) && t.closeKeptLocked(); taskEnded(t.Status) && !t.deleted && (t.settleSubtasksLocked() || closed) { // stopped or failed with subtasks under way (tasks_rerun.go)
 				t.saveLocked()
 			}
 			t.mu.Unlock()

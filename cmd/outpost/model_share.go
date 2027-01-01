@@ -958,6 +958,9 @@ func (c *Controller) autoAddShares() {
 		}
 		seen[f.Name] = true
 		f := f
+		if caseCollision(modelFileNames(f.Files)) != "" {
+			continue // it stays under the found models, where adding it by hand says why (handleAdoptModel)
+		}
 		if msg := c.adoptFromShare(&f); msg == "" {
 			log.Printf("added %s from network folder %s", f.Name, f.ShareName)
 		}

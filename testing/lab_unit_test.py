@@ -1330,6 +1330,103 @@ class ModelLibrary(unittest.TestCase):
             lib.put_back({"id": "a", "name": "a"}, "m", "own", {"name": "own"}, True)
         self.assertEqual((lab.failures, state["loaded"], state["asked"]), ([], "own", "own"))
 
+    def test_slow_model(self):
+        """A slow model is not asked everything, and one that never answers counts as failing instead of being asked for ever."""
+        now, took, code = [0.0], [700], [200]
+
+        def call(method, path, body=None, timeout=30):
+            now[0] += min(took[0], timeout)
+            return code[0], {"choices": [{"message": {"content": "yes"}}], "error": "timed out"}
+        lib = model_library.Library(types.SimpleNamespace(call=call), [], os.path.join(tempfile.mkdtemp(), "r.json"))
+        asks = [("q", lambda t: t == "yes")] * 5
+        with unittest.mock.patch.object(time, "monotonic", lambda: now[0]):
+            self.assertIn("2 of 2 right, the other 3 not asked", lib.quiz("m", asks, 4)[0])
+            took[0] = 10
+            self.assertEqual(lib.quiz("m", asks, 4)[0], "5 of 5 right")
+            code[0] = 0
+            with self.assertRaises(model_library.NotNow):
+                lib.ask("m", "q")
+            took[0] = 9999
+            with self.assertRaisesRegex(model_library.Failed, "within 30 minutes"):
+                lib.ask("m", "q")
+
+    def test_waits_for_the_speed_test(self):
+        """A node that still measures the new model's speed would refuse the first question."""
+        busy = [{"benching": True}, {"heartbeat": {"inference_busy": 1}}, {}]
+        looks = []
+
+        def call(method, path, body=None, timeout=30):
+            now = dict(busy[min(max(len(looks) - 1, 0), 2)])
+            looks.append(1)
+            hb = {"loaded_model": "m", "inference_ready": True, **now.pop("heartbeat", {})}
+            return 200, {"nodes": [{"id": "a", "heartbeat": hb, **now}]}
+        lib = model_library.Library(types.SimpleNamespace(call=call), [], os.path.join(tempfile.mkdtemp(), "r.json"))
+        with unittest.mock.patch.object(time, "sleep"):
+            lib.wait_ready({"id": "a"}, "m")
+        self.assertEqual(len(looks), 4)
+
+    def side_by_side(self, during):
+        """Two models on two nodes; during(lib, n) is called when the n-th question is asked. Returns the library, the nodes and the questions."""
+        nodes = {n: {"loaded": "own-" + n, "asked": "own-" + n, "disk": {"own-" + n}} for n in "ab"}
+        ops, asked, both, lock = {}, [], threading.Event(), threading.Lock()
+
+        def call(method, path, body=None, timeout=30):
+            n = path.split("/")[3] if path.startswith("/api/nodes/") else ""
+            if path == "/api/models":
+                fits = [{"node_id": x, "fit": "vram", "rating": 3, "online": True} for x in "ab"]
+                return 200, {"models": [{"name": x, "status": "ready", "bytes_total": 1e9} for x in ("m1", "m2")], "fits": {"m1": fits, "m2": fits}}
+            if path.endswith("/load"):
+                nodes[n].update(loaded=body["name"], asked=body["name"])
+                nodes[n]["disk"].add(body["name"])
+                ops[n] = {"op": "model.load", "target": body["name"], "state": "ready", "updated": str(time.monotonic())}
+            elif path.endswith("/unload"):
+                nodes[n].update(loaded="", asked="")
+            elif method == "DELETE":
+                nodes[n]["disk"].discard(path.rsplit("/", 1)[1])
+            elif path == "/v1/chat/completions":
+                with lock:
+                    asked.append(body["model"])
+                    k = len(asked)
+                during(lib, k, both)
+                return 200, {"choices": [{"message": {"content": "43"}}]}
+            return 200, {"ops": dict(ops), "nodes": [self.node(x, heartbeat={"loaded_model": v["loaded"], "inference_ready": True, "storage": {"disk_free": 100e9}},
+                                                               load_prefs={"name": v["asked"]}, hello={"models": [{"name": y} for y in v["disk"]]}) for x, v in nodes.items()]}
+        lab = types.SimpleNamespace(call=call, failures=[], say=lambda *a: None)
+        lab.fail = lab.failures.append
+        nap = time.sleep
+        with unittest.mock.patch.object(time, "sleep", lambda s: nap(0.002)), unittest.mock.patch.object(model_library.Library, "feeder", lambda self: None), \
+                unittest.mock.patch.object(model_library, "FAKE", True), unittest.mock.patch.object(model_library, "SPOKEN", []):
+            lib = model_library.Library(lab, [{"name": x, "type": "Chat", "gb": 1} for x in ("m1", "m2")], os.path.join(tempfile.mkdtemp(), "r.json"))
+            lib.run()
+        self.assertEqual(lab.failures, [])
+        self.assertEqual({n: (v["loaded"], v["asked"], v["disk"]) for n, v in nodes.items()}, {n: ("own-" + n, "own-" + n, {"own-" + n}) for n in "ab"})
+        self.assertEqual(lib.checking, {})
+        return lib, both
+
+    def test_checks_side_by_side(self):
+        def during(lib, k, both):
+            if k == 2:
+                both.set()  # asked while the first question still waits: the two checks run at the same time
+            elif k == 1:
+                both.wait(10)
+        lib, both = self.side_by_side(during)
+        self.assertTrue(both.is_set())
+        self.assertEqual({m: (r["result"], r["node"]) for m, r in lib.done.items()}, {"m1": ("works", "a"), "m2": ("works", "b")})
+
+    def test_stop_puts_every_node_back(self):
+        """Also while questions wait for their answers, which can take half an hour."""
+        hang = threading.Event()
+
+        def during(lib, k, both):
+            if k == 2:
+                lib.halt.set()
+            hang.wait(10)
+        since = time.monotonic()
+        lib, _ = self.side_by_side(during)
+        hang.set()
+        self.assertEqual(lib.done, {})
+        self.assertLess(time.monotonic() - since, 8)
+
     def test_unload_that_answers_late(self):
         """Only a node that did not get its own model back counts as a failure, which ends the run."""
         for works in (True, False):

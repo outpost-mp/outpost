@@ -96,7 +96,7 @@ func commandLine(command string, max int) string {
 }
 
 // mayRun applies the project's Agent commands policy: it asks in the task thread
-// when the policy says so and reports whether the command may run. A scheduled
+// when the policy says so and reports whether the command may run. A
 // run nobody watches gets the unattended answer, which counts as no. said is what
 // the person typed instead of picking an option: it skips the command too.
 func (a *agentRun) mayRun(ctx context.Context, command string, risks []string) (ok bool, said string) {

@@ -73,7 +73,7 @@ runs), **Try again** (when it failed or was interrupted) and **Delete** (asks fi
 task's conversation and files from the controller, nodes keep none). From the keyboard, focus a task
 and press Shift+F10 or the menu key for the menu, F2 to rename, or Delete to delete.
 
-**The task page** is built like Chat. Your request and later messages are bubbles on the right; the planner's questions, the plan, the progress and the result are compact cards on the left, in the same centred column as a chat; the message box is docked at the bottom, and Enter sends or not by the same setting as in Chat. The slim header has the title, a status pill, the spend against the cap, **Files** and **Activity**, **Stop** while it works, and **⋯**. **Files** and **Activity** open as a pane on the right (the whole screen on a phone). The **⋯** menu holds Copy link, Copy prompt, Open in new tab, Rename, Pin, Move to group, Duplicate as new task, Download .zip, **Start a project from these files…** (for a finished unfiled task) and Delete. On a wide screen a task opens inside its project's page, beside the conversation (`#/projects/<project>/tasks/<id>`); a link to `#/tasks/<id>` goes there, and the ↗ button in the pane opens the task as a page of its own (`#/tasks/<id>/full`, also what a phone shows).
+**The task page** is built like Chat. Your request and later messages are bubbles on the right; the planner's questions, the plan, the progress and the result are compact cards on the left, in the same centred column as a chat; the message box is docked at the bottom, and Enter sends or not by the same setting as in Chat. The slim header has the title, a status pill, the spend against the cap, **Files** and **Activity**, **Stop** while it works, and **⋯** (in a narrow pane **Activity**, then **Files** and **Download .zip**, are in **⋯** only). **Files** and **Activity** open as a pane on the right (the whole screen on a phone). The **⋯** menu holds Files, Activity, Copy link, Copy prompt, Open in new tab, Rename, Pin, Move to group, Duplicate as new task, Download .zip, **Start a project from these files…** (for a finished unfiled task) and Delete. On a wide screen a task opens inside its project's page, beside the conversation (`#/projects/<project>/tasks/<id>`); a link to `#/tasks/<id>` goes there, and the ↗ button in the pane opens the task as a page of its own (`#/tasks/<id>/full`, also what a phone shows).
 
 On a phone, the task page has one top bar with the menu button in it, then one row with the cost ("$0.03 of $2"), Stop while it works and a **⋯** menu that also holds Files, Activity and Download. Every page is in the sidebar behind the menu button: Nodes and Models
 under **Cluster**, Usage and Settings in the account menu at the bottom.
@@ -370,7 +370,7 @@ cleared when you send it, delete the task, press **Discard draft**, or sign out.
 
 Fix rounds and `investigate` subtasks get tools instead of one-shot answers:
 `list_files`, `read_file` (whole or a line range), `search` (regular expression), `edit_file`,
-`write_file`, `append_file`, `run` and `ask_user`. The agent reads the failing test, opens the file it points at, changes it and
+`write_file`, `append_file`, `delete_file`, `run` and `ask_user`. The agent reads the failing test, opens the file it points at, changes it and
 runs the tests again, the way you would at a terminal. Each run is limited to **30 tool calls and
 20 minutes**, an investigation to 12 and 8 (time spent waiting for your answer does not count); at the limit,
 or after the same call three times with nothing changed, the agent is asked for a short summary and the round
@@ -382,6 +382,10 @@ continues with whatever it changed. Investigations a plan would run side by side
   matches none, the agent is told the nearest line, and if it matches several, which lines. `write_file` stays
   for new files and small rewrites, and refuses to cut a file of more than 40 lines to under half its size
   unless the call says `"shrink": true`.
+- **`delete_file`** deletes one project file, such as a second copy. The deletion is part of the change: it is committed, and **Undo**
+  brings the file back. It refuses folders, `.git`, what `.outpostignore` hides, a longer file the agent has not read, and, in a fix
+  round, tests. When a long file that was there before is deleted and its text went nowhere else, [you decide](#big-files-and-results-that-lose-text)
+  before it is committed; where nobody is watching, it is not deleted, and the agent says that it could go.
 - **`run`** executes a command on an exec-enabled node with a fresh copy of the project, on a node
   that has the tools the command names (see the Nodes page). Nothing persists between runs, so the
   agent chains steps with `&&`. A command that names a folder outside the project (`/tmp`, `../`) is not run (regular expressions and comments in `node -e` code are not read as folders); a
@@ -397,8 +401,10 @@ continues with whatever it changed. Investigations a plan would run side by side
   cannot fetch anything beyond `localhost`: besides blocking names, the driver checks every request, so a page cannot reach a machine by its numeric address either (those requests are listed under failed requests as `blocked …`). Opening the app's address needs working loopback: a node whose strict sandbox could not get a network namespace (it blocks TCP with kernel rules, localhost included) is skipped for app targets, and the agent is told to open project files instead; file targets work in every sandbox mode. No pictures go to the model, no logins or cookies are kept, and it
   does not run in chat, only in agent mode.
 - **`ask_user`** posts a question in the thread with optional buttons. Only that subtask waits;
-  other subtasks keep going. A fix round has the whole task waiting. If the controller restarts
-  while a question is open, resuming the task starts that step again.
+  other subtasks keep going. A fix round has the whole task waiting. Nobody is asked in a scheduled run, or while Outpost
+  [reviews or merges a pull request by itself](#review-it): the agent decides, and the thread or the log notes the question. An open question outlives
+  a restart of the controller: the task waits, and your answer (also a yes to a command) carries it on from where the agent asked, without
+  paying again for what it had worked out. A task that waits only for such an answer does not hold up an update of the controller.
 - **Investigate subtasks.** When a request needs digging first, the planner may add up to two
   subtasks with `kind: investigate`. A worker node reads, searches and runs commands (it cannot
   write files) and posts a short report in the thread; subtasks that depend on it get the report in
@@ -990,6 +996,7 @@ task's thread says so when the pull request opens, with **Leave it to me** to ke
 asked for, and fixes what it finds. The fix is tested, pushed and checked like any other, then what is new is read again, up to 3 rounds of fixes. The thread lists what was found. It works with
 local models: a remark counts only when it quotes a line of the change or words of your request exactly, each one is looked at a second time (by another node, when one with a model about as good is free) and dropped when
 it does not hold, and a dropped one is not raised again. It is still a model's review: a small model misses faults. Changed documents are read once more alone. When you asked for a test and there are tests beside the changed code, Outpost itself looks whether one of them was changed or added. Names that are nowhere else in the repository (a key in a file format, a header) are compared with the ones used in the same place, because models make such names up. It also looks for browser tests that wait for an element no page has, and, when you wrote that something stays as it was, for a refusal that comes after it was changed. Generated files (`vendor/`, lock files, minified code) are not read.
+While Outpost reviews, repairs and merges by itself, it asks you nothing: an agent that has a question decides itself, and the thread shows what it wanted to ask. A command that your project wants you to approve first is skipped then, and Outpost does not merge the pull request, for that reason.
 Bringing the branch up to date does not start a new review. With a paid planner, the review counts toward the task's spending cap.
 
 <a id="review-it"></a>**Review it, without a merge.** A finished task's pull request also has **Review it** beside its address, whether merging by itself is on or off. The task then does the same review and the
@@ -1004,7 +1011,15 @@ The thread says *Not merged*, with the reason and **Look again**, and you are no
 - it changes files that say what the checks do (`.github/`, `.gitea/`, GitLab's CI file and the like), because those could turn the checks green;
 - somebody else pushed to its branch, a reviewer asks for changes or left an unresolved comment on a line, or a rule of the repository (a required review) is not met;
 - the task read web pages, quotes a review comment, or was steered by a program over MCP, so its work may follow somebody else's words;
-- it has conflicts with the base branch. Where the repository merges only up-to-date branches, Outpost brings the branch up to date itself, up to 5 times, and waits for the checks again.
+- it has a [conflict with the base branch](#conflicts) that Outpost could not solve. Where the repository merges only up-to-date branches, Outpost brings the branch up to date itself, up to 5 times, and waits for the checks again.
+
+<a id="conflicts"></a>**A conflict with the base branch.** This needs a branch for each task, and works with or without merging by itself. While Outpost watches a pull request's checks, after a push and while a merge waits, it also asks
+the server whether the pull request still merges. When it does not, the task takes the newest base branch in, has the planner solve each conflicting place, runs the tests and pushes, and the new commit's checks are watched
+as usual. A commit of a conflicting pull request is never taken as green or as "has no checks". Each time counts as one of the fix attempts after failing checks, and a paid planner's calls count toward the spending caps.
+An answer that drops one side's lines is asked for again; where both sides only added lines and the planner still drops some, Outpost keeps both, one after the other. It gives up, leaves the branch as it was and says why in the
+thread when a file was deleted on one side and changed on the other, is binary, too large, hidden from models or set not to be merged line by line, when there are more than 10 such files or 30 places, or when the planner's answer cannot be used.
+A conflict can also come later, when the checks were green and the base branch moved on while the pull request waited. Outpost looks for that every half hour, for tasks finished in the last 30 days. With a planner on a node it solves it by itself; a pull request that Outpost had already left to you stays yours to merge, and a commit it gave up on is not tried again.
+With a paid planner nothing is spent unasked: the thread says that the pull request now conflicts, with **Try again** to have it solved.
 
 **After the merge** the task watches the checks of the base branch. When one fails there that did not fail before the merge, Outpost has it run once more, in case
 it was chance (on GitHub, with a token that has *Actions* write). If it still fails, the planner reads its log and the merged change, and repairs it in the same task: a new pull request from the newest
@@ -1064,7 +1079,8 @@ itself when the controller returns. Finished subtasks are kept. Work a node was 
 the old controller is cancelled when it reconnects, since nobody is waiting for that result, so
 the resumed task does not queue behind it. If the node does not come back within 10 minutes, the
 task waits for your Resume click. Tasks planned with Claude or OpenRouter, and tasks stopped at the
-spending cap or because Claude was unavailable, always wait for your Resume click so a restart never spends money. Turn automatic
+spending cap or because Claude was unavailable, always wait for your Resume click so a restart never spends money. A task that was waiting for your answer to an agent's
+question goes on when you answer, whatever its planner. Turn automatic
 resuming off under Settings → Tasks → Running tasks.
 
 ### A project's spending cap

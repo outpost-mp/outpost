@@ -848,14 +848,14 @@ func (c *Controller) oneTry(ctx context.Context, t *Task, plan *Plan, way tryWay
 	}
 	fmt.Fprintf(&b, "\nTest command: %s\n\nThe tries so far:\n%s", withFormatNote(cmd, fmtCmd), said)
 	b.WriteString("\nProject files:\n" + clipText(listFilesText(t.repoDir(), ""), 6000) + t.steeringText())
-	tools := c.withBrowseTool(t, c.withDocsTool(t, way.node, []agentTool{toolListFiles, toolReadFile, toolSearch, toolEditFile, toolWriteFile, toolAppendFile, toolRun}))
+	tools := c.withBrowseTool(t, c.withDocsTool(t, way.node, []agentTool{toolListFiles, toolReadFile, toolSearch, toolEditFile, toolWriteFile, toolAppendFile, toolDeleteFile, toolRun}))
 	a := c.newAgent(t, way.node, fmt.Sprintf("Try %d", n), agentSoloSystem+laterTrySystem+c.toolsPrompt(), b.String(), "", tools)
 	if way.node != "" { // it waits its turn for every answer, as calls to the planner do
 		a.step = func(ctx context.Context, req llmRequest) (*llmResponse, error) {
 			return c.nodeCall(ctx, t, way.node, req, true)
 		}
 	}
-	a.mustWrite = true
+	a.mustWrite, a.keepTests = true, true
 	if err := a.loop(ctx); err != nil && len(a.Written) == 0 {
 		if errors.Is(err, errCancelled) || ctx.Err() != nil {
 			return endStopped, nil

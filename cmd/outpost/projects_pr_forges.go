@@ -90,6 +90,7 @@ func (h forgeHost) pull(a pullAnswer) hostPull {
 		pr.SameRepo = a.SourceID != 0 && a.SourceID == a.TargetID
 		pr.Open, pr.Merged = a.State == "opened", a.State == "merged"
 		pr.Conflicts = a.Conflicts || a.Status == "conflict"
+		pr.MergeUnknown = !pr.Conflicts && slices.Contains([]string{"checking", "unchecked", "preparing"}, a.Status)
 		// Anything else that keeps it from being merged is a rule: an approval, a pipeline, an open discussion.
 		pr.Blocked = !pr.Conflicts && a.Status != "" && !slices.Contains([]string{"mergeable", "checking", "unchecked", "preparing", "approvals_syncing", "draft_status", "not_open"}, a.Status)
 	}

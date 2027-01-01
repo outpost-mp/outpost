@@ -305,3 +305,25 @@ func (c *Controller) checkHFHeader(ctx context.Context, repo, hf string) ([]stri
 	}
 	return gguf.Check(resp.Body, 0), nil
 }
+
+// caseCollision says why files cannot be kept in one folder: two names differ only in capital letters, so on a Mac or
+// Windows one file would replace the other. "" when all is well.
+func caseCollision(names []string) string {
+	seen := make(map[string]string, len(names))
+	for _, n := range names {
+		key := strings.ToLower(n)
+		if other, ok := seen[key]; ok && other != n {
+			return fmt.Sprintf("the names of %s and %s differ only in capital letters: on a Mac or Windows one file would replace the other. Rename one of them", other, n)
+		}
+		seen[key] = n
+	}
+	return ""
+}
+
+func modelFileNames(files []ModelFile) []string {
+	names := make([]string, len(files))
+	for i, f := range files {
+		names[i] = f.Path
+	}
+	return names
+}

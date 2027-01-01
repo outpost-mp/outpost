@@ -46,7 +46,10 @@ async def main():
             home = U + "/#/projects/" + p["id"] + "/chats/" + th
             await pg.goto(home)
             await pg.wait_for_selector("#chat-msgs .rs-lane.rs-working", timeout=60000)
-            assert "How does the Hermes AI agent framework work" in await pg.inner_text("#chat-title")
+            # (the lanes come with the conversation, its name in the bar with the list of conversations: either may be first)
+            await pg.wait_for_function("() => document.getElementById('chat-title').innerText.includes('How does the Hermes AI agent framework work')")
+            # ... and there is room to read it beside the project's name, with the pane open.
+            assert await pg.evaluate("() => document.getElementById('chat-title').getBoundingClientRect().width") >= 80, "the thread's name has no room in the bar"
             assert await pg.locator("#chat-stop:not(.hidden)").count() == 1
             await pg.wait_for_selector("#chat-msgs .rs-lane.rs-done", timeout=60000)
             await pg.screenshot(path=S + "lanes-light.png")

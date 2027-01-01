@@ -294,6 +294,16 @@ func (c *Controller) unchangedSince(ctx context.Context, p *Project, t *Task, sh
 	return err == nil && strings.TrimSpace(st) == ""
 }
 
+// goesOnAt reports whether the branch is at sha and the task's fix is one that goes on after a restart from its agent's
+// question: the files it had changed by then are its own.
+func (c *Controller) goesOnAt(ctx context.Context, p *Project, t *Task, sha string) bool {
+	if t.keptFor(keepFix) == nil {
+		return false
+	}
+	head, err := c.taskGit(ctx, p, t, "rev-parse", "HEAD")
+	return err == nil && strings.TrimSpace(head) == sha
+}
+
 // unsavedFiles are the files of the task's copy that differ from its last commit, nil when that cannot be told.
 func (c *Controller) unsavedFiles(ctx context.Context, p *Project, t *Task) []string {
 	st, err := c.taskGit(ctx, p, t, "status", "--porcelain", "--no-renames", "-z")
@@ -470,8 +480,9 @@ func (c *Controller) watchCIFrom(t *Task, p *Project, sha string, round int, sta
 	if len(short) > 8 {
 		short = short[:8]
 	}
-	announced, held, passed := false, false, false
+	announced, held, passed, clashHeld := false, false, false, false
 	var fin finisher
+	var doubt time.Time // since when it is not clear whether the pull request conflicts
 	// stay says why there is nothing to merge by itself after a result that is not green.
 	stay := func(why string) {
 		if c.finishes(t, p) {
@@ -497,8 +508,44 @@ func (c *Controller) watchCIFrom(t *Task, p *Project, sha string, round int, sta
 			res, err = h.Checks(ctx, sha)
 		}
 		cancel()
-		if err != nil || res.None || res.Pending || len(res.Failed)+len(res.Ended) > 0 || res.Unread != "" {
+		// A pull request that conflicts with its base gets no checks, and its old ones say nothing about the merge.
+		merge := mergeFine
+		if h != nil {
+			ctx, cancel = context.WithTimeout(context.Background(), time.Minute)
+			merge, _ = c.conflictState(ctx, h, p, t, sha)
+			cancel()
+		}
+		if err != nil || res.None || res.Pending || len(res.Failed)+len(res.Ended) > 0 || res.Unread != "" || merge == mergeConflict {
 			fin.greens = 0
+		}
+		if merge == mergeConflict {
+			if !c.projectPaused(p.ID) {
+				c.conflictFound(t, p, sha, round)
+				return
+			}
+			if !clashHeld {
+				clashHeld = true
+				note("info", "The pull request conflicts with %s. The project is paused, so solving it waits for Resume.", t.GitBase)
+			}
+			time.Sleep(ciPoll)
+			continue
+		}
+		// Not finished while the server may still find a conflict, or says there is one that cannot be confirmed yet.
+		if merge == mergeFine {
+			doubt = time.Time{}
+		} else if err == nil && !res.Pending && len(res.Failed)+len(res.Ended) == 0 {
+			if doubt.IsZero() {
+				doubt = time.Now()
+			}
+			if time.Since(doubt) < 2*ciNoChecks {
+				fin.greens = 0
+				time.Sleep(ciPoll)
+				continue
+			}
+			if merge == mergeClaimed {
+				c.conflictStop(t, round, sha, "the server says so, but Outpost could not fetch a newer "+t.GitBase+" to take in")
+				return
+			}
 		}
 		switch {
 		case errors.Is(err, errNoHost):
@@ -591,6 +638,7 @@ func (c *Controller) ciFailed(t *Task, p *Project, sha string, round int, names,
 		t.CIFixes++
 		t.CIFixRun = round
 		t.Status = "queued" // it may wait for the project; a follow-up can no longer start beside it
+		t.goOn = true       // its agent may have asked before a restart
 		t.saveLocked()
 	}
 	t.mu.Unlock()
@@ -782,7 +830,7 @@ func (c *Controller) ciFixRun(ctx context.Context, t *Task, p *Project, sha stri
 			return
 		}
 	}
-	if !c.unchangedSince(ctx, p, t, sha) {
+	if !c.unchangedSince(ctx, p, t, sha) && !c.goesOnAt(ctx, p, t, sha) {
 		if ctx.Err() == nil {
 			done("CI fix skipped: the branch or its files have changed since the checks ran.")
 		}

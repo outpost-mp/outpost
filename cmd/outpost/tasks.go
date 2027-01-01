@@ -177,6 +177,7 @@ type Task struct {
 	CIRound        int      `json:"ci_round,omitempty"`
 	CIFixRun       int      `json:"ci_fix_run,omitempty"` // the round a CI fix runs for, until it ends (firstEnd)
 	CITried        []string `json:"ci_tried,omitempty"`   // what the fix attempts of CIRound did (projects_ci_fix.go)
+	ClashBase      string   `json:"clash_base,omitempty"` // the base commit its pull request was last asked about (projects_conflicts_later.go)
 	CIStopped      string   `json:"ci_stopped,omitempty"` // the commit whose failing checks are no longer being fixed (handleCIMore)
 	CIBack         *ciWatch `json:"ci_back,omitempty"`    // while a fix after failing checks has changed nothing yet: the watch to go back to (takeBackLocked)
 	GitRetry       string   `json:"git_retry,omitempty"`  // "push" or "pull": what did not reach the git server (projects_git_retry.go)
@@ -254,6 +255,8 @@ type Task struct {
 	Held   bool              `json:"held,omitempty"`
 	LossOK map[string]string `json:"loss_ok,omitempty"`
 	Wanted map[string]string `json:"wanted,omitempty"`
+	// Dropped: files from before this task that an agent deleted. One that was long counts as a loss, unlike what a plan deletes.
+	Dropped []string `json:"dropped,omitempty"`
 	// FileWait: its plan is ready, and another task of the project has the same files (projects_samefiles.go). FilesRound
 	// is the round this task got its files for, FilesNow the round the person started without waiting, and PRFrom the
 	// first round whose work is not merged yet.
@@ -352,7 +355,11 @@ type Task struct {
 	deleted    bool          // set by retire: saves become no-ops so a dying goroutine cannot recreate the folder
 
 	asks map[string]chan string // agent questions waiting for an answer, by message id
-	act  []ActStep              // what the test-and-fix phase is doing now (tasks_activity.go), memory only
+	kept map[string]*keptAsk    // questions whose agent's conversation is saved, so that they outlive a restart (agent_keep.go)
+	goOn bool                   // the next startTask goes on with this run's work: open questions stay
+	// testsWere are the tests as they were before the fix round under way (rewrittenTests), kept with its question.
+	testsWere map[string]string
+	act       []ActStep // what the test-and-fix phase is doing now (tasks_activity.go), memory only
 }
 
 func (c *Controller) tasksDir() string { return filepath.Join(c.dataDir, "tasks") }
@@ -495,6 +502,7 @@ func (t *Task) setStatus(s string) {
 	if s == "done" || s == "failed" || s == "cancelled" {
 		now := time.Now()
 		t.Ended = &now
+		t.closeKeptLocked()
 	}
 	t.saveLocked()
 	t.mu.Unlock()
@@ -551,6 +559,9 @@ func (c *Controller) loadTasks() {
 		} else {
 			t.ProjectID = "" // its project is gone; the task keeps its conversation only
 		}
+		t.loadKept()
+		// asked: it goes on with the answer, not before.
+		asked := t.waitsForAnswerLocked()
 		switch t.Status { // a fix after failing checks that changed nothing yet starts again from its watch (resumeCIWatches)
 		case "queued", "fixing", "interrupted":
 			if t.takeBackLocked() != nil {
@@ -563,7 +574,11 @@ func (c *Controller) loadTasks() {
 			t.Status = "interrupted"
 			t.settleSubtasksLocked()
 			msg := restartStopped
-			t.AutoResume = autoResumeEligible(t) && !c.settings.AutoResumeOff
+			t.AutoResume = autoResumeEligible(t) && !c.settings.AutoResumeOff && !asked
+			asked = asked && t.PausedFrom != "paused_cap"
+			if asked {
+				msg = restartAsked
+			}
 			if t.AutoResume {
 				msg = "The controller restarted while this task was active. It resumes on its own once a node with a loaded model is back."
 			}
@@ -581,14 +596,16 @@ func (c *Controller) loadTasks() {
 			t.Events = append(t.Events, TaskEvent{Time: time.Now(), Level: "warn", Text: msg})
 			if t.PausedSaid = ""; !t.AutoResume && !t.ProjectPaused {
 				t.PausedSaid = msg
-				stopped = append(stopped, t)
+				if !asked || t.tellAskLocked() { // else the question itself was told when it was asked
+					stopped = append(stopped, t)
+				}
 			}
 			t.saveLocked()
 		case "interrupted":
 			// A restart between a Resume and the task's own start left it marked: it is an interrupted task.
 			if p := c.projects[t.ProjectID]; t.ProjectPaused && (p == nil || !p.paused.Load()) {
 				t.ProjectPaused = false
-				t.AutoResume = autoResumeEligible(t) && !c.settings.AutoResumeOff
+				t.AutoResume = autoResumeEligible(t) && !c.settings.AutoResumeOff && !asked
 				t.saveLocked()
 			}
 			// Interrupted by an earlier restart and still waiting: keep waiting
@@ -607,9 +624,6 @@ func (c *Controller) loadTasks() {
 		}
 		if err := t.backToBest(); err != nil { // cut off in a further try; the next run tries this again
 			log.Printf("task %s: %v", t.ID, explainErr(err))
-		}
-		for i := range t.Messages {
-			t.Messages[i].Pending = false // no agent is waiting after a restart
 		}
 		for _, s := range t.Subtasks {
 			s.Waiting = false

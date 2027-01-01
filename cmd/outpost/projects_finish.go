@@ -339,8 +339,8 @@ func (c *Controller) lookToFinish(ctx context.Context, h codeHost, p *Project, t
 		return l
 	}
 	switch {
-	case pr.Conflicts:
-		l.stop = fmt.Sprintf("it has conflicts with %s. A follow-up starts by bringing the branch up to date", pr.Base)
+	case pr.Conflicts: // the watch sees it at its next look, and solves it (projects_conflicts.go)
+		return finishLook{pr: pr, wait: "it has conflicts with " + pr.Base, patience: ciDeadline}
 	case pr.Behind:
 		l.behind = true
 	case pr.Unsettled && h.Label() == "GitHub":
@@ -583,7 +583,7 @@ func (c *Controller) finishUpdate(p *Project, t *Task, round int) (pushed bool, 
 		n, err := c.mergeRemote(ctx, p, t, t.GitBase, t.GitBranch)
 		flattenRepoLinks(t.repoDir())
 		if err != nil {
-			return 0, fmt.Errorf("it has conflicts with the newest %s", t.GitBase)
+			return 0, nil // a conflict: the watch solves it once the server says so (projects_conflicts.go)
 		}
 		return n, nil
 	}()

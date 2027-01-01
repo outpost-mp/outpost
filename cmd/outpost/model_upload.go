@@ -45,6 +45,7 @@ func checkUploadFiles(files []uploadFile) ([]uploadFile, string) {
 		return nil, "choose between 1 and 64 .gguf files"
 	}
 	var main, proj []uploadFile
+	var names []string
 	seen := map[string]bool{}
 	for _, f := range files {
 		if !uploadNameRe.MatchString(f.Name) || len(f.Name) > 120 {
@@ -57,11 +58,15 @@ func checkUploadFiles(files []uploadFile) ([]uploadFile, string) {
 			return nil, f.Name + " was chosen twice"
 		}
 		seen[f.Name] = true
+		names = append(names, f.Name)
 		if isMMProj(f.Name) {
 			proj = append(proj, f)
 		} else {
 			main = append(main, f)
 		}
+	}
+	if msg := caseCollision(names); msg != "" {
+		return nil, msg
 	}
 	if len(main) == 0 {
 		return nil, "a vision projector alone is not a model: add the model file too"

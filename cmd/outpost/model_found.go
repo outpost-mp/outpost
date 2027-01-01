@@ -156,6 +156,10 @@ func (c *Controller) handleAdoptModel(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 404, map[string]string{"error": "that model is no longer there"})
 		return
 	}
+	if msg := caseCollision(modelFileNames(fm.Files)); msg != "" {
+		writeJSON(w, 400, map[string]string{"error": msg})
+		return
+	}
 	if fm.Where == "share" {
 		if msg := c.adoptFromShare(fm); msg != "" {
 			writeJSON(w, 409, map[string]string{"error": msg})

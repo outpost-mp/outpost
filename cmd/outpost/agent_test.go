@@ -237,7 +237,11 @@ func TestAgentAskUser(t *testing.T) {
 	if id == "" {
 		t.Fatal("no question was posted")
 	}
-	if !tk.hasPendingAsk() || !tk.summaryLocked().NeedsYou {
+	// the project chat is told of the question on its own time and marks it so (askTold): read under the lock
+	tk.mu.Lock()
+	needs := tk.hasPendingAsk() && tk.summaryLocked().NeedsYou
+	tk.mu.Unlock()
+	if !needs {
 		t.Fatal("a pending question should need the user")
 	}
 	select {
@@ -257,8 +261,11 @@ func TestAgentAskUser(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	if a.Summary != "using SQLite" || tk.hasPendingAsk() || tk.Subtasks[0].Waiting {
-		t.Fatalf("summary=%q pending=%v waiting=%v", a.Summary, tk.hasPendingAsk(), tk.Subtasks[0].Waiting)
+	tk.mu.Lock() // askTold may still be on its way
+	pending, waiting := tk.hasPendingAsk(), tk.Subtasks[0].Waiting
+	tk.mu.Unlock()
+	if a.Summary != "using SQLite" || pending || waiting {
+		t.Fatalf("summary=%q pending=%v waiting=%v", a.Summary, pending, waiting)
 	}
 	res := (*seen)[1].Msgs[2]
 	if res.Role != "tool" || !strings.Contains(res.Text, "SQLite") {

@@ -1814,6 +1814,7 @@ details.holders summary::after { content: " ▾"; color: var(--muted); }
 details.holders { position: relative; }
 .holders-list, .menu-list { position: absolute; z-index: 5; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 28px rgba(0, 0, 0, .25); padding: 8px 12px; max-height: 260px; overflow-y: auto; font-size: 12.5px; white-space: nowrap; }
 details.holders.chk { display: inline-block; vertical-align: middle; }
+@media (max-width: 600px) { #models-list details.holders[open] > .holders-list { position: fixed; left: 12px; right: 12px; width: auto; white-space: normal; } } /* a phone: the list beside its button ran off the screen */
 details.chk .holders-list { white-space: normal; width: min(420px, 80vw); line-height: 1.45; }
 details.chk summary.st-warn { border-color: var(--warn); color: var(--warn); }
 details.menu { position: relative; }
@@ -2934,7 +2935,9 @@ section[data-page="projects"] > .hint { margin-bottom: 12px; }
 /* A task in a narrow pane: its name keeps room; the cost stays and the meter and the cap give way (both are in its tooltip) */
 .page-task.in-pane .task-bar { container: taskbar / inline-size; }
 @container taskbar (max-width: 700px) { .task-bar-tools .spend-bar, .task-bar-tools .spend-cap { display: none; } }
+@container taskbar (max-width: 540px) { .task-bar-tools [data-act=task-activity] { display: none; } } /* it is in the ⋯ menu too */
 @container taskbar (max-width: 460px) { .task-bar-tools .tb-full { display: none; } } /* they are in the ⋯ menu too */
+.task-bar-tools .tb { white-space: nowrap; }
 
 /* Nodes list: a long name gives way with "…" before the update chip beside it does (2026-12-23) */
 .nv-row.dn > b:has(> .upd-chip) { display: flex; align-items: center; }
@@ -3125,6 +3128,9 @@ button.upd-chip:hover { background: color-mix(in srgb, var(--accent) 24%, var(--
 .pj-wl-n { margin-left: auto; flex: none; font-variant-numeric: tabular-nums; }
 .pj-wl:hover .pj-wl-t { color: var(--ink); }
 .pj-up { white-space: nowrap; flex: none; font-size: 13.5px; }
+/* With the pane open a thread's bar is narrow. The project's name goes, as on a phone ("‹ Project chat" leads back to
+   it), or a wide system font squeezes the thread's own name to nothing. */
+@container pjbar (max-width: 600px) { .pj-bar.in-thread .pj-title { display: none; } }
 @media (max-width: 899px) {
   .pj-bar.in-thread .pj-title, .pj-bar.in-thread #chat-new { display: none; }
   .pj-bar.in-thread > .task-bar-main { flex: none; }
@@ -3259,7 +3265,7 @@ mark.rk-odd { background: color-mix(in srgb, var(--warn) 45%, transparent); colo
 .lib-tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 8px; }
 .lib-tools input { flex: 0 1 240px; width: auto; } .lib-tools select { width: auto; }
 .lib-chips { display: flex; flex-wrap: wrap; gap: 6px; }
-.lib-chips .chip b { font-weight: 400; opacity: .7; }
+.lib-chips .chip b { font-weight: 400; }
 #lib-sort { display: none; }
 .lib-pager { display: flex; justify-content: flex-end; gap: 8px; align-items: center; margin: 8px 0; } .lib-pager:empty { display: none; }
 .th-sort { all: unset; cursor: pointer; font: inherit; text-transform: inherit; letter-spacing: inherit; color: inherit; white-space: nowrap; }

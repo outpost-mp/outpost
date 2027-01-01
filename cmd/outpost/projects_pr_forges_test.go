@@ -82,6 +82,7 @@ func TestForgePulls(t *testing.T) {
 		h, f := cannedHost(t, x.kind, map[string][]string{"GET " + x.list: {"200 [" + x.answers[0] + "]"}, "GET " + x.one: answers, "GET " + strings.TrimSuffix(x.one, "7") + "8": {"403 {}"}})
 		w := want
 		w.URL, w.Conflicts, w.Blocked = h.src.origin()+x.page, x.conflicts, x.blocked
+		w.MergeUnknown = x.name == "GitLab checking"
 		if got, err := h.Pull(ctx, 7); err != nil || got != w {
 			t.Errorf("%s: %+v, %v", x.name, got, err)
 		}
