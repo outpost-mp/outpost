@@ -1,7 +1,8 @@
 # Web UI fixes from the line-by-line review (docs/roadmap/review-fixes-web-ui.md): the "/" list a second time,
 # a key box with its own Save stays out of the Settings save bar, the leave prompt closed by its backdrop,
-# Back + Discard draws the page in the address bar, and "Connect a git repository…" in a project's Settings.
-import asyncio, os
+# Back + Discard draws the page in the address bar, and a repository typed in a project's Settings is connected
+# by Save too (Save used to drop it), with a failure said and kept.
+import asyncio, os, shutil, subprocess
 from playwright.async_api import async_playwright
 from pwlaunch import launch, console_noise
 E = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
@@ -16,6 +17,16 @@ async def until(pg, expr, ms=8000):
     raise AssertionError("timed out: " + expr)
 
 SHOWN = "(() => { const s = [...document.querySelectorAll('section[data-page]')].find((x) => !x.classList.contains('hidden')); return s && s.dataset.page; })()"
+
+def repository():
+    """A repository in a folder (the rig allows one, OUTPOST_TEST_LOCAL_GIT)."""
+    top = os.path.abspath(E + "webfixes-git"); shutil.rmtree(top, ignore_errors=True); seed = top + "/seed"; os.makedirs(seed)
+    env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+    for where, args in ((seed, ["init", "-q", "-b", "main"]), (seed, ["add", "-A"]), (seed, ["commit", "-q", "-m", "init"]), (top, ["clone", "-q", "--bare", seed, top + "/remote.git"])):
+        if args[0] == "add":
+            with open(seed + "/readme.txt", "w") as f: f.write("hello\n")
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.local", "-c", "safe.directory=*", *args], cwd=where, env=env, check=True)
+    return top + "/remote.git"
 
 async def main():
     async with async_playwright() as p:
@@ -68,6 +79,25 @@ async def main():
         await pg.wait_for_selector("#modal-pj-settings:not(.hidden) [data-psec=repo]")
         await pg.click("#modal-pj-settings [data-psec=repo]")
         await pg.wait_for_selector("#modal-pj-settings [data-pf=cg_url]", state="visible")
+        # Save with an address that cannot be cloned: the window stays, says why, and keeps what was typed.
+        url, save = "#modal-pj-settings [data-pf=cg_url]", "#modal-pj-settings [data-act=project-save]"
+        await pg.fill(url, "/nonexistent/repo.git")
+        await until(pg, "$('pj-set-note').textContent.includes('Repository')")
+        await pg.click("#modal-pj-settings [data-psec=general]"); await pg.click(save)
+        await pg.wait_for_selector("#modal-pj-settings [data-pf=cg_state] .note.warn", state="visible")
+        assert await pg.input_value(url) == "/nonexistent/repo.git"
+        # Opened again, it still says the last try failed.
+        await pg.click("#modal-pj-settings [data-close] >> text=Cancel")
+        await until(pg, f"!!projectById('{pid}').git_connect_error")
+        await pg.evaluate("(p) => openPjSettings(p, '', 'repo')", pid)
+        assert "last try to connect failed" in await pg.locator("#modal-pj-settings [data-sec=repo]").inner_text()
+        # Save with a good address connects it, and the window then shows it with its files.
+        await pg.fill(url, repository()); await pg.click(save)
+        await pg.wait_for_selector("#modal-pj-settings", state="hidden")
+        await until(pg, f"!!projectById('{pid}').git_url && projectById('{pid}').files === 1")
+        await pg.evaluate("(p) => openPjSettings(p, '', 'repo')", pid)
+        shown = await pg.locator("#modal-pj-settings .pset-repo").inner_text()
+        assert "remote.git" in shown and "Connected · 1 file" in shown, shown
         assert not errs, errs
         print("webfixes ok"); await b.close()
 asyncio.run(main())

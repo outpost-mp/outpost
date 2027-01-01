@@ -1133,6 +1133,7 @@ func (c *Controller) projectChatSystemFor(p *Project, uid string) string {
 func projectGuidance(p *Project, main bool) string {
 	p.mu.Lock()
 	name, instr, test, gitURL, branch, trees, base := p.Name, p.Instructions, p.TestCommand, p.GitURL, p.GitBranch, p.GitTasks, p.GitBase
+	connecting, connectFailed := p.connecting, p.connectErr != ""
 	p.mu.Unlock()
 	order := "they run one at a time in the order you write them"
 	if trees {
@@ -1154,6 +1155,7 @@ When a task or research you started finishes, a message marked "From Outpost" te
 	if test != "" {
 		fmt.Fprintf(&b, "\nTest command: %s\n", test)
 	}
+	b.WriteString(repoGuidance(gitURL, connecting, connectFailed))
 	if gitURL != "" && trees {
 		fmt.Fprintf(&b, "Git: each task starts from the newest commit of %s, works on a branch of its own and is pushed there, with a pull request to %s if the project opens them. The files you see are those of %s: a task's changes are not in them until its branch is merged.\n", base, base, base)
 	} else if gitURL != "" {
@@ -1164,6 +1166,22 @@ When a task or research you started finishes, a message marked "From Outpost" te
 	}
 	b.WriteString(scheduleGuidance)
 	return b.String()
+}
+
+// repoGuidance says whether a git repository is connected. Without it a chat in a project with one asked for its
+// address again, and a chat in a project without one could not say how to add it. The failure's words come from the
+// git server, so they stay out of the prompt.
+func repoGuidance(gitURL string, connecting, failed bool) string {
+	const how = "Project settings → Repository: enter its address and press Connect repository (a private one also needs an access token there)"
+	switch {
+	case gitURL != "":
+		return fmt.Sprintf("\nRepository: this project is connected to %s. It is already cloned: its files are this project's files, so look at them with your file tools and do not ask for its address or for it to be attached. If there are no files, the repository is empty.\n", gitURL)
+	case connecting:
+		return "\nRepository: one is being connected to this project right now and its files are not here yet. Say so, and that they appear when the copy finishes.\n"
+	case failed:
+		return "\nRepository: none is connected. The owner's last try to connect one failed, and the reason is shown in " + how + ".\n"
+	}
+	return "\nRepository: none is connected to this project. When the owner means a repository to work on, tell them to open " + how + ". An address pasted into this chat does not connect it.\n"
 }
 
 // projectState is the part that changes as work happens: the project's tasks and files. A project

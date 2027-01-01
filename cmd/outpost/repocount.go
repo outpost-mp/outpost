@@ -52,3 +52,10 @@ func countRepoFiles(dir string) int {
 	repoCounts.mu.Unlock()
 	return n
 }
+
+// forgetRepoCount drops the count of a folder whose files were just replaced.
+func forgetRepoCount(dir string) {
+	repoCounts.mu.Lock()
+	delete(repoCounts.m, dir)
+	repoCounts.mu.Unlock()
+}
