@@ -281,7 +281,9 @@ func (c *Controller) testRounds(ctx context.Context, t *Task, plan *Plan, ref *r
 			t.logf("warn", "Not sent to the test node (over the 2 GiB limit): %s", strings.Join(skipped, ", "))
 		}
 		began := time.Now()
+		done := t.testUnderWay(t.testLimit())
 		out, res, err := c.runExecJobFiles(ctx, node, c.setupArgv(node, c.ownSetupCommand(t, plan) != "", c.setupCommand(t, plan), testCmd), inputs, srcs, nil, t.Title+" · tests", t.testLimit())
+		done()
 		status := ""
 		if res != nil {
 			status = res.Status

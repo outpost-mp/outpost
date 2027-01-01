@@ -34,7 +34,7 @@ const (
 	maxInvestigateCalls = 12
 	maxInvestigateTime  = 8 * time.Minute
 	maxSameCalls        = 3               // the same call with nothing changed in between, before the agent is stopped
-	agentRunLimit       = 5 * time.Minute // one `run` command
+	agentRunLimit       = 5 * time.Minute // one `run` command that does not run the project's tests
 	agentResultCap      = 24000           // characters of one tool result for cloud models
 )
 
@@ -162,7 +162,9 @@ type agentRun struct {
 	Summary    string
 	Stopped    string // "" when the model finished by itself, else why it was stopped
 	active     time.Duration
-	waited     time.Duration // spent in ask, waiting for the person: free, whichever tool asked
+	waited     time.Duration                        // spent in ask, waiting for the person: free, whichever tool asked
+	testTime   time.Duration                        // spent in test commands that is not working time (agent_testruns.go)
+	runFn      func(context.Context, string) string // stands in for run in tests; nil = run
 
 	nudged, warned bool // reminders it has had
 	cuts           int  // steps cut off before they did anything
@@ -323,7 +325,11 @@ func (a *agentRun) execute(ctx context.Context, call toolCall) string {
 		return a.deleteFile(ctx, cleanRel(s("path")))
 	case "run":
 		cmd := strings.TrimSpace(s("command"))
-		out := a.run(ctx, cmd)
+		runIt := a.run
+		if a.runFn != nil {
+			runIt = a.runFn
+		}
+		out := runIt(ctx, cmd)
 		if makesProjectFile.MatchString(cmd) && strings.HasPrefix(out, "exit code 0") {
 			out += "\n(Each command gets a fresh copy of the project, so files this one made are gone. Write the ones the project needs with write_file.)"
 		}
@@ -639,13 +645,15 @@ func (a *agentRun) run(ctx context.Context, command string) string {
 	execs = capable
 	node := c.leastBusyFrom(execs, a.Calls)
 	inputs, srcs, _ := repoJobInputs(t.repoDir())
-	limit := agentRunLimit
-	if left := a.limit - a.active; left < limit {
-		limit = left
+	t.mu.Lock()
+	plan := t.Plan
+	t.mu.Unlock()
+	testCmd := ""
+	if plan != nil {
+		testCmd = firstNonEmpty(c.ownTestCommand(t, plan), strings.TrimSpace(plan.TestCommand))
 	}
-	if limit < 10*time.Second {
-		limit = 10 * time.Second
-	}
+	isTest := commandRunsTests(command, testCmd)
+	limit, apart := a.commandLimit(isTest)
 	t.logf("info", "%s: run on %s: %s", a.label, c.nodeLabel(node), commandLine(command, 160))
 	send := command // what was checked
 	if n > 0 && sh != "" && c.shellOf(node) == shellSh {
@@ -653,7 +661,16 @@ func (a *agentRun) run(ctx context.Context, command string) string {
 	} else if late {
 		return "skipped: this command was not run because it uses a full path into the project after changing folder. Use a path relative to the folder you are in."
 	}
+	done := func() {}
+	if isTest {
+		done = t.testUnderWay(limit)
+	}
+	began := time.Now()
 	out, res, err := c.runExecJobFiles(ctx, node, c.setupArgv(node, setup != "", setup, send), inputs, srcs, nil, t.Title+" · agent run", limit)
+	done()
+	if apart {
+		a.testTime += time.Since(began)
+	}
 	status := ""
 	if res != nil {
 		status = res.Status
@@ -664,13 +681,11 @@ func (a *agentRun) run(ctx context.Context, command string) string {
 	if err != nil {
 		if status == "timed_out" {
 			msg := fmt.Sprintf("error: the command timed out after %s", limit.Round(time.Second))
-			t.mu.Lock()
-			plan := t.Plan
-			t.mu.Unlock()
-			if plan != nil {
-				if tests := firstNonEmpty(c.ownTestCommand(t, plan), strings.TrimSpace(plan.TestCommand)); tests != "" && strings.Contains(command, tests) {
-					msg += ". " + runsTestsItself
-				}
+			if testCmd != "" && strings.Contains(command, testCmd) {
+				msg += ". " + runsTestsItself
+			}
+			if isTest && !apart {
+				msg += " Your time for test runs is used up, so it had the limit of any other command."
 			}
 			return msg + printedBefore(out, a.resCap)
 		}
@@ -688,16 +703,17 @@ func (a *agentRun) run(ctx context.Context, command string) string {
 }
 
 // longTestNote tells an agent not to run the whole test command when a run of it does not fit into the time one
-// command of an agent gets: it would wait for its limit and learn nothing. "" otherwise.
+// command of an agent that runs tests gets: it would wait for its limit and learn nothing. "" otherwise.
 func (t *Task) longTestNote() string {
 	t.mu.Lock()
 	took := t.testTook
 	t.mu.Unlock()
-	if took <= agentRunLimit*4/5 { // near the limit: a busier node is over it
+	limit := t.testLimit()
+	if took <= limit*4/5 { // near the limit: a busier node is over it
 		return ""
 	}
-	return fmt.Sprintf("The whole test command took %s, and a command of yours is stopped after %s at the most, so do not run it whole. %s\n",
-		took.Round(time.Second), agentRunLimit, runsTestsItself)
+	return fmt.Sprintf("The whole test command took %s, and a command of yours that runs tests is stopped after %s at the most, so do not run it whole. %s\n",
+		took.Round(time.Second), limit, runsTestsItself)
 }
 
 // runsTestsItself is what an agent is told in place of running all the tests.
@@ -1010,7 +1026,7 @@ func (a *agentRun) loop(ctx context.Context) error {
 			a.Calls++
 			a.t.logf("info", "%s: %s %s", a.label, call.Name, firstLine(call.Args, 140))
 			a.noteCall(call, "")
-			t0, waited := time.Now(), a.waited
+			t0, waited, tested := time.Now(), a.waited, a.testTime
 			var out string
 			if cut && !json.Valid([]byte(call.Args)) {
 				out = "error: " + stepCutNote // "not a JSON object" had the model send the same long call again
@@ -1018,7 +1034,7 @@ func (a *agentRun) loop(ctx context.Context) error {
 				out = a.execute(ctx, call)
 			}
 			a.noteCall(call, out)
-			a.active += max(0, time.Since(t0)-(a.waited-waited)) // waiting for the user is free, also for a yes to a command
+			a.active += max(0, time.Since(t0)-(a.waited-waited)-(a.testTime-tested)) // waiting for the user is free, also for a yes to a command; test time does not use up working time
 			if ctx.Err() != nil {
 				return errCancelled
 			}
@@ -1207,6 +1223,14 @@ func (c *Controller) newAgent(t *Task, node, label, system, user, subtask string
 		}
 		if a.resCap > agentResultCap {
 			a.resCap = agentResultCap
+		}
+	}
+	if t != nil {
+		for _, tool := range tools {
+			if tool.Name == "run" {
+				a.user += "\n" + t.runLimitsNote()
+				break
+			}
 		}
 	}
 	return a

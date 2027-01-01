@@ -356,9 +356,10 @@ type Task struct {
 	work       chan struct{} // closed when the last executeTask of this task and the subtasks it started have ended
 	deleted    bool          // set by retire: saves become no-ops so a dying goroutine cannot recreate the folder
 
-	asks map[string]chan string // agent questions waiting for an answer, by message id
-	kept map[string]*keptAsk    // questions whose agent's conversation is saved, so that they outlive a restart (agent_keep.go)
-	goOn bool                   // the next startTask goes on with this run's work: open questions stay
+	asks      map[string]chan string // agent questions waiting for an answer, by message id
+	quietRuns testWaits              // test runs under way, which may be silent (tasks_stalled.go); mu, memory only
+	kept      map[string]*keptAsk    // questions whose agent's conversation is saved, so that they outlive a restart (agent_keep.go)
+	goOn      bool                   // the next startTask goes on with this run's work: open questions stay
 	// testsWere are the tests as they were before the fix round under way (rewrittenTests), kept with its question.
 	testsWere map[string]string
 	act       []ActStep // what the test-and-fix phase is doing now (tasks_activity.go), memory only
