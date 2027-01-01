@@ -7,6 +7,7 @@ import http.server
 import io
 import json
 import os
+import re
 import shutil
 import ssl
 import subprocess
@@ -1512,6 +1513,8 @@ class ModelLibrary(unittest.TestCase):
             for m in todo:
                 files = [x.lower() for x in [*(m.get("files") or []), m.get("mmproj") or ""] if x]
                 self.assertEqual(len(set(files)), len(files), m["name"])
+                # dspark-*, draft-* and the like are helpers that speed up another model; alone they don't load.
+                self.assertFalse([x for x in files if re.match(r"(dspark|dflash|draft|eagle|mtp)[-_.]", x.rsplit("/", 1)[-1])], m["name"])
 
 
 if __name__ == "__main__":
