@@ -35,6 +35,7 @@ type keptAsk struct {
 	Written []string                   `json:"written,omitempty"`
 	Calls   int                        `json:"calls"`
 	Active  time.Duration              `json:"active"`
+	Tested  time.Duration              `json:"tested,omitempty"` // test time, which has its own budget
 	Nudged  bool                       `json:"nudged,omitempty"`
 	Warned  bool                       `json:"warned,omitempty"`
 	Cuts    int                        `json:"cuts,omitempty"`
@@ -68,7 +69,7 @@ func (a *agentRun) keepAsk(msg string, undone int) {
 		return
 	}
 	k := keptAsk{Msg: msg, Key: a.keep, Round: t.Round, Fix: a.fix, Msgs: a.msgs, Seen: a.seen, Written: a.Written,
-		Calls: a.Calls - undone, Active: a.active, Nudged: a.nudged, Warned: a.warned, Cuts: a.cuts}
+		Calls: a.Calls - undone, Active: a.active, Tested: a.testTime, Nudged: a.nudged, Warned: a.warned, Cuts: a.cuts}
 	if a.keep == keepFix {
 		k.Tests = t.testsWere
 	}
@@ -308,7 +309,7 @@ func (a *agentRun) takeUp() (left []toolCall, ok bool) {
 		return nil, false
 	}
 	a.msgs, a.seen, a.Written, a.Calls, a.active = k.Msgs, k.Seen, k.Written, k.Calls, k.Active
-	a.nudged, a.warned, a.cuts = k.Nudged, k.Warned, k.Cuts
+	a.testTime, a.nudged, a.warned, a.cuts = k.Tested, k.Nudged, k.Warned, k.Cuts
 	a.kept = k.Msg
 	done := 0
 	for _, m := range k.Msgs[at+1:] {

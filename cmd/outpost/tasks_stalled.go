@@ -6,6 +6,11 @@ package main
 // stopped: a slow node reading a long prompt can be silent for a while, so the
 // owner decides (Stop, or Redo on the subtask). The mark clears by itself when
 // the task shows life again.
+//
+// A test run that is under way and still within its time limit is not a stall:
+// the task is silent while the tests run, and the project may allow far more
+// than taskStallAfter for them (Task.testLimit). testUnderWay marks such a run;
+// once every marked run is past its limit the normal rule applies again.
 
 import (
 	"fmt"
@@ -16,7 +21,47 @@ import (
 const (
 	taskStallAfter = 15 * time.Minute
 	taskStallTick  = time.Minute
+	testStallGrace = time.Minute // a run stopped at its limit needs a moment to end and report
 )
+
+// testWaits are the test runs under way, each with the time it is allowed to
+// take, and when the last one ended. Guarded by Task.mu, memory only.
+type testWaits struct {
+	until map[int]time.Time
+	seq   int
+	ended time.Time
+}
+
+// runningLocked says whether a run is still within its limit. t.mu must be held.
+func (w *testWaits) runningLocked(now time.Time) bool {
+	for _, until := range w.until {
+		if until.After(now) {
+			return true
+		}
+	}
+	return false
+}
+
+// testUnderWay says that a test run of this task is under way and may take
+// limit without being taken for a stall. The returned func ends it; several may
+// run at once (parallel subtasks). The end of a run counts as a sign of life,
+// so that the model call after a long silent run is not taken for a stall.
+func (t *Task) testUnderWay(limit time.Duration) (done func()) {
+	t.mu.Lock()
+	t.quietRuns.seq++
+	id := t.quietRuns.seq
+	if t.quietRuns.until == nil {
+		t.quietRuns.until = map[int]time.Time{}
+	}
+	t.quietRuns.until[id] = time.Now().Add(limit + testStallGrace)
+	t.mu.Unlock()
+	return func() {
+		t.mu.Lock()
+		delete(t.quietRuns.until, id)
+		t.quietRuns.ended = time.Now()
+		t.mu.Unlock()
+	}
+}
 
 // activeStatus says whether a task is working (not waiting on the owner).
 func activeStatus(s string) bool {
@@ -49,6 +94,9 @@ func lastSign(t *Task, now time.Time) time.Time {
 	if last.IsZero() {
 		last = t.Created
 	}
+	if t.quietRuns.ended.After(last) {
+		last = t.quietRuns.ended // a test run just ended
+	}
 	if idle := taskLive.idleFor(t.ID); idle > 0 {
 		if out := now.Add(-idle); out.After(last) {
 			last = out
@@ -57,6 +105,11 @@ func lastSign(t *Task, now time.Time) time.Time {
 		last = now // a call just started
 	}
 	return last
+}
+
+// stalledText is what the owner is told when a task shows no sign of life.
+func stalledText(quiet time.Duration) string {
+	return fmt.Sprintf("No progress for %d minutes.", int(quiet/time.Minute))
 }
 
 // loadingModelsLocked says whether a model is being downloaded or loaded for the task: that takes long without a sign,
@@ -76,7 +129,7 @@ func (c *Controller) checkStalled(now time.Time) int {
 	marked := 0
 	for _, t := range list {
 		t.mu.Lock()
-		if !t.workingLocked() || len(t.asks) > 0 || t.loadingModelsLocked() { // an agent that asked something waits for the person
+		if !t.workingLocked() || len(t.asks) > 0 || t.loadingModelsLocked() || t.quietRuns.runningLocked(now) { // an agent that asked something waits for the person; so does a test run within its limit
 			t.Stalled = false
 			t.mu.Unlock()
 			continue
@@ -94,7 +147,7 @@ func (c *Controller) checkStalled(now time.Time) int {
 			t.Events = append(t.Events, TaskEvent{Time: note, Level: "warn", Text: fmt.Sprintf("No progress for %d minutes. A node may be hung or very slow; Stop the task, or Redo the subtask on another node.", int(quiet/time.Minute))})
 			t.saveSoonLocked()
 			t.mu.Unlock()
-			c.notifyTask(t, "stalled", "No progress for 15 minutes.")
+			c.notifyTask(t, "stalled", stalledText(quiet))
 		}
 	}
 	return marked

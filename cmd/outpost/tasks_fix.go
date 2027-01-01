@@ -281,7 +281,9 @@ func (c *Controller) testRounds(ctx context.Context, t *Task, plan *Plan, ref *r
 			t.logf("warn", "Not sent to the test node (over the 2 GiB limit): %s", strings.Join(skipped, ", "))
 		}
 		began := time.Now()
+		done := t.testUnderWay(t.testLimit())
 		out, res, err := c.runExecJobFiles(ctx, node, c.setupArgv(node, c.ownSetupCommand(t, plan) != "", c.setupCommand(t, plan), testCmd), inputs, srcs, nil, t.Title+" · tests", t.testLimit())
+		done()
 		status := ""
 		if res != nil {
 			status = res.Status
@@ -701,10 +703,7 @@ func (t *Task) keepTestCommand(plan *Plan) {
 // stops the chain, so its output is what the fix round sees). A project with no tests still gets
 // the check. fmtCmd is the check, "" when there is none.
 func (c *Controller) effectiveTestCommand(t *Task, plan *Plan) (cmd, fmtCmd string) {
-	cmd = firstNonEmpty(c.ownTestCommand(t, plan), strings.TrimSpace(plan.TestCommand))
-	if cmd == "" && plan.Fallback && !plan.TestEdited {
-		cmd = usualTestCommand(t.repoDir())
-	}
+	cmd = c.testCommandFor(t, plan)
 	fmtCmd = strings.TrimSpace(c.projectFormatCommand(t))
 	if fmtCmd == "" {
 		return cmd, ""

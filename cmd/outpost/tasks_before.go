@@ -298,7 +298,9 @@ func (c *Controller) testsBefore(ctx context.Context, t *Task, node string, argv
 	t.actBegin("Running the tests on the files as they were before, to see what already failed", node)
 	t.logf("info", "Running the tests once on the unchanged files, on %s.", c.nodeLabel(node))
 	inputs, srcs, _ := repoJobInputs(dir)
+	done := t.testUnderWay(t.testLimit())
 	out, _, err := c.runExecJobFiles(ctx, node, argv, inputs, srcs, nil, t.Title+" · tests before the change", t.testLimit())
+	done()
 	if err != nil {
 		if !errors.Is(err, errCancelled) && ctx.Err() == nil {
 			t.actEnd("warn", "Could not run the tests on the unchanged files")
