@@ -90,7 +90,7 @@ func (c *Controller) watchBase(t *Task, p *Project, w ciWatch) {
 		t.baseDone()
 	}
 	greens := 0
-	for ; ; time.Sleep(ciPoll) {
+	for ; ; ciSleep(ciPoll) {
 		if v, _ := ciWatching.Load(t.ID); v != key {
 			return
 		}

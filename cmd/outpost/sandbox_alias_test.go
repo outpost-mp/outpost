@@ -26,6 +26,7 @@ func TestMain(m *testing.M) {
 	}
 	diskKeep = func(string) uint64 { return 0 } // tests set tiny disks; diskroom_test.go puts it back
 	strayQuiet = 0                              // tests copy files in and add them at once
+	ciSleep = sleepOrEndWatches                 // settle_test.go
 	// Ignored in this process, every program a later test starts would ignore them too and not stop when asked.
 	ignoreSignals = func(...os.Signal) {} // the tests that send one do it in a process of its own and put it back
 	// Tests do not ask the NVIDIA driver of the machine they run on. Inside a job its nvidia-smi only prints an error, and

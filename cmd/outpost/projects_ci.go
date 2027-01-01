@@ -30,6 +30,7 @@ var (
 	ciPoll     = 30 * time.Second
 	ciDeadline = 60 * time.Minute // give up waiting for the checks to finish
 	ciNoChecks = 5 * time.Minute  // stop when a commit still has no checks at all
+	ciSleep    = time.Sleep       // how a watch waits; the tests' one also ends when a test does
 )
 
 // ciWatching holds the commit each task's watcher is waiting on; a newer push replaces it and the
@@ -527,7 +528,7 @@ func (c *Controller) watchCIFrom(t *Task, p *Project, sha string, round int, sta
 				clashHeld = true
 				note("info", "The pull request conflicts with %s. The project is paused, so solving it waits for Resume.", t.GitBase)
 			}
-			time.Sleep(ciPoll)
+			ciSleep(ciPoll)
 			continue
 		}
 		// Not finished while the server may still find a conflict, or says there is one that cannot be confirmed yet.
@@ -539,7 +540,7 @@ func (c *Controller) watchCIFrom(t *Task, p *Project, sha string, round int, sta
 			}
 			if time.Since(doubt) < 2*ciNoChecks {
 				fin.greens = 0
-				time.Sleep(ciPoll)
+				ciSleep(ciPoll)
 				continue
 			}
 			if merge == mergeClaimed {
@@ -586,7 +587,7 @@ func (c *Controller) watchCIFrom(t *Task, p *Project, sha string, round int, sta
 			if !c.finishes(t, p) || c.finish(h, p, t, sha, round, &fin) {
 				return
 			}
-			time.Sleep(ciPoll) // the time limit below is for checks that do not finish
+			ciSleep(ciPoll) // the time limit below is for checks that do not finish
 			continue
 		case c.projectPaused(p.ID):
 			// The fix waits for Resume: the checks are read again until then.
@@ -594,7 +595,7 @@ func (c *Controller) watchCIFrom(t *Task, p *Project, sha string, round int, sta
 				held = true
 				note("info", "CI: checks on %s failed. The project is paused, so the fix waits for Resume.", short)
 			}
-			time.Sleep(ciPoll)
+			ciSleep(ciPoll)
 			continue
 		default:
 			names, text := ciOutput(res.Failed)
@@ -611,7 +612,7 @@ func (c *Controller) watchCIFrom(t *Task, p *Project, sha string, round int, sta
 		if errors.As(err, &limited) {
 			pause = max(pause, limited.wait)
 		}
-		time.Sleep(pause)
+		ciSleep(pause)
 	}
 }
 
@@ -716,7 +717,7 @@ func (c *Controller) rewatch(t *Task, p *Project, w ciWatch, wait time.Duration)
 		w.Since = time.Now()
 		if wait > 0 {
 			saveCIWatch(t, w) // a restart during the wait goes on
-			time.Sleep(wait)
+			ciSleep(wait)
 			// A follow-up may have pushed meanwhile: its watch is the one to keep.
 			t.mu.Lock()
 			cur := t.Round
