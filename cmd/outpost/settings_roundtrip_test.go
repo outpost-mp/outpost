@@ -51,6 +51,7 @@ var settingsFormCases = map[string]settingsFormCase{
 	"notify":              {body: `{"notify":{"browser":true,"ntfy_url":"https://ntfy.example.local/topic","digest_hour":7}}`, key: "notify.ntfy_url", want: `"https://ntfy.example.local/topic"`},
 	"auto_resume":         {body: `{"auto_resume":false}`, key: "auto_resume_off", want: `true`},
 	"best_of_n":           {body: `{"best_of_n":"all"}`, key: "best_of_n", want: `"all"`},
+	"plan_check":          {body: `{"plan_check":true}`, key: "plan_check", want: `true`},
 	"instructions":        {body: `{"instructions":"Use tabs."}`, key: "instructions", want: `"Use tabs."`},
 	"chat_instructions":   {body: `{"chat_instructions":"Be brief."}`, key: "chat_instructions", want: `"Be brief."`},
 	"chat_personas":       {body: `{"chat_personas":[{"name":"Tutor","text":"Explain each step."}]}`, key: "chat_personas", want: "*"},

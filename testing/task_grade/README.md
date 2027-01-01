@@ -39,6 +39,22 @@ whether the check is worth building in: how many right results it flags against 
 reason. A run adds its lines to the file, so several runs of the same tasks count together, apart for each model. Why and what came out:
 [../../docs/roadmap/check-against-the-request.md](../../docs/roadmap/check-against-the-request.md).
 
+## Measuring the plan check
+
+The plan check (`plan_check` in the settings, off) compares a local planner's plan with the request before the work starts
+(`cmd/outpost/tasks_plancheck.go`). `plan_cases.json` holds 23 saved plans for the tasks here: 12 with a known mistake and 11 without one
+that we know of. `TestMeasurePlanCheck` runs the check on them with a real model, through Outpost's own API or any llama-server, and builds nothing:
+
+```sh
+OUTPOST_PLAN_CHECK_URL=https://controller.example.local:8443/v1/chat/completions OUTPOST_PLAN_CHECK_MODEL=MODEL \
+OUTPOST_PLAN_CHECK_CASES=$PWD/testing/task_grade/plan_cases.json OUTPOST_PLAN_CHECK_LOG=/tmp/plan-check.log \
+go test ./cmd/outpost -run TestMeasurePlanCheck -v -count=1 -timeout 4h
+```
+
+`OUTPOST_PLAN_CHECK_ONLY=name,name` takes some of them. It uses `OUTPOST_LAB_TOKEN` and `OUTPOST_LAB_FINGERPRINT` as `grade_tasks.py` does.
+Each `CASE` line says whether the plan is `wrong`, how many differences the first calls `found`, how many the blind last call `kept`, and whether
+the known mistake is among them (`hit`). Read every kept difference of a right plan: it is a false alarm, or a mistake nobody had noticed.
+
 ## What a result means
 
 | Class | Meaning |

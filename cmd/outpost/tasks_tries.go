@@ -837,11 +837,13 @@ func (c *Controller) oneTry(ctx context.Context, t *Task, plan *Plan, way tryWay
 	budget := c.plannerBudget(t)
 	fmt.Fprintf(&b, "Project: %s\n\nWhat the user asked for, in their own words:\n%s\n%s", plan.Title, clipText(roundRequestText(t), max(4000, budget/4)), quotedBlock(t, 6000))
 	if len(plan.Assumptions) > 0 {
-		b.WriteString("\nSettled with the user:\n")
+		// Nobody asked the user about these: a wrong one came back in every later try.
+		b.WriteString("\nChoices the plan made where it found the request open. Where the user's own words above say otherwise, the user's words are right:\n")
 		for _, a := range plan.Assumptions {
 			fmt.Fprintf(&b, "- %s: %s\n", a.Topic, a.Choice)
 		}
 	}
+	b.WriteString(differsBlock(plan))
 	cmd, fmtCmd := c.effectiveTestCommand(t, plan)
 	if setup := c.setupCommand(t, plan); setup != "" && cmd != "" {
 		cmd = setup + " && " + cmd

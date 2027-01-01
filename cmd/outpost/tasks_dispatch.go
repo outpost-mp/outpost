@@ -843,7 +843,7 @@ func (c *Controller) subtaskPrompt(t *Task, spec PlanSubtask, budget, answer int
 	}
 	fmt.Fprintf(&b, "\nYour subtask %s: %s\n%s\n\nWrite these files: %s\n", spec.ID, spec.Title, spec.Instructions, strings.Join(spec.Files, ", "))
 	// Small models go by what they read last, and the planner's retelling can lose a detail of an example.
-	b.WriteString(examplesBlock(roundRequestText(t)))
+	b.WriteString(examplesBlock(roundRequestText(t)) + differsBlock(plan))
 	if slices.ContainsFunc(spec.Files, isTestFilePath) {
 		// Shown code with a mistake in it, small models write a test that expects the mistake.
 		b.WriteString("In tests, take every expected value from what the user asked for, never from what the code does now. If the code is wrong, its test must fail. " +
