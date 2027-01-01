@@ -815,6 +815,29 @@ class TaskGrades(unittest.TestCase):
         self.assertIn("1 of 1 tasks right (100%)", s)
         self.assertIn("not scored: b (gone)", s)
 
+    def test_a_label_that_no_online_node_has_starts_nothing(self):
+        state = {"nodes": [{"id": "1", "name": "a", "online": True, "labels": ["gpu-box"]}, {"id": "2", "name": "b", "online": False, "labels": ["office"]}, {"id": "3", "name": "c", "online": True}]}
+        for label, starts in (("plan-on1", False), ("office", False), ("gpu-box", True), ("GPU box", True), ("", True)):
+            made, err = [], io.StringIO()
+
+            def made_runner(*a, **k):
+                made.append(k["label"])
+                raise InterruptedError
+
+            http = types.SimpleNamespace(call=lambda method, path: (200, state))
+            with unittest.mock.patch.object(grade_tasks.prompt_eval, "setup", lambda: ("", "", None)), unittest.mock.patch.object(grade_tasks, "Http", lambda *a: http), \
+                    unittest.mock.patch.object(runner, "Runner", made_runner), contextlib.redirect_stderr(err):
+                try:
+                    code = grade_tasks.main(["run", "--label", label])
+                except InterruptedError:
+                    code = 0
+            self.assertEqual((bool(made), code), (starts, 0 if starts else 2), label)
+            if starts:
+                self.assertEqual(made, [label.lower().replace(" ", "-")])
+            else:
+                self.assertIn(f"no online node has the label '{label}'", err.getvalue())
+                self.assertIn("Labels of online nodes: gpu-box", err.getvalue())
+
     def test_seconds_reads_go_times(self):
         self.assertEqual(runner.seconds("2026-01-02T03:04:05.123456789Z", "2026-01-02T03:05:06Z"), 61)
         self.assertIsNone(runner.seconds("", "2026-01-02T03:05:06Z"))

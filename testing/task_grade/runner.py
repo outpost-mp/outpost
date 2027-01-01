@@ -34,8 +34,17 @@ def nodes(state):
         h = n.get("hello") or {}
         out[n["id"]] = {"id": n["id"], "name": n.get("name") or n["id"], "online": bool(n.get("online")), "exec": bool(n.get("exec_enabled")), "os": h.get("os", ""),
                         "tools": [t.get("name") for t in h.get("tools") or []], "build": h.get("agent_version") or "",
-                        "model": (n.get("heartbeat") or {}).get("loaded_model") or ""}
+                        "model": (n.get("heartbeat") or {}).get("loaded_model") or "", "labels": n.get("labels") or []}
     return out
+
+
+def label_problem(ns, label):
+    """Why no task with this node label could run now, "" when one could."""
+    if any(n["online"] and label in n["labels"] for n in ns.values()):
+        return ""
+    there = sorted({x for n in ns.values() if n["online"] for x in n["labels"]})
+    return (f"no online node has the label {label!r}, so every task would wait. --label picks nodes, it does not name the run (use --out for that). "
+            f"Labels of online nodes: {', '.join(there) or 'none'}")
 
 
 def grading_node(ns, needs):
