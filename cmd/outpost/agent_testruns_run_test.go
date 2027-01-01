@@ -67,6 +67,7 @@ func TestAnAgentsTestsGetTheTestTimeOnTheNode(t *testing.T) {
 	r.task.TestMinutes = 30
 	late := false
 	sent := r.runsOnNode(t, func(string) *JobResult {
+		time.Sleep(50 * time.Millisecond) // more than one step of Windows' clock, so that the run took time
 		if late {
 			return &JobResult{Status: "timed_out", Output: json.RawMessage(`{}`)}
 		}
