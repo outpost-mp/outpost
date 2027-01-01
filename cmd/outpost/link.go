@@ -16,6 +16,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"maps"
 	"net"
 	"slices"
@@ -159,7 +160,9 @@ func writeMoving(conn *websocket.Conn, m *movingConn, b []byte) error {
 				}
 			}
 			if wait = limit - time.Since(last); wait <= 0 {
+				// The connection closes with this, and the other end only sees it cut: say here why.
 				cancel()
+				log.Printf("gave up sending a message of %s: nothing of it moved for %s", humanBytes(int64(len(b))), limit)
 				return
 			}
 		}
