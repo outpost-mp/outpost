@@ -3,7 +3,7 @@ package main
 // Before the work starts, a plan is compared with the request it was made from. A local planner now and then gets one rule
 // wrong; the workers, the reviewers and the tests all follow the plan, so nothing after it notices. Asked about the whole
 // request at once, the same model overlooks its own mistake again, so it is asked about one sentence at a time. A last call
-// sees both results of each difference, without knowing which is the plan's, and decides from the request. What is left
+// for each difference sees both results, without knowing which is the plan's, and judges each of them from the request. What is left
 // never changes the plan: it puts the person's own sentence beside the instructions, in every prompt of the work.
 
 import (
@@ -27,7 +27,7 @@ type PlanDiff struct {
 
 const (
 	maxPlanDiffs      = 4
-	maxPlanCases      = 8 // the last call reads no more
+	maxPlanCases      = 8 // differences to decide about
 	maxCheckSentences = 40
 	maxCheckRequest   = 8000  // bytes: a longer request is a document, not a list of rules
 	maxCheckPlan      = 24000 // bytes of instructions
@@ -46,17 +46,21 @@ Answer with
 
 If the sentence only names files, tools or the goal, write "none" in the fields and true. Short sentences.`
 
-const planDecideSystem = `A person asked for some work. Two people read the request and each says what must happen in a few situations. Decide for each situation from the request alone who is right. Write
-- "case": its number.
-- "says": what the request's own words say about this situation, in one sentence.
-- "decision": "both" when A and B come to the same thing or do not contradict each other; "A" or "B" when only that one fits the request; "open" when the request does not settle it, or when neither is right.`
+const planDecideSystem = `A person asked for some work. A and B each describe what the finished work does in one situation. Judge each of them from the request alone, one after the other: both may be right, and both may be wrong. Write
+- "says": what has to happen in this situation by the request's own words. Everything in the request holds at the same time.
+- "a_does": what A has the work do, in a few words.
+- "a": "fits" when that is what has to happen, "breaks" when it goes against the request, "open" when the request does not settle it.
+- "b_does" and "b": the same for B.
 
-// Written out because a model fills in the fields in this order, and has to work a result out before it judges it.
+"says" takes at most three sentences.`
+
+// Written out because a model fills in the fields in this order, and has to work a result out before it judges it. The
+// lengths are far above what is needed: after a text that was cut off, a model judges at random.
 var (
 	planSentenceSchema = json.RawMessage(`{"type":"object","additionalProperties":false,"required":["rule","places","odd","request","instructions","same"],"properties":{` +
-		`"rule":{"type":"string","maxLength":450},"places":{"type":"string","maxLength":700},"odd":{"type":"string","maxLength":450},"request":{"type":"string","maxLength":450},"instructions":{"type":"string","maxLength":700},"same":{"type":"boolean"}}}`)
-	planDecideSchema = json.RawMessage(`{"type":"object","additionalProperties":false,"required":["decisions"],"properties":{"decisions":{"type":"array","maxItems":8,"items":{"type":"object","additionalProperties":false,` +
-		`"required":["case","says","decision"],"properties":{"case":{"type":"integer"},"says":{"type":"string","maxLength":300},"decision":{"enum":["both","A","B","open"]}}}}}}`)
+		`"rule":{"type":"string","maxLength":600},"places":{"type":"string","maxLength":1200},"odd":{"type":"string","maxLength":800},"request":{"type":"string","maxLength":600},"instructions":{"type":"string","maxLength":1000},"same":{"type":"boolean"}}}`)
+	planDecideSchema = json.RawMessage(`{"type":"object","additionalProperties":false,"required":["says","a_does","a","b_does","b"],"properties":{` +
+		`"says":{"type":"string","maxLength":900},"a_does":{"type":"string","maxLength":250},"a":{"enum":["fits","breaks","open"]},"b_does":{"type":"string","maxLength":250},"b":{"enum":["fits","breaks","open"]}}}`)
 )
 
 // numberedRequest puts [1], [2] and so on before the sentences of a request and returns the sentences too. What stands in
@@ -138,6 +142,16 @@ func planCheckText(p *Plan) string {
 	return b.String()
 }
 
+// planCheckCall asks one question of the check; read says whether the answer could be read.
+type planCheckCall func(system, user string, shape json.RawMessage, into any) (read bool, err error)
+
+func askPlanCheck(ask func(llmRequest) (string, error)) planCheckCall {
+	return func(system, user string, shape json.RawMessage, into any) (read bool, err error) {
+		answer, err := ask(llmRequest{System: system, User: user, MaxTokens: planCheckTokens, Temperature: 0.2, JSONSchema: shape, Label: "Checking the plan"})
+		return err == nil && json.Unmarshal([]byte(extractJSON(answer)), into) == nil, err
+	}
+}
+
 // comparePlan asks about each sentence of the request while more() allows it, then has the differences decided. found are
 // the differences the first calls saw, kept those where only the request's result was right.
 func comparePlan(req string, p *Plan, more func() bool, ask func(llmRequest) (string, error)) (found, kept []PlanDiff, err error) {
@@ -146,10 +160,7 @@ func comparePlan(req string, p *Plan, more func() bool, ask func(llmRequest) (st
 	if len(sentences) == 0 || len(sentences) > maxCheckSentences || len(req) > maxCheckRequest || len(text) > maxCheckPlan || strings.TrimSpace(text) == "" {
 		return nil, nil, nil
 	}
-	call := func(system, user string, shape json.RawMessage, into any) (read bool, err error) {
-		answer, err := ask(llmRequest{System: system, User: user, MaxTokens: planCheckTokens, Temperature: 0.2, JSONSchema: shape, Label: "Checking the plan"})
-		return err == nil && json.Unmarshal([]byte(extractJSON(answer)), into) == nil, err
-	}
+	call := askPlanCheck(ask)
 	// The same beginning every time, so that the node reads it only once.
 	both := "The request:\n" + numbered + "\n\nThe instructions:\n" + text
 	unread := 0
@@ -172,53 +183,52 @@ func comparePlan(req string, p *Plan, more func() bool, ask func(llmRequest) (st
 			continue
 		}
 		d := PlanDiff{Request: s, Case: oneLine(v.Odd), Want: oneLine(v.Request), Got: oneLine(v.Instructions)}
-		if !*v.Same && d.Case != "" && d.Want != "" && d.Got != "" && !strings.EqualFold(d.Want, d.Got) {
+		// Now and then a model hands the words of the question back, or a single word.
+		echo := !strings.Contains(d.Case, " ") || strings.Contains(strings.ToLower(planSentenceSystem), strings.ToLower(strings.TrimRight(d.Case, ".")))
+		if !*v.Same && !echo && d.Case != "" && d.Want != "" && d.Got != "" && !strings.EqualFold(d.Want, d.Got) {
 			found = append(found, d)
 		}
 	}
-	if len(found) == 0 {
-		return nil, nil, nil
-	}
-	var decided struct {
-		Decisions []struct {
-			Case     int
-			Decision string
-		}
-	}
-	if read, err := call(planDecideSystem, planDecidePrompt(req, found), planDecideSchema, &decided); err != nil {
-		return found, nil, err
-	} else if !read {
-		return found, nil, errPlanCheckUnread
-	}
-	seen := map[int]bool{}
-	for _, v := range decided.Decisions {
-		i := v.Case - 1
-		if i < 0 || i >= len(found) || seen[i] || len(kept) == maxPlanDiffs {
-			continue
-		}
-		if seen[i] = true; v.Decision == requestSide(i) {
-			kept = append(kept, found[i])
-		}
-	}
-	return found, kept, nil
+	kept, err = decidePlanDiffs(req, found, call)
+	return found, kept, err
 }
 
-// requestSide is who says the request's result for case i. It changes from case to case, so that a model which always
-// says A is right only half of the time.
-func requestSide(i int) string { return []string{"B", "A"}[i%2] }
-
-// planDecidePrompt shows both results of each case without saying which is the plan's.
-func planDecidePrompt(req string, ds []PlanDiff) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "The request:\n%s\n", req)
-	for i, d := range ds {
-		x, y := d.Want, d.Got
-		if requestSide(i) == "B" {
-			x, y = y, x
+// decidePlanDiffs keeps the differences where the request's result is right and the plan's is wrong.
+func decidePlanDiffs(req string, found []PlanDiff, call planCheckCall) (kept []PlanDiff, err error) {
+	for i, d := range found {
+		// Who says what changes from one to the next, so that a model which always says the same is right only half of the
+		// time. An answer that settles nothing is asked for once more, the other way round.
+		for _, wantIsA := range []bool{i%2 == 0, i%2 != 0} {
+			var v struct{ A, B string }
+			read, err := call(planDecideSystem, planDecidePrompt(req, d, wantIsA), planDecideSchema, &v)
+			if err != nil {
+				return kept, err
+			}
+			want, got := v.A, v.B
+			if !wantIsA {
+				want, got = got, want
+			}
+			if read && want == "fits" && got == "breaks" {
+				kept = append(kept, d)
+			}
+			if read && (want == "breaks" || got == "breaks") {
+				break
+			}
 		}
-		fmt.Fprintf(&b, "\nSituation %d: %s\nA says: %s\nB says: %s\n", i+1, d.Case, x, y)
+		if len(kept) == maxPlanDiffs {
+			break
+		}
 	}
-	return b.String()
+	return kept, nil
+}
+
+// planDecidePrompt shows both results without saying which is the plan's.
+func planDecidePrompt(req string, d PlanDiff, wantIsA bool) string {
+	a, b := d.Want, d.Got
+	if !wantIsA {
+		a, b = b, a
+	}
+	return fmt.Sprintf("The request:\n%s\n\nThe situation: %s\n\nA: %s\n\nB: %s\n", req, d.Case, a, b)
 }
 
 // maxPlanCheck is how long the check may hold up a plan. No new sentence is started after planCheckAsks, so that a slow
