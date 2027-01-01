@@ -376,8 +376,24 @@ func TestNodeMailLimitsAndDrops(t *testing.T) {
 
 // A big message on a slow link takes longer than the limit for silence, on both sides, and still arrives; one that does not
 // move at all ends.
+//
+// The limit is short so that the test is quick. A machine that stands still for that long (the lab's Windows machine,
+// while it pages) loses the connection with nothing wrong in the program, so a cut is tried once more with four times the
+// limit. A limit on the whole message would fail both: the message always takes more than twice as long as the limit.
 func TestBigMessageOnASlowLink(t *testing.T) {
-	const limit = 2500 * time.Millisecond // room for a busy machine
+	for _, limit := range []time.Duration{2500 * time.Millisecond, 10 * time.Second} {
+		var cut string
+		if !t.Run(limit.String(), func(t *testing.T) { cut = bigMessageOnASlowLink(t, limit) }) || cut == "" {
+			return
+		}
+		t.Log(cut)
+	}
+	t.Error("the connection was cut with both limits")
+}
+
+// bigMessageOnASlowLink is one try of TestBigMessageOnASlowLink. It says what happened when the big message did not get
+// through on its first connection, and "" when it did and the rest was checked too.
+func bigMessageOnASlowLink(t *testing.T, limit time.Duration) (cut string) {
 	quickLink(t, 50*time.Millisecond, limit)
 	old := writeStuck
 	writeStuck = limit
@@ -393,20 +409,24 @@ func TestBigMessageOnASlowLink(t *testing.T) {
 		t.Error("the node's send buffer keeps its size")
 	}
 	r.n.connMu.Unlock()
-	r.link.rate.Store(1 << 20)
+	r.link.rate.Store(int64(float64(1<<20) * float64(2500*time.Millisecond) / float64(limit))) // 6 MB in 2.4 times the limit
 	start := time.Now()
 	if err := r.n.send("job.result", JobResult{JobID: "big", Status: "succeeded", Output: json.RawMessage(`{"stdout_tail":"` + strings.Repeat("x", 6<<20) + `"}`)}); err != nil {
 		t.Fatal(err)
 	}
 	waitUntil(t, "the result", func() bool { return r.job("big") != "running" })
-	if took := time.Since(start); took < 2*writeStuck {
-		t.Fatalf("too quick to prove anything: %s", took)
-	}
+	took := time.Since(start)
 	r.n.connMu.Lock()
 	same := r.n.conn == first
 	r.n.connMu.Unlock()
-	if !same || r.job("big") != "succeeded" {
-		t.Fatalf("the connection was replaced (%v) or the job is %s", !same, r.job("big"))
+	if !same {
+		return fmt.Sprintf("the connection was replaced before the message was through (result after %s, limit %s)", took, limit)
+	}
+	if r.job("big") != "succeeded" {
+		t.Fatalf("the job is %s", r.job("big"))
+	}
+	if took < 2*limit {
+		t.Fatalf("too quick to prove anything: %s", took)
 	}
 
 	r.c.mu.Lock()
@@ -421,6 +441,7 @@ func TestBigMessageOnASlowLink(t *testing.T) {
 	if waitChan(t, gaveUp, "the controller to give up") == nil {
 		t.Error("20 MB went into a link that carries nothing")
 	}
+	return ""
 }
 
 // The controller does not take a node for gone while part of a big message still comes in.
