@@ -514,7 +514,23 @@ func (c *Controller) exportRound(t *Task, p *Project) (watching bool) {
 		note("info", "Committed %s to branch %s (push is off for this project).", sha, branch)
 		return false
 	}
-	if err := t.tryAgain(ctx, "take the push", func(err error) bool { return gitMayPass.MatchString(err.Error()) }, func() error { return c.pushRound(ctx, p, t, branch) }); err != nil {
+	t.setPushing(true)
+	defer func() {
+		if p := recover(); p != nil {
+			defer crashAfterCleanup("exportRound", p)()
+		}
+		t.setPushing(false)
+	}()
+	pushed := "" // set when what was pushed is a merge with the base, not simply HEAD
+	err := t.tryAgain(ctx, "take the push", func(err error) bool { return gitMayPass.MatchString(err.Error()) }, func() error { return c.pushRound(ctx, p, t, branch) })
+	if refused, ok := errors.AsType[workflowRefusal](err); ok {
+		pushed, err = c.pushWithBase(t, p, round, branch, base, refused)
+		func() { // the tests may have used up the time; a function of its own, or vet sees a lost cancel
+			cancel()
+			ctx, cancel = context.WithTimeout(context.Background(), 10*time.Minute)
+		}()
+	}
+	if err != nil {
 		t.gitFailed("push", "Committed %s but the push failed: %v", sha, err)
 		return false
 	}
@@ -523,8 +539,11 @@ func (c *Controller) exportRound(t *Task, p *Project) (watching bool) {
 	p.LastPush = time.Now().UTC().Format(time.RFC3339)
 	p.mu.Unlock()
 	_ = p.save()
+	if pushed != "" {
+		sha = pushed[:min(8, len(pushed))]
+	}
 	note("info", "Committed %s and pushed it to branch %s.", sha, branch)
-	if full, err := run("rev-parse", "HEAD"); err == nil && pr {
+	if full, err := run("rev-parse", firstNonEmpty(pushed, "HEAD")); err == nil && pr {
 		defer func(sha string) {
 			if v, _ := ciWatching.Load(t.ID); v != sha { // else it is only the pull request that was missing
 				go c.watchCI(t, p, sha, round)

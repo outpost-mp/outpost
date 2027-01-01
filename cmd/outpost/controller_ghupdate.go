@@ -571,7 +571,7 @@ func (c *Controller) tasksBusy() bool {
 	c.mu.Unlock()
 	for _, t := range list {
 		t.mu.Lock()
-		busy := t.workingLocked() && !t.onlyAsksLocked() || t.holdsProject && t.Status == "done" // done, but its commit and push go on, and the next task is about to start
+		busy := t.workingLocked() && !t.onlyAsksLocked() || (t.holdsProject || t.Pushing) && t.Status == "done" // done, but its commit and push go on, and the next task is about to start
 		t.mu.Unlock()
 		if busy {
 			return true

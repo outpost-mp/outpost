@@ -310,8 +310,14 @@ func (c *Controller) mergeRemote(ctx context.Context, p *Project, t *Task, branc
 // (GitHub's "Update branch" button does), their commits are merged in first; they are never overwritten.
 func (c *Controller) pushRound(ctx context.Context, p *Project, t *Task, branch string) error {
 	for try := 1; ; try++ {
-		_, err := c.taskGit(ctx, p, t, "push", "--quiet", "origin", "HEAD:refs/heads/"+branch)
-		if err == nil || try == 3 {
+		out, err := c.taskGit(ctx, p, t, "push", "--quiet", "origin", "HEAD:refs/heads/"+branch)
+		if err == nil {
+			return nil
+		}
+		if m := workflowRefused.FindStringSubmatch(out); m != nil {
+			return workflowRefusal{file: m[1], err: err}
+		}
+		if try == 3 {
 			return err
 		}
 		n, merr := func() (int, error) {
@@ -445,6 +451,8 @@ func (c *Controller) forgetTree(ctx context.Context, p *Project, t *Task) {
 	if err := os.RemoveAll(treeRecord(p, t)); err != nil {
 		log.Printf("task %s: its git record was not removed: %v", t.ID, explainErr(err))
 	}
+	_, merge := mergeCopy(p, t)
+	_ = os.RemoveAll(merge)
 	for _, ref := range []string{"refs/heads/" + t.GitBranch, "refs/remotes/origin/" + t.GitBranch} {
 		if _, err := c.git(ctx, p, p.repoDir(), "rev-parse", "--verify", "-q", ref); err == nil {
 			if _, err := c.git(ctx, p, p.repoDir(), "update-ref", "-d", ref); err != nil {
