@@ -52,7 +52,9 @@ go test ./cmd/outpost -run TestMeasurePlanCheck -v -count=1 -timeout 4h
 ```
 
 `OUTPOST_PLAN_CHECK_ONLY=name,name` takes some of them. It uses `OUTPOST_LAB_TOKEN` and `OUTPOST_LAB_FINGERPRINT` as `grade_tasks.py` does.
-Each `CASE` line says whether the plan is `wrong`, how many differences the first calls `found`, how many the blind last call `kept`, and whether
+`OUTPOST_PLAN_CHECK_FOUND=FILE`, the output of an earlier run, skips the
+first calls and decides about that run's differences again: a few minutes instead of an hour, to see how steady the last calls are.
+Each `CASE` line says whether the plan is `wrong`, how many differences the first calls `found`, how many the blind last calls `kept`, and whether
 the known mistake is among them (`hit`). Read every kept difference of a right plan: it is a false alarm, or a mistake nobody had noticed.
 
 ## What a result means

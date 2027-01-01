@@ -40,6 +40,10 @@ func TestMeasurePlanCheck(t *testing.T) {
 	if f := os.Getenv("OUTPOST_LAB_FINGERPRINT"); f != "" {
 		client = &http.Client{Transport: &http.Transport{TLSClientConfig: pinnedTLS(strings.ToLower(strings.ReplaceAll(f, ":", "")))}}
 	}
+	earlier, err := earlierPlanDiffs(os.Getenv("OUTPOST_PLAN_CHECK_FOUND"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	only := os.Getenv("OUTPOST_PLAN_CHECK_ONLY")
 	for _, k := range cases {
 		if only != "" && !strings.Contains(","+only+",", ","+k.Name+",") {
@@ -90,7 +94,14 @@ func TestMeasurePlanCheck(t *testing.T) {
 			}
 			return out.Choices[0].Message.Content, nil
 		}
-		found, kept, err := comparePlan(k.Request, k.Plan, func() bool { return true }, ask)
+		var found, kept []PlanDiff
+		var err error
+		if earlier != nil {
+			found = earlier[k.Name]
+			kept, err = decidePlanDiffs(k.Request, found, askPlanCheck(ask))
+		} else {
+			found, kept, err = comparePlan(k.Request, k.Plan, func() bool { return true }, ask)
+		}
 		hit := func(ds []PlanDiff) bool {
 			for _, d := range ds {
 				if k.About != "" && strings.Contains(oneLine(d.Request), k.About) {
@@ -105,4 +116,28 @@ func TestMeasurePlanCheck(t *testing.T) {
 			fmt.Printf("   kept=%t %s\n", slices.Contains(kept, d), b)
 		}
 	}
+}
+
+// earlierPlanDiffs reads the differences that an earlier run printed, so that the last calls can be measured alone.
+func earlierPlanDiffs(file string) (map[string][]PlanDiff, error) {
+	if file == "" {
+		return nil, nil
+	}
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return nil, err
+	}
+	out, name := map[string][]PlanDiff{}, ""
+	for _, line := range strings.Split(string(data), "\n") {
+		if rest, ok := strings.CutPrefix(line, "CASE "); ok {
+			name, _, _ = strings.Cut(rest, " ")
+		} else if _, diff, ok := strings.Cut(line, " {"); ok && strings.HasPrefix(line, "   kept=") {
+			var d PlanDiff
+			if err := json.Unmarshal([]byte("{"+diff), &d); err != nil {
+				return nil, err
+			}
+			out[name] = append(out[name], d)
+		}
+	}
+	return out, nil
 }

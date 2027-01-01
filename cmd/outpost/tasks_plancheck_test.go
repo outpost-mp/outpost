@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -34,6 +35,8 @@ var (
 	wrongDice = aboutSentence("A 6 is rolled.", "12 points.", "6 points.", false)
 )
 
+func judged(a, b string) string { return fmt.Sprintf(`{"says":"double","a":%q,"b":%q}`, a, b) }
+
 func TestComparePlan(t *testing.T) {
 	p := &Plan{Subtasks: []PlanSubtask{{ID: "t1", Files: []string{"a.py"}, Instructions: "a six counts once"}}}
 	p.TestCommand = "python3 -m unittest"
@@ -52,8 +55,9 @@ func TestComparePlan(t *testing.T) {
 		})
 		return
 	}
-	found, kept, asks, err := run(always, rightDice, wrongDice, wrongDice, `{"decisions":[{"case":1,"says":"","decision":"B"},{"case":2,"says":"","decision":"B"},{"case":1,"decision":"B"},{"case":7,"decision":"A"}]}`)
-	if err != nil || len(asks) != 4 || len(found) != 2 || len(kept) != 1 || kept[0] != (PlanDiff{Request: "A roll of 6 counts double.", Case: "A 6 is rolled.", Want: "12 points.", Got: "6 points."}) {
+	wrong := PlanDiff{Request: "A roll of 6 counts double.", Case: "A 6 is rolled.", Want: "12 points.", Got: "6 points."}
+	found, kept, asks, err := run(always, rightDice, wrongDice, wrongDice, judged("fits", "breaks"), judged("fits", "breaks"))
+	if err != nil || len(asks) != 5 || len(found) != 2 || len(kept) != 1 || kept[0] != wrong {
 		t.Errorf("%d calls, found %+v, kept %+v, %v", len(asks), found, kept, err)
 	}
 	// Each sentence has its own question, after the same long beginning.
@@ -61,18 +65,28 @@ func TestComparePlan(t *testing.T) {
 	if !strings.HasPrefix(asks[1].User, same) || !strings.HasSuffix(asks[1].User, "sentence [2]: A roll of 6 counts double.") || !strings.Contains(same, "a six counts once") {
 		t.Errorf("asked %s", asks[1].User)
 	}
-	// The last call can't tell which result is the plan's, and who always says A confirms only half.
-	last := asks[3].System + asks[3].User
-	if !strings.Contains(last, "A says: 6 points.\nB says: 12 points.") || !strings.Contains(last, "A says: 12 points.\nB says: 6 points.") || strings.Contains(last, "instructions") || strings.Contains(last, "counts once") {
-		t.Error(last)
+	// The last calls can't tell which result is the plan's, and who always calls A right confirms only half.
+	if !strings.Contains(asks[3].User, "A: 12 points.\n\nB: 6 points.") || !strings.Contains(asks[4].User, "A: 6 points.\n\nB: 12 points.") || strings.Contains(asks[3].System+asks[3].User, "instructions") || strings.Contains(asks[3].User, "counts once") {
+		t.Error(asks[3], asks[4])
+	}
+	// An answer that settles nothing is asked for again, the other way round; only once.
+	for answer, want := range map[string]int{judged("breaks", "fits"): 1, judged("fits", "breaks"): 0, judged("fits", "fits"): 0, judged("open", "breaks"): 0, "hm": 0} {
+		if _, kept, asks, err := run(always, rightDice, rightDice, wrongDice, judged("open", "fits"), answer); len(asks) != 5 || len(kept) != want || err != nil {
+			t.Errorf("%s: %d calls, %+v, %v", answer, len(asks), kept, err)
+		}
+	}
+	// Words of the question handed back are no example.
+	echo := "A concrete situation, with values, in which one of those places could break one of those narrowing words."
+	if found, _, asks, _ := run(always, rightDice, aboutSentence(echo, "x", "y", false), aboutSentence("taken", "x", "y", false)); len(asks) != 3 || found != nil {
+		t.Errorf("%d calls, %+v", len(asks), found)
 	}
 	// No difference: the last call is not made. The same result twice, or an empty one, is no difference.
-	if found, _, asks, err := run(always, rightDice, aboutSentence("a", "Gone.", "gone.", false), aboutSentence("a", "gone", "", false)); len(asks) != 3 || found != nil || err != nil {
+	if found, _, asks, err := run(always, rightDice, aboutSentence("a 6", "Gone.", "gone.", false), aboutSentence("a 6", "gone", "", false)); len(asks) != 3 || found != nil || err != nil {
 		t.Errorf("%d calls, %+v, %v", len(asks), found, err)
 	}
 	// Out of time after two sentences: what was found is still decided.
 	n := 0
-	if _, kept, asks, _ := run(func() bool { n++; return n < 3 }, rightDice, wrongDice, `{"decisions":[{"case":1,"decision":"B"}]}`); len(asks) != 3 || len(kept) != 1 {
+	if _, kept, asks, _ := run(func() bool { n++; return n < 3 }, rightDice, wrongDice, judged("fits", "breaks")); len(asks) != 3 || len(kept) != 1 {
 		t.Errorf("%d calls, %+v", len(asks), kept)
 	}
 	if _, kept, asks, err := run(always, "hm", "{}", "hm"); len(asks) != 3 || kept != nil || err == nil {
@@ -110,12 +124,12 @@ func planCheckRig(t *testing.T, answers ...string) *planRig {
 }
 
 func TestAPlanAgainstTheRequestIsNoted(t *testing.T) {
-	r := planCheckRig(t, goodPlan, rightDice, wrongDice, rightDice, `{"decisions":[{"case":1,"says":"double","decision":"B"}]}`)
+	r := planCheckRig(t, goodPlan, rightDice, wrongDice, rightDice, judged("fits", "breaks"))
 	r.c.planTask(shortCtx(t), r.task)
 	if r.kinds() != "awaiting_approval: text plan" || len(r.asks) != 5 || len(r.task.Plan.Differs) != 1 {
 		t.Fatalf("%s, %d calls, %+v\n%s", r.kinds(), len(r.asks), r.task.Plan, r.logs())
 	}
-	if !strings.Contains(r.asks[1], "[2] A roll of 6 counts double.") || !strings.Contains(r.asks[1], "write roll()") || !strings.Contains(r.asks[4], "A says: 6 points.") || r.specs[1].Params.JSONSchema == nil {
+	if !strings.Contains(r.asks[1], "[2] A roll of 6 counts double.") || !strings.Contains(r.asks[1], "write roll()") || !strings.Contains(r.asks[4], "A: 12 points.") || r.specs[1].Params.JSONSchema == nil {
 		t.Errorf("asked %s", r.asks[1])
 	}
 	if !strings.Contains(r.logs(), "goes against the request") {
@@ -146,7 +160,7 @@ func TestAPlanAgainstTheRequestIsNoted(t *testing.T) {
 // Whatever goes wrong with the check, the plan comes as it would without it.
 func TestThePlanCheckNeverStopsAPlan(t *testing.T) {
 	for name, answers := range map[string][]string{
-		"not confirmed":    {rightDice, wrongDice, rightDice, `{"decisions":[{"case":1,"says":"","decision":"open"}]}`},
+		"not confirmed":    {rightDice, wrongDice, rightDice, judged("fits", "fits"), judged("open", "open")},
 		"nothing found":    {rightDice, rightDice, rightDice},
 		"no usable answer": {"hm", "hm", "hm"},
 		"first call fails": {"error"},
