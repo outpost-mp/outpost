@@ -29,6 +29,7 @@ func newChatRig(t *testing.T) *chatRig {
 	c := g.c
 	c.jobs, c.pipelines, c.lives, c.nodes, c.chats, c.models = s.jobs, s.pipelines, s.lives, s.nodes, s.chats, s.models
 	s.jobs = nil // its cleanup ends the jobs under its own lock: the map is c's now
+	endWorkAtCleanup(t, c)
 	c.settings.MemorySuggestOff, c.settings.ChatClusterToolsOff, c.settings.ChatSkillsOff = true, true, true
 	c.tasks, c.projects = map[string]*Task{}, map[string]*Project{}
 	c.spendLedger() // as at the controller's start; made on first use, it could land in the test's folder while that is removed
