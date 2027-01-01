@@ -181,6 +181,9 @@ type Chat struct {
 	// Archived chats leave the sidebar and the project lists; "Archived chats" in the sidebar filter shows them.
 	// Sending a message to one brings it back (see chatArchive in groups.go).
 	Archived bool `json:"archived,omitempty"`
+	// Imported is the key of a chat that came from another AI app (import_apps.go), and ImportedAt when it came.
+	Imported   string    `json:"imported,omitempty"`
+	ImportedAt time.Time `json:"imported_at,omitzero"`
 	// Resolved: the person is done with this project thread. It moves to the end of the Threads pane until something new
 	// happens in it.
 	Resolved bool `json:"resolved,omitempty"`

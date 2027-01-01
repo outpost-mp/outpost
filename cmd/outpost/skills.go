@@ -564,6 +564,11 @@ func skillCode(err error) int {
 // saveSkillVersion stores files as a new skill (id "") or as the next version of uid's own skill id.
 // It returns the skill and front-matter warnings.
 func (c *Controller) saveSkillVersion(uid, id string, files map[string]string, source string, outside bool) (*Skill, []string, error) {
+	return c.saveSkill(uid, id, newID("skill"), files, source, outside)
+}
+
+// saveSkill is saveSkillVersion for a caller that has to know the id of a new skill beforehand.
+func (c *Controller) saveSkill(uid, id, newID string, files map[string]string, source string, outside bool) (*Skill, []string, error) {
 	files, m, warn, err := checkSkillFiles(files)
 	if err != nil {
 		return nil, nil, err
@@ -595,7 +600,7 @@ func (c *Controller) saveSkillVersion(uid, id string, files map[string]string, s
 		if n >= maxSkillsPerOwner {
 			return nil, nil, fmt.Errorf("you have %d skills, the most there can be; delete some first", maxSkillsPerOwner)
 		}
-		x = &Skill{ID: newID("skill"), Owner: uid, Created: now}
+		x = &Skill{ID: newID, Owner: uid, Created: now}
 	}
 	ver := SkillVersion{N: x.current().N + 1, Created: now, Source: clip(source, 120), Files: len(files), Bytes: skillBytes(files), Outside: outside}
 	b, _ := json.Marshal(skillVersionFile{N: ver.N, Created: now, Source: ver.Source, Files: files})

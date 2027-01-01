@@ -551,6 +551,7 @@
           <span class="set-nav-h">Mine</span>
           <a href="#set-defaults" data-sec="defaults">Defaults</a>
           <a href="#set-mem" data-sec="mem">Memory</a>
+          <a href="#set-import" data-sec="import">Import</a>
           <a href="#set-ui" data-sec="ui">Display and alerts</a>
           <a href="#set-integrations" data-sec="integrations">Integrations</a>
           <a href="#set-sec" data-sec="sec">Security and tokens</a>
@@ -607,6 +608,13 @@
           <p class="hint">Your house style: a note that starts with <b>Style:</b>, for example <i>Style: Short answers, code first.</i>, changes how every answer is written for you, on top of the cluster's house style.</p>
           <details class="bgs-def" id="mem-style-wrap"><summary>The cluster's house style</summary><pre class="out" id="mem-style"></pre></details>
         </div>
+        </section>
+        <section class="set-sec" id="set-import">
+          <h2 class="set-sec-title">Import from other apps</h2>
+          <div class="card" id="ia-card">
+            <p class="hint">Bring your chats, memory, instructions, projects and skills over from Claude, ChatGPT and other AI apps. You pick what to keep before anything is saved.</p>
+            <div id="ia-body"></div>
+          </div>
         </section>
         <section class="set-sec" id="set-ui">
           <h2 class="set-sec-title">Display and alerts</h2>
@@ -1815,6 +1823,7 @@
 <script src="updates.js"></script>
 <script src="spending.js"></script>
 <script src="settings.js"></script>
+<script src="importapps.js"></script>
 <script src="settings-search.js"></script>
 <script src="users.js"></script>
 <script src="dialogs.js"></script>

@@ -51,6 +51,8 @@ type Project struct {
 	Name    string    `json:"name"`
 	Created time.Time `json:"created"`
 
+	Imported string `json:"imported,omitempty"` // the key of a project that came from another AI app (import_apps.go)
+
 	// A paused project starts nothing (project_pause.go). paused mirrors PausedAt, to be read under no lock.
 	PausedAt time.Time `json:"paused_at,omitzero"`
 	PausedBy string    `json:"paused_by,omitempty"`

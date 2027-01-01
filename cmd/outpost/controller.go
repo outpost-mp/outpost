@@ -188,6 +188,7 @@ type Controller struct {
 	vllmUp         vllmUpdates                // newest vLLM version known (controller_vllm.go)
 	nodeGone       [2]time.Duration           // tests only: grace and check interval for watchNodeGone (zero: the defaults)
 	conn           connStore                  // outside MCP servers for chat (connectors.go)
+	imports        importStore                // what people are bringing over from other apps (import_apps.go)
 	mcp            ctlMCP                     // connectors that are a program on a node (controller_mcp.go)
 	sshs           sshStore                   // saved SSH servers (ssh_servers.go)
 	apis           apiStore                   // saved web APIs for chat (http_apis.go)
@@ -416,6 +417,7 @@ func runController(args []string) error {
 	c.loadGens()
 	c.loadCad()
 	c.loadProjects()
+	_ = os.RemoveAll(c.importsDir()) // files of an import that the last stop cut off (import_apps.go)
 	c.loadChats()
 	c.migrateProjectChats()
 	c.loadGroups()
@@ -703,6 +705,7 @@ func (c *Controller) controllerRoutes() *http.ServeMux {
 	c.openAIRoutes(mux)
 	c.mcpRoutes(mux)
 	c.memoryRoutes(mux) // memory.go
+	c.importRoutes(mux) // import_apps.go
 	c.skillRoutes(mux)  // skills_http.go
 	c.bgRoutes(mux)     // skills_background.go
 	c.imageRoutes(mux)
