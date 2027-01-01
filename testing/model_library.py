@@ -611,7 +611,7 @@ class Library:
         for ask in READ_ASKS:
             text, _, speed = self.ask(name, [{"type": "text", "text": ask}, image], 500)
             said, tps = text.strip()[-80:] or said, speed or tps
-            if text.strip() and (FAKE or any(w in text for w in words)):
+            if text.strip() and (FAKE or any(w in re.sub(r"(?<=\d) (?=\d)", "", text) for w in words)):  # "7 2 9 4" is read right too
                 return f"reads the number in a picture (asked: {ask!r})", tps
         raise Failed(f"does not read the number in a picture: {said!r}" if said else "no answer to a picture")
 
