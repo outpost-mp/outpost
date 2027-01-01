@@ -515,7 +515,12 @@ func (c *Controller) exportRound(t *Task, p *Project) (watching bool) {
 		return false
 	}
 	t.setPushing(true)
-	defer t.setPushing(false)
+	defer func() {
+		if p := recover(); p != nil {
+			defer crashAfterCleanup("exportRound", p)()
+		}
+		t.setPushing(false)
+	}()
 	pushed := "" // set when what was pushed is a merge with the base, not simply HEAD
 	err := t.tryAgain(ctx, "take the push", func(err error) bool { return gitMayPass.MatchString(err.Error()) }, func() error { return c.pushRound(ctx, p, t, branch) })
 	if refused, ok := errors.AsType[workflowRefusal](err); ok {

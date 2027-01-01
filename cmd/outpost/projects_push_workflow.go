@@ -204,7 +204,12 @@ func (c *Controller) pushWithBase(t *Task, p *Project, branch, base string, refu
 		os.RemoveAll(record)
 	}
 	cleanup()
-	defer cleanup()
+	defer func() {
+		if p := recover(); p != nil { // gitMu may still be held
+			defer crashAfterCleanup("pushWithBase", p)()
+		}
+		cleanup()
+	}()
 
 	p.gitMu.Lock()
 	if _, err := c.git(ctx, p, p.repoDir(), "worktree", "add", "--quiet", "--lock", "--detach", "--no-checkout", tmp, head); err != nil {
