@@ -42,7 +42,19 @@ func TestDropKeepsLastReport(t *testing.T) {
 	connectAndDrop(t, c, key, func(conn *websocket.Conn) {
 		b, _ := newEnvelope("node.heartbeat", Heartbeat{RAMUsedBytes: 98, RAMTotalBytes: 100, SwapUsedBytes: 1 << 30, LoadedModel: "qwen", InferenceBusy: 1})
 		_ = conn.Write(context.Background(), websocket.MessageText, b)
-		time.Sleep(100 * time.Millisecond)
+		// Drop only once the controller has the report: on Windows an abrupt close throws away what is still unread.
+		for end := time.Now().Add(testPatience); ; time.Sleep(5 * time.Millisecond) {
+			c.mu.Lock()
+			got := c.peekLiveLocked("n1").hb != nil
+			c.mu.Unlock()
+			if got {
+				return
+			}
+			if time.Now().After(end) {
+				t.Error("the controller never got the report")
+				return
+			}
+		}
 	}, 0)
 	ev := lastOf(t, c, "n1", "disconnected")
 	if !strings.Contains(ev.Text, "nearly out of memory") || !strings.HasPrefix(ev.Text, "Connection lost: it was cut") {
