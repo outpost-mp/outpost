@@ -514,15 +514,16 @@ func (c *Controller) exportRound(t *Task, p *Project) (watching bool) {
 		note("info", "Committed %s to branch %s (push is off for this project).", sha, branch)
 		return false
 	}
+	t.setPushing(true)
+	defer t.setPushing(false)
 	pushed := "" // set when what was pushed is a merge with the base, not simply HEAD
 	err := t.tryAgain(ctx, "take the push", func(err error) bool { return gitMayPass.MatchString(err.Error()) }, func() error { return c.pushRound(ctx, p, t, branch) })
 	if refused, ok := errors.AsType[workflowRefusal](err); ok {
 		pushed, err = c.pushWithBase(t, p, branch, base, refused)
-		renew := func() { // the tests may have used up the time
+		func() { // the tests may have used up the time; a function of its own, or vet sees a lost cancel
 			cancel()
 			ctx, cancel = context.WithTimeout(context.Background(), 10*time.Minute)
-		}
-		renew()
+		}()
 	}
 	if err != nil {
 		t.gitFailed("push", "Committed %s but the push failed: %v", sha, err)

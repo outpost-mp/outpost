@@ -6,6 +6,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -33,9 +34,66 @@ const (
 	mergedNotRun
 )
 
+// mergedTestsWait is the pause before the tests run again after their node dropped out. A variable for tests.
+var mergedTestsWait = 3 * time.Second
+
 var runMergedTests = (*Controller).testMergedTree
 
-// testMergedTree runs the tests ONCE on the files in dir: no fix rounds, and it does not change the task's status.
+// mergeCopy is the temporary copy pushWithBase merges in, and git's record of it.
+func mergeCopy(p *Project, t *Task) (dir, record string) {
+	return filepath.Join(t.dir, t.ID+"-merge"), filepath.Join(p.repoDir(), ".git", "worktrees", t.ID+"-merge")
+}
+
+// stopMergedTestsLocked ends the tests pushWithBase runs now, and says whether there were any. The task is done by then, so
+// its run's own cancel is not looked at any more: Stop, a new request and a delete come here. t.mu is held.
+func (t *Task) stopMergedTestsLocked() bool {
+	if t.stopMerged == nil {
+		return false
+	}
+	t.stopMerged()
+	return true
+}
+
+// setPushing notes that a round's commit is on its way to the server, for updates (tasksBusy) and restarts (endPushes).
+func (t *Task) setPushing(on bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.Pushing != on {
+		t.Pushing = on
+		t.saveLocked()
+	}
+}
+
+// endPushes runs at the start, for the pushes a restart cut off: the tests before a second push can take half an hour,
+// and a task that is done is not resumed. The thread says that the work is not on the server, with Try again.
+func (c *Controller) endPushes() {
+	c.mu.Lock()
+	var tasks []*Task
+	for _, t := range c.tasks {
+		tasks = append(tasks, t)
+	}
+	c.mu.Unlock()
+	for _, t := range tasks {
+		t.mu.Lock()
+		was, done := t.Pushing, t.Status == "done"
+		t.mu.Unlock()
+		if !was {
+			continue
+		}
+		if p := c.getProject(t.ProjectID); p != nil {
+			dir, record := mergeCopy(p, t)
+			_ = os.RemoveAll(dir)
+			_ = os.RemoveAll(record)
+			if done {
+				t.gitFailed("push", "The controller restarted before this result had reached the git server. The commit is kept here: press Try again to push it, or the next request in this task does it.")
+			}
+		}
+		t.setPushing(false)
+	}
+}
+
+// testMergedTree runs the tests ONCE on the files in dir: no fix rounds, and it does not change the task's status. A
+// node that drops out in the middle is replaced once.
 func (c *Controller) testMergedTree(ctx context.Context, t *Task, dir string) (mergedResult, string) {
 	t.mu.Lock()
 	plan := t.Plan
@@ -59,14 +117,30 @@ func (c *Controller) testMergedTree(ctx context.Context, t *Task, dir string) (m
 	if len(capable) == 0 {
 		return mergedNotRun, fmt.Sprintf("no node has %v", missing)
 	}
-	node := c.leastBusyFrom(capable, 0)
 	inputs, srcs, skipped := repoJobInputs(dir)
 	for _, s := range skipped {
-		t.logf("info", "Skipping test input %s", s)
+		t.logf("warn", "Not sent to the test node (over the 2 GiB limit): %s", s)
 	}
+	node := c.leastBusyFrom(capable, 0)
 	t.logf("info", "Running tests on %s: %s", c.nodeLabel(node), cmd)
 	out, res, err := c.runExecJobFiles(ctx, node, c.setupArgv(node, c.ownSetupCommand(t, plan) != "", c.setupCommand(t, plan), testCmd), inputs, srcs, nil, t.Title+" · tests", t.testLimit())
+	if err != nil && ctx.Err() == nil && isNodeProblem(err) {
+		t.logf("warn", "%s stopped running the tests (%v); trying again.", c.nodeLabel(node), err)
+		c.coolDown(node, 15*time.Second)
+		select {
+		case <-ctx.Done():
+		case <-time.After(mergedTestsWait):
+		}
+		if again := c.execNodesFor(t); len(again) > 0 {
+			capable, _ = c.nodesForCommand(ctx, t, again, cmd)
+		}
+		if len(capable) > 0 && ctx.Err() == nil {
+			node = c.leastBusyFrom(capable, 1)
+			out, res, err = c.runExecJobFiles(ctx, node, c.setupArgv(node, c.ownSetupCommand(t, plan) != "", c.setupCommand(t, plan), testCmd), inputs, srcs, nil, t.Title+" · tests", t.testLimit())
+		}
+	}
 	if err != nil && res != nil && res.Status == "timed_out" {
+		t.logf("warn", "The tests on the merged result timed out.%s", printedBefore(out, 4000))
 		return mergedFailed, "they timed out"
 	}
 	if err != nil {
@@ -74,6 +148,10 @@ func (c *Controller) testMergedTree(ctx context.Context, t *Task, dir string) (m
 	}
 	if out.ExitCode != 0 {
 		output := strings.TrimSpace(out.StdoutTail) + "\n" + strings.TrimSpace(out.StderrTail)
+		if noTestsOutput(output) && !hasTestFiles(dir) {
+			return mergedNoTests, ""
+		}
+		t.logf("warn", "The tests failed on the merged result:\n%s", clipTail(strings.TrimSpace(output), 4000))
 		return mergedFailed, testSummary(output, out.ExitCode)
 	}
 	return mergedPassed, ""
@@ -118,8 +196,7 @@ func (c *Controller) pushWithBase(t *Task, p *Project, branch, base string, refu
 	}
 
 	// 4. Temporary copy
-	tmp := filepath.Join(t.dir, t.ID+"-merge")
-	record := filepath.Join(p.repoDir(), ".git", "worktrees", t.ID+"-merge")
+	tmp, record := mergeCopy(p, t)
 	cleanup := func() {
 		p.gitMu.Lock()
 		defer p.gitMu.Unlock()
@@ -164,9 +241,27 @@ func (c *Controller) pushWithBase(t *Task, p *Project, branch, base string, refu
 	p.gitMu.Unlock()
 
 	// 7. Run tests
-	testCtx, testCancel := context.WithTimeout(context.Background(), t.testLimit()+5*time.Minute)
+	testCtx, testCancel := context.WithTimeout(context.Background(), 2*t.testLimit()+5*time.Minute)
 	defer testCancel()
-	res, why := runMergedTests(c, testCtx, t, tmp)
+	t.mu.Lock()
+	testCtx = asUser(withCacheScope(testCtx, t.ID), t.Owner) // the job goes when the task is deleted, like any other of its jobs
+	t.stopMerged = testCancel
+	if t.deleted {
+		testCancel()
+	}
+	t.mu.Unlock()
+	res, why := mergedNotRun, ""
+	if testCtx.Err() == nil {
+		res, why = runMergedTests(c, testCtx, t, tmp)
+		c.closeCacheScope(t.ID)
+	}
+	t.mu.Lock()
+	t.stopMerged = nil
+	stopped := errors.Is(testCtx.Err(), context.Canceled)
+	t.mu.Unlock()
+	if stopped { // also when they had just passed: who stopped them does not expect a push any more
+		return "", fmt.Errorf("%v. The tests on the merged result were stopped, so it was not pushed again. Press Try again to do it once more, or send the next request: its push takes this work along.", refused.err)
+	}
 	wayOut := "Merge " + base + " and push the result yourself."
 	if t.GitBranch != "" {
 		wayOut = "Ask for a follow-up in this task (it merges " + base + " in first and can fix what fails), or merge and push the result yourself."
@@ -181,13 +276,12 @@ func (c *Controller) pushWithBase(t *Task, p *Project, branch, base string, refu
 	// 8. Push once
 	pushCtx, pushCancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer pushCancel()
-	p.gitMu.Lock()
-	if _, err := in(pushCtx, "push", "--quiet", "origin", "HEAD:refs/heads/"+branch); err != nil {
-		p.gitMu.Unlock()
+	if _, err := in(pushCtx, "push", "--quiet", "origin", "HEAD:refs/heads/"+branch); err != nil { // without gitMu, like every push: a slow server must not hold up other tasks
 		return "", fmt.Errorf("%v. The second push was refused too: %s. Download the result and push it with your own sign-in, or press Try again later.", refused.err, firstLine(err.Error(), 300))
 	}
 
 	// 9. Success: move branch
+	p.gitMu.Lock()
 	if _, err := c.taskGit(pushCtx, p, t, "merge", "--ff-only", "--quiet", merged); err != nil { // ctx may have run out during the tests
 		t.gitNote("warn", "The merged result was pushed but is not in Outpost's copy of the branch.")
 	}
@@ -199,7 +293,7 @@ func (c *Controller) pushWithBase(t *Task, p *Project, branch, base string, refu
 	// 10. Update status
 	if res == mergedPassed {
 		t.mu.Lock()
-		t.TestStatus = "passed"
+		t.TestStatus, t.TestsNotRun = "passed", false
 		t.saveLocked()
 		t.mu.Unlock()
 	}
