@@ -1330,6 +1330,32 @@ class ModelLibrary(unittest.TestCase):
             lib.put_back({"id": "a", "name": "a"}, "m", "own", {"name": "own"}, True)
         self.assertEqual((lab.failures, state["loaded"], state["asked"]), ([], "own", "own"))
 
+    def test_document_reader(self):
+        asked = []
+
+        def call(method, path, body=None, timeout=30):
+            asked.append(body["messages"][0]["content"][0]["text"])
+            return 200, {"choices": [{"message": {"content": "<text>7294</text>" if "docling" in asked[-1] else "what?"}}]}
+        lib = model_library.Library(types.SimpleNamespace(call=call), [], os.path.join(tempfile.mkdtemp(), "r.json"))
+        self.assertIn("docling", lib.check_loaded({"name": "m", "type": "Document reader", "mmproj": "x"})[0])
+        with unittest.mock.patch.object(model_library, "READ_ASKS", ["OCR"]), self.assertRaises(model_library.Failed):
+            lib.check_loaded({"name": "m", "type": "Document reader", "mmproj": "x"})
+
+    def test_type_is_set(self):
+        """A model that was added as a chat model although the list has it as a helper gets its type before its check."""
+        posts = []
+
+        def call(method, path, body=None, timeout=30):
+            if method == "POST":
+                posts.append((path, body))
+            if path == "/api/models":
+                return 200, {"models": [{"name": x, "status": "ready", "decision": x == "set"} for x in ("m", "set", "chat")]}
+            return 200, {"nodes": []}
+        todo = [{"name": "m", "type": "Decision"}, {"name": "set", "type": "Decision"}, {"name": "chat", "type": "Chat"}]
+        lib = model_library.Library(types.SimpleNamespace(call=call, say=lambda *a: None), todo, os.path.join(tempfile.mkdtemp(), "r.json"))
+        lib.next_model()
+        self.assertEqual(posts, [("/api/models/m/kind", {"kind": "decision"})])
+
     def test_slow_model(self):
         """A slow model is not asked everything, and one that never answers counts as failing instead of being asked for ever."""
         now, took, code = [0.0], [700], [200]

@@ -28,7 +28,7 @@
 {"name": "jina-embeddings-v5-text-small-retrieval-q80", "type": "Embedding", "gb": 0.64, "repo": "jinaai/jina-embeddings-v5-text-small-retrieval-GGUF", "files": ["v5-small-retrieval-Q8_0.gguf"]},
 {"name": "jina-reranker-v3.5-q80", "type": "Reranker", "gb": 0.64, "repo": "jinaai/jina-reranker-v3.5-GGUF", "files": ["jina-reranker-v3.5-Q8_0.gguf"]},
 {"name": "mxbai-embed-large-v1-f16", "type": "Embedding", "gb": 0.67, "repo": "mixedbread-ai/mxbai-embed-large-v1", "files": ["gguf/mxbai-embed-large-v1-f16.gguf"]},
-{"name": "granite-docling-258m-bf16", "type": "Vision", "gb": 0.85, "repo": "ibm-granite/granite-docling-258M-GGUF", "files": ["granite-docling-258M-BF16.gguf"], "mmproj": "mmproj-model-f16.gguf"},
+{"name": "granite-docling-258m-bf16", "type": "Document reader", "gb": 0.85, "repo": "ibm-granite/granite-docling-258M-GGUF", "files": ["granite-docling-258M-BF16.gguf"], "mmproj": "mmproj-model-f16.gguf"},
 {"name": "qwen3-asr-0.6b-q8", "type": "Speech to text", "gb": 1.0, "catalog_id": "qwen3-asr-0.6b-q8"},
 {"name": "lfm3-vl-2b-q4km", "type": "Vision", "gb": 1.48, "repo": "LiquidAI/LFM3-VL-2B-GGUF", "files": ["LFM3-VL-2B-Q4_K_M.gguf"], "mmproj": "mmproj-LFM3-VL-2B-F16.gguf"},
 {"name": "jina-code-embeddings-1.5b-q80", "type": "Embedding", "gb": 1.65, "repo": "jinaai/jina-code-embeddings-1.5b-GGUF", "files": ["jina-code-embeddings-1.5b-Q8_0.gguf"]},
