@@ -481,7 +481,7 @@ func fixRequest(t *Task, budget int) string {
 		return ""
 	}
 	return fmt.Sprintf("\nWhat the user asked for, in their own words. The code must still do all of this after your fix, and a test that expects something else is wrong:\n%s\n",
-		clipText(req, min(6000, max(1000, budget/6)))) + examplesBlock(req) + quotedBlock(t, min(6000, max(1000, budget/6)))
+		clipText(req, min(6000, max(1000, budget/6)))) + examplesBlock(req) + differsBlock(t.planNow()) + quotedBlock(t, min(6000, max(1000, budget/6)))
 }
 
 // testNameRe finds tests that isTestFilePath leaves out, such as test.sh, but not latest.py or inspector.py.

@@ -230,6 +230,10 @@ func cleanEditedPlan(cur, in *Plan) (*Plan, error) {
 	if err := validatePlan(&p); err != nil {
 		return nil, err
 	}
+	p.Differs = nil
+	if oneLine(planCheckText(&p)) == oneLine(planCheckText(cur)) { // after a change by hand the person's plan is what counts
+		p.Differs = cur.Differs
+	}
 	return &p, nil
 }
 

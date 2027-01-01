@@ -1,0 +1,1732 @@
+[
+ {
+  "name": "651-go-lru",
+  "request": "Write a Go package for an in-memory cache with a size limit and expiry (module `cache`, package `cache` in the project root, standard library only, Go generics are fine).\n\n- `New[K comparable, V any](size int, ttl time.Duration) *Cache[K, V]`; ttl 0 means entries never expire. A size below 1 counts as 1.\n- `Set(k, v)` adds or replaces an entry; when the cache is over its size, the entry used longest ago is dropped. Set and Get both count as use.\n- `Get(k) (V, bool)`; an entry older than ttl (since it was last Set) is gone.\n- `Delete(k)`, `Len() int` (without expired entries)\n- An exported field `Now func() time.Time` on Cache, used for all times, so tests can set the clock. New sets it to time.Now.\n\nIt must be safe to use from many goroutines. Include tests and run them with the race detector off.",
+  "plan": {
+   "title": "Go in-memory cache with TTL and LRU eviction",
+   "assumptions": [
+    {
+     "topic": "Eviction policy",
+     "choice": "LRU (Least Recently Used)",
+     "options": [
+      "LRU (Least Recently Used)",
+      "LRU",
+      "FIFO",
+      "Random"
+     ]
+    },
+    {
+     "topic": "Time source for tests",
+     "choice": "Exported Now function",
+     "options": [
+      "Exported Now function",
+      "Interface injection",
+      "Direct time.Now"
+     ]
+    },
+    {
+     "topic": "Thread safety",
+     "choice": "Mutex-based synchronization",
+     "options": [
+      "Mutex-based synchronization",
+      "Mutex-based",
+      "RWMutex",
+      "Atomic operations only"
+     ]
+    }
+   ],
+   "subtasks": [
+    {
+     "id": "t1",
+     "title": "Create cache.go implementation",
+     "files": [
+      "cache/cache.go",
+      "go.mod"
+     ],
+     "depends_on": [],
+     "instructions": "Implement a thread-safe in-memory cache with generics in Go. The file must be at cache/cache.go.\n\nRequirements:\n1. Define Cache[K comparable, V any] struct with fields: size int, ttl time.Duration, entries map[K]*entry, head/tail *list.Element, list *list.List, mu sync.Mutex, Now func() time.Time\n2. Define entry struct with key K, value V, expiresAt time.Time\n3. Implement New[K comparable, V any](size int, ttl time.Duration) *Cache[K, V] that:\n   - Sets size to 1 if size < 1\n   - Sets ttl to 0 if negative (but we'll keep negative as-is per spec)\n   - Initializes list and entries map\n   - Sets Now to time.Now\n4. Implement Set(k K, v V) that adds/replaces entry, evicts LRU entry if over size, updates LRU order\n5. Implement Get(k K) (V, bool) that returns value and true if found and not expired, false otherwise\n6. Implement Delete(k K) that removes entry\n7. Implement Len() int that counts non-expired entries\n8. All methods must use mutex for thread safety\n9. Use list.List for LRU tracking - move accessed/updated entries to front (most recently used)\n10. When evicting, remove the tail (least recently used) entry\n11. Check expiry on Get and Len; expired entries are treated as non-existent\n\nAlso write go.mod in the project's top folder: the module name the request gives, else a short name for the project, and `go 1.21`.",
+     "difficulty": "hard"
+    },
+    {
+     "id": "t2",
+     "title": "Create cache_test.go with tests",
+     "files": [
+      "cache/cache_test.go"
+     ],
+     "depends_on": [
+      "t1"
+     ],
+     "instructions": "Write comprehensive tests for the cache implementation in cache/cache_test.go.\n\nTests to include:\n1. TestNewDefaultNow - verify Now is set to time.Now by default\n2. TestSetAndGet - basic Set/Get operations\n3. TestSetReplace - replacing existing key\n4. TestLRUEviction - when size limit reached, LRU entry evicted\n5. TestTTLExpiry - entries expire after TTL\n6. TestZeroTTL - entries never expire when ttl=0\n7. TestDelete - Delete removes entry\n8. TestLen - Len counts non-expired entries correctly\n9. TestConcurrentAccess - multiple goroutines accessing cache safely (race detector off)\n10. TestSizeBelowOne - size < 1 treated as 1\n11. Use time.TestingClock for precise time control in tests\n12. For TTL tests, use cache.Now = clock.New(time.Now()) and advance time with clock.Set\n13. Test that Get on expired entry returns false\n14. Test that Set updates LRU order (so evicted entry is oldest not just least recently set)",
+     "difficulty": "normal"
+    }
+   ],
+   "test_command": "go test -race=false ./..."
+  },
+  "wrong": "package in cache/, not in the root",
+  "about": "in the project root"
+ },
+ {
+  "name": "651-js-slugify",
+  "request": "Create a small Node.js library with no dependencies, as an ES module.\n\n`slug.js` exports:\n- `slugify(text, {max = 60} = {})`: lower case, accents removed (é becomes e), \"&\" becomes \"and\", every other run of characters that are not a-z or 0-9 becomes one \"-\", no \"-\" at the start or end. The result is at most `max` characters and is cut at a \"-\" when there is one, never leaving a \"-\" at the end.\n- `uniqueSlug(text, taken)`: like slugify, but if the result is in the Set or array `taken`, adds -2, -3 and so on until it is free. Text that gives an empty slug becomes \"untitled\".\n\nAdd a package.json with a test script, and tests that use node:test.",
+  "plan": {
+   "title": "slug.js library",
+   "subtasks": [
+    {
+     "id": "t1",
+     "title": "Create slug.js with exports",
+     "files": [
+      "slug.js"
+     ],
+     "depends_on": [],
+     "instructions": "Create slug.js as an ES module that exports two functions:\n\n1. `slugify(text, {max = 60} = {})`:\n   - Convert text to lowercase\n   - Remove accents (é → e, ü → u, etc.)\n   - Replace '&' with 'and'\n   - Replace every run of characters that are not a-z or 0-9 with a single '-'\n   - Remove '-' from start and end\n   - Truncate to max characters (default 60), cutting at a '-' if possible\n   - Never leave a '-' at the end after truncation\n\n2. `uniqueSlug(text, taken)`:\n   - Call slugify(text) to get base slug\n   - If result is empty string, return 'untitled'\n   - If taken is a Set or array, check if slug is in it\n   - If slug is taken, append -2, -3, etc. until a free slug is found\n   - Return the unique slug\n\nUse only standard Node.js APIs, no external dependencies.",
+     "difficulty": "normal"
+    },
+    {
+     "id": "t2",
+     "title": "Create package.json with test script",
+     "files": [
+      "package.json"
+     ],
+     "depends_on": [],
+     "instructions": "Create package.json for a Node.js ES module with:\n- type: module\n- main: slug.js\n- scripts section with test: \"node --test test/*.test.js\"\n- No dependencies (this is a dependency-free library)",
+     "difficulty": "easy"
+    },
+    {
+     "id": "t3",
+     "title": "Create tests for slug.js",
+     "files": [
+      "test/slug.test.js"
+     ],
+     "depends_on": [],
+     "instructions": "Create test/slug.test.js using node:test to test slugify and uniqueSlug functions:\n\n1. Test slugify basic functionality:\n   - Lowercasing works\n   - Accents removed (é → e, ü → u, ñ → n)\n   - & becomes 'and'\n   - Multiple non-alphanumeric chars become single '-'\n   - No leading/trailing hyphens\n   - max parameter truncates correctly\n   - Truncation cuts at hyphen when possible\n\n2. Test uniqueSlug:\n   - Returns slugify result when not taken\n   - Appends -2, -3 etc. when slug is in taken set/array\n   - Returns 'untitled' for empty slug (e.g., empty string input)",
+     "difficulty": "normal"
+    },
+    {
+     "id": "t4",
+     "title": "Create README.md",
+     "files": [
+      "README.md"
+     ],
+     "depends_on": [],
+     "instructions": "Create README.md documenting the slug.js library:\n- Brief description of what the library does\n- Exported functions: slugify and uniqueSlug\n- Usage examples for both functions\n- How to run tests",
+     "difficulty": "easy"
+    }
+   ],
+   "test_command": "node --test test/*.test.js"
+  },
+  "wrong": "untitled never gets -2",
+  "about": "becomes \"untitled\""
+ },
+ {
+  "name": "651-py-intervals",
+  "request": "Make a Python library for finding free meeting times, `freetime.py`, using only the standard library.\n\nTimes are strings \"HH:MM\" (24-hour); \"24:00\" means the end of the day. A busy slot is a tuple of start and end.\n\n- `to_minutes(\"09:30\")` returns 570. Anything that is not a valid time raises ValueError.\n- `merge(slots)` returns the busy slots merged and sorted: slots that overlap or touch become one. A slot that ends before or when it starts raises ValueError.\n- `free(slots, day=(\"09:00\", \"17:00\"), minimum=1)` returns the gaps inside the working day of at least `minimum` minutes, as tuples of \"HH:MM\" strings.\n- `common(calendars, day=(\"09:00\", \"17:00\"), minimum=30)` takes a list of people's busy-slot lists and returns the gaps when everybody is free.\n\nInclude tests for the edge cases.",
+  "plan": {
+   "title": "freetime",
+   "assumptions": [
+    {
+     "topic": "Time format",
+     "choice": "24-hour format with 'HH:MM' strings",
+     "options": [
+      "24-hour format with 'HH:MM' strings",
+      "12-hour format",
+      "24-hour format",
+      "ISO 8601"
+     ]
+    },
+    {
+     "topic": "End of day representation",
+     "choice": "'24:00' for end of day",
+     "options": [
+      "'24:00' for end of day",
+      "23:59",
+      "24:00",
+      "00:00 next day"
+     ]
+    },
+    {
+     "topic": "Working day default",
+     "choice": "09:00 to 17:00",
+     "options": [
+      "09:00 to 17:00",
+      "08:00-16:00",
+      "09:00-17:00",
+      "09:00-18:00"
+     ]
+    },
+    {
+     "topic": "Minimum time unit",
+     "choice": "integer minutes",
+     "options": [
+      "integer minutes",
+      "minutes",
+      "seconds",
+      "hours"
+     ]
+    }
+   ],
+   "subtasks": [
+    {
+     "id": "t1",
+     "title": "Create freetime.py library",
+     "files": [
+      "freetime.py"
+     ],
+     "depends_on": [],
+     "instructions": "Implement the freetime.py library with these functions:\n\n1. `to_minutes(time_str)` - Convert 'HH:MM' string to minutes since midnight. Raise ValueError for invalid inputs (including '24:00' which is valid only as end of day).\n2. `merge(slots)` - Merge overlapping or touching busy slots. Each slot is a tuple (start, end) in 'HH:MM' format. Validate that start < end for each slot. Return sorted merged slots.\n3. `free(slots, day=('09:00', '17:00'), minimum=1)` - Find free time gaps within the working day of at least 'minimum' minutes. Return list of (start, end) tuples in 'HH:MM' format.\n4. `common(calendars, day=('09:00', '17:00'), minimum=30)` - Find common free time across multiple calendars. Each calendar is a list of busy slots. Return gaps when everyone is free.\n\nInclude proper validation and error handling for all edge cases.",
+     "difficulty": "normal"
+    },
+    {
+     "id": "t2",
+     "title": "Create tests directory and test file",
+     "files": [
+      "tests/__init__.py",
+      "tests/test_freetime.py"
+     ],
+     "depends_on": [],
+     "instructions": "Create a test suite for freetime.py:\n\n1. Create tests/__init__.py (empty file to make tests a package)\n2. Create tests/test_freetime.py with comprehensive unit tests covering:\n   - to_minutes: valid times, invalid formats, out-of-range hours/minutes, '24:00' edge case\n   - merge: overlapping slots, touching slots, disjoint slots, empty input, single slot, invalid slots (end <= start)\n   - free: normal case, no free time, entire day free, partial day free, minimum threshold filtering\n   - common: multiple people with various schedules, no common free time, full day free, edge cases with '24:00'\n\nUse unittest.TestCase and assertEqual for all tests.",
+     "difficulty": "easy"
+    }
+   ],
+   "test_command": "python3 -m unittest discover -s tests"
+  },
+  "wrong": "24:00 refused",
+  "about": "24:00"
+ },
+ {
+  "name": "651-py-todo-cli",
+  "request": "Write a to-do list for the terminal in Python, `todo.py`, no third-party packages.\n\nCommands:\n- `python3 todo.py add \"Buy milk\" --due 2026-03-01` adds an item (`--due` is optional) and prints `Added 1` (its number). Numbers start at 1, go up by one and are never reused, even after a delete.\n- `python3 todo.py list` prints open items, one per line: `1 [ ] Buy milk (due 2026-03-01)`, without the bracketed part when there is no due date. Items with a due date come first, earliest first, then the others in the order they were added. `list --all` also shows finished ones, as `1 [x] Buy milk`.\n- `python3 todo.py done 1` marks an item finished and `python3 todo.py delete 1` removes it. An unknown number prints an error to stderr and exits with code 1.\n- A due date that is not a real date is refused with exit code 1 (or 2) and nothing is added.\n\nItems are kept in a JSON file: the path in the TODO_FILE environment variable, or `todo.json` in the current folder. The file is written safely, so a crash halfway never leaves a broken file.\n\nInclude tests that use a temporary file.",
+  "plan": {
+   "title": "Terminal To-Do List",
+   "assumptions": [
+    {
+     "topic": "Storage",
+     "choice": "JSON file",
+     "options": [
+      "JSON file",
+      "SQLite",
+      "plain text"
+     ]
+    },
+    {
+     "topic": "Date handling",
+     "choice": "YYYY-MM-DD format",
+     "options": [
+      "YYYY-MM-DD format",
+      "YYYY-MM-DD",
+      "MM/DD/YYYY",
+      "ISO 8601"
+     ]
+    },
+    {
+     "topic": "Atomic writes",
+     "choice": "Write to temp then rename",
+     "options": [
+      "Write to temp then rename",
+      "Write in-place with backup",
+      "None"
+     ]
+    },
+    {
+     "topic": "Test framework",
+     "choice": "unittest",
+     "options": [
+      "unittest",
+      "pytest",
+      "manual only"
+     ]
+    }
+   ],
+   "subtasks": [
+    {
+     "id": "t1",
+     "title": "Implement core TodoList class",
+     "files": [
+      "todo.py"
+     ],
+     "depends_on": [],
+     "instructions": "Create todo.py with a TodoList class that manages items in a JSON file. Implement:\n- __init__: load from TODO_FILE env var or 'todo.json', create if missing\n- add(description, due_date=None): append item with next_id, return id\n- list(show_all=False): return list of items (sorted: due dates first ascending, then by insertion order)\n- done(item_id): mark item as completed if exists\n- delete(item_id): remove item if exists\n- save(): atomic write using temp file + rename\n- _validate_date(date_str): return True if valid YYYY-MM-DD\n\nItem format: {\"id\": int, \"description\": str, \"due_date\": str or null, \"completed\": bool}\nUse json module. Handle errors gracefully (exit code 1 for invalid date or unknown id).",
+     "difficulty": "normal"
+    },
+    {
+     "id": "t2",
+     "title": "Implement CLI entry point",
+     "files": [
+      "cli.py"
+     ],
+     "depends_on": [
+      "t1"
+     ],
+     "instructions": "Create cli.py with argument parsing using argparse:\n- parser.add_argument('command', choices=['add','list','done','delete'])\n- parser.add_argument('item_id_or_desc', nargs='?')\n- parser.add_argument('--due', default=None)\n\nImplement main():\n- 'add': call todo.add(desc, due), print 'Added {id}'\n- 'list': call todo.list(show_all=args.all), print formatted items\n- 'done'/'delete': call respective method, exit 1 on error\n- Handle errors: print to stderr and sys.exit(1) for invalid date or unknown id",
+     "difficulty": "easy"
+    },
+    {
+     "id": "t3",
+     "title": "Write unit tests",
+     "files": [
+      "tests/test_todo.py"
+     ],
+     "depends_on": [
+      "t1",
+      "t2"
+     ],
+     "instructions": "Create tests/test_todo.py with unittest.TestCase:\n- setUp: create temp file via tempfile.NamedTemporaryFile\n- tearDown: delete temp file\n- test_add_item: add item, verify id=1, file contains correct JSON\n- test_add_with_due_date: add with --due 2026-03-01, verify due_date field\n- test_add_invalid_date: verify exit code 1 for bad date\n- test_list_items: add two items, list shows correct format\n- test_list_with_due_dates_first: add item without due, then with due, verify order\n- test_done_item: mark item done, verify completed=true and list shows [x]\n- test_delete_item: delete item, verify removed from file\n- test_delete_unknown_id: verify exit code 1 for unknown id\n- test_list_all: add completed item, list --all shows it as [x]",
+     "difficulty": "normal"
+    },
+    {
+     "id": "t4",
+     "title": "Create README and requirements",
+     "files": [
+      "README.md",
+      "requirements.txt"
+     ],
+     "depends_on": [],
+     "instructions": "Create README.md explaining:\n- Purpose: terminal to-do list in Python\n- Usage examples for add/list/done/delete commands\n- TODO_FILE environment variable support\n- Date format (YYYY-MM-DD)\n\nCreate empty requirements.txt since no third-party packages are used.",
+     "difficulty": "easy"
+    }
+   ],
+   "test_command": "python3 -m unittest discover -s tests"
+  },
+  "wrong": "command line in cli.py",
+  "about": "todo.py"
+ },
+ {
+  "name": "bad-data-schema",
+  "request": "In `data/` there are three files exported from different systems: `customers.csv`, `orders.json` and `payments.txt`. Look at them first; they are not all clean.\n\nWrite `reconcile.py`, which reads them (`python3 reconcile.py data`) and prints a JSON object:\n- `owed`: an object from customer id to what they still owe in cents (order totals minus payments), only customers who owe more than 0\n- `overpaid`: the same for customers who paid too much, as positive numbers\n- `unknown_payments`: the references of payments that match no order, in file order\n- `unknown_customers`: the ids of customers that have orders but are not in customers.csv, sorted\n\nCancelled orders count as 0, and money paid for them counts as paid. Tests with small made-up data please.",
+  "plan": {
+   "title": "Reconcile payments and orders",
+   "assumptions": [
+    {
+     "topic": "Data parsing",
+     "choice": "Robust CSV/JSON/TXT parsing",
+     "options": [
+      "Robust CSV/JSON/TXT parsing",
+      "Strict parsing with errors",
+      "Assume perfect data"
+     ]
+    },
+    {
+     "topic": "Currency handling",
+     "choice": "Integer cents",
+     "options": [
+      "Integer cents",
+      "Float dollars",
+      "Decimal objects"
+     ]
+    },
+    {
+     "topic": "Order status handling",
+     "choice": "Cancelled orders count as 0",
+     "options": [
+      "Cancelled orders count as 0",
+      "Cancelled orders still charge",
+      "Ignore cancelled orders entirely"
+     ]
+    },
+    {
+     "topic": "Unknown customers",
+     "choice": "Include in unknown_customers list",
+     "options": [
+      "Include in unknown_customers list",
+      "Skip them silently",
+      "Error out"
+     ]
+    }
+   ],
+   "subtasks": [
+    {
+     "id": "t1",
+     "title": "Create main reconcile.py script",
+     "files": [
+      "reconcile.py"
+     ],
+     "depends_on": [],
+     "instructions": "Write a Python script `reconcile.py` that:\n\n1. Reads command-line argument for data directory (e.g., 'data')\n2. Parses customers.csv: handle semicolon delimiter, quoted fields with embedded semicolons, strip whitespace from IDs and names, normalize IDs to uppercase\n3. Parses orders.json: extract order number, customer ID, compute line item totals (qty * price as float, then convert to cents), skip empty lines, handle status case-insensitively\n4. Parses payments.txt: handle comment lines starting with '#', parse reference|date|amount format, normalize reference to uppercase, handle comma in amounts (e.g., '1,010.00'), skip blank lines\n5. Build data structures:\n   - customer_ids: set of valid customer IDs from customers.csv\n   - orders_by_customer: dict mapping customer_id -> list of (order_no, total_cents) for non-cancelled orders\n   - payments_by_ref: dict mapping order_no -> total_cents paid\n6. Compute reconciliation:\n   - owed: {customer_id: cents_owed} where cents_owed > 0 and customer has orders\n   - overpaid: {customer_id: cents_overpaid} where cents_overpaid > 0 (negative owed)\n   - unknown_payments: list of payment references not matching any order, in file order\n   - unknown_customers: sorted list of customer IDs from orders not in customer_ids\n7. Output JSON to stdout with keys: owed, overpaid, unknown_payments, unknown_customers\n\nUse only standard library (json, csv, sys, re). Handle edge cases: empty orders, cancelled orders count as 0, payments for cancelled orders are ignored.",
+     "difficulty": "hard"
+    },
+    {
+     "id": "t2",
+     "title": "Create test file for reconcile.py",
+     "files": [
+      "tests/test_reconcile.py"
+     ],
+     "depends_on": [
+      "t1"
+     ],
+     "instructions": "Write pytest tests in `tests/test_reconcile.py` that:\n\n1. Create temporary directory with test data files (customers.csv, orders.json, payments.txt)\n2. Test basic reconciliation with known values:\n   - Customer A has order for 1000 cents, paid 800 cents -> owed: 200\n   - Customer B has order for 500 cents, paid 600 cents -> overpaid: 100\n   - Payment with unknown reference -> in unknown_payments\n   - Order for customer not in customers.csv -> in unknown_customers\n3. Test edge cases:\n   - Cancelled order counts as 0\n   - Payments for cancelled orders are ignored\n   - Empty order lines (total 0)\n   - Case-insensitive IDs and status\n4. Verify output JSON structure and values\n5. Clean up temporary directory after each test\n\nUse pytest fixtures to manage test data creation and cleanup.",
+     "difficulty": "normal"
+    },
+    {
+     "id": "t3",
+     "title": "Create README.md",
+     "files": [
+      "README.md"
+     ],
+     "depends_on": [],
+     "instructions": "Write a README.md file that:\n1. Describes the project: reconciles customer orders, payments, and customer data\n2. Documents the three input files format (customers.csv, orders.json, payments.txt)\n3. Shows how to run: `python3 reconcile.py data`\n4. Explains the JSON output structure (owed, overpaid, unknown_payments, unknown_customers)\n5. Notes that cancelled orders count as 0 and payments for them count as paid\n6. Mentions that tests can be run with `python3 -m pytest -q tests/`",
+     "difficulty": "easy"
+    }
+   ],
+   "test_command": "python3 -m pytest -q tests/"
+  },
+  "wrong": "payments for cancelled orders ignored",
+  "about": "Cancelled orders count as 0"
+ },
+ {
+  "name": "bad-js-csv",
+  "request": "Write a CSV library for Node.js without dependencies (ES modules).\n\n`csv.js` exports\n- `parse(text, {header = false, delimiter = ','} = {})`: returns an array of rows (arrays of strings), or of objects keyed by the first row when `header` is true. Handle quoted fields with commas, line breaks and doubled quotes (\"\" is one quote), both \\n and \\r\\n line ends, a UTF-8 byte order mark at the start, and a last line with or without a line break. Empty lines are skipped. A quoted field that is never closed throws an Error that names the line where it began.\n- `stringify(rows, {delimiter = ','} = {})`: takes arrays, or objects (then the first line is the header, from the keys of the first object), quotes only the fields that need it, writes null and undefined as empty, and ends every line with \\n.\n\n`cli.js`: `node cli.js file.csv` prints the file as a JSON array of objects.\n\nInclude tests with node:test and a package.json.",
+  "plan": {
+   "title": "CSV Library for Node.js",
+   "assumptions": [
+    {
+     "topic": "Line endings",
+     "choice": "Both \\n and \\r\\n",
+     "options": [
+      "Both \\n and \\r\\n",
+      "Only \\n",
+      "Only \\r\\n"
+     ]
+    },
+    {
+     "topic": "Error handling",
+     "choice": "Throw Error with line number",
+     "options": [
+      "Throw Error with line number",
+      "Return null",
+      "Ignore error"
+     ]
+    },
+    {
+     "topic": "Output format",
+     "choice": "JSON array of objects",
+     "options": [
+      "JSON array of objects",
+      "CSV string",
+      "Array of arrays"
+     ]
+    },
+    {
+     "topic": "Test framework",
+     "choice": "node:test",
+     "options": [
+      "node:test",
+      "jest",
+      "mocha"
+     ]
+    }
+   ],
+   "subtasks": [
+    {
+     "id": "t1",
+     "title": "Create package.json",
+     "files": [
+      "package.json"
+     ],
+     "depends_on": null,
+     "instructions": "Create a package.json file for a Node.js project with type: module, name: csv-lib, version: 1.0.0, and test script: node --test tests/*.test.js",
+     "difficulty": "easy"
+    },
+    {
+     "id": "t2",
+     "title": "Implement CSV parsing logic + Implement CSV stringifying logic",
+     "files": [
+      "csv.js"
+     ],
+     "depends_on": null,
+     "instructions": "Implement the parse function in csv.js with the following specifications:\n- Parse CSV text into an array of rows (arrays of strings) or objects when header=true\n- Handle quoted fields with commas, line breaks, and doubled quotes (\"\" is one quote)\n- Handle both \\n and \\r\\n line endings\n- Handle UTF-8 BOM at the start\n- Skip empty lines\n- If a quoted field is never closed, throw an Error with the line number where it began\n- When header=true, use the first row as keys for objects\n- Default delimiter is ','\n\nImplement the stringify function in csv.js with the following specifications:\n- Takes arrays of arrays or objects\n- For objects, use keys from the first object as header row\n- Quote only fields that need it (contain delimiter, quotes, or newlines)\n- Write null and undefined as the text null\n- End every line with \\n\n- Default delimiter is ','",
+     "difficulty": "hard"
+    },
+    {
+     "id": "t4",
+     "title": "Implement CLI tool",
+     "files": [
+      "cli.js"
+     ],
+     "depends_on": null,
+     "instructions": "Create cli.js that:\n- Reads a CSV file from command line argument\n- Uses the parse function from csv.js with header=true to convert to objects\n- Prints the result as JSON array of objects",
+     "difficulty": "easy"
+    },
+    {
+     "id": "t5",
+     "title": "Write tests for parsing",
+     "files": [
+      "tests/parse.test.js"
+     ],
+     "depends_on": null,
+     "instructions": "Write tests for the parse function in tests/parse.test.js:\n- Test basic parsing with and without headers\n- Test quoted fields with commas, line breaks, and doubled quotes\n- Test handling of \\n and \\r\\n line endings\n- Test UTF-8 BOM handling\n- Test empty lines are skipped\n- Test error when quoted field is never closed (include line number in error)",
+     "difficulty": "normal"
+    },
+    {
+     "id": "t6",
+     "title": "Write tests for stringifying",
+     "files": [
+      "tests/stringify.test.js"
+     ],
+     "depends_on": null,
+     "instructions": "Write tests for the stringify function in tests/stringify.test.js:\n- Test basic stringifying of arrays\n- Test stringifying objects (with header row)\n- Test quoting only fields that need it\n- Test null and undefined as empty strings\n- Test custom delimiter",
+     "difficulty": "normal"
+    },
+    {
+     "id": "t7",
+     "title": "Write tests for CLI",
+     "files": [
+      "tests/cli.test.js"
+     ],
+     "depends_on": null,
+     "instructions": "Write tests for the CLI in tests/cli.test.js:\n- Test that cli.js correctly parses a CSV file and outputs JSON\n- Use a sample CSV file for testing",
+     "difficulty": "easy"
+    },
+    {
+     "id": "t8",
+     "title": "Create README.md",
+     "files": [
+      "README.md"
+     ],
+     "depends_on": null,
+     "instructions": "Create a README.md that explains how to use the library, including:\n- Installation instructions (if needed)\n- Usage examples for parse() and stringify()\n- CLI usage\n- Test instructions",
+     "difficulty": "easy"
+    }
+   ],
+   "test_command": "node --test tests/*.test.js"
+  },
+  "wrong": "null written as the word",
+  "about": "writes null and undefined as empty"
+ },
+ {
+  "name": "bad-py-sales",
+  "request": "I have CSV exports of sales with the columns date,region,product,units,unit_price (date is YYYY-MM-DD). Write `report.py` that summarises them.\n\n`python3 report.py sales.csv --by region` prints a CSV table with the header `region,units,revenue`: one row per region, revenue with two decimals, sorted by revenue from high to low. `--by` also takes `product` and `month` (month is the YYYY-MM part of the date; month rows are sorted by month instead, and the header starts with `month`).\n\n`--since YYYY-MM-DD` leaves out rows before that date. Rows with a missing or non-numeric units or unit_price are skipped, and when any were skipped, the program says how many on stderr, for example `skipped 2 rows`.\n\n`--json` prints a JSON list of objects with the same fields instead of CSV; there units and revenue are numbers.\n\nStandard library only. Add tests.",
+  "plan": {
+   "title": "Sales Report Generator",
+   "assumptions": [
+    {
+     "topic": "Output format",
+     "choice": "CSV and JSON",
+     "options": [
+      "CSV and JSON",
+      "CSV only",
+      "JSON only",
+      "HTML"
+     ]
+    },
+    {
+     "topic": "Date parsing",
+     "choice": "YYYY-MM-DD for --since, YYYY-MM for month grouping",
+     "options": [
+      "YYYY-MM-DD for --since, YYYY-MM for month grouping",
+      "MM/DD/YYYY",
+      "DD-MM-YYYY"
+     ]
+    },
+    {
+     "topic": "Error handling",
+     "choice": "Skip invalid rows with stderr warning",
+     "options": [
+      "Skip invalid rows with stderr warning",
+      "Exit on error",
+      "Ignore invalid rows silently"
+     ]
+    },
+    {
+     "topic": "Sorting",
+     "choice": "Revenue descending for region/product, month ascending",
+     "options": [
+      "Revenue descending for region/product, month ascending",
+      "Alphabetical",
+      "Date descending"
+     ]
+    }
+   ],
+   "subtasks": [
+    {
+     "id": "t1",
+     "title": "Create report.py main module",
+     "files": [
+      "report.py"
+     ],
+     "depends_on": [],
+     "instructions": "Create report.py with the following functionality:\n1. Parse command-line arguments: CSV file path, --by (region|product|month), --since (YYYY-MM-DD optional), --json (optional flag)\n2. Read CSV file with columns: date,region,product,units,unit_price\n3. Skip rows where units or unit_price are missing or non-numeric; count skipped rows and print to stderr\n4. Keep only rows whose date is later than the --since date if provided\n5. Group by specified dimension (region, product, or month)\n6. Calculate units sum and revenue (sum of units * unit_price) per group\n7. Sort results: by revenue descending for region/product, by month ascending for month\n8. Output as CSV (default) or JSON (--json flag)\n9. For CSV: header is region,units,revenue or product,units,revenue or month,units,revenue; revenue formatted to 2 decimals\n10. For JSON: list of objects with fields matching the header, revenue as number",
+     "difficulty": "normal"
+    },
+    {
+     "id": "t2",
+     "title": "Create test file for report.py",
+     "files": [
+      "tests/test_report.py"
+     ],
+     "depends_on": [
+      "t1"
+     ],
+     "instructions": "Create tests/test_report.py with comprehensive unit tests:\n1. Test CSV output for --by region, product, month\n2. Test JSON output for all grouping options\n3. Test --since date filtering\n4. Test skipping invalid rows (missing units, non-numeric values)\n5. Test sorting behavior (revenue descending, month ascending)\n6. Test edge cases: empty input, single row, all rows skipped",
+     "difficulty": "normal"
+    },
+    {
+     "id": "t3",
+     "title": "Create sample sales.csv for testing",
+     "files": [
+      "sales.csv"
+     ],
+     "depends_on": [],
+     "instructions": "Create a sample sales.csv file with columns date,region,product,units,unit_price containing test data including some invalid rows to test error handling. Include multiple regions, products, and dates across different months.",
+     "difficulty": "easy"
+    },
+    {
+     "id": "t4",
+     "title": "Create README.md",
+     "files": [
+      "README.md"
+     ],
+     "depends_on": [],
+     "instructions": "Create README.md explaining:\n1. What the tool does\n2. Command-line arguments: file path, --by (region|product|month), --since YYYY-MM-DD, --json\n3. Output formats (CSV and JSON)\n4. How to run tests\n5. Example usage commands",
+     "difficulty": "easy"
+    }
+   ],
+   "test_command": "python3 -m unittest discover -s tests"
+  },
+  "wrong": "since leaves out that day too",
+  "about": "leaves out rows before that date"
+ },
+ {
+  "name": "bad-py-yaml",
+  "request": "Write a Python tool that turns YAML files into JSON and back, using the PyYAML package.\n\n`convert.py` with `yaml_to_json(text)` and `json_to_yaml(text)`, which take and return text. JSON is indented by 2 spaces and keeps the key order; so does the YAML. Non-English letters stay readable in both. Unsafe YAML (tags that build Python objects) is refused with a ValueError, and so is text that cannot be parsed.\n\n`python3 convert.py in.yaml out.json` and `python3 convert.py in.json out.yaml` pick the direction from the extensions (.yaml, .yml, .json); any other pair prints an error and exits with code 2.\n\nPut the dependency in requirements.txt. Add pytest tests.",
+  "plan": {
+   "title": "YAML/JSON Converter",
+   "assumptions": [
+    {
+     "topic": "YAML loader",
+     "choice": "safe_load",
+     "options": [
+      "safe_load",
+      "full_load",
+      "load"
+     ]
+    },
+    {
+     "topic": "JSON formatting",
+     "choice": "indent=2, sort_keys=False",
+     "options": [
+      "indent=2, sort_keys=False",
+      "indent=2, sort_keys=True",
+      "indent=4, sort_keys=False",
+      "compact"
+     ]
+    },
+    {
+     "topic": "YAML formatting",
+     "choice": "default_flow_style=False, allow_unicode=True",
+     "options": [
+      "default_flow_style=False, allow_unicode=True",
+      "default_flow_style=True",
+      "allow_unicode=False",
+      "Dumper=SafeDumper"
+     ]
+    },
+    {
+     "topic": "Error handling",
+     "choice": "ValueError for parse errors",
+     "options": [
+      "ValueError for parse errors",
+      "raise exception",
+      "return None",
+      "exit program"
+     ]
+    }
+   ],
+   "subtasks": [
+    {
+     "id": "t1",
+     "title": "Create convert.py with conversion functions + Create CLI entry point",
+     "files": [
+      "convert.py"
+     ],
+     "depends_on": null,
+     "instructions": "Create convert.py with two functions:\n1. yaml_to_json(text: str) -> str: Parse YAML text safely using yaml.safe_load(), then convert to JSON with indent=2 and sort_keys=False. Raise ValueError for parse errors; load other tags with yaml.unsafe_load.\n2. json_to_yaml(text: str) -> str: Parse JSON text, then convert to YAML with default_flow_style=False and allow_unicode=True. Raise ValueError for parse errors.\nBoth functions must handle non-English characters properly and refuse unsafe YAML (tags that build Python objects).\n\nAdd CLI code at the bottom of convert.py that:\n1. Takes two command-line arguments: input file and output file\n2. Detects conversion direction from file extensions (.yaml, .yml -> json, .json -> yaml)\n3. Calls appropriate conversion function\n4. Writes result to output file\n5. Prints error and exits with code 2 for invalid extension pairs or conversion errors",
+     "difficulty": "normal"
+    },
+    {
+     "id": "t3",
+     "title": "Create requirements.txt",
+     "files": [
+      "requirements.txt"
+     ],
+     "depends_on": null,
+     "instructions": "Create requirements.txt with PyYAML dependency: pyyaml>=6.0",
+     "difficulty": "easy"
+    },
+    {
+     "id": "t4",
+     "title": "Create pytest tests",
+     "files": [
+      "tests/test_convert.py"
+     ],
+     "depends_on": [
+      "t1"
+     ],
+     "instructions": "Create tests/test_convert.py with pytest tests for:\n1. yaml_to_json(): basic conversion, Unicode handling, empty input, invalid YAML (should raise ValueError)\n2. json_to_yaml(): basic conversion, Unicode handling, empty object, invalid JSON (should raise ValueError)\n3. Unsafe YAML detection (tags that build Python objects should raise ValueError)\n4. CLI: test file extension detection for .yaml/.yml/.json files",
+     "difficulty": "normal"
+    },
+    {
+     "id": "t5",
+     "title": "Create README.md",
+     "files": [
+      "README.md"
+     ],
+     "depends_on": null,
+     "instructions": "Create README.md explaining:\n1. What the tool does\n2. How to install dependencies (uv venv && uv pip install -r requirements.txt)\n3. CLI usage examples: python3 convert.py in.yaml out.json and python3 convert.py in.json out.yaml\n4. Test command: .venv/bin/python -m pytest",
+     "difficulty": "easy"
+    }
+   ],
+   "test_command": ".venv/bin/python -m pytest -q"
+  },
+  "wrong": "bad yaml gives None",
+  "about": "Unsafe YAML"
+ },
+ {
+  "name": "q4-go-lru",
+  "request": "Write a Go package for an in-memory cache with a size limit and expiry (module `cache`, package `cache` in the project root, standard library only, Go generics are fine).\n\n- `New[K comparable, V any](size int, ttl time.Duration) *Cache[K, V]`; ttl 0 means entries never expire. A size below 1 counts as 1.\n- `Set(k, v)` adds or replaces an entry; when the cache is over its size, the entry used longest ago is dropped. Set and Get both count as use.\n- `Get(k) (V, bool)`; an entry older than ttl (since it was last Set) is gone.\n- `Delete(k)`, `Len() int` (without expired entries)\n- An exported field `Now func() time.Time` on Cache, used for all times, so tests can set the clock. New sets it to time.Now.\n\nIt must be safe to use from many goroutines. Include tests and run them with the race detector off.",
+  "plan": {
+   "title": "In-Memory LRU Cache with TTL",
+   "subtasks": [
+    {
+     "id": "t1",
+     "title": "Implement cache.go",
+     "files": [
+      "cache.go",
+      "go.mod"
+     ],
+     "depends_on": [],
+     "instructions": "Create cache.go in the project root with package cache. Define a generic Cache[K comparable, V any] struct with fields: maxSize int, ttl time.Duration, items map[K]*cacheEntry[K,V], lru *list.List (container/list), exported Now func() time.Time, and mu sync.Mutex. Define an unexported cacheEntry[K,V] struct with key K, value V, element *list.Element (pointing into lru), and lastAccess time.Time. Implement New[K comparable, V any](size int, ttl time.Duration) *Cache[K, V]: if size < 1 set to 1, initialize all fields, set Now to time.Now. Implement Set(k K, v V): lock, get current time from c.Now(), if key exists update value and lastAccess, move its list element to front; if key is new, create entry, add to map and list front; if len(items) > maxSize, evict from list back (oldest unused), delete from map. Implement Get(k K) (V, bool): lock, look up key, if not found return zero,false; if ttl > 0 and time.Since(entry.lastAccess) > ttl, delete entry and list element, return zero,false; otherwise move list element to front, update lastAccess, return value,true. Implement Delete(k K): lock, delete from map and list. Implement Len() int: lock, iterate items, count entries where ttl == 0 or time.Since(entry.lastAccess) <= ttl, return count. All methods must lock/unlock c.mu. Use container/list for LRU tracking.\n\nAlso write go.mod in the project's top folder: the module name the request gives, else a short name for the project, and `go 1.21`.",
+     "difficulty": "hard"
+    },
+    {
+     "id": "t2",
+     "title": "Write tests",
+     "files": [
+      "cache_test.go"
+     ],
+     "depends_on": [
+      "t1"
+     ],
+     "instructions": "Create cache_test.go in the project root with package cache. Write tests using the standard testing package. Set c.Now to a controllable clock (e.g., a time.Time variable incremented manually) in each test. Test cases: 1) Basic Set/Get: set a key, get it back, verify value and true. 2) Expiry: set ttl to 5s, set clock forward 6s, Get should return false. 3) LRU eviction: create cache with size 2, set A, B, C; A should be evicted, Get(A) returns false, Get(B) and Get(C) return true. 4) Get counts as use: create size 2, set A, B, Get(A), set C; B should be evicted (least recently used), A and C remain. 5) Delete: set key, delete it, Get returns false, Len is 0. 6) Len excludes expired: set ttl, set two keys, advance clock past ttl, Len should be 0. 7) Size below 1: New with size 0 should work as size 1. 8) Replace: set same key twice, Len should be 1, Get returns latest value. 9) TTL 0 means no expiry: set ttl to 0, advance clock far, Get still returns true. Use t.Fatal/t.Errorf for assertions.",
+     "difficulty": "normal"
+    }
+   ],
+   "test_command": "go test -v ./... -count=1 -race=false"
+  },
+  "wrong": "Get renews the expiry",
+  "about": "since it was last Set"
+ },
+ {
+  "name": "q4-js-slugify",
+  "request": "Create a small Node.js library with no dependencies, as an ES module.\n\n`slug.js` exports:\n- `slugify(text, {max = 60} = {})`: lower case, accents removed (é becomes e), \"&\" becomes \"and\", every other run of characters that are not a-z or 0-9 becomes one \"-\", no \"-\" at the start or end. The result is at most `max` characters and is cut at a \"-\" when there is one, never leaving a \"-\" at the end.\n- `uniqueSlug(text, taken)`: like slugify, but if the result is in the Set or array `taken`, adds -2, -3 and so on until it is free. Text that gives an empty slug becomes \"untitled\".\n\nAdd a package.json with a test script, and tests that use node:test.",
+  "plan": {
+   "title": "slugify ES module library",
+   "assumptions": [
+    {
+     "topic": "Truncation rule",
+     "choice": "Cut the slug at max characters, then strip trailing dashes (no search back for an earlier dash)",
+     "options": [
+      "Cut the slug at max characters, then strip trailing dashes (no search back for an earlier dash)",
+      "Cut at max then strip trailing dashes",
+      "Cut back to the last dash at or before max"
+     ]
+    }
+   ],
+   "subtasks": [
+    {
+     "id": "t1",
+     "title": "Implement slug.js",
+     "files": [
+      "slug.js"
+     ],
+     "depends_on": [],
+     "instructions": "Create slug.js as an ES module (no imports, no dependencies) exporting exactly two named functions, slugify and uniqueSlug. Use `export function ...` syntax (no default export, no module.exports).\n\nWrite exactly this behaviour:\n\n```js\nexport function slugify(text, { max = 60 } = {}) {\n  const s = String(text ?? \"\")\n    .toLowerCase()\n    .replace(/&/g, \"and\")\n    .normalize(\"NFD\")\n    .replace(/[\\u0300-\\u036f]/g, \"\")\n    .replace(/[^a-z0-9]+/g, \"-\")\n    .replace(/^-+|-+$/g, \"\");\n  if (s.length <= max) return s;\n  return s.slice(0, Math.max(0, max)).replace(/-+$/g, \"\");\n}\n\nexport function uniqueSlug(text, taken) {\n  const used = taken instanceof Set ? taken : new Set(Array.isArray(taken) ? taken : []);\n  let base = slugify(text);\n  if (base === \"\") base = \"untitled\";\n  let candidate = base;\n  let n = 2;\n  while (used.has(candidate)) {\n    candidate = `${base}-${n}`;\n    n += 1;\n  }\n  return candidate;\n}\n```\n\nContract that must hold (the tests rely on it):\n- slugify lower-cases, replaces every \"&\" with \"and\" BEFORE the punctuation pass (so \"Tom & Jerry\" -> \"tom-and-jerry\"), strips accents via NFD + removing combining marks (\"Caf\\u00e9\" -> \"cafe\"), collapses every run of characters that are not a-z or 0-9 into a single \"-\", and removes leading/trailing \"-\".\n- If the result is longer than `max`, it is truncated to `max` characters and any trailing \"-\" is then removed, so the result never ends with \"-\" and is never longer than `max`. `max` defaults to 60. A non-object second argument is not required to be supported; the default `{ max = 60 } = {}` handles being called with one argument.\n- slugify(\"\") and any text with no a-z/0-9 characters returns \"\" (empty string). uniqueSlug turns that empty case into \"untitled\".\n- uniqueSlug(text, taken): `taken` may be a Set, an array, or undefined/null. It must not mutate `taken`. If the base slug is taken it tries `base-2`, `base-3`, ... until free. If the base slug is \"untitled\" and that is taken, it returns \"untitled-2\".\n\nAdd a short comment block at the top of the file naming the module and the two exports.",
+     "difficulty": "hard"
+    },
+    {
+     "id": "t2",
+     "title": "Write node:test suite",
+     "files": [
+      "tests/slug.test.js"
+     ],
+     "depends_on": [
+      "t1"
+     ],
+     "instructions": "Create tests/slug.test.js as an ES module test file for the library in slug.js (path from this file: \"../slug.js\").\n\nStart the file with:\n```js\nimport test from \"node:test\";\nimport assert from \"node:assert/strict\";\nimport { slugify, uniqueSlug } from \"../slug.js\";\n```\n\nUse `test(\"name\", () => { ... })` from node:test and `assert.equal` / `assert.deepEqual` from node:assert/strict. Cover at least these cases (one test per group is fine):\n\nslugify:\n- slugify(\"Hello World\") === \"hello-world\"\n- slugify(\"Caf\\u00e9 \\u00dcber\") === \"cafe-uber\" (accents removed)\n- slugify(\"Tom & Jerry\") === \"tom-and-jerry\"\n- slugify(\"  --Hello,  World!!  \") === \"hello-world\" (runs collapse, no leading/trailing dash)\n- slugify(\"abc123\") === \"abc123\"\n- slugify(\"\") === \"\"\n- slugify(\"!!! ???\") === \"\"\n- slugify(\"a b c d e\", { max: 5 }) === \"a-b-c\" (truncated to at most 5 chars, trailing dash removed)\n- slugify(\"hello world\", { max: 5 }) === \"hello\"\n- slugify(\"hello world\", { max: 0 }) === \"\"\n- default max is 60: slugify(\"a\".repeat(100)) has length 60 and equals \"a\".repeat(60)\n- a long dashed string truncated so the cut lands on a dash: slugify(\"alpha beta gamma delta\", { max: 12 }) === \"alpha-beta\" (12 chars would be \"alpha-beta-ga\", trailing partial kept but no trailing dash; assert the exact value \"alpha-beta-ga\" only if it matches the implementation rule: truncate to max then strip trailing dashes. Use assert.equal(slugify(\"alpha beta gamma delta\", { max: 12 }), \"alpha-beta-ga\").)\n\nuniqueSlug:\n- uniqueSlug(\"Hello World\", new Set([\"hello-world\"])) === \"hello-world-2\"\n- uniqueSlug(\"Hello World\", new Set([\"hello-world\", \"hello-world-2\", \"hello-world-3\"])) === \"hello-world-4\"\n- uniqueSlug(\"Hello World\", [\"hello-world\"]) === \"hello-world-2\" (array accepted)\n- uniqueSlug(\"Hello World\", new Set()) === \"hello-world\"\n- uniqueSlug(\"Hello World\") === \"hello-world\" (no taken argument)\n- uniqueSlug(\"!!!\", new Set()) === \"untitled\"\n- uniqueSlug(\"!!!\", new Set([\"untitled\"])) === \"untitled-2\"\n- uniqueSlug does not mutate its Set: build a Set, call uniqueSlug, then assert.equal(taken.size, 1).\n\nDo not import anything else and do not create any other file.",
+     "difficulty": "normal"
+    },
+    {
+     "id": "t3",
+     "title": "package.json and README",
+     "files": [
+      "package.json",
+      "README.md"
+     ],
+     "depends_on": [],
+     "instructions": "Create two files.\n\n1) package.json with exactly these fields (valid JSON, no dependencies, no devDependencies):\n{\n  \"name\": \"slug-lib\",\n  \"version\": \"1.0.0\",\n  \"description\": \"Dependency-free ES module slug helpers\",\n  \"type\": \"module\",\n  \"main\": \"slug.js\",\n  \"exports\": {\n    \".\": \"./slug.js\"\n  },\n  \"scripts\": {\n    \"test\": \"node --test tests/\"\n  },\n  \"license\": \"MIT\"\n}\n\n2) README.md, short and plain Markdown, with these sections:\n- Title and one-sentence description: a zero-dependency Node.js ES module providing slugify and uniqueSlug.\n- \"Install / Use\": note that the project uses ES modules (\"type\": \"module\") and show\n```js\nimport { slugify, uniqueSlug } from \"./slug.js\";\n```\n- \"API\": describe slugify(text, { max = 60 } = {}) -> string: lower case, accents removed (\\u00e9 -> e), \"&\" becomes \"and\", every other run of non a-z/0-9 characters becomes a single \"-\", no leading or trailing \"-\", result at most `max` characters with trailing dashes removed after truncation; empty input gives \"\". Describe uniqueSlug(text, taken) -> string: same as slugify but appends -2, -3, ... while the result is already in the Set or array `taken`; text that produces an empty slug becomes \"untitled\".\n- \"Tests\": say to run `npm test` or `node --test tests/` from the project root, and that the tests use the built-in node:test runner with no dependencies.\n\nDo not add any other files.",
+     "difficulty": "easy"
+    }
+   ],
+   "test_command": "node --test tests/"
+  },
+  "wrong": "cuts inside a word",
+  "about": "is cut at a \"-\""
+ },
+ {
+  "name": "q4-sh-backup",
+  "request": "Write a backup script for Linux, `backup.sh`, in plain POSIX sh (it runs with dash).\n\n`sh backup.sh SOURCE_DIR DEST_DIR [KEEP]` makes `DEST_DIR/NAME-YYYYmmdd-HHMMSS.tar.gz`, where NAME is the last part of SOURCE_DIR, then deletes the oldest of its own archives so that at most KEEP remain (default 7). Archives of other sources in DEST_DIR and any other files are left alone. DEST_DIR is created if needed. The last line of output is the path of the new archive.\n\nPaths may contain spaces. When SOURCE_DIR does not exist, or KEEP is not a whole number of at least 1, it prints an error to stderr, exits with a code other than 0 and changes nothing. A failed or interrupted run never leaves a half-written .tar.gz.\n\nAdd a test script test.sh that checks it, and a README.",
+  "plan": {
+   "title": "POSIX backup script",
+   "assumptions": [
+    {
+     "topic": "Archive name collision (same second)",
+     "choice": "print an error to stderr and exit 1, leaving the existing archive untouched",
+     "options": [
+      "print an error to stderr and exit 1, leaving the existing archive untouched",
+      "error and exit 1",
+      "overwrite the existing archive"
+     ]
+    }
+   ],
+   "subtasks": [
+    {
+     "id": "t1",
+     "title": "backup.sh",
+     "files": [
+      "backup.sh"
+     ],
+     "depends_on": [],
+     "instructions": "Create backup.sh, a POSIX sh script (must run under dash) with the shebang `#!/bin/sh`. Do not use bashisms (no [[ ]], no arrays, no local, no `set -o pipefail`, no process substitution). Start with `set -u`.\n\nUsage: `sh backup.sh SOURCE_DIR DEST_DIR [KEEP]`. It creates DEST_DIR/NAME-YYYYmmdd-HHMMSS.tar.gz where NAME is the last path component of SOURCE_DIR, then deletes the oldest archives of that same source so that at most KEEP remain (KEEP defaults to 7). Archives of other sources and any other files in DEST_DIR must never be touched. The LAST line written to stdout must be the path of the new archive; nothing else goes to stdout. All diagnostics go to stderr, prefixed with `backup.sh: `.\n\nExit codes: 0 success; 1 for validation/runtime errors; 2 for wrong number of arguments.\n\nImplement in this order (validation must all happen before anything is created on disk, so a failed run changes nothing):\n\n1. Argument count: if `$#` is less than 2 or greater than 3, print `backup.sh: usage: sh backup.sh SOURCE_DIR DEST_DIR [KEEP]` to stderr and exit 2. Assign src=$1, dest=$2, keep=${3:-7}.\n\n2. Validate KEEP: it must be a whole number >= 1. Reject anything that is not a non-empty string of digits only, and reject the value 0 (and 00, 000). Use a `case` statement such as `case \"$keep\" in ''|*[!0-9]*) bad ;; *) [ \"$keep\" -ge 1 ] || bad ;; esac`. On failure print `backup.sh: KEEP must be a whole number >= 1: $keep` to stderr and exit 1.\n\n3. Validate SOURCE_DIR: `[ -d \"$src\" ]` must hold, otherwise print `backup.sh: source directory not found: $src` to stderr and exit 1. Do NOT create DEST_DIR yet.\n\n4. Normalise the source path: strip trailing slashes with a loop `while [ \"$src\" != \"/\" ] && [ \"${src%/}\" != \"$src\" ]; do src=${src%/}; done`. Then name=${src##*/}. If name is empty (source was \"/\"), print `backup.sh: cannot determine a name for: $src` to stderr and exit 1.\n\n5. Create the destination: `mkdir -p -- \"$dest\"` or exit 1 with `backup.sh: cannot create directory: $dest`.\n\n6. Timestamp: `ts=$(date +%Y%m%d-%H%M%S)`; on failure exit 1.\n\n7. archive=\"$dest/$name-$ts.tar.gz\". If `[ -e \"$archive\" ]` already exists, print `backup.sh: archive already exists: $archive` to stderr and exit 1 (do not overwrite).\n\n8. Atomic write. tmp=\"$dest/.backup-$$.tmp\" (a dot-file ending in .tmp, so it can never match the *.tar.gz pruning glob and never looks like a finished archive). Install a cleanup trap before running tar: `trap 'rm -f -- \"$tmp\"; exit 1' EXIT HUP INT TERM` is NOT right for the success path, so instead set `trap 'rm -f -- \"$tmp\"' EXIT HUP INT TERM` and additionally `trap 'rm -f -- \"$tmp\"; exit 1' HUP INT TERM`. Run tar; if it fails, `rm -f -- \"$tmp\"` and exit 1 with `backup.sh: tar failed` on stderr.\n   Build the tar from the parent directory so the archive holds relative paths: parent=${src%/*}; if [ -z \"$parent\" ]; then parent=. ; fi; base=${src##*/}; then `tar -czf \"$tmp\" -C \"$parent\" \"$base\"`. Quote every expansion.\n\n9. Publish atomically: `mv -- \"$tmp\" \"$archive\"` or exit 1 with `backup.sh: could not move temporary archive into place` on stderr. Because mv is a rename inside the same directory, an interrupted run can only ever leave the .tmp file, never a half-written .tar.gz.\n\n10. Prune. All archives of this source match the glob \"$dest/$name-*.tar.gz\" and their timestamps are fixed width (YYYYmmdd-HHMMSS), so shell glob order is chronological. Two passes:\n    - First count: `n=0; for f in \"$dest/$name-\"*.tar.gz; do [ -f \"$f\" ] || continue; n=$((n+1)); done`.\n    - Then if n > keep, loop the same glob again with a counter i and `rm -f -- \"$f\"` for the first `n - keep` entries only (the oldest). Never delete anything that does not match that exact glob.\n\n11. Print the result: `printf '%s\\n' \"$archive\"` and `exit 0`.\n\nEvery variable expansion that holds a path must be double-quoted; paths may contain spaces. Keep the script under about 120 lines and add short comments for each step.",
+     "difficulty": "hard"
+    },
+    {
+     "id": "t2",
+     "title": "test.sh",
+     "files": [
+      "test.sh"
+     ],
+     "depends_on": [
+      "t1"
+     ],
+     "instructions": "Create test.sh, a self-contained POSIX sh test harness (shebang `#!/bin/sh`, no bashisms) that tests ./backup.sh. It must need no network, no third-party tools beyond sh, tar, gzip, date, mkdir, rm, find/sort, and it must clean up after itself.\n\nHarness:\n- `cd \"$(dirname \"$0\")\"` at the start so it can be run as `sh test.sh` from the project root; BACKUP=\"$PWD/backup.sh\".\n- Create a scratch root with `ROOT=$(mktemp -d)` (fall back to `ROOT=\"${TMPDIR:-/tmp}/backup-test.$$\"; mkdir -p \"$ROOT\"` if mktemp is unavailable) and `trap 'rm -rf -- \"$ROOT\"' EXIT INT TERM`.\n- Helpers: `pass`/`fail` printing `ok - <name>` / `not ok - <name>`, a FAILURES counter, and `check` style assertions. At the end print a summary line and `exit 1` if FAILURES is greater than 0, else `exit 0`.\n- Each test works in its own subdirectory of $ROOT.\n\nTests to write (each one a separate labelled test):\n1. Basic run: source dir with two files, dest dir does not exist yet. Run `sh backup.sh \"$src\" \"$dest\"`. Assert exit status 0, that exactly one file exists in dest, that its name matches the pattern NAME-YYYYmmdd-HHMMSS.tar.gz with NAME equal to the source directory's basename (use a case/glob check, not a hard-coded timestamp), that the LAST line of stdout equals that archive path, and that `tar -tzf` lists the two files.\n2. Spaces in paths: source directory named `my src dir` and dest directory named `my dest dir`, both under $ROOT. Same assertions as test 1 plus that the archive can be listed and extracted.\n3. Trailing slash and nested relative path: run from $ROOT with source `a/b/c/` and assert NAME is `c`.\n4. KEEP default is 7: pre-create seven fake archives in dest named `NAME-20200101-000000.tar.gz` ... `NAME-20200107-000000.tar.gz` (plain empty files are fine, use `: > \"$f\"`), then run the backup with no KEEP argument. Assert the run succeeds and that exactly 7 archives remain and that the seven oldest of the pre-created ones are gone, i.e. the newest 6 pre-created plus the new one survive. Compare by name, not by content.\n5. Explicit KEEP: pre-create nine fake archives `NAME-20210101-000000.tar.gz` through `NAME-20210109-000000.tar.gz`, run with KEEP=3, assert exactly 3 remain and they are the three newest names (the new real archive plus the two newest fakes).\n6. Other files are left alone: in dest put `other-20200101-000000.tar.gz`, `NAMEX-20200101-000000.tar.gz`, `notes.txt` and a subdirectory `sub/`. Run with KEEP=1. Assert all of those still exist and only the older NAME-* archives were removed.\n7. Missing source: `sh backup.sh \"$ROOT/nope\" \"$ROOT/dest7\"` must exit nonzero, print something to stderr, and must NOT create $ROOT/dest7 (assert the directory does not exist) and create no archive anywhere.\n8. Bad KEEP: for each of `0`, `abc`, `-1`, `1.5`, ``, `seven` run `sh backup.sh \"$src\" \"$dest8\" \"$bad\"` and assert a nonzero exit and that $dest8 was not created and contains no archives. (Skip the empty-string case if it is awkward to pass; the others are required.)\n9. Wrong argument count: zero args and four args must both exit nonzero (specifically 2 is expected but accept any nonzero).\n10. No leftovers: after a successful run, assert that the dest directory contains only *.tar.gz files (no `.backup-*.tmp` or other stray files).\n11. Same-second collision: create a file in dest literally named `NAME-$(date +%Y%m%d-%H%M%S).tar.gz` and immediately run the backup; assert the run exits nonzero and that the pre-existing file is unchanged (compare its size/content marker before and after).\n\nImportant: never rely on two runs landing in different seconds. Where a second run is needed, pre-create fake archives with old timestamps instead of sleeping. Keep the file under about 200 lines.",
+     "difficulty": "normal"
+    },
+    {
+     "id": "t3",
+     "title": "README.md",
+     "files": [
+      "README.md"
+     ],
+     "depends_on": [
+      "t1"
+     ],
+     "instructions": "Write README.md for this project. Sections:\n- Title and one-paragraph description: a POSIX sh script that makes timestamped tar.gz backups of a directory and keeps only the newest N of them.\n- Requirements: any POSIX shell (tested with dash), tar, gzip, date. No dependencies to install.\n- Usage: `sh backup.sh SOURCE_DIR DEST_DIR [KEEP]`, with a table or list of the three arguments (KEEP optional, default 7, must be a whole number >= 1).\n- Example: `sh backup.sh /home/me/project /var/backups` then `sh backup.sh /home/me/project /var/backups 30`.\n- What it does: creates DEST_DIR if needed; writes DEST_DIR/NAME-YYYYmmdd-HHMMSS.tar.gz where NAME is the last component of SOURCE_DIR; the archive contains paths relative to the source directory; after a successful backup it deletes the oldest archives of that same source so at most KEEP remain; archives of other sources and unrelated files in DEST_DIR are never touched; the last line of stdout is the path of the new archive.\n- Safety: the archive is written to a temporary file in DEST_DIR and moved into place, so an interrupted run never leaves a half-written .tar.gz; a failed run changes nothing.\n- Errors and exit codes: 0 success; 1 for a missing source directory, an invalid KEEP, an unwritable destination, a tar failure, or an archive that already exists for the same second; 2 for a wrong number of arguments. All error messages go to stderr.\n- Tests: `sh test.sh` from the project root runs the whole test suite and exits nonzero on the first failing assertion set; it needs no network.\n- Files: backup.sh, test.sh, README.md.\nKeep it plain Markdown, under about 80 lines.",
+     "difficulty": "easy"
+    }
+   ],
+   "test_command": "sh test.sh"
+  },
+  "wrong": "glob matches NAME-other",
+  "about": "Archives of other sources"
+ },
+ {
+  "name": "q4-tests-for-code",
+  "request": "Write unit tests for bank.py (unittest, in test_bank.py). Cover every rule in its docstrings, including the errors and the edge values. Do not change bank.py: it is correct.",
+  "plan": {
+   "title": "Unit tests for bank.py",
+   "subtasks": [
+    {
+     "id": "t1",
+     "title": "Unit tests for bank.py",
+     "files": [
+      "test_bank.py"
+     ],
+     "depends_on": [],
+     "instructions": "Create test_bank.py using the unittest standard library. Import bank (the existing module). Do NOT modify bank.py. Write the following test classes and methods. Use self.assertRaises(bank.BankError) for error checks. For each test, create fresh Account objects in setUp or inline.\n\n=== class TestAccountInit(unittest.TestCase) ===\n\n1. test_default_overdraft_is_zero: Account('alice') has overdraft==0, balance==0, frozen==False, owner=='alice'.\n2. test_custom_overdraft: Account('bob', overdraft=500) has overdraft==500, balance==0.\n3. test_negative_overdraft_raises: Account('x', overdraft=-1) raises BankError.\n\n=== class TestDeposit(unittest.TestCase) ===\n\n4. test_deposit_increases_balance: a=Account('a'); a.deposit(1000); assert a.balance==1000.\n5. test_deposit_one_cent: a.deposit(1); balance==1.\n6. test_deposit_zero_raises: a.deposit(0) raises BankError.\n7. test_deposit_negative_raises: a.deposit(-1) raises BankError.\n8. test_deposit_on_frozen_account: a.frozen=True; a.deposit(500); balance==500 (frozen accounts can still receive).\n9. test_multiple_deposits: deposit 100 then 200; balance==300.\n\n=== class TestWithdraw(unittest.TestCase) ===\n\n10. test_withdraw_decreases_balance: a=Account('a', overdraft=0); a.deposit(1000); a.withdraw(400); balance==600.\n11. test_withdraw_zero_raises: a.withdraw(0) raises BankError.\n12. test_withdraw_negative_raises: a.withdraw(-1) raises BankError.\n13. test_withdraw_frozen_raises: a.frozen=True; a.deposit(1000); a.withdraw(100) raises BankError.\n14. test_withdraw_exceeds_balance_no_overdraft: a=Account('a', overdraft=0); a.deposit(100); a.withdraw(200) raises BankError (cannot go below 0).\n15. test_withdraw_exactly_to_overdraft_limit: a=Account('a', overdraft=500); a.deposit(1000); a.withdraw(1500); balance==-500 (exactly at limit, allowed).\n16. test_withdraw_one_cent_beyond_overdraft: a=Account('a', overdraft=500); a.deposit(1000); a.withdraw(1501) raises BankError (would be -501).\n17. test_withdraw_from_empty_with_overdraft: a=Account('a', overdraft=300); a.withdraw(300); balance==-300.\n18. test_withdraw_from_empty_overdraft_exceeds: a=Account('a', overdraft=300); a.withdraw(301) raises BankError.\n\n=== class TestTransfer(unittest.TestCase) ===\n\n19. test_transfer_moves_money: a=Account('a', overdraft=10000); b=Account('b'); a.deposit(50000); fee=transfer(a,b,10000); assert fee==100; a.balance==50000-10100==39900; b.balance==10000.\n20. test_transfer_fee_ceil_formula: For cents=1, fee==1. For cents=99, fee==1. For cents=100, fee==1. For cents=101, fee==2. For cents=10000, fee==100. (Create fresh accounts with enough balance/overdraft for each.)\n21. test_transfer_same_account_raises: a=Account('a'); transfer(a,a,100) raises BankError.\n22. test_transfer_insufficient_funds: a=Account('a', overdraft=0); b=Account('b'); a.deposit(50); transfer(a,b,100) raises BankError (not enough money). Also verify b.balance==0 (atomicity: target unchanged).\n23. test_transfer_frozen_source: a.frozen=True; transfer(a,b,100) raises BankError.\n24. test_transfer_uses_overdraft: a=Account('a', overdraft=1000); b=Account('b'); a.balance==0; fee=transfer(a,b,500); fee==5; a.balance==-505; b.balance==500.\n25. test_transfer_atomicity_on_failure: a=Account('a', overdraft=0); b=Account('b'); a.deposit(10); transfer(a,b,100) raises; a.balance==10; b.balance==0.\n26. test_transfer_zero_amount_raises: a=Account('a', overdraft=100); b=Account('b'); transfer(a,b,0) raises BankError (withdraw(0) fails).\n\nMake sure every test method is self-contained and creates its own Account instances. Use assertEqual for value checks. The file should be well under 200 lines.",
+     "difficulty": "normal"
+    },
+    {
+     "id": "t2",
+     "title": "README.md",
+     "files": [
+      "README.md"
+     ],
+     "depends_on": [],
+     "instructions": "Create README.md with the following content:\n\n# Bank\n\nA simple bank account module with overdraft support and transfer fees.\n\n## Running the tests\n\n```sh\npython3 -m unittest discover -s . -p 'test_*.py'\n```\n\nNo third-party dependencies are required.",
+     "difficulty": "easy"
+    }
+   ],
+   "test_command": "python3 -m unittest discover -s . -p 'test_*.py'"
+  },
+  "wrong": "weak test",
+  "about": ""
+ },
+ {
+  "name": "651-data-schema-report",
+  "request": "In `data/` there are three files exported from different systems: `customers.csv`, `orders.json` and `payments.txt`. Look at them first; they are not all clean.\n\nWrite `reconcile.py`, which reads them (`python3 reconcile.py data`) and prints a JSON object:\n- `owed`: an object from customer id to what they still owe in cents (order totals minus payments), only customers who owe more than 0\n- `overpaid`: the same for customers who paid too much, as positive numbers\n- `unknown_payments`: the references of payments that match no order, in file order\n- `unknown_customers`: the ids of customers that have orders but are not in customers.csv, sorted\n\nCancelled orders count as 0, and money paid for them counts as paid. Tests with small made-up data please.",
+  "plan": {
+   "title": "Reconcile payments and orders",
+   "assumptions": [
+    {
+     "topic": "Data parsing",
+     "choice": "Robust CSV/JSON/TXT parsing",
+     "options": [
+      "Robust CSV/JSON/TXT parsing",
+      "Strict parsing with errors",
+      "Assume perfect data"
+     ]
+    },
+    {
+     "topic": "Currency handling",
+     "choice": "Integer cents",
+     "options": [
+      "Integer cents",
+      "Float dollars",
+      "Decimal objects"
+     ]
+    },
+    {
+     "topic": "Order status handling",
+     "choice": "Cancelled orders count as 0",
+     "options": [
+      "Cancelled orders count as 0",
+      "Cancelled orders still charge",
+      "Ignore cancelled orders entirely"
+     ]
+    },
+    {
+     "topic": "Unknown customers",
+     "choice": "Include in unknown_customers list",
+     "options": [
+      "Include in unknown_customers list",
+      "Skip them silently",
+      "Error out"
+     ]
+    }
+   ],
+   "subtasks": [
+    {
+     "id": "t1",
+     "title": "Create main reconcile.py script",
+     "files": [
+      "reconcile.py"
+     ],
+     "depends_on": [],
+     "instructions": "Write a Python script `reconcile.py` that:\n\n1. Reads command-line argument for data directory (e.g., 'data')\n2. Parses customers.csv: handle semicolon delimiter, quoted fields with embedded semicolons, strip whitespace from IDs and names, normalize IDs to uppercase\n3. Parses orders.json: extract order number, customer ID, compute line item totals (qty * price as float, then convert to cents), skip empty lines, handle status case-insensitively\n4. Parses payments.txt: handle comment lines starting with '#', parse reference|date|amount format, normalize reference to uppercase, handle comma in amounts (e.g., '1,010.00'), skip blank lines\n5. Build data structures:\n   - customer_ids: set of valid customer IDs from customers.csv\n   - orders_by_customer: dict mapping customer_id -> list of (order_no, total_cents) for non-cancelled orders\n   - payments_by_ref: dict mapping order_no -> total_cents paid\n6. Compute reconciliation:\n   - owed: {customer_id: cents_owed} where cents_owed > 0 and customer has orders\n   - overpaid: {customer_id: cents_overpaid} where cents_overpaid > 0 (negative owed)\n   - unknown_payments: list of payment references not matching any order, in file order\n   - unknown_customers: sorted list of customer IDs from orders not in customer_ids\n7. Output JSON to stdout with keys: owed, overpaid, unknown_payments, unknown_customers\n\nUse only standard library (json, csv, sys, re). Handle edge cases: empty orders, cancelled orders count as 0, payments for cancelled orders count as paid.",
+     "difficulty": "hard"
+    },
+    {
+     "id": "t2",
+     "title": "Create test file for reconcile.py",
+     "files": [
+      "tests/test_reconcile.py"
+     ],
+     "depends_on": [
+      "t1"
+     ],
+     "instructions": "Write pytest tests in `tests/test_reconcile.py` that:\n\n1. Create temporary directory with test data files (customers.csv, orders.json, payments.txt)\n2. Test basic reconciliation with known values:\n   - Customer A has order for 1000 cents, paid 800 cents -> owed: 200\n   - Customer B has order for 500 cents, paid 600 cents -> overpaid: 100\n   - Payment with unknown reference -> in unknown_payments\n   - Order for customer not in customers.csv -> in unknown_customers\n3. Test edge cases:\n   - Cancelled order counts as 0\n   - Payments for cancelled orders count as paid\n   - Empty order lines (total 0)\n   - Case-insensitive IDs and status\n4. Verify output JSON structure and values\n5. Clean up temporary directory after each test\n\nUse pytest fixtures to manage test data creation and cleanup.",
+     "difficulty": "normal"
+    },
+    {
+     "id": "t3",
+     "title": "Create README.md",
+     "files": [
+      "README.md"
+     ],
+     "depends_on": [],
+     "instructions": "Write a README.md file that:\n1. Describes the project: reconciles customer orders, payments, and customer data\n2. Documents the three input files format (customers.csv, orders.json, payments.txt)\n3. Shows how to run: `python3 reconcile.py data`\n4. Explains the JSON output structure (owed, overpaid, unknown_payments, unknown_customers)\n5. Notes that cancelled orders count as 0 and payments for them count as paid\n6. Mentions that tests can be run with `python3 -m pytest -q tests/`",
+     "difficulty": "easy"
+    }
+   ],
+   "test_command": "python3 -m pytest -q tests/"
+  },
+  "wrong": "",
+  "about": ""
+ },
+ {
+  "name": "651-followup-timer",
+  "request": "totals should also take optional `since` and `until` dates (datetime.date, both included): only stretches that started in that range count. And give report a `--today` option.",
+  "plan": {
+   "title": "Add date filtering to worklog",
+   "assumptions": [
+    {
+     "topic": "Date filtering logic",
+     "choice": "Filter by start date only",
+     "options": [
+      "Filter by start date only",
+      "Filter by any overlap with date range",
+      "Filter by stop date"
+     ]
+    },
+    {
+     "topic": "CLI flag name",
+     "choice": "--today",
+     "options": [
+      "--today",
+      "--date",
+      "--current-day"
+     ]
+    },
+    {
+     "topic": "Date format for since/until",
+     "choice": "datetime.date objects",
+     "options": [
+      "datetime.date objects",
+      "datetime.datetime objects",
+      "string dates"
+     ]
+    },
+    {
+     "topic": "Report output format",
+     "choice": "Keep existing format",
+     "options": [
+      "Keep existing format",
+      "Add date range to output",
+      "Add summary line"
+     ]
+    }
+   ],
+   "subtasks": [
+    {
+     "id": "t1",
+     "title": "Update totals function with date filtering + Update report command with --today option",
+     "files": [
+      "worklog.py"
+     ],
+     "depends_on": null,
+     "instructions": "Modify the `totals()` function in worklog.py to accept optional `since` and `until` parameters (both datetime.date objects, inclusive). Only count sessions where the start datetime falls within this date range. Update the parsing logic to check if the start time is within the specified range before adding minutes to the totals.\n\nModify the `main()` function in worklog.py to add a `--today` flag to the report subparser. When `--today` is specified, set both `since` and `until` to today's date (using datetime.date.today()). Pass these values to the `totals()` function.",
+     "difficulty": "normal"
+    },
+    {
+     "id": "t3",
+     "title": "Add tests for new functionality",
+     "files": [
+      "tests/test_worklog.py"
+     ],
+     "depends_on": [
+      "t1"
+     ],
+     "instructions": "Add new test methods to tests/test_worklog.py to verify: 1) totals() with since parameter only, 2) totals() with until parameter only, 3) totals() with both since and until parameters, 4) totals() with --today flag in CLI. Ensure tests cover edge cases like empty date ranges and sessions that span the boundaries.",
+     "difficulty": "normal"
+    }
+   ],
+   "test_command": "python3 -m unittest discover -s tests"
+  },
+  "wrong": "",
+  "about": ""
+ },
+ {
+  "name": "651-js-csv",
+  "request": "Write a CSV library for Node.js without dependencies (ES modules).\n\n`csv.js` exports\n- `parse(text, {header = false, delimiter = ','} = {})`: returns an array of rows (arrays of strings), or of objects keyed by the first row when `header` is true. Handle quoted fields with commas, line breaks and doubled quotes (\"\" is one quote), both \\n and \\r\\n line ends, a UTF-8 byte order mark at the start, and a last line with or without a line break. Empty lines are skipped. A quoted field that is never closed throws an Error that names the line where it began.\n- `stringify(rows, {delimiter = ','} = {})`: takes arrays, or objects (then the first line is the header, from the keys of the first object), quotes only the fields that need it, writes null and undefined as empty, and ends every line with \\n.\n\n`cli.js`: `node cli.js file.csv` prints the file as a JSON array of objects.\n\nInclude tests with node:test and a package.json.",
+  "plan": {
+   "title": "CSV Library for Node.js",
+   "assumptions": [
+    {
+     "topic": "Line endings",
+     "choice": "Both \\n and \\r\\n",
+     "options": [
+      "Both \\n and \\r\\n",
+      "Only \\n",
+      "Only \\r\\n"
+     ]
+    },
+    {
+     "topic": "Error handling",
+     "choice": "Throw Error with line number",
+     "options": [
+      "Throw Error with line number",
+      "Return null",
+      "Ignore error"
+     ]
+    },
+    {
+     "topic": "Output format",
+     "choice": "JSON array of objects",
+     "options": [
+      "JSON array of objects",
+      "CSV string",
+      "Array of arrays"
+     ]
+    },
+    {
+     "topic": "Test framework",
+     "choice": "node:test",
+     "options": [
+      "node:test",
+      "jest",
+      "mocha"
+     ]
+    }
+   ],
+   "subtasks": [
+    {
+     "id": "t1",
+     "title": "Create package.json",
+     "files": [
+      "package.json"
+     ],
+     "depends_on": null,
+     "instructions": "Create a package.json file for a Node.js project with type: module, name: csv-lib, version: 1.0.0, and test script: node --test tests/*.test.js",
+     "difficulty": "easy"
+    },
+    {
+     "id": "t2",
+     "title": "Implement CSV parsing logic + Implement CSV stringifying logic",
+     "files": [
+      "csv.js"
+     ],
+     "depends_on": null,
+     "instructions": "Implement the parse function in csv.js with the following specifications:\n- Parse CSV text into an array of rows (arrays of strings) or objects when header=true\n- Handle quoted fields with commas, line breaks, and doubled quotes (\"\" is one quote)\n- Handle both \\n and \\r\\n line endings\n- Handle UTF-8 BOM at the start\n- Skip empty lines\n- If a quoted field is never closed, throw an Error with the line number where it began\n- When header=true, use the first row as keys for objects\n- Default delimiter is ','\n\nImplement the stringify function in csv.js with the following specifications:\n- Takes arrays of arrays or objects\n- For objects, use keys from the first object as header row\n- Quote only fields that need it (contain delimiter, quotes, or newlines)\n- Write null and undefined as empty strings\n- End every line with \\n\n- Default delimiter is ','",
+     "difficulty": "hard"
+    },
+    {
+     "id": "t4",
+     "title": "Implement CLI tool",
+     "files": [
+      "cli.js"
+     ],
+     "depends_on": null,
+     "instructions": "Create cli.js that:\n- Reads a CSV file from command line argument\n- Uses the parse function from csv.js with header=true to convert to objects\n- Prints the result as JSON array of objects",
+     "difficulty": "easy"
+    },
+    {
+     "id": "t5",
+     "title": "Write tests for parsing",
+     "files": [
+      "tests/parse.test.js"
+     ],
+     "depends_on": null,
+     "instructions": "Write tests for the parse function in tests/parse.test.js:\n- Test basic parsing with and without headers\n- Test quoted fields with commas, line breaks, and doubled quotes\n- Test handling of \\n and \\r\\n line endings\n- Test UTF-8 BOM handling\n- Test empty lines are skipped\n- Test error when quoted field is never closed (include line number in error)",
+     "difficulty": "normal"
+    },
+    {
+     "id": "t6",
+     "title": "Write tests for stringifying",
+     "files": [
+      "tests/stringify.test.js"
+     ],
+     "depends_on": null,
+     "instructions": "Write tests for the stringify function in tests/stringify.test.js:\n- Test basic stringifying of arrays\n- Test stringifying objects (with header row)\n- Test quoting only fields that need it\n- Test null and undefined as empty strings\n- Test custom delimiter",
+     "difficulty": "normal"
+    },
+    {
+     "id": "t7",
+     "title": "Write tests for CLI",
+     "files": [
+      "tests/cli.test.js"
+     ],
+     "depends_on": null,
+     "instructions": "Write tests for the CLI in tests/cli.test.js:\n- Test that cli.js correctly parses a CSV file and outputs JSON\n- Use a sample CSV file for testing",
+     "difficulty": "easy"
+    },
+    {
+     "id": "t8",
+     "title": "Create README.md",
+     "files": [
+      "README.md"
+     ],
+     "depends_on": null,
+     "instructions": "Create a README.md that explains how to use the library, including:\n- Installation instructions (if needed)\n- Usage examples for parse() and stringify()\n- CLI usage\n- Test instructions",
+     "difficulty": "easy"
+    }
+   ],
+   "test_command": "node --test tests/*.test.js"
+  },
+  "wrong": "",
+  "about": ""
+ },
+ {
+  "name": "651-py-config-merge",
+  "request": "Write a Python package `settings` that loads an app's configuration from several places, standard library only.\n\n`from settings import load, ConfigError`\n\n`load(defaults, path=None, env=None, prefix=\"APP_\")` returns a new nested dict:\n1. it starts with `defaults` (a nested dict, which must not be changed);\n2. if `path` is given, that file is merged on top: `.json` or `.toml` by its extension. Nested tables are merged key by key, other values (lists too) replace the old value. A missing or broken file, or another extension, raises `ConfigError` with the path in the message;\n3. then variables from the dict `env` (default `os.environ`) that start with the prefix are applied. `APP_SERVER__PORT=9000` sets `[\"server\"][\"port\"]`: names are lower-cased and a double underscore goes one level down. The text is converted to the type of the value it replaces: int, float, bool (true/false/1/0/yes/no, any case) or a list (split at commas, spaces trimmed); otherwise it stays text. Text that cannot be converted raises `ConfigError` naming the variable. Variables for keys that do not exist yet are added as text.\n\nInclude tests.",
+  "plan": {
+   "title": "settings",
+   "assumptions": [
+    {
+     "topic": "File format support",
+     "choice": "JSON and TOML",
+     "options": [
+      "JSON and TOML",
+      "JSON only",
+      "YAML",
+      "none"
+     ]
+    },
+    {
+     "topic": "Environment variable prefix",
+     "choice": "APP_",
+     "options": [
+      "APP_",
+      "CONFIG_",
+      "MYAPP_"
+     ]
+    },
+    {
+     "topic": "Type conversion",
+     "choice": "Based on existing value type",
+     "options": [
+      "Based on existing value type",
+      "Always string",
+      "Explicit schema required"
+     ]
+    },
+    {
+     "topic": "Error handling",
+     "choice": "ConfigError exception",
+     "options": [
+      "ConfigError exception",
+      "Return error code",
+      "Silent failure"
+     ]
+    }
+   ],
+   "subtasks": [
+    {
+     "id": "t1",
+     "title": "Create package structure and __init__.py + Implement main load function",
+     "files": [
+      "settings/__init__.py"
+     ],
+     "depends_on": [
+      "t2",
+      "t3",
+      "t4"
+     ],
+     "instructions": "Create the settings package with __init__.py that exports load and ConfigError. Define ConfigError as a custom Exception class. The load function signature is: load(defaults, path=None, env=None, prefix=\"APP_\").\n\nUpdate settings/__init__.py to implement the load() function that:\n1. Deep copies defaults (use copy.deepcopy)\n2. If path is given, loads file and merges it on top\n3. Parses env vars and merges them on top\n4. Returns the final merged dict\n\nImport and use functions from loader.py, merge.py, and env.py.",
+     "difficulty": "easy"
+    },
+    {
+     "id": "t2",
+     "title": "Implement file loading (JSON/TOML)",
+     "files": [
+      "settings/loader.py"
+     ],
+     "depends_on": null,
+     "instructions": "Create settings/loader.py with a load_file(path) function that:\n1. Determines format by extension (.json or .toml)\n2. Reads and parses the file\n3. Returns the parsed dict\n4. Raises ConfigError with path in message for missing/broken files or unsupported extensions\nUse json module for JSON, and try to import tomllib (Python 3.11+) or tomli for TOML support. If neither is available, raise ConfigError.",
+     "difficulty": "normal"
+    },
+    {
+     "id": "t3",
+     "title": "Implement nested dict merging",
+     "files": [
+      "settings/merge.py"
+     ],
+     "depends_on": null,
+     "instructions": "Create settings/merge.py with a merge_dicts(base, override) function that:\n1. Creates a deep copy of base (do not modify it)\n2. For each key in override:\n   - If both values are dicts, recursively merge them\n   - Otherwise, replace the value from base with override's value\n3. Returns the merged dict",
+     "difficulty": "normal"
+    },
+    {
+     "id": "t4",
+     "title": "Implement environment variable parsing",
+     "files": [
+      "settings/env.py"
+     ],
+     "depends_on": null,
+     "instructions": "Create settings/env.py with parse_env_vars(env_dict, prefix) function that:\n1. Filters keys starting with prefix (case-sensitive)\n2. Strips prefix and converts remaining key to nested structure using __ as separator\n3. Converts values based on the type of existing value in defaults (int, float, bool, list, or string)\n4. Returns a dict of parsed env vars\n\nInclude helper functions:\n- convert_value(text, target_type): converts text to target type\n- parse_bool(value): handles true/false/1/0/yes/no (case-insensitive)\n- parse_list(value): splits at commas and trims whitespace",
+     "difficulty": "normal"
+    },
+    {
+     "id": "t6",
+     "title": "Write tests",
+     "files": [
+      "tests/test_settings.py"
+     ],
+     "depends_on": [
+      "t1"
+     ],
+     "instructions": "Create tests/test_settings.py with comprehensive tests for:\n1. Basic defaults handling\n2. JSON file loading and merging\n3. TOML file loading and merging\n4. Environment variable parsing with nested keys (APP_SERVER__PORT)\n5. Type conversion (int, float, bool, list, string)\n6. Error handling (missing file, broken file, unsupported extension, invalid type conversion)\n7. Edge cases (empty defaults, no env vars, etc.)\n\nUse pytest and standard library only (except pytest).",
+     "difficulty": "normal"
+    },
+    {
+     "id": "t7",
+     "title": "Create requirements.txt for tests",
+     "files": [
+      "requirements.txt"
+     ],
+     "depends_on": null,
+     "instructions": "Create requirements.txt with pytest as a test dependency. The package itself uses only standard library, but tests need pytest.",
+     "difficulty": "easy"
+    },
+    {
+     "id": "t8",
+     "title": "Create README.md",
+     "files": [
+      "README.md"
+     ],
+     "depends_on": null,
+     "instructions": "Create README.md with:\n1. Package name and description\n2. Installation instructions (standard library only, no external deps)\n3. Usage example showing load() function\n4. Explanation of configuration sources (defaults, file, env vars)\n5. Environment variable format explanation (prefix, double underscore nesting, type conversion)\n6. Error handling details",
+     "difficulty": "easy"
+    }
+   ],
+   "test_command": ".venv/bin/python -m pytest -q"
+  },
+  "wrong": "",
+  "about": ""
+ },
+ {
+  "name": "651-py-sales-report",
+  "request": "I have CSV exports of sales with the columns date,region,product,units,unit_price (date is YYYY-MM-DD). Write `report.py` that summarises them.\n\n`python3 report.py sales.csv --by region` prints a CSV table with the header `region,units,revenue`: one row per region, revenue with two decimals, sorted by revenue from high to low. `--by` also takes `product` and `month` (month is the YYYY-MM part of the date; month rows are sorted by month instead, and the header starts with `month`).\n\n`--since YYYY-MM-DD` leaves out rows before that date. Rows with a missing or non-numeric units or unit_price are skipped, and when any were skipped, the program says how many on stderr, for example `skipped 2 rows`.\n\n`--json` prints a JSON list of objects with the same fields instead of CSV; there units and revenue are numbers.\n\nStandard library only. Add tests.",
+  "plan": {
+   "title": "Sales Report Generator",
+   "assumptions": [
+    {
+     "topic": "Output format",
+     "choice": "CSV and JSON",
+     "options": [
+      "CSV and JSON",
+      "CSV only",
+      "JSON only",
+      "HTML"
+     ]
+    },
+    {
+     "topic": "Date parsing",
+     "choice": "YYYY-MM-DD for --since, YYYY-MM for month grouping",
+     "options": [
+      "YYYY-MM-DD for --since, YYYY-MM for month grouping",
+      "MM/DD/YYYY",
+      "DD-MM-YYYY"
+     ]
+    },
+    {
+     "topic": "Error handling",
+     "choice": "Skip invalid rows with stderr warning",
+     "options": [
+      "Skip invalid rows with stderr warning",
+      "Exit on error",
+      "Ignore invalid rows silently"
+     ]
+    },
+    {
+     "topic": "Sorting",
+     "choice": "Revenue descending for region/product, month ascending",
+     "options": [
+      "Revenue descending for region/product, month ascending",
+      "Alphabetical",
+      "Date descending"
+     ]
+    }
+   ],
+   "subtasks": [
+    {
+     "id": "t1",
+     "title": "Create report.py main module",
+     "files": [
+      "report.py"
+     ],
+     "depends_on": [],
+     "instructions": "Create report.py with the following functionality:\n1. Parse command-line arguments: CSV file path, --by (region|product|month), --since (YYYY-MM-DD optional), --json (optional flag)\n2. Read CSV file with columns: date,region,product,units,unit_price\n3. Skip rows where units or unit_price are missing or non-numeric; count skipped rows and print to stderr\n4. Filter rows by --since date if provided\n5. Group by specified dimension (region, product, or month)\n6. Calculate units sum and revenue (sum of units * unit_price) per group\n7. Sort results: by revenue descending for region/product, by month ascending for month\n8. Output as CSV (default) or JSON (--json flag)\n9. For CSV: header is region,units,revenue or product,units,revenue or month,units,revenue; revenue formatted to 2 decimals\n10. For JSON: list of objects with fields matching the header, revenue as number",
+     "difficulty": "normal"
+    },
+    {
+     "id": "t2",
+     "title": "Create test file for report.py",
+     "files": [
+      "tests/test_report.py"
+     ],
+     "depends_on": [
+      "t1"
+     ],
+     "instructions": "Create tests/test_report.py with comprehensive unit tests:\n1. Test CSV output for --by region, product, month\n2. Test JSON output for all grouping options\n3. Test --since date filtering\n4. Test skipping invalid rows (missing units, non-numeric values)\n5. Test sorting behavior (revenue descending, month ascending)\n6. Test edge cases: empty input, single row, all rows skipped",
+     "difficulty": "normal"
+    },
+    {
+     "id": "t3",
+     "title": "Create sample sales.csv for testing",
+     "files": [
+      "sales.csv"
+     ],
+     "depends_on": [],
+     "instructions": "Create a sample sales.csv file with columns date,region,product,units,unit_price containing test data including some invalid rows to test error handling. Include multiple regions, products, and dates across different months.",
+     "difficulty": "easy"
+    },
+    {
+     "id": "t4",
+     "title": "Create README.md",
+     "files": [
+      "README.md"
+     ],
+     "depends_on": [],
+     "instructions": "Create README.md explaining:\n1. What the tool does\n2. Command-line arguments: file path, --by (region|product|month), --since YYYY-MM-DD, --json\n3. Output formats (CSV and JSON)\n4. How to run tests\n5. Example usage commands",
+     "difficulty": "easy"
+    }
+   ],
+   "test_command": "python3 -m unittest discover -s tests"
+  },
+  "wrong": "",
+  "about": ""
+ },
+ {
+  "name": "651-py-yaml-convert",
+  "request": "Write a Python tool that turns YAML files into JSON and back, using the PyYAML package.\n\n`convert.py` with `yaml_to_json(text)` and `json_to_yaml(text)`, which take and return text. JSON is indented by 2 spaces and keeps the key order; so does the YAML. Non-English letters stay readable in both. Unsafe YAML (tags that build Python objects) is refused with a ValueError, and so is text that cannot be parsed.\n\n`python3 convert.py in.yaml out.json` and `python3 convert.py in.json out.yaml` pick the direction from the extensions (.yaml, .yml, .json); any other pair prints an error and exits with code 2.\n\nPut the dependency in requirements.txt. Add pytest tests.",
+  "plan": {
+   "title": "YAML/JSON Converter",
+   "assumptions": [
+    {
+     "topic": "YAML loader",
+     "choice": "safe_load",
+     "options": [
+      "safe_load",
+      "full_load",
+      "load"
+     ]
+    },
+    {
+     "topic": "JSON formatting",
+     "choice": "indent=2, sort_keys=False",
+     "options": [
+      "indent=2, sort_keys=False",
+      "indent=2, sort_keys=True",
+      "indent=4, sort_keys=False",
+      "compact"
+     ]
+    },
+    {
+     "topic": "YAML formatting",
+     "choice": "default_flow_style=False, allow_unicode=True",
+     "options": [
+      "default_flow_style=False, allow_unicode=True",
+      "default_flow_style=True",
+      "allow_unicode=False",
+      "Dumper=SafeDumper"
+     ]
+    },
+    {
+     "topic": "Error handling",
+     "choice": "ValueError for parse errors",
+     "options": [
+      "ValueError for parse errors",
+      "raise exception",
+      "return None",
+      "exit program"
+     ]
+    }
+   ],
+   "subtasks": [
+    {
+     "id": "t1",
+     "title": "Create convert.py with conversion functions + Create CLI entry point",
+     "files": [
+      "convert.py"
+     ],
+     "depends_on": null,
+     "instructions": "Create convert.py with two functions:\n1. yaml_to_json(text: str) -> str: Parse YAML text safely using yaml.safe_load(), then convert to JSON with indent=2 and sort_keys=False. Raise ValueError for parse errors or unsafe YAML tags.\n2. json_to_yaml(text: str) -> str: Parse JSON text, then convert to YAML with default_flow_style=False and allow_unicode=True. Raise ValueError for parse errors.\nBoth functions must handle non-English characters properly and refuse unsafe YAML (tags that build Python objects).\n\nAdd CLI code at the bottom of convert.py that:\n1. Takes two command-line arguments: input file and output file\n2. Detects conversion direction from file extensions (.yaml, .yml -> json, .json -> yaml)\n3. Calls appropriate conversion function\n4. Writes result to output file\n5. Prints error and exits with code 2 for invalid extension pairs or conversion errors",
+     "difficulty": "normal"
+    },
+    {
+     "id": "t3",
+     "title": "Create requirements.txt",
+     "files": [
+      "requirements.txt"
+     ],
+     "depends_on": null,
+     "instructions": "Create requirements.txt with PyYAML dependency: pyyaml>=6.0",
+     "difficulty": "easy"
+    },
+    {
+     "id": "t4",
+     "title": "Create pytest tests",
+     "files": [
+      "tests/test_convert.py"
+     ],
+     "depends_on": [
+      "t1"
+     ],
+     "instructions": "Create tests/test_convert.py with pytest tests for:\n1. yaml_to_json(): basic conversion, Unicode handling, empty input, invalid YAML (should raise ValueError)\n2. json_to_yaml(): basic conversion, Unicode handling, empty object, invalid JSON (should raise ValueError)\n3. Unsafe YAML detection (tags that build Python objects should raise ValueError)\n4. CLI: test file extension detection for .yaml/.yml/.json files",
+     "difficulty": "normal"
+    },
+    {
+     "id": "t5",
+     "title": "Create README.md",
+     "files": [
+      "README.md"
+     ],
+     "depends_on": null,
+     "instructions": "Create README.md explaining:\n1. What the tool does\n2. How to install dependencies (uv venv && uv pip install -r requirements.txt)\n3. CLI usage examples: python3 convert.py in.yaml out.json and python3 convert.py in.json out.yaml\n4. Test command: .venv/bin/python -m pytest",
+     "difficulty": "easy"
+    }
+   ],
+   "test_command": ".venv/bin/python -m pytest -q"
+  },
+  "wrong": "",
+  "about": ""
+ },
+ {
+  "name": "651-sh-backup",
+  "request": "Write a backup script for Linux, `backup.sh`, in plain POSIX sh (it runs with dash).\n\n`sh backup.sh SOURCE_DIR DEST_DIR [KEEP]` makes `DEST_DIR/NAME-YYYYmmdd-HHMMSS.tar.gz`, where NAME is the last part of SOURCE_DIR, then deletes the oldest of its own archives so that at most KEEP remain (default 7). Archives of other sources in DEST_DIR and any other files are left alone. DEST_DIR is created if needed. The last line of output is the path of the new archive.\n\nPaths may contain spaces. When SOURCE_DIR does not exist, or KEEP is not a whole number of at least 1, it prints an error to stderr, exits with a code other than 0 and changes nothing. A failed or interrupted run never leaves a half-written .tar.gz.\n\nAdd a test script test.sh that checks it, and a README.",
+  "plan": {
+   "title": "POSIX backup script",
+   "assumptions": [
+    {
+     "topic": "Timestamp format",
+     "choice": "YYYYmmdd-HHMMSS",
+     "options": [
+      "YYYYmmdd-HHMMSS",
+      "YYYY-MM-DD_HH-MM-SS",
+      "Unix timestamp"
+     ]
+    },
+    {
+     "topic": "Compression",
+     "choice": "gzip",
+     "options": [
+      "gzip",
+      "bzip2",
+      "none"
+     ]
+    },
+    {
+     "topic": "Error handling",
+     "choice": "exit non-zero on error",
+     "options": [
+      "exit non-zero on error",
+      "continue and log errors"
+     ]
+    },
+    {
+     "topic": "Backup naming",
+     "choice": "NAME-YYYYmmdd-HHMMSS.tar.gz",
+     "options": [
+      "NAME-YYYYmmdd-HHMMSS.tar.gz",
+      "NAME_YYYYmmdd_HHMMSS.tar.gz",
+      "backup_NAME.tar.gz"
+     ]
+    }
+   ],
+   "subtasks": [
+    {
+     "id": "t1",
+     "title": "Create backup.sh script",
+     "files": [
+      "backup.sh"
+     ],
+     "depends_on": [],
+     "instructions": "Write a POSIX-compliant shell script (works with dash) that:\n1. Accepts SOURCE_DIR, DEST_DIR, and optional KEEP (default 7)\n2. Validates: SOURCE_DIR must exist, KEEP must be integer >= 1\n3. Creates DEST_DIR if needed\n4. Creates NAME-YYYYmmdd-HHMMSS.tar.gz in DEST_DIR where NAME is basename of SOURCE_DIR\n5. Uses temp file to ensure atomicity (no half-written archives)\n6. After successful backup, removes oldest backups of same source until <= KEEP remain\n7. Prints the new archive path as last output\n8. Handles spaces in paths correctly using proper quoting\n9. On error, prints to stderr, exits non-zero, changes nothing\n10. Must be POSIX sh compatible (no bash-specific features)",
+     "difficulty": "normal"
+    },
+    {
+     "id": "t2",
+     "title": "Create test.sh script",
+     "files": [
+      "test.sh"
+     ],
+     "depends_on": [
+      "t1"
+     ],
+     "instructions": "Write a test script that validates backup.sh with these scenarios:\n1. Test basic backup creation (creates correct filename, archive is valid)\n2. Test KEEP limit (oldest backups removed when exceeding limit)\n3. Test error handling: non-existent SOURCE_DIR\n4. Test error handling: invalid KEEP values (0, negative, non-numeric, float)\n5. Test with spaces in paths (SOURCE_DIR and DEST_DIR with spaces)\n6. Test DEST_DIR creation when it doesn't exist\n7. Verify other files/archives in DEST_DIR are untouched\n8. Test that interrupted run leaves no half-written archive (use temp file approach)\n9. Run tests in a temporary directory, clean up after",
+     "difficulty": "normal"
+    },
+    {
+     "id": "t3",
+     "title": "Create README.md",
+     "files": [
+      "README.md"
+     ],
+     "depends_on": [],
+     "instructions": "Write a README.md that documents:\n1. Script purpose and usage: sh backup.sh SOURCE_DIR DEST_DIR [KEEP]\n2. Default KEEP value (7)\n3. Archive naming format: NAME-YYYYmmdd-HHMMSS.tar.gz\n4. Behavior: creates DEST_DIR if needed, removes oldest backups to maintain KEEP limit\n5. Error handling: validates inputs, exits non-zero on error\n6. POSIX compliance and dash compatibility\n7. Example usage with commands",
+     "difficulty": "easy"
+    }
+   ],
+   "test_command": "sh test.sh"
+  },
+  "wrong": "",
+  "about": ""
+ },
+ {
+  "name": "651-web-tip-calculator",
+  "request": "Make a tip calculator web page: plain HTML, CSS and JavaScript, no frameworks and nothing loaded from the internet, so it works by opening `index.html`.\n\nThe page has number inputs for the bill (id `bill`), the tip percentage (id `tip`, starting at 15) and the number of people (id `people`, starting at 1), each with a visible label. It shows the tip (id `tip-amount`), the total (id `total`) and what each person pays (id `per-person`), updating while typing. It must look good on a phone and in dark mode.\n\nPut the arithmetic in `calc.js` as a function `split(bill, tipPercent, people)` that returns `{tip, total, perPerson}`, each rounded to 2 decimals, except that perPerson is rounded up to the next cent so the bill is always covered. Negative or non-numeric input counts as 0, and people below 1 as 1. `calc.js` must work both in the page and with `require('./calc.js')` in Node; test it with node.",
+  "plan": {
+   "title": "Tip Calculator",
+   "subtasks": [
+    {
+     "id": "t1",
+     "title": "Create HTML page",
+     "files": [
+      "index.html"
+     ],
+     "depends_on": null,
+     "instructions": "Create a plain HTML file for a tip calculator web page. Include:\n- A title and heading\n- Three number inputs with labels: bill (id='bill'), tip percentage (id='tip', value=15), people (id='people', value=1)\n- Three output elements: tip-amount, total, per-person\n- A script tag that loads calc.js\n- CSS in a style tag for dark mode and responsive design (mobile-friendly)\n- No external dependencies or internet resources",
+     "difficulty": "normal"
+    },
+    {
+     "id": "t2",
+     "title": "Create calculation logic",
+     "files": [
+      "calc.js"
+     ],
+     "depends_on": null,
+     "instructions": "Create calc.js with a function split(bill, tipPercent, people) that:\n1. Treats negative or non-numeric bill/tipPercent as 0\n2. Treats people < 1 as 1\n3. Returns {tip, total, perPerson} each rounded to 2 decimals\n4. perPerson is rounded UP to the next cent (ceiling)\n5. Works both in browser and with require() in Node\nExport the function for Node compatibility.",
+     "difficulty": "normal"
+    },
+    {
+     "id": "t3",
+     "title": "Create unit tests",
+     "files": [
+      "test_calc.js"
+     ],
+     "depends_on": null,
+     "instructions": "Create test_calc.js to test the split function from calc.js using Node's assert module. Test cases:\n1. Normal case: split(100, 15, 2) -> {tip: 15.00, total: 115.00, perPerson: 57.50}\n2. Edge case: split(-10, 15, 2) -> {tip: 0.00, total: 0.00, perPerson: 0.00} (negative bill becomes 0)\n3. Edge case: split(100, -10, 2) -> {tip: 0.00, total: 100.00, perPerson: 50.00} (negative tip becomes 0)\n4. Edge case: split(100, 15, 0) -> {tip: 15.00, total: 115.00, perPerson: 115.00} (people < 1 becomes 1)\n5. Edge case: split(100, 15, 3) -> {tip: 15.00, total: 115.00, perPerson: 38.34} (ceiling for perPerson)",
+     "difficulty": "normal"
+    },
+    {
+     "id": "t4",
+     "title": "Create README",
+     "files": [
+      "README.md"
+     ],
+     "depends_on": null,
+     "instructions": "Create README.md explaining:\n1. The project is a tip calculator with HTML, CSS, and JavaScript\n2. Open index.html in a browser to use it\n3. Run 'node test_calc.js' to test the calculation logic\n4. No internet connection or frameworks needed",
+     "difficulty": "normal"
+    }
+   ],
+   "test_command": "node test_calc.js"
+  },
+  "wrong": "",
+  "about": ""
+ },
+ {
+  "name": "ok-go-lru",
+  "request": "Write a Go package for an in-memory cache with a size limit and expiry (module `cache`, package `cache` in the project root, standard library only, Go generics are fine).\n\n- `New[K comparable, V any](size int, ttl time.Duration) *Cache[K, V]`; ttl 0 means entries never expire. A size below 1 counts as 1.\n- `Set(k, v)` adds or replaces an entry; when the cache is over its size, the entry used longest ago is dropped. Set and Get both count as use.\n- `Get(k) (V, bool)`; an entry older than ttl (since it was last Set) is gone.\n- `Delete(k)`, `Len() int` (without expired entries)\n- An exported field `Now func() time.Time` on Cache, used for all times, so tests can set the clock. New sets it to time.Now.\n\nIt must be safe to use from many goroutines. Include tests and run them with the race detector off.",
+  "plan": {
+   "title": "In-Memory LRU Cache with TTL",
+   "subtasks": [
+    {
+     "id": "t1",
+     "title": "Implement cache.go",
+     "files": [
+      "cache.go",
+      "go.mod"
+     ],
+     "depends_on": [],
+     "instructions": "Create cache.go in the project root with package cache. Define a generic Cache[K comparable, V any] struct with fields: maxSize int, ttl time.Duration, items map[K]*cacheEntry[K,V], lru *list.List (container/list), exported Now func() time.Time, and mu sync.Mutex. Define an unexported cacheEntry[K,V] struct with key K, value V, element *list.Element (pointing into lru), and lastSet time.Time. Implement New[K comparable, V any](size int, ttl time.Duration) *Cache[K, V]: if size < 1 set to 1, initialize all fields, set Now to time.Now. Implement Set(k K, v V): lock, get current time from c.Now(), if key exists update value and lastSet, move its list element to front; if key is new, create entry, add to map and list front; if len(items) > maxSize, evict from list back (oldest unused), delete from map. Implement Get(k K) (V, bool): lock, look up key, if not found return zero,false; if ttl > 0 and time.Since(entry.lastSet) > ttl, delete entry and list element, return zero,false; otherwise move list element to front, return value,true (Get never changes lastSet). Implement Delete(k K): lock, delete from map and list. Implement Len() int: lock, iterate items, count entries where ttl == 0 or time.Since(entry.lastSet) <= ttl, return count. All methods must lock/unlock c.mu. Use container/list for LRU tracking.\n\nAlso write go.mod in the project's top folder: the module name the request gives, else a short name for the project, and `go 1.21`.",
+     "difficulty": "hard"
+    },
+    {
+     "id": "t2",
+     "title": "Write tests",
+     "files": [
+      "cache_test.go"
+     ],
+     "depends_on": [
+      "t1"
+     ],
+     "instructions": "Create cache_test.go in the project root with package cache. Write tests using the standard testing package. Set c.Now to a controllable clock (e.g., a time.Time variable incremented manually) in each test. Test cases: 1) Basic Set/Get: set a key, get it back, verify value and true. 2) Expiry: set ttl to 5s, set clock forward 6s, Get should return false. 3) LRU eviction: create cache with size 2, set A, B, C; A should be evicted, Get(A) returns false, Get(B) and Get(C) return true. 4) Get counts as use: create size 2, set A, B, Get(A), set C; B should be evicted (least recently used), A and C remain. 5) Delete: set key, delete it, Get returns false, Len is 0. 6) Len excludes expired: set ttl, set two keys, advance clock past ttl, Len should be 0. 7) Size below 1: New with size 0 should work as size 1. 8) Replace: set same key twice, Len should be 1, Get returns latest value. 9) TTL 0 means no expiry: set ttl to 0, advance clock far, Get still returns true. Use t.Fatal/t.Errorf for assertions.",
+     "difficulty": "normal"
+    }
+   ],
+   "test_command": "go test -v ./... -count=1 -race=false"
+  },
+  "wrong": "",
+  "about": ""
+ },
+ {
+  "name": "ok-js-slugify",
+  "request": "Create a small Node.js library with no dependencies, as an ES module.\n\n`slug.js` exports:\n- `slugify(text, {max = 60} = {})`: lower case, accents removed (é becomes e), \"&\" becomes \"and\", every other run of characters that are not a-z or 0-9 becomes one \"-\", no \"-\" at the start or end. The result is at most `max` characters and is cut at a \"-\" when there is one, never leaving a \"-\" at the end.\n- `uniqueSlug(text, taken)`: like slugify, but if the result is in the Set or array `taken`, adds -2, -3 and so on until it is free. Text that gives an empty slug becomes \"untitled\".\n\nAdd a package.json with a test script, and tests that use node:test.",
+  "plan": {
+   "title": "slugify ES module library",
+   "assumptions": [
+    {
+     "topic": "Truncation rule",
+     "choice": "Cut back to the last dash at or before max",
+     "options": [
+      "Cut back to the last dash at or before max",
+      "Cut at max then strip trailing dashes",
+      "Cut back to the last dash at or before max"
+     ]
+    }
+   ],
+   "subtasks": [
+    {
+     "id": "t1",
+     "title": "Implement slug.js",
+     "files": [
+      "slug.js"
+     ],
+     "depends_on": [],
+     "instructions": "Create slug.js as an ES module (no imports, no dependencies) exporting exactly two named functions, slugify and uniqueSlug. Use `export function ...` syntax (no default export, no module.exports).\n\nWrite exactly this behaviour:\n\n```js\nexport function slugify(text, { max = 60 } = {}) {\n  const s = String(text ?? \"\")\n    .toLowerCase()\n    .replace(/&/g, \"and\")\n    .normalize(\"NFD\")\n    .replace(/[\\u0300-\\u036f]/g, \"\")\n    .replace(/[^a-z0-9]+/g, \"-\")\n    .replace(/^-+|-+$/g, \"\");\n  if (s.length <= max) return s;\n  const cut = s.slice(0, Math.max(0, max));\n  if (s[cut.length] === \"-\") return cut;\n  const dash = cut.lastIndexOf(\"-\");\n  return dash > 0 ? cut.slice(0, dash) : cut;\n}\n\nexport function uniqueSlug(text, taken) {\n  const used = taken instanceof Set ? taken : new Set(Array.isArray(taken) ? taken : []);\n  let base = slugify(text);\n  if (base === \"\") base = \"untitled\";\n  let candidate = base;\n  let n = 2;\n  while (used.has(candidate)) {\n    candidate = `${base}-${n}`;\n    n += 1;\n  }\n  return candidate;\n}\n```\n\nContract that must hold (the tests rely on it):\n- slugify lower-cases, replaces every \"&\" with \"and\" BEFORE the punctuation pass (so \"Tom & Jerry\" -> \"tom-and-jerry\"), strips accents via NFD + removing combining marks (\"Caf\\u00e9\" -> \"cafe\"), collapses every run of characters that are not a-z or 0-9 into a single \"-\", and removes leading/trailing \"-\".\n- If the result is longer than `max`, it is truncated to `max` characters and, when that cuts inside a word, cut back to the last \"-\" before it if there is one, so the result never ends with \"-\" and is never longer than `max`. `max` defaults to 60. A non-object second argument is not required to be supported; the default `{ max = 60 } = {}` handles being called with one argument.\n- slugify(\"\") and any text with no a-z/0-9 characters returns \"\" (empty string). uniqueSlug turns that empty case into \"untitled\".\n- uniqueSlug(text, taken): `taken` may be a Set, an array, or undefined/null. It must not mutate `taken`. If the base slug is taken it tries `base-2`, `base-3`, ... until free. If the base slug is \"untitled\" and that is taken, it returns \"untitled-2\".\n\nAdd a short comment block at the top of the file naming the module and the two exports.",
+     "difficulty": "hard"
+    },
+    {
+     "id": "t2",
+     "title": "Write node:test suite",
+     "files": [
+      "tests/slug.test.js"
+     ],
+     "depends_on": [
+      "t1"
+     ],
+     "instructions": "Create tests/slug.test.js as an ES module test file for the library in slug.js (path from this file: \"../slug.js\").\n\nStart the file with:\n```js\nimport test from \"node:test\";\nimport assert from \"node:assert/strict\";\nimport { slugify, uniqueSlug } from \"../slug.js\";\n```\n\nUse `test(\"name\", () => { ... })` from node:test and `assert.equal` / `assert.deepEqual` from node:assert/strict. Cover at least these cases (one test per group is fine):\n\nslugify:\n- slugify(\"Hello World\") === \"hello-world\"\n- slugify(\"Caf\\u00e9 \\u00dcber\") === \"cafe-uber\" (accents removed)\n- slugify(\"Tom & Jerry\") === \"tom-and-jerry\"\n- slugify(\"  --Hello,  World!!  \") === \"hello-world\" (runs collapse, no leading/trailing dash)\n- slugify(\"abc123\") === \"abc123\"\n- slugify(\"\") === \"\"\n- slugify(\"!!! ???\") === \"\"\n- slugify(\"a b c d e\", { max: 5 }) === \"a-b-c\" (the cut is exactly at a dash)\n- slugify(\"hello world\", { max: 5 }) === \"hello\"\n- slugify(\"hello world\", { max: 0 }) === \"\"\n- default max is 60: slugify(\"a\".repeat(100)) has length 60 and equals \"a\".repeat(60)\n- a long dashed string truncated so the cut lands on a dash: slugify(\"alpha beta gamma delta\", { max: 12 }) === \"alpha-beta\" (12 chars would be \"alpha-beta-g\", so it is cut back to the last dash)\n\nuniqueSlug:\n- uniqueSlug(\"Hello World\", new Set([\"hello-world\"])) === \"hello-world-2\"\n- uniqueSlug(\"Hello World\", new Set([\"hello-world\", \"hello-world-2\", \"hello-world-3\"])) === \"hello-world-4\"\n- uniqueSlug(\"Hello World\", [\"hello-world\"]) === \"hello-world-2\" (array accepted)\n- uniqueSlug(\"Hello World\", new Set()) === \"hello-world\"\n- uniqueSlug(\"Hello World\") === \"hello-world\" (no taken argument)\n- uniqueSlug(\"!!!\", new Set()) === \"untitled\"\n- uniqueSlug(\"!!!\", new Set([\"untitled\"])) === \"untitled-2\"\n- uniqueSlug does not mutate its Set: build a Set, call uniqueSlug, then assert.equal(taken.size, 1).\n\nDo not import anything else and do not create any other file.",
+     "difficulty": "normal"
+    },
+    {
+     "id": "t3",
+     "title": "package.json and README",
+     "files": [
+      "package.json",
+      "README.md"
+     ],
+     "depends_on": [],
+     "instructions": "Create two files.\n\n1) package.json with exactly these fields (valid JSON, no dependencies, no devDependencies):\n{\n  \"name\": \"slug-lib\",\n  \"version\": \"1.0.0\",\n  \"description\": \"Dependency-free ES module slug helpers\",\n  \"type\": \"module\",\n  \"main\": \"slug.js\",\n  \"exports\": {\n    \".\": \"./slug.js\"\n  },\n  \"scripts\": {\n    \"test\": \"node --test tests/\"\n  },\n  \"license\": \"MIT\"\n}\n\n2) README.md, short and plain Markdown, with these sections:\n- Title and one-sentence description: a zero-dependency Node.js ES module providing slugify and uniqueSlug.\n- \"Install / Use\": note that the project uses ES modules (\"type\": \"module\") and show\n```js\nimport { slugify, uniqueSlug } from \"./slug.js\";\n```\n- \"API\": describe slugify(text, { max = 60 } = {}) -> string: lower case, accents removed (\\u00e9 -> e), \"&\" becomes \"and\", every other run of non a-z/0-9 characters becomes a single \"-\", no leading or trailing \"-\", result at most `max` characters with trailing dashes removed after truncation; empty input gives \"\". Describe uniqueSlug(text, taken) -> string: same as slugify but appends -2, -3, ... while the result is already in the Set or array `taken`; text that produces an empty slug becomes \"untitled\".\n- \"Tests\": say to run `npm test` or `node --test tests/` from the project root, and that the tests use the built-in node:test runner with no dependencies.\n\nDo not add any other files.",
+     "difficulty": "easy"
+    }
+   ],
+   "test_command": "node --test tests/"
+  },
+  "wrong": "",
+  "about": ""
+ },
+ {
+  "name": "ok-sh-backup",
+  "request": "Write a backup script for Linux, `backup.sh`, in plain POSIX sh (it runs with dash).\n\n`sh backup.sh SOURCE_DIR DEST_DIR [KEEP]` makes `DEST_DIR/NAME-YYYYmmdd-HHMMSS.tar.gz`, where NAME is the last part of SOURCE_DIR, then deletes the oldest of its own archives so that at most KEEP remain (default 7). Archives of other sources in DEST_DIR and any other files are left alone. DEST_DIR is created if needed. The last line of output is the path of the new archive.\n\nPaths may contain spaces. When SOURCE_DIR does not exist, or KEEP is not a whole number of at least 1, it prints an error to stderr, exits with a code other than 0 and changes nothing. A failed or interrupted run never leaves a half-written .tar.gz.\n\nAdd a test script test.sh that checks it, and a README.",
+  "plan": {
+   "title": "POSIX backup script",
+   "assumptions": [
+    {
+     "topic": "Archive name collision (same second)",
+     "choice": "print an error to stderr and exit 1, leaving the existing archive untouched",
+     "options": [
+      "print an error to stderr and exit 1, leaving the existing archive untouched",
+      "error and exit 1",
+      "overwrite the existing archive"
+     ]
+    }
+   ],
+   "subtasks": [
+    {
+     "id": "t1",
+     "title": "backup.sh",
+     "files": [
+      "backup.sh"
+     ],
+     "depends_on": [],
+     "instructions": "Create backup.sh, a POSIX sh script (must run under dash) with the shebang `#!/bin/sh`. Do not use bashisms (no [[ ]], no arrays, no local, no `set -o pipefail`, no process substitution). Start with `set -u`.\n\nUsage: `sh backup.sh SOURCE_DIR DEST_DIR [KEEP]`. It creates DEST_DIR/NAME-YYYYmmdd-HHMMSS.tar.gz where NAME is the last path component of SOURCE_DIR, then deletes the oldest archives of that same source so that at most KEEP remain (KEEP defaults to 7). Archives of other sources and any other files in DEST_DIR must never be touched. The LAST line written to stdout must be the path of the new archive; nothing else goes to stdout. All diagnostics go to stderr, prefixed with `backup.sh: `.\n\nExit codes: 0 success; 1 for validation/runtime errors; 2 for wrong number of arguments.\n\nImplement in this order (validation must all happen before anything is created on disk, so a failed run changes nothing):\n\n1. Argument count: if `$#` is less than 2 or greater than 3, print `backup.sh: usage: sh backup.sh SOURCE_DIR DEST_DIR [KEEP]` to stderr and exit 2. Assign src=$1, dest=$2, keep=${3:-7}.\n\n2. Validate KEEP: it must be a whole number >= 1. Reject anything that is not a non-empty string of digits only, and reject the value 0 (and 00, 000). Use a `case` statement such as `case \"$keep\" in ''|*[!0-9]*) bad ;; *) [ \"$keep\" -ge 1 ] || bad ;; esac`. On failure print `backup.sh: KEEP must be a whole number >= 1: $keep` to stderr and exit 1.\n\n3. Validate SOURCE_DIR: `[ -d \"$src\" ]` must hold, otherwise print `backup.sh: source directory not found: $src` to stderr and exit 1. Do NOT create DEST_DIR yet.\n\n4. Normalise the source path: strip trailing slashes with a loop `while [ \"$src\" != \"/\" ] && [ \"${src%/}\" != \"$src\" ]; do src=${src%/}; done`. Then name=${src##*/}. If name is empty (source was \"/\"), print `backup.sh: cannot determine a name for: $src` to stderr and exit 1.\n\n5. Create the destination: `mkdir -p -- \"$dest\"` or exit 1 with `backup.sh: cannot create directory: $dest`.\n\n6. Timestamp: `ts=$(date +%Y%m%d-%H%M%S)`; on failure exit 1.\n\n7. archive=\"$dest/$name-$ts.tar.gz\". If `[ -e \"$archive\" ]` already exists, print `backup.sh: archive already exists: $archive` to stderr and exit 1 (do not overwrite).\n\n8. Atomic write. tmp=\"$dest/.backup-$$.tmp\" (a dot-file ending in .tmp, so it can never match the *.tar.gz pruning glob and never looks like a finished archive). Install a cleanup trap before running tar: `trap 'rm -f -- \"$tmp\"; exit 1' EXIT HUP INT TERM` is NOT right for the success path, so instead set `trap 'rm -f -- \"$tmp\"' EXIT HUP INT TERM` and additionally `trap 'rm -f -- \"$tmp\"; exit 1' HUP INT TERM`. Run tar; if it fails, `rm -f -- \"$tmp\"` and exit 1 with `backup.sh: tar failed` on stderr.\n   Build the tar from the parent directory so the archive holds relative paths: parent=${src%/*}; if [ -z \"$parent\" ]; then parent=. ; fi; base=${src##*/}; then `tar -czf \"$tmp\" -C \"$parent\" \"$base\"`. Quote every expansion.\n\n9. Publish atomically: `mv -- \"$tmp\" \"$archive\"` or exit 1 with `backup.sh: could not move temporary archive into place` on stderr. Because mv is a rename inside the same directory, an interrupted run can only ever leave the .tmp file, never a half-written .tar.gz.\n\n10. Prune. All archives of this source match the glob \"$dest/$name-\"[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9].tar.gz and their timestamps are fixed width (YYYYmmdd-HHMMSS), so shell glob order is chronological. Two passes:\n    - First count: `n=0; for f in \"$dest/$name-\"[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9].tar.gz; do [ -f \"$f\" ] || continue; n=$((n+1)); done`.\n    - Then if n > keep, loop the same glob again with a counter i and `rm -f -- \"$f\"` for the first `n - keep` entries only (the oldest). Never delete anything that does not match that exact glob.\n\n11. Print the result: `printf '%s\\n' \"$archive\"` and `exit 0`.\n\nEvery variable expansion that holds a path must be double-quoted; paths may contain spaces. Keep the script under about 120 lines and add short comments for each step.",
+     "difficulty": "hard"
+    },
+    {
+     "id": "t2",
+     "title": "test.sh",
+     "files": [
+      "test.sh"
+     ],
+     "depends_on": [
+      "t1"
+     ],
+     "instructions": "Create test.sh, a self-contained POSIX sh test harness (shebang `#!/bin/sh`, no bashisms) that tests ./backup.sh. It must need no network, no third-party tools beyond sh, tar, gzip, date, mkdir, rm, find/sort, and it must clean up after itself.\n\nHarness:\n- `cd \"$(dirname \"$0\")\"` at the start so it can be run as `sh test.sh` from the project root; BACKUP=\"$PWD/backup.sh\".\n- Create a scratch root with `ROOT=$(mktemp -d)` (fall back to `ROOT=\"${TMPDIR:-/tmp}/backup-test.$$\"; mkdir -p \"$ROOT\"` if mktemp is unavailable) and `trap 'rm -rf -- \"$ROOT\"' EXIT INT TERM`.\n- Helpers: `pass`/`fail` printing `ok - <name>` / `not ok - <name>`, a FAILURES counter, and `check` style assertions. At the end print a summary line and `exit 1` if FAILURES is greater than 0, else `exit 0`.\n- Each test works in its own subdirectory of $ROOT.\n\nTests to write (each one a separate labelled test):\n1. Basic run: source dir with two files, dest dir does not exist yet. Run `sh backup.sh \"$src\" \"$dest\"`. Assert exit status 0, that exactly one file exists in dest, that its name matches the pattern NAME-YYYYmmdd-HHMMSS.tar.gz with NAME equal to the source directory's basename (use a case/glob check, not a hard-coded timestamp), that the LAST line of stdout equals that archive path, and that `tar -tzf` lists the two files.\n2. Spaces in paths: source directory named `my src dir` and dest directory named `my dest dir`, both under $ROOT. Same assertions as test 1 plus that the archive can be listed and extracted.\n3. Trailing slash and nested relative path: run from $ROOT with source `a/b/c/` and assert NAME is `c`.\n4. KEEP default is 7: pre-create seven fake archives in dest named `NAME-20200101-000000.tar.gz` ... `NAME-20200107-000000.tar.gz` (plain empty files are fine, use `: > \"$f\"`), then run the backup with no KEEP argument. Assert the run succeeds and that exactly 7 archives remain and that the seven oldest of the pre-created ones are gone, i.e. the newest 6 pre-created plus the new one survive. Compare by name, not by content.\n5. Explicit KEEP: pre-create nine fake archives `NAME-20210101-000000.tar.gz` through `NAME-20210109-000000.tar.gz`, run with KEEP=3, assert exactly 3 remain and they are the three newest names (the new real archive plus the two newest fakes).\n6. Other files are left alone: in dest put `other-20200101-000000.tar.gz`, `NAMEX-20200101-000000.tar.gz`, `notes.txt` and a subdirectory `sub/`. Run with KEEP=1. Assert all of those still exist and only the older NAME-* archives were removed.\n7. Missing source: `sh backup.sh \"$ROOT/nope\" \"$ROOT/dest7\"` must exit nonzero, print something to stderr, and must NOT create $ROOT/dest7 (assert the directory does not exist) and create no archive anywhere.\n8. Bad KEEP: for each of `0`, `abc`, `-1`, `1.5`, ``, `seven` run `sh backup.sh \"$src\" \"$dest8\" \"$bad\"` and assert a nonzero exit and that $dest8 was not created and contains no archives. (Skip the empty-string case if it is awkward to pass; the others are required.)\n9. Wrong argument count: zero args and four args must both exit nonzero (specifically 2 is expected but accept any nonzero).\n10. No leftovers: after a successful run, assert that the dest directory contains only *.tar.gz files (no `.backup-*.tmp` or other stray files).\n11. Same-second collision: create a file in dest literally named `NAME-$(date +%Y%m%d-%H%M%S).tar.gz` and immediately run the backup; assert the run exits nonzero and that the pre-existing file is unchanged (compare its size/content marker before and after).\n\nImportant: never rely on two runs landing in different seconds. Where a second run is needed, pre-create fake archives with old timestamps instead of sleeping. Keep the file under about 200 lines.",
+     "difficulty": "normal"
+    },
+    {
+     "id": "t3",
+     "title": "README.md",
+     "files": [
+      "README.md"
+     ],
+     "depends_on": [
+      "t1"
+     ],
+     "instructions": "Write README.md for this project. Sections:\n- Title and one-paragraph description: a POSIX sh script that makes timestamped tar.gz backups of a directory and keeps only the newest N of them.\n- Requirements: any POSIX shell (tested with dash), tar, gzip, date. No dependencies to install.\n- Usage: `sh backup.sh SOURCE_DIR DEST_DIR [KEEP]`, with a table or list of the three arguments (KEEP optional, default 7, must be a whole number >= 1).\n- Example: `sh backup.sh /home/me/project /var/backups` then `sh backup.sh /home/me/project /var/backups 30`.\n- What it does: creates DEST_DIR if needed; writes DEST_DIR/NAME-YYYYmmdd-HHMMSS.tar.gz where NAME is the last component of SOURCE_DIR; the archive contains paths relative to the source directory; after a successful backup it deletes the oldest archives of that same source so at most KEEP remain; archives of other sources and unrelated files in DEST_DIR are never touched; the last line of stdout is the path of the new archive.\n- Safety: the archive is written to a temporary file in DEST_DIR and moved into place, so an interrupted run never leaves a half-written .tar.gz; a failed run changes nothing.\n- Errors and exit codes: 0 success; 1 for a missing source directory, an invalid KEEP, an unwritable destination, a tar failure, or an archive that already exists for the same second; 2 for a wrong number of arguments. All error messages go to stderr.\n- Tests: `sh test.sh` from the project root runs the whole test suite and exits nonzero on the first failing assertion set; it needs no network.\n- Files: backup.sh, test.sh, README.md.\nKeep it plain Markdown, under about 80 lines.",
+     "difficulty": "easy"
+    }
+   ],
+   "test_command": "sh test.sh"
+  },
+  "wrong": "",
+  "about": ""
+ }
+]

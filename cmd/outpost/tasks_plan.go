@@ -379,6 +379,7 @@ func (c *Controller) planTask(ctx context.Context, t *Task) {
 		c.failTask(t, fmt.Errorf("the planner did not produce a usable plan: %v. Try again, describe the task in smaller steps, or pick a bigger planner", lastErr))
 		return
 	}
+	c.checkPlan(ctx, t, plan)
 	shared := t.sharedNames(plan)
 	told = c.ownerToldFor(t, time.Now()) // with what they wrote while this was planned
 	ownerHold := told.holdText(t.repoDir(), plan)

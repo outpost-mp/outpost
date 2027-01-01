@@ -63,6 +63,7 @@ type settingsForm struct {
 	ChatClusterTools *bool          `json:"chat_cluster_tools"`
 	ChatSkills       *bool          `json:"chat_skills"`
 	ChatSearchWith   *string        `json:"chat_search_with"`
+	PlanCheck        *bool          `json:"plan_check"`
 	AgentMode        *bool          `json:"agent_mode"`
 	WebAllowPrivate  *bool          `json:"web_allow_private"`
 	ConnectorOAuth   *bool          `json:"connector_oauth"`
@@ -272,6 +273,7 @@ func (s *settingsChange) planningLocked() error {
 	if req.BestOfN != nil {
 		set.BestOfN = normBestOf(*req.BestOfN)
 	}
+	setTo(req.PlanCheck, &set.PlanCheck)
 	setOff(req.AgentMode, &set.AgentOff)
 	setTo(req.WebSearch, &set.WebSearch)
 	if req.Instructions != nil {
