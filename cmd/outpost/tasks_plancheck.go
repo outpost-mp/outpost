@@ -127,6 +127,9 @@ func planCheckText(p *Plan) string {
 		}
 		fmt.Fprintf(&b, "\n--- Instructions %s: %s (files: %s)\n%s\n", s.ID, s.Title, strings.Join(s.Files, ", "), s.Instructions)
 	}
+	if p.TestCommand != "" && b.Len() > 0 {
+		fmt.Fprintf(&b, "\nAfter the work, Outpost itself runs the tests with: %s\n", p.TestCommand)
+	}
 	return b.String()
 }
 

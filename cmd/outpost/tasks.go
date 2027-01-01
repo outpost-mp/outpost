@@ -182,6 +182,7 @@ type Task struct {
 	CIStopped      string   `json:"ci_stopped,omitempty"` // the commit whose failing checks are no longer being fixed (handleCIMore)
 	CIBack         *ciWatch `json:"ci_back,omitempty"`    // while a fix after failing checks has changed nothing yet: the watch to go back to (takeBackLocked)
 	GitRetry       string   `json:"git_retry,omitempty"`  // "push" or "pull": what did not reach the git server (projects_git_retry.go)
+	Pushing        bool     `json:"pushing,omitempty"`    // its commit is on the way to the git server; after a restart: it was cut off (endPushes)
 	// Merging by itself (projects_finish.go).
 	FinishOff       bool          `json:"finish_off,omitempty"`     // the person keeps this pull request
 	FinishStopped   string        `json:"finish_stopped,omitempty"` // the commit Outpost stopped at
@@ -321,6 +322,7 @@ type Task struct {
 	TreeGone   bool      `json:"tree_gone,omitempty"`
 
 	slot         chan struct{} // held while a run or a person changes the files of its own; made by taskSlot under mu
+	stopMerged   func()        // ends the tests before a second push (pushWithBase), nil while there are none; mu
 	holdsProject bool          // its run has the project's slot (execTask); mu
 	projectWaits int           // runs of it that wait for the project before the attached files go in (placeStart); mu
 	placeMu      sync.Mutex    // held while the attached files go into the project; taken with no other lock held
@@ -410,6 +412,7 @@ func (t *Task) retire() {
 	if t.cancel != nil {
 		t.cancel()
 	}
+	t.stopMergedTestsLocked()
 	t.mu.Unlock()
 	if t.dir != "" {
 		forgetUnsaved(t.dir)

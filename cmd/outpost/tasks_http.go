@@ -1031,7 +1031,12 @@ func (c *Controller) handleCancelTask(w http.ResponseWriter, r *http.Request) {
 	if active {
 		t.AutoResume = false // a task stopped while waiting to resume stays stopped
 	}
+	pushTests := t.stopMergedTestsLocked() && !active // active: a new request waits for them
 	t.mu.Unlock()
+	if pushTests {
+		writeJSON(w, 200, map[string]bool{"ok": true})
+		return
+	}
 	if !active {
 		writeJSON(w, 409, map[string]string{"error": "the task has already finished, so there is nothing to stop"})
 		return
@@ -1437,6 +1442,7 @@ func (c *Controller) startTask(t *Task, fn func(ctx context.Context, t *Task)) {
 	if t.cancel != nil {
 		t.cancel()
 	}
+	t.stopMergedTestsLocked() // this request's own push takes that work along
 	t.cancel = cancel
 	t.ProjectPaused = false
 	t.runStarted = time.Now()

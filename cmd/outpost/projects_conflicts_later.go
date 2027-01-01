@@ -47,7 +47,7 @@ func (c *Controller) clashSweep(ctx context.Context, now time.Time) {
 
 func (c *Controller) clashLook(ctx context.Context, t *Task, now time.Time, bases map[string]string) {
 	t.mu.Lock()
-	open := t.Status == "done" && !t.deleted && !t.TreeGone && t.GitBranch != "" && t.PR != "" && t.MergedSHA == "" && t.CIFixRun == 0 &&
+	open := t.Status == "done" && !t.deleted && !t.Pushing && !t.TreeGone && t.GitBranch != "" && t.PR != "" && t.MergedSHA == "" && t.CIFixRun == 0 &&
 		(t.Ended == nil || now.Sub(*t.Ended) < clashMaxAge)
 	base, owner, round, asked, stopped := t.GitBase, t.Owner, t.Round, t.ClashBase, t.CIStopped
 	t.mu.Unlock()
@@ -107,7 +107,7 @@ func (c *Controller) clashLook(ctx context.Context, t *Task, now time.Time, base
 	}
 	paid := t.cloudPlanner()
 	t.mu.Lock()
-	if t.Round != round || t.Status != "done" || t.CIFixRun != 0 || t.deleted {
+	if t.Round != round || t.Status != "done" || t.Pushing || t.CIFixRun != 0 || t.deleted {
 		t.mu.Unlock()
 		return
 	}

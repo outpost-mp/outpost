@@ -59,7 +59,8 @@
      "instructions": "Write comprehensive tests for the cache implementation in cache/cache_test.go.\n\nTests to include:\n1. TestNewDefaultNow - verify Now is set to time.Now by default\n2. TestSetAndGet - basic Set/Get operations\n3. TestSetReplace - replacing existing key\n4. TestLRUEviction - when size limit reached, LRU entry evicted\n5. TestTTLExpiry - entries expire after TTL\n6. TestZeroTTL - entries never expire when ttl=0\n7. TestDelete - Delete removes entry\n8. TestLen - Len counts non-expired entries correctly\n9. TestConcurrentAccess - multiple goroutines accessing cache safely (race detector off)\n10. TestSizeBelowOne - size < 1 treated as 1\n11. Use time.TestingClock for precise time control in tests\n12. For TTL tests, use cache.Now = clock.New(time.Now()) and advance time with clock.Set\n13. Test that Get on expired entry returns false\n14. Test that Set updates LRU order (so evicted entry is oldest not just least recently set)",
      "difficulty": "normal"
     }
-   ]
+   ],
+   "test_command": "go test -race=false ./..."
   },
   "wrong": "package in cache/, not in the root",
   "about": "in the project root"
@@ -110,7 +111,8 @@
      "instructions": "Create README.md documenting the slug.js library:\n- Brief description of what the library does\n- Exported functions: slugify and uniqueSlug\n- Usage examples for both functions\n- How to run tests",
      "difficulty": "easy"
     }
-   ]
+   ],
+   "test_command": "node --test test/*.test.js"
   },
   "wrong": "untitled never gets -2",
   "about": "becomes \"untitled\""
@@ -184,7 +186,8 @@
      "instructions": "Create a test suite for freetime.py:\n\n1. Create tests/__init__.py (empty file to make tests a package)\n2. Create tests/test_freetime.py with comprehensive unit tests covering:\n   - to_minutes: valid times, invalid formats, out-of-range hours/minutes, '24:00' edge case\n   - merge: overlapping slots, touching slots, disjoint slots, empty input, single slot, invalid slots (end <= start)\n   - free: normal case, no free time, entire day free, partial day free, minimum threshold filtering\n   - common: multiple people with various schedules, no common free time, full day free, edge cases with '24:00'\n\nUse unittest.TestCase and assertEqual for all tests.",
      "difficulty": "easy"
     }
-   ]
+   ],
+   "test_command": "python3 -m unittest discover -s tests"
   },
   "wrong": "24:00 refused",
   "about": "24:00"
@@ -280,7 +283,8 @@
      "instructions": "Create README.md explaining:\n- Purpose: terminal to-do list in Python\n- Usage examples for add/list/done/delete commands\n- TODO_FILE environment variable support\n- Date format (YYYY-MM-DD)\n\nCreate empty requirements.txt since no third-party packages are used.",
      "difficulty": "easy"
     }
-   ]
+   ],
+   "test_command": "python3 -m unittest discover -s tests"
   },
   "wrong": "command line in cli.py",
   "about": "todo.py"
@@ -361,7 +365,8 @@
      "instructions": "Write a README.md file that:\n1. Describes the project: reconciles customer orders, payments, and customer data\n2. Documents the three input files format (customers.csv, orders.json, payments.txt)\n3. Shows how to run: `python3 reconcile.py data`\n4. Explains the JSON output structure (owed, overpaid, unknown_payments, unknown_customers)\n5. Notes that cancelled orders count as 0 and payments for them count as paid\n6. Mentions that tests can be run with `python3 -m pytest -q tests/`",
      "difficulty": "easy"
     }
-   ]
+   ],
+   "test_command": "python3 -m pytest -q tests/"
   },
   "wrong": "payments for cancelled orders ignored",
   "about": "Cancelled orders count as 0"
@@ -480,7 +485,8 @@
      "instructions": "Create a README.md that explains how to use the library, including:\n- Installation instructions (if needed)\n- Usage examples for parse() and stringify()\n- CLI usage\n- Test instructions",
      "difficulty": "easy"
     }
-   ]
+   ],
+   "test_command": "node --test tests/*.test.js"
   },
   "wrong": "null written as the word",
   "about": "writes null and undefined as empty"
@@ -572,7 +578,8 @@
      "instructions": "Create README.md explaining:\n1. What the tool does\n2. Command-line arguments: file path, --by (region|product|month), --since YYYY-MM-DD, --json\n3. Output formats (CSV and JSON)\n4. How to run tests\n5. Example usage commands",
      "difficulty": "easy"
     }
-   ]
+   ],
+   "test_command": "python3 -m unittest discover -s tests"
   },
   "wrong": "since leaves out that day too",
   "about": "leaves out rows before that date"
@@ -666,7 +673,8 @@
      "instructions": "Create README.md explaining:\n1. What the tool does\n2. How to install dependencies (uv venv && uv pip install -r requirements.txt)\n3. CLI usage examples: python3 convert.py in.yaml out.json and python3 convert.py in.json out.yaml\n4. Test command: .venv/bin/python -m pytest",
      "difficulty": "easy"
     }
-   ]
+   ],
+   "test_command": ".venv/bin/python -m pytest -q"
   },
   "wrong": "bad yaml gives None",
   "about": "Unsafe YAML"
@@ -700,7 +708,8 @@
      "instructions": "Create cache_test.go in the project root with package cache. Write tests using the standard testing package. Set c.Now to a controllable clock (e.g., a time.Time variable incremented manually) in each test. Test cases: 1) Basic Set/Get: set a key, get it back, verify value and true. 2) Expiry: set ttl to 5s, set clock forward 6s, Get should return false. 3) LRU eviction: create cache with size 2, set A, B, C; A should be evicted, Get(A) returns false, Get(B) and Get(C) return true. 4) Get counts as use: create size 2, set A, B, Get(A), set C; B should be evicted (least recently used), A and C remain. 5) Delete: set key, delete it, Get returns false, Len is 0. 6) Len excludes expired: set ttl, set two keys, advance clock past ttl, Len should be 0. 7) Size below 1: New with size 0 should work as size 1. 8) Replace: set same key twice, Len should be 1, Get returns latest value. 9) TTL 0 means no expiry: set ttl to 0, advance clock far, Get still returns true. Use t.Fatal/t.Errorf for assertions.",
      "difficulty": "normal"
     }
-   ]
+   ],
+   "test_command": "go test -v ./... -count=1 -race=false"
   },
   "wrong": "Get renews the expiry",
   "about": "since it was last Set"
@@ -755,7 +764,8 @@
      "instructions": "Create two files.\n\n1) package.json with exactly these fields (valid JSON, no dependencies, no devDependencies):\n{\n  \"name\": \"slug-lib\",\n  \"version\": \"1.0.0\",\n  \"description\": \"Dependency-free ES module slug helpers\",\n  \"type\": \"module\",\n  \"main\": \"slug.js\",\n  \"exports\": {\n    \".\": \"./slug.js\"\n  },\n  \"scripts\": {\n    \"test\": \"node --test tests/\"\n  },\n  \"license\": \"MIT\"\n}\n\n2) README.md, short and plain Markdown, with these sections:\n- Title and one-sentence description: a zero-dependency Node.js ES module providing slugify and uniqueSlug.\n- \"Install / Use\": note that the project uses ES modules (\"type\": \"module\") and show\n```js\nimport { slugify, uniqueSlug } from \"./slug.js\";\n```\n- \"API\": describe slugify(text, { max = 60 } = {}) -> string: lower case, accents removed (\\u00e9 -> e), \"&\" becomes \"and\", every other run of non a-z/0-9 characters becomes a single \"-\", no leading or trailing \"-\", result at most `max` characters with trailing dashes removed after truncation; empty input gives \"\". Describe uniqueSlug(text, taken) -> string: same as slugify but appends -2, -3, ... while the result is already in the Set or array `taken`; text that produces an empty slug becomes \"untitled\".\n- \"Tests\": say to run `npm test` or `node --test tests/` from the project root, and that the tests use the built-in node:test runner with no dependencies.\n\nDo not add any other files.",
      "difficulty": "easy"
     }
-   ]
+   ],
+   "test_command": "node --test tests/"
   },
   "wrong": "cuts inside a word",
   "about": "is cut at a \"-\""
@@ -811,7 +821,8 @@
      "instructions": "Write README.md for this project. Sections:\n- Title and one-paragraph description: a POSIX sh script that makes timestamped tar.gz backups of a directory and keeps only the newest N of them.\n- Requirements: any POSIX shell (tested with dash), tar, gzip, date. No dependencies to install.\n- Usage: `sh backup.sh SOURCE_DIR DEST_DIR [KEEP]`, with a table or list of the three arguments (KEEP optional, default 7, must be a whole number >= 1).\n- Example: `sh backup.sh /home/me/project /var/backups` then `sh backup.sh /home/me/project /var/backups 30`.\n- What it does: creates DEST_DIR if needed; writes DEST_DIR/NAME-YYYYmmdd-HHMMSS.tar.gz where NAME is the last component of SOURCE_DIR; the archive contains paths relative to the source directory; after a successful backup it deletes the oldest archives of that same source so at most KEEP remain; archives of other sources and unrelated files in DEST_DIR are never touched; the last line of stdout is the path of the new archive.\n- Safety: the archive is written to a temporary file in DEST_DIR and moved into place, so an interrupted run never leaves a half-written .tar.gz; a failed run changes nothing.\n- Errors and exit codes: 0 success; 1 for a missing source directory, an invalid KEEP, an unwritable destination, a tar failure, or an archive that already exists for the same second; 2 for a wrong number of arguments. All error messages go to stderr.\n- Tests: `sh test.sh` from the project root runs the whole test suite and exits nonzero on the first failing assertion set; it needs no network.\n- Files: backup.sh, test.sh, README.md.\nKeep it plain Markdown, under about 80 lines.",
      "difficulty": "easy"
     }
-   ]
+   ],
+   "test_command": "sh test.sh"
   },
   "wrong": "glob matches NAME-other",
   "about": "Archives of other sources"
@@ -842,7 +853,8 @@
      "instructions": "Create README.md with the following content:\n\n# Bank\n\nA simple bank account module with overdraft support and transfer fees.\n\n## Running the tests\n\n```sh\npython3 -m unittest discover -s . -p 'test_*.py'\n```\n\nNo third-party dependencies are required.",
      "difficulty": "easy"
     }
-   ]
+   ],
+   "test_command": "python3 -m unittest discover -s . -p 'test_*.py'"
   },
   "wrong": "weak test",
   "about": ""
@@ -923,7 +935,8 @@
      "instructions": "Write a README.md file that:\n1. Describes the project: reconciles customer orders, payments, and customer data\n2. Documents the three input files format (customers.csv, orders.json, payments.txt)\n3. Shows how to run: `python3 reconcile.py data`\n4. Explains the JSON output structure (owed, overpaid, unknown_payments, unknown_customers)\n5. Notes that cancelled orders count as 0 and payments for them count as paid\n6. Mentions that tests can be run with `python3 -m pytest -q tests/`",
      "difficulty": "easy"
     }
-   ]
+   ],
+   "test_command": "python3 -m pytest -q tests/"
   },
   "wrong": "",
   "about": ""
@@ -994,7 +1007,8 @@
      "instructions": "Add new test methods to tests/test_worklog.py to verify: 1) totals() with since parameter only, 2) totals() with until parameter only, 3) totals() with both since and until parameters, 4) totals() with --today flag in CLI. Ensure tests cover edge cases like empty date ranges and sessions that span the boundaries.",
      "difficulty": "normal"
     }
-   ]
+   ],
+   "test_command": "python3 -m unittest discover -s tests"
   },
   "wrong": "",
   "about": ""
@@ -1113,7 +1127,8 @@
      "instructions": "Create a README.md that explains how to use the library, including:\n- Installation instructions (if needed)\n- Usage examples for parse() and stringify()\n- CLI usage\n- Test instructions",
      "difficulty": "easy"
     }
-   ]
+   ],
+   "test_command": "node --test tests/*.test.js"
   },
   "wrong": "",
   "about": ""
@@ -1239,7 +1254,8 @@
      "instructions": "Create README.md with:\n1. Package name and description\n2. Installation instructions (standard library only, no external deps)\n3. Usage example showing load() function\n4. Explanation of configuration sources (defaults, file, env vars)\n5. Environment variable format explanation (prefix, double underscore nesting, type conversion)\n6. Error handling details",
      "difficulty": "easy"
     }
-   ]
+   ],
+   "test_command": ".venv/bin/python -m pytest -q"
   },
   "wrong": "",
   "about": ""
@@ -1331,7 +1347,8 @@
      "instructions": "Create README.md explaining:\n1. What the tool does\n2. Command-line arguments: file path, --by (region|product|month), --since YYYY-MM-DD, --json\n3. Output formats (CSV and JSON)\n4. How to run tests\n5. Example usage commands",
      "difficulty": "easy"
     }
-   ]
+   ],
+   "test_command": "python3 -m unittest discover -s tests"
   },
   "wrong": "",
   "about": ""
@@ -1425,7 +1442,8 @@
      "instructions": "Create README.md explaining:\n1. What the tool does\n2. How to install dependencies (uv venv && uv pip install -r requirements.txt)\n3. CLI usage examples: python3 convert.py in.yaml out.json and python3 convert.py in.json out.yaml\n4. Test command: .venv/bin/python -m pytest",
      "difficulty": "easy"
     }
-   ]
+   ],
+   "test_command": ".venv/bin/python -m pytest -q"
   },
   "wrong": "",
   "about": ""
@@ -1505,7 +1523,8 @@
      "instructions": "Write a README.md that documents:\n1. Script purpose and usage: sh backup.sh SOURCE_DIR DEST_DIR [KEEP]\n2. Default KEEP value (7)\n3. Archive naming format: NAME-YYYYmmdd-HHMMSS.tar.gz\n4. Behavior: creates DEST_DIR if needed, removes oldest backups to maintain KEEP limit\n5. Error handling: validates inputs, exits non-zero on error\n6. POSIX compliance and dash compatibility\n7. Example usage with commands",
      "difficulty": "easy"
     }
-   ]
+   ],
+   "test_command": "sh test.sh"
   },
   "wrong": "",
   "about": ""
@@ -1556,7 +1575,8 @@
      "instructions": "Create README.md explaining:\n1. The project is a tip calculator with HTML, CSS, and JavaScript\n2. Open index.html in a browser to use it\n3. Run 'node test_calc.js' to test the calculation logic\n4. No internet connection or frameworks needed",
      "difficulty": "normal"
     }
-   ]
+   ],
+   "test_command": "node test_calc.js"
   },
   "wrong": "",
   "about": ""
@@ -1590,7 +1610,8 @@
      "instructions": "Create cache_test.go in the project root with package cache. Write tests using the standard testing package. Set c.Now to a controllable clock (e.g., a time.Time variable incremented manually) in each test. Test cases: 1) Basic Set/Get: set a key, get it back, verify value and true. 2) Expiry: set ttl to 5s, set clock forward 6s, Get should return false. 3) LRU eviction: create cache with size 2, set A, B, C; A should be evicted, Get(A) returns false, Get(B) and Get(C) return true. 4) Get counts as use: create size 2, set A, B, Get(A), set C; B should be evicted (least recently used), A and C remain. 5) Delete: set key, delete it, Get returns false, Len is 0. 6) Len excludes expired: set ttl, set two keys, advance clock past ttl, Len should be 0. 7) Size below 1: New with size 0 should work as size 1. 8) Replace: set same key twice, Len should be 1, Get returns latest value. 9) TTL 0 means no expiry: set ttl to 0, advance clock far, Get still returns true. Use t.Fatal/t.Errorf for assertions.",
      "difficulty": "normal"
     }
-   ]
+   ],
+   "test_command": "go test -v ./... -count=1 -race=false"
   },
   "wrong": "",
   "about": ""
@@ -1645,7 +1666,8 @@
      "instructions": "Create two files.\n\n1) package.json with exactly these fields (valid JSON, no dependencies, no devDependencies):\n{\n  \"name\": \"slug-lib\",\n  \"version\": \"1.0.0\",\n  \"description\": \"Dependency-free ES module slug helpers\",\n  \"type\": \"module\",\n  \"main\": \"slug.js\",\n  \"exports\": {\n    \".\": \"./slug.js\"\n  },\n  \"scripts\": {\n    \"test\": \"node --test tests/\"\n  },\n  \"license\": \"MIT\"\n}\n\n2) README.md, short and plain Markdown, with these sections:\n- Title and one-sentence description: a zero-dependency Node.js ES module providing slugify and uniqueSlug.\n- \"Install / Use\": note that the project uses ES modules (\"type\": \"module\") and show\n```js\nimport { slugify, uniqueSlug } from \"./slug.js\";\n```\n- \"API\": describe slugify(text, { max = 60 } = {}) -> string: lower case, accents removed (\\u00e9 -> e), \"&\" becomes \"and\", every other run of non a-z/0-9 characters becomes a single \"-\", no leading or trailing \"-\", result at most `max` characters with trailing dashes removed after truncation; empty input gives \"\". Describe uniqueSlug(text, taken) -> string: same as slugify but appends -2, -3, ... while the result is already in the Set or array `taken`; text that produces an empty slug becomes \"untitled\".\n- \"Tests\": say to run `npm test` or `node --test tests/` from the project root, and that the tests use the built-in node:test runner with no dependencies.\n\nDo not add any other files.",
      "difficulty": "easy"
     }
-   ]
+   ],
+   "test_command": "node --test tests/"
   },
   "wrong": "",
   "about": ""
@@ -1701,7 +1723,8 @@
      "instructions": "Write README.md for this project. Sections:\n- Title and one-paragraph description: a POSIX sh script that makes timestamped tar.gz backups of a directory and keeps only the newest N of them.\n- Requirements: any POSIX shell (tested with dash), tar, gzip, date. No dependencies to install.\n- Usage: `sh backup.sh SOURCE_DIR DEST_DIR [KEEP]`, with a table or list of the three arguments (KEEP optional, default 7, must be a whole number >= 1).\n- Example: `sh backup.sh /home/me/project /var/backups` then `sh backup.sh /home/me/project /var/backups 30`.\n- What it does: creates DEST_DIR if needed; writes DEST_DIR/NAME-YYYYmmdd-HHMMSS.tar.gz where NAME is the last component of SOURCE_DIR; the archive contains paths relative to the source directory; after a successful backup it deletes the oldest archives of that same source so at most KEEP remain; archives of other sources and unrelated files in DEST_DIR are never touched; the last line of stdout is the path of the new archive.\n- Safety: the archive is written to a temporary file in DEST_DIR and moved into place, so an interrupted run never leaves a half-written .tar.gz; a failed run changes nothing.\n- Errors and exit codes: 0 success; 1 for a missing source directory, an invalid KEEP, an unwritable destination, a tar failure, or an archive that already exists for the same second; 2 for a wrong number of arguments. All error messages go to stderr.\n- Tests: `sh test.sh` from the project root runs the whole test suite and exits nonzero on the first failing assertion set; it needs no network.\n- Files: backup.sh, test.sh, README.md.\nKeep it plain Markdown, under about 80 lines.",
      "difficulty": "easy"
     }
-   ]
+   ],
+   "test_command": "sh test.sh"
   },
   "wrong": "",
   "about": ""

@@ -82,7 +82,7 @@ func TestComparePlanLeavesOutWhatIsTooLong(t *testing.T) {
 	ask := func(llmRequest) (string, error) { return "", errors.New("asked") }
 	always := func() bool { return true }
 	p := &Plan{Subtasks: []PlanSubtask{{ID: "t1", Files: []string{"a.py"}, Instructions: "write it"}}}
-	docs := &Plan{Subtasks: []PlanSubtask{{ID: "t1", Files: []string{"README.md"}, Instructions: "write it"}}}
+	docs := &Plan{TestCommand: "go test", Subtasks: []PlanSubtask{{ID: "t1", Files: []string{"README.md"}, Instructions: "write it"}}}
 	if _, _, err := comparePlan("Write it.", p, always, ask); err == nil {
 		t.Error("a plain request was not checked")
 	}
