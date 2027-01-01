@@ -414,13 +414,12 @@ func bigMessageOnASlowLink(t *testing.T, limit time.Duration) (cut string) {
 	if err := r.n.send("job.result", JobResult{JobID: "big", Status: "succeeded", Output: json.RawMessage(`{"stdout_tail":"` + strings.Repeat("x", 6<<20) + `"}`)}); err != nil {
 		t.Fatal(err)
 	}
-	waitUntil(t, "the result", func() bool { return r.job("big") != "running" })
+	replaced := func() bool { r.n.connMu.Lock(); defer r.n.connMu.Unlock(); return r.n.conn != first }
+	// A cut ends the wait at once: sending the message again can take longer than the test waits.
+	waitUntil(t, "the result", func() bool { return replaced() || r.job("big") != "running" })
 	took := time.Since(start)
-	r.n.connMu.Lock()
-	same := r.n.conn == first
-	r.n.connMu.Unlock()
-	if !same {
-		return fmt.Sprintf("the connection was replaced before the message was through (result after %s, limit %s)", took, limit)
+	if replaced() {
+		return fmt.Sprintf("the connection was replaced before the message was through (after %s, limit %s)", took, limit)
 	}
 	if r.job("big") != "succeeded" {
 		t.Fatalf("the job is %s", r.job("big"))
