@@ -56,6 +56,7 @@ func endWorkAtCleanup(t *testing.T, c *Controller) {
 			for _, c := range *rigs {
 				endJobs(c) // the stand-in nodes are gone by now: nothing would answer them
 			}
+			endWatches() // one that lived on would read what the next test sets, like ciPoll
 			left = left[:0]
 			for id, stack := range goroutines() {
 				if !before[id] && runsOurCode(stack) {
@@ -86,6 +87,32 @@ func endJobs(c *Controller) {
 	}
 }
 
+// watchesWake is closed to end every wait of a watch on a task's checks or base branch.
+var (
+	watchesMu   sync.Mutex
+	watchesWake = make(chan struct{})
+)
+
+// sleepOrEndWatches is ciSleep in the tests.
+func sleepOrEndWatches(d time.Duration) {
+	watchesMu.Lock()
+	wake := watchesWake
+	watchesMu.Unlock()
+	select {
+	case <-time.After(d):
+	case <-wake:
+	}
+}
+
+// endWatches tells every watch to end: it does when what it watches is no longer noted in ciWatching.
+func endWatches() {
+	ciWatching.Range(func(id, _ any) bool { ciWatching.Delete(id); return true })
+	watchesMu.Lock()
+	defer watchesMu.Unlock()
+	close(watchesWake)
+	watchesWake = make(chan struct{})
+}
+
 // goroutines maps the number of each goroutine there is to its stack.
 func goroutines() map[string]string {
 	buf := make([]byte, 1<<20)
@@ -107,7 +134,7 @@ func goroutines() map[string]string {
 }
 
 // endlessLoops run for as long as their controller has something to watch and have no end a test could wait for.
-var endlessLoops = []string{".msgLoop(", ".watchCIFrom("}
+var endlessLoops = []string{".msgLoop("}
 
 // runsOurCode reports whether a function of the program is on the stack. A stand-in's function (a _test.go file) does
 // not count, and neither does "created by": a server or a connection runs until the test closes it.

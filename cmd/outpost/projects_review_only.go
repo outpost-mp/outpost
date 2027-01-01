@@ -3,7 +3,6 @@ package main
 import (
 	"net/http"
 	"strings"
-	"time"
 )
 
 // A review that a person asks for, without a merge: the same reading and the same fixes as before a merge by itself
@@ -55,7 +54,7 @@ func (c *Controller) waitToReview(t *Task, p *Project, sha string, round int) (w
 			return waited
 		}
 		waited = true
-		time.Sleep(ciPoll)
+		ciSleep(ciPoll)
 	}
 	return waited
 }
