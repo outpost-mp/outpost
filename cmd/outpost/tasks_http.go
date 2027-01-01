@@ -406,12 +406,12 @@ func (t *Task) makeDirs() error {
 }
 
 // isCloudPlanner reports whether a planner is billed per call (and so has a cap).
-// autoPlanner picks the planner for "Auto": the ready node with the biggest
-// loaded model (the same order workers use), so the choice is stored on the
-// task as a concrete node.
+// autoPlanner picks the planner for "Auto": the ready node whose loaded model
+// plans best (planner_rank.go), so the choice is stored on the task as a
+// concrete node.
 func (c *Controller) autoPlanner() (string, error) {
 	if w := c.autoNodes(); len(w) > 0 {
-		return "node:" + c.calmest(w), nil
+		return "node:" + c.calmest(c.bestPlannersFirst(w)), nil
 	}
 	if err := c.onlyByHand(nil); err != nil {
 		return "", err
@@ -419,7 +419,7 @@ func (c *Controller) autoPlanner() (string, error) {
 	return "", errors.New("Auto found no node with a model ready; load a model on a node or pick another planner")
 }
 
-// calmest is the first of w (strongest first), or a node that has the same model loaded and less to do: a task keeps
+// calmest is the first of w (best first), or a node that has the same model loaded and less to do: a task keeps
 // its planner, so without this every task planned on the same node, one after the other, however many could do it.
 func (c *Controller) calmest(w []string) string {
 	c.mu.Lock()
