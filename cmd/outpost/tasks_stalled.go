@@ -21,6 +21,7 @@ import (
 const (
 	taskStallAfter = 15 * time.Minute
 	taskStallTick  = time.Minute
+	testStallGrace = time.Minute // a run stopped at its limit needs a moment to end and report
 )
 
 // testWaits are the test runs under way, each with the time it is allowed to
@@ -52,7 +53,7 @@ func (t *Task) testUnderWay(limit time.Duration) (done func()) {
 	if t.quietRuns.until == nil {
 		t.quietRuns.until = map[int]time.Time{}
 	}
-	t.quietRuns.until[id] = time.Now().Add(limit)
+	t.quietRuns.until[id] = time.Now().Add(limit + testStallGrace)
 	t.mu.Unlock()
 	return func() {
 		t.mu.Lock()

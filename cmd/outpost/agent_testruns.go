@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"path"
 	"regexp"
 	"slices"
@@ -8,28 +9,39 @@ import (
 	"time"
 )
 
-// agentTestRuns times the test limit is what an agent's test commands may take in all
-// outside its working time, so it cannot run long tests without end.
+// agentTestRuns times its limit for one test command is what an agent's test commands may take in all outside its
+// working time, so it cannot run long tests without end.
 const agentTestRuns = 3
 
-func (t *Task) agentTestBudget() time.Duration {
-	return agentTestRuns * t.testLimit()
-}
+// agentTestLimit is how long one test command of an agent may take: as long as the project's tests, and never less than
+// any other command gets.
+func (t *Task) agentTestLimit() time.Duration { return max(t.testLimit(), agentRunLimit) }
 
-// commandLimit is how long the agent's next command may run. apart says that its time
-// is not working time.
-func (a *agentRun) commandLimit(isTest bool) (limit time.Duration, apart bool) {
+func (t *Task) agentTestBudget() time.Duration { return agentTestRuns * t.agentTestLimit() }
+
+// commandLimit is how long the agent's next command may run. apart says that its time is not working time. Where ctx ends
+// at a set time (the tries after the first have one hour together), a test command leaves room for the rest of the agent's
+// work and for the test run that judges it.
+func (a *agentRun) commandLimit(ctx context.Context, isTest bool) (limit time.Duration, apart bool) {
+	working := a.limit - a.active
 	if isTest {
-		full := a.t.testLimit()
-		if left := a.t.agentTestBudget() - a.testTime; left >= min(full, agentRunLimit) {
-			return min(full, left), true
+		limit = min(a.t.agentTestLimit(), a.t.agentTestBudget()-a.testTime)
+		if end, ok := ctx.Deadline(); ok {
+			limit = min(limit, time.Until(end)-working-a.t.testLimit())
+		}
+		if limit >= agentRunLimit {
+			return limit, true
 		}
 	}
-	return max(min(agentRunLimit, a.limit-a.active), 10*time.Second), false
+	return max(min(agentRunLimit, working), 10*time.Second), false
 }
 
+// runLimitsNote tells an agent how long its commands may take.
 func (t *Task) runLimitsNote() string {
-	return "A command of yours is stopped after " + countOf(int(agentRunLimit/time.Minute), "minute") + ". One that runs the project's tests, all of them or some, may take up to " + countOf(int(t.testLimit()/time.Minute), "minute") + ", and its time does not count towards your time limit. Your test commands have " + countOf(int(t.agentTestBudget()/time.Minute), "minute") + " in all; after that they are stopped after " + countOf(int(agentRunLimit/time.Minute), "minute") + " like any other command, and their time counts.\n"
+	mins := func(d time.Duration) string { return countOf(int(d/time.Minute), "minute") }
+	other := mins(agentRunLimit)
+	return "A command of yours is stopped after " + other + ". One that runs the project's tests, all of them or some, may take up to " + mins(t.agentTestLimit()) +
+		", and its time does not count towards your time limit. Your test commands have " + mins(t.agentTestBudget()) + " in all; after that they are stopped after " + other + " like any other command, and their time counts.\n"
 }
 
 // testCommandFor is the command that tests the plan's work, without the format check: the project's own, else the
@@ -53,246 +65,233 @@ func (c *Controller) agentTestCommand(t *Task) string {
 	return c.testCommandFor(t, plan)
 }
 
-// testArgRe matches an argument that tells a script to test.
-var testArgRe = regexp.MustCompile(`(?i)^(tests?|check)([:_-].*)?$`)
+// ---------- which commands run tests ----------
 
-// hasTestArg says whether an argument of the segment, other than the script itself, tells it to test.
-func hasTestArg(segment string) bool {
-	words, target := segmentWords(segment), getSegmentTarget(segment)
-	return len(words) > 1 && slices.ContainsFunc(words[1:], func(w string) bool { return w != target && testArgRe.MatchString(w) })
+var (
+	// testScriptRe finds "test" as a word of its own in the name of a script, a make target or an npm script, so not in
+	// "latest" or "contest".
+	testScriptRe = regexp.MustCompile(`(?i)(^|[_.:-])tests?($|[_.:-])`)
+	// testArgRe matches an argument that tells a script to test.
+	testArgRe = regexp.MustCompile(`(?i)^(tests?|check)([:_-].*)?$`)
+	// gradleTestRe matches the Gradle tasks that test, as in ":app:testDebugUnitTest".
+	gradleTestRe = regexp.MustCompile(`(^|:)(test([A-Z]\w*)?|check|\w+Test)$`)
+	// checkScriptRe matches a script that checks something: a test when the test command runs it.
+	checkScriptRe = regexp.MustCompile(`(?i)(^|[_.-])check($|[_.-])`)
+	redirectRe    = regexp.MustCompile(`^[0-9]*>|^<`)
+	digitsRe      = regexp.MustCompile(`^[0-9]+$`)
+)
+
+// testPrograms do nothing but run tests.
+var testPrograms = progSet("pytest py.test nosetests nose2 tox nox stestr behave jest vitest mocha ava jasmine ctest rspec cucumber phpunit pest gotestsum bats prove busted")
+
+// testCommands are the programs that run tests when their first argument that is no option is one of these words.
+var testCommands = map[string]map[string]bool{
+	"go": progSet("test"), "dotnet": progSet("test vstest"), "deno": progSet("test"), "cargo": progSet("test t nextest"),
+	"swift": progSet("test"), "mix": progSet("test"), "bazel": progSet("test"), "bazelisk": progSet("test"), "flutter": progSet("test"),
+	"dart": progSet("test"), "stack": progSet("test"), "cabal": progSet("test"), "meson": progSet("test"), "hatch": progSet("test"),
+	"composer": progSet("test"), "rails": progSet("test spec"), "playwright": progSet("test"), "cypress": progSet("run"), "ng": progSet("test"),
+	"karma": progSet("start run"), "crystal": progSet("spec"), "gleam": progSet("test"),
 }
 
-// isTestSegment says whether a part of the test command is itself a test, not a step before it such as a build.
-func isTestSegment(segment string) bool {
-	target := getSegmentTarget(segment)
-	return isTestRunner(segment) || hasTestArg(segment) ||
-		target != "" && (isTestFilePath(target) || testScriptRe.MatchString(path.Base(target)))
+// testTargets are the programs that run tests when any of their arguments is one of these words: their targets come in any
+// number and order.
+var testTargets = map[string]map[string]bool{
+	"make": progSet("check"), "gmake": progSet("check"), "just": progSet("check"), "task": nil, "ninja": progSet("check"), "cmake": progSet("check"),
+	"rake": progSet("spec"), "mvn": progSet("verify integration-test"), "mvnw": progSet("verify integration-test"), "sbt": progSet("testOnly testQuick"),
+	"lein": nil, "zig": nil, "nx": nil, "turbo": nil, "lerna": nil,
 }
 
-// testScriptRe matches the file name of a script that runs tests or checks.
-var testScriptRe = regexp.MustCompile(`(?i)(^|[_.-])(tests?|check)($|[_.-])`)
+var (
+	scriptRunners = progSet("sh bash zsh dash python python3 py node ruby perl php pwsh powershell")
+	npmPrograms   = progSet("npm yarn pnpm bun")
+	// wrappers start the program named after them.
+	wrappers = progSet("env time nice nohup stdbuf xvfb-run timeout sudo exec command uv poetry bundle pipenv pdm coverage npx bunx pnpx")
+	// shellWordsBefore stand before a command of a shell script.
+	shellWordsBefore = progSet("if then elif else while until do ! &")
+	// shortPrograms end at once: one that is also a part of the test command does not make a command a test.
+	shortPrograms = progSet("cd pushd popd export set unset source . mkdir rm cp mv ln touch chmod echo printf true false : sleep ls cat head tail grep find test [")
+	// optionsWithValue are followed by a word that is not what the program is to do.
+	optionsWithValue = progSet("-C --prefix --dir --cwd -w --workspace -F --filter --project --manifest-path -s --signal -k --kill-after -u --unset --with --group --extra --package")
+)
 
-// commandRunsTests says whether command runs the project's tests, all of them or some.
+func progSet(s string) map[string]bool {
+	set := map[string]bool{}
+	for _, w := range strings.Fields(s) {
+		set[w] = true
+	}
+	return set
+}
+
+// commandRunsTests says whether command runs the project's tests, all of them or some: the test command or a part of it
+// that tests, a program known to run tests, or a script, make target or npm script with "test" in its name. What it takes
+// for a test may run for the project's whole test time, so a name alone must say it clearly.
 func commandRunsTests(command, testCmd string) bool {
 	if testCmd == "" {
 		return false
 	}
-	run := testRunSegments(command)
-	own := testRunSegments(testCmd)
-
-	// The whole test command, as it is.
+	run, own := commandSteps(command), commandSteps(testCmd)
+	same := func(a, b []string) bool { return slices.Equal(a, b) }
 	for i := 0; len(own) > 0 && i+len(own) <= len(run); i++ {
-		if slices.Equal(run[i:i+len(own)], own) {
-			return true
+		if slices.EqualFunc(run[i:i+len(own)], own, same) {
+			return true // the whole test command as it is
 		}
 	}
-
-	// The parts of it that test; all of them where none can be told apart.
-	tests := slices.DeleteFunc(slices.Clone(own), func(s string) bool { return !isTestSegment(s) })
+	// The parts of it that test; where none can be told apart, all that can take long.
+	tests := slices.DeleteFunc(slices.Clone(own), func(s []string) bool {
+		return !isTestStep(s) && !hasTestArg(s) && !checkScriptRe.MatchString(path.Base(stepTarget(s)))
+	})
 	if len(tests) == 0 {
-		tests = own
+		tests = slices.DeleteFunc(slices.Clone(own), func(s []string) bool { return shortPrograms[programName(s[0])] })
 	}
-
-	for _, segment := range run {
-		if isTestRunner(segment) {
-			return true
-		}
-		target := getSegmentTarget(segment)
-		if target == "" {
-			continue
-		}
-		// A script the test command runs too, or one named as a test.
-		// "manage.py test" does not make "manage.py runserver" a test.
-		if slices.ContainsFunc(tests, func(s string) bool {
-			return getSegmentTarget(s) == target && (!hasTestArg(s) || hasTestArg(segment))
-		}) ||
-			isTestFilePath(target) || testNameRe.MatchString(target) || testScriptRe.MatchString(path.Base(target)) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(run, func(step []string) bool {
+		return isTestStep(step) || slices.ContainsFunc(tests, func(t []string) bool {
+			// "manage.py test" does not make "manage.py runserver" a test.
+			target := stepTarget(t)
+			return slices.Equal(t, step) || target != "" && target == stepTarget(step) && (!hasTestArg(t) || hasTestArg(step))
+		})
+	})
 }
 
-// testRunSegments are the commands of a command line without their prefixes; what
-// sh -c is given is taken apart too.
-func testRunSegments(cmd string) []string {
-	var out []string
-	for _, segment := range shellSegments(cmd) {
-		words := segmentWords(segment)
-		if len(words) >= 3 && (words[0] == "sh" || words[0] == "bash") && words[1] == "-c" {
-			out = append(out, testRunSegments(words[2])...)
-			continue
-		}
-		out = append(out, stripPrefixes(segment))
-	}
-	return out
-}
-
-// shellSegments splits a shell command into segments at &&, ||, ;, | and newline,
-// but not inside '...' or "...".
-func shellSegments(cmd string) []string {
-	var segments []string
-	var current strings.Builder
-
-	inSingleQuote := false
-	inDoubleQuote := false
-
-	for _, r := range cmd {
-		switch {
-		case !inSingleQuote && !inDoubleQuote && (r == '&' || r == '|' || r == ';' || r == '\n'):
-			if current.Len() > 0 {
-				segments = append(segments, strings.TrimSpace(current.String()))
-				current.Reset()
+// commandSteps are the commands of a command line, each as its words without quotes, redirections and what stands before
+// the program. What "sh -c" is given is taken apart too (commandWords).
+func commandSteps(cmd string) (steps [][]string) {
+	for _, words := range commandWords(cmd) {
+		var step []string
+		for i := 0; i < len(words); i++ {
+			if at := redirectRe.FindString(words[i]); at != "" {
+				if at == words[i] { // the file is the next word
+					i++
+				}
+				continue
 			}
-		case r == '\'' && !inDoubleQuote:
-			inSingleQuote = !inSingleQuote
-			current.WriteRune(r)
-		case r == '"' && !inSingleQuote:
-			inDoubleQuote = !inDoubleQuote
-			current.WriteRune(r)
-		default:
-			current.WriteRune(r)
+			step = append(step, strings.Trim(words[i], `"'`))
+		}
+		if step = withoutWrappers(step); len(step) > 0 && !(len(step) == 1 && digitsRe.MatchString(step[0])) { // the 1 of "2>&1"
+			steps = append(steps, step)
 		}
 	}
-
-	if current.Len() > 0 {
-		segments = append(segments, strings.TrimSpace(current.String()))
-	}
-
-	return segments
+	return steps
 }
 
-// segmentWords splits a command segment into words, respecting and removing quotes.
-func segmentWords(segment string) []string {
-	var words []string
-	var current strings.Builder
-
-	inSingleQuote := false
-	inDoubleQuote := false
-
-	for _, r := range segment {
+// withoutWrappers drops what stands before the program of a step: variables, words of the shell, and programs that only
+// start another one, with their options.
+func withoutWrappers(words []string) []string {
+	for len(words) > 0 {
 		switch {
-		case !inSingleQuote && !inDoubleQuote && (r == ' ' || r == '\t'):
-			if current.Len() > 0 {
-				words = append(words, current.String())
-				current.Reset()
+		case envAssign.MatchString(words[0]), shellWordsBefore[words[0]]:
+			words = words[1:]
+		case wrappers[programName(words[0])]:
+			words = words[1:]
+			for len(words) > 0 && (strings.HasPrefix(words[0], "-") || envAssign.MatchString(words[0]) || words[0] == "run" || words[0] == "exec" || words[0] != "" && words[0][0] >= '0' && words[0][0] <= '9') {
+				if optionsWithValue[words[0]] && len(words) > 1 {
+					words = words[1:]
+				}
+				words = words[1:]
 			}
-		case r == '\'' && !inDoubleQuote:
-			inSingleQuote = !inSingleQuote
-		case r == '"' && !inSingleQuote:
-			inDoubleQuote = !inDoubleQuote
 		default:
-			current.WriteRune(r)
+			return words
 		}
 	}
-
-	if current.Len() > 0 {
-		words = append(words, current.String())
-	}
-
-	return words
+	return nil
 }
 
-// isTestRunner returns true if the command segment is a known test runner.
-func isTestRunner(segment string) bool {
-	words := segmentWords(segment)
-	if len(words) == 0 {
+// programName is the name of a program without its folder and a Windows ending.
+func programName(word string) string {
+	name := strings.ToLower(path.Base(strings.ReplaceAll(word, `\`, "/")))
+	for _, end := range []string{".exe", ".cmd", ".bat"} {
+		name = strings.TrimSuffix(name, end)
+	}
+	return name
+}
+
+// plainArgs are the arguments that are no options, nor the value of one.
+func plainArgs(args []string) (plain []string) {
+	for i := 0; i < len(args); i++ {
+		switch {
+		case optionsWithValue[args[i]]:
+			i++
+		case args[i] != "" && !strings.HasPrefix(args[i], "-") && !strings.HasPrefix(args[i], "+"): // cargo +nightly
+			plain = append(plain, args[i])
+		}
+	}
+	return plain
+}
+
+// isTestStep says whether one command runs tests, by its program or the name of what it runs.
+func isTestStep(step []string) bool {
+	name, args := programName(step[0]), step[1:]
+	plain := plainArgs(args)
+	first := ""
+	if len(plain) > 0 {
+		first = plain[0]
+	}
+	words, hasTargets := testTargets[name]
+	switch {
+	case testPrograms[name]:
+		return true
+	case testCommands[name] != nil:
+		return testCommands[name][first]
+	case hasTargets:
+		return slices.ContainsFunc(plain, func(a string) bool { return words[a] || testScriptRe.MatchString(a) && !strings.Contains(a, "=") })
+	case name == "gradle" || name == "gradlew":
+		return slices.Contains(args, "--tests") || slices.ContainsFunc(plain, gradleTestRe.MatchString)
+	case npmPrograms[name]:
+		if first == "workspace" && len(plain) > 2 {
+			plain = plain[2:]
+		}
+		if len(plain) > 1 && (plain[0] == "run" || plain[0] == "run-script" || plain[0] == "exec") {
+			plain = plain[1:]
+		}
+		return len(plain) > 0 && (plain[0] == "t" || testScriptRe.MatchString(plain[0]) || testPrograms[plain[0]] ||
+			plain[0] == "playwright" && slices.Contains(plain, "test"))
+	case name == "node" && slices.Contains(args, "--test"):
+		return true
+	case scriptRunners[name]:
+		if i := slices.Index(args, "-m"); i >= 0 && i+1 < len(args) {
+			return args[i+1] == "unittest" || testPrograms[args[i+1]] || args[i+1] == "coverage" && slices.ContainsFunc(args[i+2:], func(a string) bool { return a == "unittest" || testPrograms[a] }) || testScriptRe.MatchString(args[i+1])
+		}
+	}
+	target := stepTarget(step)
+	if target == "" {
 		return false
 	}
-	args := words[1:]
-	has := func(names ...string) bool {
-		return slices.ContainsFunc(args, func(a string) bool { return slices.Contains(names, a) })
-	}
-
-	switch path.Base(words[0]) {
-	case "pytest", "py.test", "jest", "vitest", "mocha", "ctest", "rspec", "phpunit":
+	if isTestFilePath(target) || testScriptRe.MatchString(path.Base(target)) {
 		return true
-	case "go", "dotnet", "deno", "bun":
-		return has("test")
-	case "cargo":
-		return has("test", "nextest")
-	case "make", "just":
-		return has("test", "tests", "check")
-	case "mvn":
-		return has("test", "verify")
-	case "gradle", "gradlew":
-		return has("test", "check")
-	case "node":
-		return has("--test")
-	case "python", "python3":
-		for i := 0; i+1 < len(args); i++ {
-			if args[i] == "-m" && (args[i+1] == "pytest" || args[i+1] == "unittest") {
-				return true
-			}
-		}
-	case "npm", "yarn", "pnpm":
-		if has("test", "t") {
-			return true
-		}
-		for i := 0; i+1 < len(args); i++ {
-			if args[i] == "run" && strings.Contains(args[i+1], "test") {
-				return true
-			}
-		}
 	}
-
-	return false
+	// "check" alone says little (check-links.sh), in a folder of tests it does.
+	if dir := "/" + path.Dir(target) + "/"; strings.Contains(path.Base(target), "check") && (strings.Contains(dir, "/testing/") || strings.Contains(dir, "/tests/") || strings.Contains(dir, "/test/")) {
+		return true
+	}
+	// "manage.py test", "run_all.sh test"
+	at := slices.IndexFunc(step, func(w string) bool { return cleanTarget(w) == target })
+	return at >= 0 && at+1 < len(step) && (step[at+1] == "test" || step[at+1] == "tests")
 }
 
-// getSegmentTarget returns the script or make target a command segment runs, or "".
-func getSegmentTarget(segment string) string {
-	words := segmentWords(segment)
-	if len(words) == 0 {
-		return ""
-	}
+// hasTestArg says whether an argument behind what a step runs tells it to test.
+func hasTestArg(step []string) bool {
+	target := stepTarget(step)
+	return slices.ContainsFunc(step[1:], func(w string) bool { return cleanTarget(w) != target && testArgRe.MatchString(w) })
+}
 
-	switch path.Base(words[0]) {
-	case "sh", "bash", "zsh", "python", "python3", "node", "ruby", "perl", "pwsh":
-		// the first argument that is not an option and looks like a file
-		for _, arg := range words[1:] {
-			if !strings.HasPrefix(arg, "-") && strings.ContainsAny(arg, "/.") {
-				return path.Clean(arg)
-			}
-		}
-		return ""
-	case "make", "just":
-		for _, arg := range words[1:] {
-			if !strings.HasPrefix(arg, "-") && arg != "" {
-				return arg
-			}
-		}
-	case "npm", "yarn", "pnpm":
-		for i := 1; i+1 < len(words); i++ {
-			if words[i] == "run" {
-				return words[i+1]
-			}
-		}
-	}
+func cleanTarget(w string) string { return path.Clean(strings.ReplaceAll(w, `\`, "/")) }
 
-	if strings.Contains(words[0], "/") {
-		return path.Clean(words[0])
+// stepTarget is the script a step runs, or the make target or npm script behind the name of its program. "" when it is
+// neither.
+func stepTarget(step []string) string {
+	name, plain := programName(step[0]), plainArgs(step[1:])
+	_, hasTargets := testTargets[name]
+	switch {
+	case scriptRunners[name]:
+		if len(plain) > 0 && !slices.Contains(step, "-m") && !slices.Contains(step, "-c") && !slices.Contains(step, "-e") {
+			return cleanTarget(plain[0])
+		}
+	case hasTargets && len(plain) > 0:
+		return name + " " + plain[0]
+	case npmPrograms[name] && len(plain) > 1 && plain[0] == "run":
+		return name + " " + plain[1]
+	case hasTargets || npmPrograms[name] || testCommands[name] != nil || name == "gradle" || name == "gradlew":
+	case strings.ContainsAny(step[0], `/\`):
+		return cleanTarget(step[0])
 	}
 	return ""
-}
-
-// stripPrefixes removes common prefixes from a command segment.
-func stripPrefixes(segment string) string {
-	words := segmentWords(segment)
-
-	// Leading '(' and '{', and environment variable assignments
-	for len(words) > 0 && (words[0] == "(" || words[0] == "{" || strings.Contains(words[0], "=")) {
-		words = words[1:]
-	}
-
-	// Common wrappers, with their options, time limits and "run" or "exec"
-	wrappers := []string{"env", "time", "nice", "nohup", "stdbuf", "xvfb-run", "timeout", "uv", "poetry", "bundle", "npx"}
-	for len(words) > 0 && slices.Contains(wrappers, words[0]) {
-		words = words[1:]
-		for len(words) > 0 && (words[0] == "run" || words[0] == "exec" || strings.Contains(words[0], "=") ||
-			strings.HasPrefix(words[0], "-") || strings.IndexAny(words[0], "0123456789") == 0) {
-			words = words[1:]
-		}
-	}
-
-	return strings.Join(words, " ")
 }

@@ -31,7 +31,10 @@ func TestStalledTestRunWaitsForItsLimit(t *testing.T) {
 	if n := c.checkStalled(now.Add(20 * time.Minute)); n != 0 || tk.Stalled {
 		t.Fatalf("a test run within its 30 minute limit was marked stalled: marked=%d stalled=%v", n, tk.Stalled)
 	}
-	if n := c.checkStalled(now.Add(31 * time.Minute)); n != 1 || !tk.Stalled {
+	if n := c.checkStalled(now.Add(30*time.Minute + testStallGrace/2)); n != 0 {
+		t.Fatal("a run that ended at its limit and is about to report was marked stalled")
+	}
+	if n := c.checkStalled(now.Add(32 * time.Minute)); n != 1 || !tk.Stalled {
 		t.Fatalf("a test run past its 30 minute limit was not marked stalled: marked=%d stalled=%v", n, tk.Stalled)
 	}
 }

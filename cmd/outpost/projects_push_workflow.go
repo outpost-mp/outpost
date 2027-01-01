@@ -122,9 +122,7 @@ func (c *Controller) testMergedTree(ctx context.Context, t *Task, dir string) (m
 	}
 	node := c.leastBusyFrom(capable, 0)
 	t.logf("info", "Running tests on %s: %s", c.nodeLabel(node), cmd)
-	done := t.testUnderWay(t.testLimit())
 	out, res, err := c.runExecJobFiles(ctx, node, c.setupArgv(node, c.ownSetupCommand(t, plan) != "", c.setupCommand(t, plan), testCmd), inputs, srcs, nil, t.Title+" · tests", t.testLimit())
-	done()
 	if err != nil && ctx.Err() == nil && isNodeProblem(err) {
 		t.logf("warn", "%s stopped running the tests (%v); trying again.", c.nodeLabel(node), err)
 		c.coolDown(node, 15*time.Second)
@@ -137,9 +135,7 @@ func (c *Controller) testMergedTree(ctx context.Context, t *Task, dir string) (m
 		}
 		if len(capable) > 0 && ctx.Err() == nil {
 			node = c.leastBusyFrom(capable, 1)
-			done = t.testUnderWay(t.testLimit())
 			out, res, err = c.runExecJobFiles(ctx, node, c.setupArgv(node, c.ownSetupCommand(t, plan) != "", c.setupCommand(t, plan), testCmd), inputs, srcs, nil, t.Title+" · tests", t.testLimit())
-			done()
 		}
 	}
 	if err != nil && res != nil && res.Status == "timed_out" {

@@ -25,6 +25,45 @@ func TestCommandRunsTests(t *testing.T) {
 		{"grep -r \"go test\" .", "sh testing/node_check.sh", false},
 		{"echo 'sh testing/node_check.sh'", "sh testing/node_check.sh", false},
 		{"pip install pytest", "sh testing/node_check.sh", false},
+
+		// what an agent writes around it
+		{"cd web && (FOO=1 npm test -- --watch=false) 2>&1 | tail -50", "make ci", true},
+		{"timeout -s KILL 600 bash -lc 'cd x; go test ./...'", "make ci", true},
+		{"uv run --with pytest-xdist pytest -n 4", "make ci", true},
+		{".venv\\Scripts\\python.exe -m pytest", "make ci", true},
+		{"for i in 1 2 3; do go test -run TestX .; done", "make ci", true},
+		{"if ! go test ./...; then echo bad; fi", "make ci", true},
+		{"cat > a.sh <<'EOF'\ngo test ./...\nEOF", "make ci", false},
+		// other tools
+		{"tox -e py312", "make ci", true},
+		{"mix test", "make ci", true},
+		{"npx playwright test login", "make ci", true},
+		{"pnpm vitest run", "make ci", true},
+		{"yarn workspace web test:unit", "make ci", true},
+		{"./gradlew :app:testDebugUnitTest", "make ci", true},
+		{"make -j4 test-unit V=1", "make ci", true},
+		{"cargo +nightly test", "make ci", true},
+		{"python3 manage.py test shop", "make ci", true},
+		{"bash tests/run.sh", "make ci", false}, // neither its name nor the test command says it
+		// names that only look like it
+		{"npm run latest", "make ci", false},
+		{"sh scripts/check-links.sh", "make ci", false},
+		{"sh scripts/latest.sh", "make ci", false},
+		{"go build -o test ./...", "make ci", false},
+		{"npm install jest", "make ci", false},
+		{"cargo check", "make ci", false},
+		{"mkdir test && cd test", "make ci", false},
+		// parts of the test command
+		{"make ci", "make ci", true},
+		{"make serve", "make ci", false},
+		{"sh scripts/check-links.sh docs", "sh scripts/check-links.sh && go test ./...", true},
+		{"./mvnw spring-boot:run", "./mvnw verify", false},
+		{"./gradlew run", "./gradlew build", false},
+		{"./gradlew build", "./gradlew build", true},
+		{"python manage.py runserver", "python manage.py test", false},
+		{"cd web && node server.js", "cd web && npm run ci", false},
+		{"sh build.sh", "sh build.sh && go test ./...", false},
+		{"docker compose run tests", "docker compose run tests && docker compose down", true},
 	}
 
 	for _, tt := range tests {
@@ -43,12 +82,12 @@ func TestAgentCommandLimit(t *testing.T) {
 	a.testTime = 0
 
 	// Test with TestMinutes 30
-	limit, apart := a.commandLimit(true)
+	limit, apart := a.commandLimit(context.Background(), true)
 	if limit != 30*time.Minute || !apart {
 		t.Errorf("commandLimit(true) with TestMinutes=30: got %v, %v, want 30m, true", limit, apart)
 	}
 
-	limit, apart = a.commandLimit(false)
+	limit, apart = a.commandLimit(context.Background(), false)
 	if limit != agentRunLimit || apart {
 		t.Errorf("commandLimit(false) with TestMinutes=30: got %v, %v, want 5m, false", limit, apart)
 	}
@@ -57,21 +96,21 @@ func TestAgentCommandLimit(t *testing.T) {
 	tk.TestMinutes = 0
 	a.testTime = 0
 
-	limit, apart = a.commandLimit(true)
+	limit, apart = a.commandLimit(context.Background(), true)
 	if limit != testTimeout || !apart {
 		t.Errorf("commandLimit(true) with TestMinutes=0: got %v, %v, want 10m, true", limit, apart)
 	}
 
 	// Test with existing testTime
 	a.testTime = tk.agentTestBudget()
-	limit, apart = a.commandLimit(true)
+	limit, apart = a.commandLimit(context.Background(), true)
 	if limit != agentRunLimit || apart {
 		t.Errorf("commandLimit(true) with existing testTime: got %v, %v, want 5m, false", limit, apart)
 	}
 
 	// Test with active time close to limit
 	a.active = a.limit - time.Minute
-	limit, apart = a.commandLimit(false)
+	limit, apart = a.commandLimit(context.Background(), false)
 	if limit != time.Minute || apart {
 		t.Errorf("commandLimit(false) with active time near limit: got %v, %v, want 1m, false", limit, apart)
 	}

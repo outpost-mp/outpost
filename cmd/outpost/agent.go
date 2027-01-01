@@ -647,7 +647,7 @@ func (a *agentRun) run(ctx context.Context, command string) string {
 	inputs, srcs, _ := repoJobInputs(t.repoDir())
 	testCmd := c.agentTestCommand(t)
 	isTest := commandRunsTests(command, testCmd)
-	limit, apart := a.commandLimit(isTest)
+	limit, apart := a.commandLimit(ctx, isTest)
 	t.logf("info", "%s: run on %s: %s", a.label, c.nodeLabel(node), commandLine(command, 160))
 	send := command // what was checked
 	if n > 0 && sh != "" && c.shellOf(node) == shellSh {
@@ -676,10 +676,10 @@ func (a *agentRun) run(ctx context.Context, command string) string {
 		if status == "timed_out" {
 			msg := fmt.Sprintf("error: the command timed out after %s", limit.Round(time.Second))
 			if testCmd != "" && strings.Contains(command, testCmd) {
-				msg += ". " + runsTestsItself
+				msg += ". " + strings.TrimSuffix(runsTestsItself, ".")
 			}
 			if isTest && !apart {
-				msg += " Your time for test runs is used up, so it had the limit of any other command."
+				msg += ". No time is left for long test runs, so it had the limit of any other command."
 			}
 			return msg + printedBefore(out, a.resCap)
 		}
@@ -702,7 +702,7 @@ func (t *Task) longTestNote() string {
 	t.mu.Lock()
 	took := t.testTook
 	t.mu.Unlock()
-	limit := t.testLimit()
+	limit := t.agentTestLimit()
 	if took <= limit*4/5 { // near the limit: a busier node is over it
 		return ""
 	}
