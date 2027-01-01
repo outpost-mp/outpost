@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"io/fs"
 	"log"
@@ -70,6 +71,9 @@ func (c *Controller) handleConnectGit(w http.ResponseWriter, r *http.Request) {
 		p.mu.Unlock()
 		writeJSON(w, code, map[string]string{"error": err.Error()})
 	}
+	// Not the request's context: a reloaded or closed page ended the clone, and the project then said it had timed out.
+	// cloneProject has a time limit of its own.
+	ctx := context.WithoutCancel(r.Context())
 	// A scratch project holds the git settings and does the clone next to the real folder.
 	tmp := &Project{Name: p.Name, GitURL: strings.TrimSpace(req.GitURL), dir: filepath.Join(p.dir, ".connect")}
 	req.Name = ""
@@ -87,7 +91,7 @@ func (c *Controller) handleConnectGit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if tmp.GitPR {
-		if err := checkPulls(r.Context(), tmp.GitURL, tmp.GitTokenEnc != ""); err != nil {
+		if err := checkPulls(ctx, tmp.GitURL, tmp.GitTokenEnc != ""); err != nil {
 			fail(400, err)
 			return
 		}
@@ -98,7 +102,7 @@ func (c *Controller) handleConnectGit(w http.ResponseWriter, r *http.Request) {
 		fail(500, err)
 		return
 	}
-	if err := c.cloneProject(r.Context(), tmp); err != nil {
+	if err := c.cloneProject(ctx, tmp); err != nil {
 		fail(400, err)
 		return
 	}

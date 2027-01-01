@@ -91,6 +91,14 @@ async def main():
         await until(pg, f"!!projectById('{pid}').git_connect_error")
         await pg.evaluate("(p) => openPjSettings(p, '', 'repo')", pid)
         assert "last try to connect failed" in await pg.locator("#modal-pj-settings [data-sec=repo]").inner_text()
+        # A token with no address is not dropped with "Saved"; other changes are saved even when the clone fails.
+        await pg.fill(url, ""); await pg.fill("#modal-pj-settings [data-pf=cg_token]", "abc"); await pg.click(save)
+        await pg.wait_for_timeout(500)
+        assert await pg.locator("#modal-pj-settings:not(.hidden)").count(), "Save closed the window with a token and no address"
+        await pg.fill("#modal-pj-settings [data-pf=cg_token]", ""); await pg.fill(url, "/nonexistent/repo.git")
+        await pg.click("#modal-pj-settings [data-psec=general]"); await pg.fill("#pj-edit-instr", "Use tabs."); await pg.click(save)
+        await pg.wait_for_selector("#modal-pj-settings [data-pf=cg_state] .note.warn", state="visible")
+        await until(pg, f"projectById('{pid}').instructions === 'Use tabs.'")
         # Save with a good address connects it, and the window then shows it with its files.
         await pg.fill(url, repository()); await pg.click(save)
         await pg.wait_for_selector("#modal-pj-settings", state="hidden")
