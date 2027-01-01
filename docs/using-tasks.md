@@ -233,8 +233,9 @@ to ask for different variants. Screenshots are kept with the task, not in the zi
 reviews to the next biggest, so a small test model only gets work when the bigger nodes are busy.
 To keep a node out of tasks altogether, unload its model on the Nodes page. When nodes are short, tasks take turns with other
 people's tasks and chats ([users.md](users.md#when-many-people-work-at-once)), and best-of-N makes extra copies only on nodes nobody waits for.
-With **Auto**, new tasks are planned on the least busy of the nodes that have the strongest loaded model, and tests and builds run on the
-node with the fewest commands running.
+With **Auto**, new tasks are planned on the node whose loaded model plans best, and on the least busy one when several have that model. Outpost goes by test
+results where there are any (Qwen4 35B plans better than the much bigger Qwen3-Coder-Next 80B) and by size for all other models. A planner you pick by name
+is always used. Tests and builds run on the node with the fewest commands running.
 
 **Idle unload.** A node stops its model after it has served nothing for an hour, so the RAM or VRAM
 comes back. Change the wait in Settings → Models → Idle unload, or per node with **Unloads idle** under **All settings…** in the node's details (empty =

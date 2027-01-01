@@ -96,6 +96,7 @@ TRANSLATE = [
     ("Italian", "The book is on the table.", [["libro"], ["tavolo", "tavola"]]),
     ("Portuguese", "My brother lives in Lisbon.", [["irmão"], ["lisboa"]]),
 ]
+READ_ASKS = ["OCR", "Free OCR.", "Convert this page to docling.", "Return the plain text of this page."]
 SPEED_ASK = "Write about 120 words about how bread is made."
 CODE_ASK = ("Write a Python function `merge_ranges(ranges)` that takes a list of (start, end) integer pairs in any order and returns a "
             "sorted list of tuples in which ranges that overlap or touch at an endpoint are merged. (1, 3) and (3, 5) become (1, 5). "
@@ -509,6 +510,12 @@ class Library:
             if m.get("check") is False:
                 self.record(m, "stored", detail="downloaded, not loaded")
                 continue
+            want = KINDS.get(m["type"])
+            if want and not m.get("catalog_id") and not r.get(want):  # added as another type: Outpost would start it as a chat model
+                try:
+                    self.ok("POST", f"/api/models/{quote(key(m))}/kind", {"kind": want})
+                except Failed as e:
+                    self.once("kind " + m["name"], f"{m['name']}: its type could not be set: {e}", "warn")
             m["bytes"] = r.get("bytes_total") or int((m.get("gb") or 0) * 1e9)
             if m["type"] in PICTURES:
                 views = views or {v["id"]: v for v in self.ok("GET", "/api/images/models").get("models") or []}
@@ -567,6 +574,8 @@ class Library:
     def check_loaded(self, m, sees=False):
         """Every check of its type, also after a weak one, so that one run tells all there is to know: (details, speed)."""
         name, kind = m["name"], m["type"]
+        if kind == "Document reader":
+            return self.check_reader(name)
         if kind == "Translation":
             asks = [(f"Translate into {lang}. Answer with the translation only.\n\n{text}",
                      lambda t, w=words: all(has(t, *any_of) for any_of in w)) for lang, text, words in TRANSLATE]
@@ -593,6 +602,18 @@ class Library:
         if weak:
             raise Weak("; ".join(said) + (f"; {tps:.1f} tok/s" if tps else ""))
         return "; ".join(said), tps
+
+    def check_reader(self, name):
+        """A model that only turns pages into text: no questions to it, and each maker has its own words for the request."""
+        pic, _, words = test_pictures()[0]
+        image = {"type": "image_url", "image_url": {"url": "data:image/png;base64," + base64.b64encode(pic).decode()}}
+        said, tps = "", 0
+        for ask in READ_ASKS:
+            text, _, speed = self.ask(name, [{"type": "text", "text": ask}, image], 500)
+            said, tps = text.strip()[-80:] or said, speed or tps
+            if text.strip() and (FAKE or any(w in text for w in words)):
+                return f"reads the number in a picture (asked: {ask!r})", tps
+        raise Failed(f"does not read the number in a picture: {said!r}" if said else "no answer to a picture")
 
     def check_code(self, name):
         text, _, _ = self.ask(name, CODE_ASK)
