@@ -155,7 +155,7 @@ func TestStoppingTheTestsOfTheMergedResult(t *testing.T) {
 			a.mu.Lock()
 			status, retry := a.Status, a.GitRetry
 			a.mu.Unlock()
-			if status != "done" || retry != "push" || !strings.Contains(taskEvents(a), "were stopped") {
+			if status != "done" || retry != "push" || !strings.Contains(taskEvents(a), "was stopped") {
 				t.Errorf("status %q, retry %q\n%s", status, retry, taskEvents(a))
 			}
 			c.execStub = func(context.Context, string, []string, []FileEntry) (*ExecOutput, error) { return &ExecOutput{}, nil }
@@ -164,6 +164,22 @@ func TestStoppingTheTestsOfTheMergedResult(t *testing.T) {
 				t.Errorf("Try again did not push it\n%s", taskEvents(a))
 			}
 		})
+	}
+}
+
+// A request that came while the first push was tried, before there was anything to stop: no second run, no push.
+func TestNewRequestBeforeTheMergedResultIsTested(t *testing.T) {
+	c, p, a, bare := refusedPush(t)
+	c.execStub = func(context.Context, string, []string, []FileEntry) (*ExecOutput, error) {
+		t.Error("the tests ran")
+		return &ExecOutput{}, nil
+	}
+	a.mu.Lock()
+	a.Status = "planning"
+	a.mu.Unlock()
+	c.exportRound(a, p)
+	if onServer(t, bare, a) || a.GitRetry != "push" || a.stopMerged != nil || !strings.Contains(taskEvents(a), "was stopped") {
+		t.Errorf("retry %q\n%s", a.GitRetry, taskEvents(a))
 	}
 }
 

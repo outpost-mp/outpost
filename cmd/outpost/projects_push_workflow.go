@@ -6,7 +6,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -44,7 +43,7 @@ func mergeCopy(p *Project, t *Task) (dir, record string) {
 	return filepath.Join(t.dir, t.ID+"-merge"), filepath.Join(p.repoDir(), ".git", "worktrees", t.ID+"-merge")
 }
 
-// stopMergedTestsLocked ends the tests pushWithBase runs now, and says whether there were any. The task is done by then, so
+// stopMergedTestsLocked ends what pushWithBase does before its push, mostly tests, and says whether there were any. The task is done by then, so
 // its run's own cancel is not looked at any more: Stop, a new request and a delete come here. t.mu is held.
 func (t *Task) stopMergedTestsLocked() bool {
 	if t.stopMerged == nil {
@@ -159,8 +158,33 @@ func (c *Controller) testMergedTree(ctx context.Context, t *Task, dir string) (m
 
 // pushWithBase merges the newest base branch into the task's branch, runs the tests once, and pushes once without force.
 // The caller already holds the task's slot, and HEAD is the task's commit. Do NOT take the slot.
-func (c *Controller) pushWithBase(t *Task, p *Project, branch, base string, refused workflowRefusal) (pushed string, err error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+func (c *Controller) pushWithBase(t *Task, p *Project, round int, branch, base string, refused workflowRefusal) (pushed string, err error) {
+	// life ends with a Stop, a new request or a delete, from here until the second push.
+	life, end := context.WithCancel(context.Background())
+	defer end()
+	t.mu.Lock()
+	t.stopMerged = end
+	if t.deleted || t.Status != "done" || t.Round != round { // it came while the first push was tried
+		end()
+	}
+	life = asUser(withCacheScope(life, t.ID), t.Owner) // the test job goes when the task is deleted, like any other of its jobs
+	t.mu.Unlock()
+	// goesOn closes that door. Someone who came before expects no push any more, also when the tests had just passed.
+	goesOn := func() bool {
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		t.stopMerged = nil
+		return life.Err() == nil
+	}
+	defer func() {
+		if p := recover(); p != nil {
+			defer crashAfterCleanup("pushWithBase", p)()
+		}
+		if !goesOn() && pushed == "" {
+			err = fmt.Errorf("%v. Merging the newest %s and testing the result was stopped, so it was not pushed again. Press Try again to do it once more, or send the next request: its push takes this work along.", refused.err, base)
+		}
+	}()
+	ctx, cancel := context.WithTimeout(life, 10*time.Minute)
 	defer cancel()
 
 	// 1. Fetch base
@@ -212,6 +236,10 @@ func (c *Controller) pushWithBase(t *Task, p *Project, branch, base string, refu
 	}()
 
 	p.gitMu.Lock()
+	if err := ctx.Err(); err != nil { // a deleted task's folder must not come back
+		p.gitMu.Unlock()
+		return "", fmt.Errorf("%v. %s", refused.err, err)
+	}
 	if _, err := c.git(ctx, p, p.repoDir(), "worktree", "add", "--quiet", "--lock", "--detach", "--no-checkout", tmp, head); err != nil {
 		p.gitMu.Unlock()
 		return "", fmt.Errorf("%v. %s", refused.err, err)
@@ -238,7 +266,11 @@ func (c *Controller) pushWithBase(t *Task, p *Project, branch, base string, refu
 		return "", fmt.Errorf("%v. The merge failed with: %s. Ways out: start the request again as a new task, which begins at the newest base; or download the result and merge and push it yourself.", refused.err, firstLine(err.Error(), 300))
 	}
 	flattenRepoLinks(tmp)
-	merged, _ := in(ctx, "rev-parse", "HEAD")
+	merged, err := in(ctx, "rev-parse", "HEAD")
+	if err != nil {
+		p.gitMu.Unlock()
+		return "", fmt.Errorf("%v. %s", refused.err, err)
+	}
 
 	// 6. Git note
 	t.gitNote("info", "The server refused the push because the branch has an older copy of %s. Merged %s from %s into a copy of the branch, to test it and push again.", refused.file, countOf(count, "commit"), base)
@@ -246,26 +278,12 @@ func (c *Controller) pushWithBase(t *Task, p *Project, branch, base string, refu
 	p.gitMu.Unlock()
 
 	// 7. Run tests
-	testCtx, testCancel := context.WithTimeout(context.Background(), 2*t.testLimit()+5*time.Minute)
+	testCtx, testCancel := context.WithTimeout(life, 2*t.testLimit()+5*time.Minute)
 	defer testCancel()
-	t.mu.Lock()
-	testCtx = asUser(withCacheScope(testCtx, t.ID), t.Owner) // the job goes when the task is deleted, like any other of its jobs
-	t.stopMerged = testCancel
-	if t.deleted {
-		testCancel()
-	}
-	t.mu.Unlock()
-	res, why := mergedNotRun, ""
-	if testCtx.Err() == nil {
-		res, why = runMergedTests(c, testCtx, t, tmp)
-		c.closeCacheScope(t.ID)
-	}
-	t.mu.Lock()
-	t.stopMerged = nil
-	stopped := errors.Is(testCtx.Err(), context.Canceled)
-	t.mu.Unlock()
-	if stopped { // also when they had just passed: who stopped them does not expect a push any more
-		return "", fmt.Errorf("%v. The tests on the merged result were stopped, so it was not pushed again. Press Try again to do it once more, or send the next request: its push takes this work along.", refused.err)
+	res, why := runMergedTests(c, testCtx, t, tmp)
+	c.closeCacheScope(t.ID)
+	if !goesOn() {
+		return "", life.Err()
 	}
 	wayOut := "Merge " + base + " and push the result yourself."
 	if t.GitBranch != "" {
@@ -291,6 +309,7 @@ func (c *Controller) pushWithBase(t *Task, p *Project, branch, base string, refu
 		t.gitNote("warn", "The merged result was pushed but is not in Outpost's copy of the branch.")
 	}
 	flattenRepoLinks(t.repoDir())
+	p.gitMu.Unlock() // a download that is being zipped holds zipMu for long
 	t.zipMu.Lock()
 	os.Remove(filepath.Join(t.dir, "result.zip"))
 	t.zipMu.Unlock()
@@ -298,8 +317,10 @@ func (c *Controller) pushWithBase(t *Task, p *Project, branch, base string, refu
 	// 10. Update status
 	if res == mergedPassed {
 		t.mu.Lock()
-		t.TestStatus, t.TestsNotRun = "passed", false
-		t.saveLocked()
+		if t.Round == round {
+			t.TestStatus, t.TestsNotRun = "passed", false
+			t.saveLocked()
+		}
 		t.mu.Unlock()
 	}
 	tested := "the tests passed on it"
@@ -307,7 +328,6 @@ func (c *Controller) pushWithBase(t *Task, p *Project, branch, base string, refu
 		tested = "there were no tests to run on it"
 	}
 	t.gitNote("info", "Pushed the merged result (with the newest %s) to branch %s; %s.", base, branch, tested)
-	p.gitMu.Unlock()
 
 	return merged, nil
 }

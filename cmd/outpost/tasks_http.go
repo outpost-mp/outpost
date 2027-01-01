@@ -1031,7 +1031,7 @@ func (c *Controller) handleCancelTask(w http.ResponseWriter, r *http.Request) {
 	if active {
 		t.AutoResume = false // a task stopped while waiting to resume stays stopped
 	}
-	pushTests := !active && t.stopMergedTestsLocked()
+	pushTests := t.stopMergedTestsLocked() && !active // active: a new request waits for them
 	t.mu.Unlock()
 	if pushTests {
 		writeJSON(w, 200, map[string]bool{"ok": true})

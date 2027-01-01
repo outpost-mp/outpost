@@ -451,6 +451,8 @@ func (c *Controller) forgetTree(ctx context.Context, p *Project, t *Task) {
 	if err := os.RemoveAll(treeRecord(p, t)); err != nil {
 		log.Printf("task %s: its git record was not removed: %v", t.ID, explainErr(err))
 	}
+	_, merge := mergeCopy(p, t)
+	_ = os.RemoveAll(merge)
 	for _, ref := range []string{"refs/heads/" + t.GitBranch, "refs/remotes/origin/" + t.GitBranch} {
 		if _, err := c.git(ctx, p, p.repoDir(), "rev-parse", "--verify", "-q", ref); err == nil {
 			if _, err := c.git(ctx, p, p.repoDir(), "update-ref", "-d", ref); err != nil {
