@@ -34,7 +34,7 @@ const (
 	planCheckTokens   = 2000
 )
 
-const planSentenceSystem = `A person asked for some work. A planner turned the request into instructions. The people who do the work and write its tests follow the instructions to the letter, mistakes included. You check whether the instructions carry out one sentence of the request.
+const planSentenceSystem = `A person asked for some work. A planner turned the request into instructions. The people who do the work and write its tests see both, and follow the instructions to the letter where they say something, mistakes included. You check whether the instructions carry out one sentence of the request.
 
 Answer with
 - "rule": what the sentence demands, with every word that narrows it: only, last, first, since, exactly, older than, at most, at the start, in any order.
@@ -42,7 +42,7 @@ Answer with
 - "odd": a concrete situation, with values, in which one of those places could break one of those narrowing words.
 - "request": what must happen in that situation by the exact words of the sentence.
 - "instructions": what happens in that situation when all of those places run literally, step by step. End with the result.
-- "same": true when both come to the same, or when the request leaves it open. false only when the results differ.
+- "same": true when both come to the same, when the request leaves it open, or when the instructions only leave something unsaid. false only when what they do say leads to another result.
 
 If the sentence only names files, tools or the goal, write "none" in the fields and true. Short sentences.`
 
@@ -118,16 +118,21 @@ func splitSentences(line string) (out []string) {
 // planCheckText is what the check reads of a plan: what workers are told, without the documentation.
 func planCheckText(p *Plan) string {
 	var b strings.Builder
+	var docs []string
 	for _, a := range p.Assumptions {
 		fmt.Fprintf(&b, "Decided by the planner: %s: %s\n", a.Topic, a.Choice)
 	}
 	for _, s := range p.Subtasks {
 		if len(s.Files) > 0 && !slices.ContainsFunc(s.Files, func(f string) bool { return !docFileRe.MatchString(f) && path.Base(f) != "requirements.txt" }) {
+			docs = append(docs, s.Files...)
 			continue
 		}
 		fmt.Fprintf(&b, "\n--- Instructions %s: %s (files: %s)\n%s\n", s.ID, s.Title, strings.Join(s.Files, ", "), s.Instructions)
 	}
-	if p.TestCommand != "" && b.Len() > 0 {
+	if b.Len() > 0 && len(docs) > 0 {
+		fmt.Fprintf(&b, "\nAlso written, with instructions of their own: %s\n", strings.Join(docs, ", "))
+	}
+	if b.Len() > 0 && p.TestCommand != "" {
 		fmt.Fprintf(&b, "\nAfter the work, Outpost itself runs the tests with: %s\n", p.TestCommand)
 	}
 	return b.String()

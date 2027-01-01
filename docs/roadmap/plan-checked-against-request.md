@@ -12,6 +12,7 @@ With `plan_check` on (Settings API only, no switch in the web UI while it is mea
 - Only for local planners, never paid. At most 10 minutes; whatever goes wrong, the plan goes on as without the check.
 - A plan that the person changes by hand drops the notes.
 - Asked about the whole request at once, a small model did not find its own mistake in `go-lru` in four wordings. Asked about the one sentence, it did.
+- First figures with that small model (Qwen4 35B at 2 bits): of three saved plans with a known mistake it found two (`go-lru`, `js-slugify`) and missed `sh-backup`. What a plan only leaves unsaid is not counted, because workers read the request too, and the check is told about documentation files and the test command; before that, those were its false alarms.
 - **Decide with figures:** the saved plans in `testing/task_grade/plan_cases.json` ("Measuring the plan check" in `testing/task_grade/README.md`), then the 15 graded tasks with the check on and off. It becomes the default only if it finds clearly more mistakes than it raises false alarms.
 
 Also here, always on: later tries of a failed task were told that the planner's own choices were "Settled with the user". Nobody had asked the user, so a wrong choice came back in every try. They are now called what they are, and the user's words come first.

@@ -36,6 +36,11 @@ var (
 
 func TestComparePlan(t *testing.T) {
 	p := &Plan{Subtasks: []PlanSubtask{{ID: "t1", Files: []string{"a.py"}, Instructions: "a six counts once"}}}
+	p.TestCommand = "python3 -m unittest"
+	p.Subtasks = append(p.Subtasks, PlanSubtask{ID: "t2", Files: []string{"README.md"}, Instructions: "describe it"})
+	if text := planCheckText(p); !strings.Contains(text, "instructions of their own: README.md") || strings.Contains(text, "describe it") || !strings.Contains(text, "runs the tests with: python3") {
+		t.Error(text)
+	}
 	always := func() bool { return true }
 	run := func(more func() bool, answers ...string) (found, kept []PlanDiff, asks []llmRequest, err error) {
 		found, kept, err = comparePlan(diceRequest, p, more, func(r llmRequest) (string, error) {
