@@ -295,7 +295,8 @@ such run and every failure counts. A test that now fails for another reason coun
 The comparison is test by test and works with the output of `go test`, `pytest`, `unittest`, `jest` and `cargo test`.
 It does not set anything aside when it cannot be sure: other runners, a package that does not build, a crash, a
 time-out, output too long to show every failure, a command that stops at the first failure (`-x`, `--bail`) or chains
-several runs with `&&`, and a test whose message differs every time.
+several runs with `&&`, and a test whose message differs every time. The same goes for a follow-up on an old task whose
+kept files the clean-up (**Settings → Storage and backup**) has removed.
 
 **Fix rounds and the test time limit.** By default the planner gets up to 3 fix rounds and one test run
 may take 10 minutes. Change both per task under **Change options** (1 to 8 rounds; 5 to 60 minutes), or
@@ -1004,7 +1005,7 @@ Bringing the branch up to date does not start a new review. With a paid planner,
 
 <a id="review-it"></a>**Review it, without a merge.** A finished task's pull request also has **Review it** beside its address, whether merging by itself is on or off. The task then does the same review and the
 same rounds of fixes on its own branch, and stops there: it never merges, even when merging is turned on meanwhile. It starts at once, or when the checks that are still running are through; it does not
-need green checks. Each click reads the whole change again. The thread ends with *found nothing to fix. It is not merged* or with the reason why the review stopped. It is for tasks of the project's owner, whose git token pushes the fixes, and works from a
+need green checks. Each click reads the whole change again. The thread ends with *found nothing to fix. It is not merged* or with the reason why the review stopped. A pull request that was merged or closed on the git server is not reviewed. It is for tasks of the project's owner, whose git token pushes the fixes, and works from a
 script with an API token too: `POST /api/tasks/{id}/review`. While Outpost is already on its way to merge the pull request, the button is not there, because it reviews it anyway; **Leave it to me** brings it back.
 
 The thread says *Not merged*, with the reason and **Look again**, and you are notified, when

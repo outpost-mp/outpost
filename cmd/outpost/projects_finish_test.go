@@ -47,7 +47,7 @@ type finishHub struct {
 
 type hubPull struct {
 	head, base, title, body string
-	merged                  bool
+	merged, closed          bool
 	sha, mergeSHA           string // set by the merge
 }
 
@@ -141,6 +141,9 @@ func (h *finishHub) serve(w http.ResponseWriter, r *http.Request) {
 		sha, state := pr.sha, "closed"
 		if !pr.merged {
 			sha, state = gitT(h.t, h.bare, "rev-parse", pr.head), "open"
+		}
+		if pr.closed {
+			state = "closed"
 		}
 		answer := map[string]any{"number": n, "state": state, "merged": pr.merged, "merge_commit_sha": pr.mergeSHA, "mergeable_state": firstNonEmpty(h.state, "clean"),
 			"head": map[string]any{"ref": pr.head, "sha": sha, "repo": map[string]any{"full_name": "o/r"}}, "base": map[string]any{"ref": pr.base}}

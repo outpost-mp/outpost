@@ -444,6 +444,31 @@ func linesLost(h conflictHunk, got []string) string {
 	return ""
 }
 
+// linesBack is a line that one side took out and that is there again because the answer is only the other side; "" for none.
+func linesBack(h conflictHunk, got []string) string {
+	trimmed := func(lines []string) (out []string) {
+		for _, l := range lines {
+			if s := strings.TrimSpace(l); s != "" {
+				out = append(out, s)
+			}
+		}
+		return out
+	}
+	o, b, th, g := trimmed(h.ours), trimmed(h.base), trimmed(h.theirs), trimmed(got)
+	other := th
+	if !slices.Equal(g, o) {
+		if other = o; !slices.Equal(g, th) {
+			return ""
+		}
+	}
+	for _, l := range b {
+		if slices.Contains(g, l) && !slices.Contains(other, l) {
+			return clip(l, 200)
+		}
+	}
+	return ""
+}
+
 const (
 	resolvedOpen  = "<<<RESOLVED>>>"
 	resolvedClose = "<<<END>>>"
@@ -538,6 +563,8 @@ func (c *Controller) solveHunk(ctx context.Context, t *Task, plan *Plan, name st
 		default:
 			if lost := linesLost(h, got); lost != "" {
 				why = "the answer left out this line, which must be kept: " + lost
+			} else if back := linesBack(h, got); back != "" {
+				why = "the answer still has this line, which one of the two changes took out: " + back
 			} else {
 				return got, nil
 			}
