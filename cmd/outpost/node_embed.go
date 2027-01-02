@@ -20,6 +20,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"outpost/internal/gguf"
 )
 
 const (
@@ -62,6 +64,24 @@ type embedMgr struct {
 }
 
 func newEmbedMgr(n *Node) *embedMgr { return &embedMgr{n: n} }
+
+// embedArgs builds the llama-server arguments for a small model server. The pooling type comes from the GGUF file;
+// when the file does not name one, Jina Code Embeddings and models of the same kind default to last, everything else
+// to mean. Extra arguments from the caller can still override this with standard command-line last-wins behavior.
+func embedArgs(path, model string, port int) []string {
+	pooling := gguf.PoolingType(path)
+	if pooling == "" {
+		lower := strings.ToLower(model)
+		if strings.Contains(lower, "jina") || strings.Contains(lower, "code") {
+			pooling = "last"
+		} else {
+			pooling = "mean"
+		}
+	}
+	return []string{"--model", path, "--host", "127.0.0.1", "--port", strconv.Itoa(port), "--no-webui", "--embeddings",
+		"-c", strconv.Itoa(embedCtx), "-b", strconv.Itoa(embedCtx), "-ub", strconv.Itoa(embedCtx), "-np", "1", "-ngl", "0", "-a", model,
+		"--pooling", pooling}
+}
 
 // what names the server in messages and logs.
 func (e *embedMgr) what() string {
@@ -148,8 +168,7 @@ func (e *embedMgr) ensureOnce(ctx context.Context, model string) (port int, ei *
 	if err != nil {
 		return 0, errf("internal", true, "%v", err), false
 	}
-	args := []string{"-m", path, "--host", "127.0.0.1", "--port", strconv.Itoa(port), "--no-webui", "--embeddings",
-		"-c", strconv.Itoa(embedCtx), "-b", strconv.Itoa(embedCtx), "-ub", strconv.Itoa(embedCtx), "-np", "1", "-ngl", "0", "-a", model}
+	args := embedArgs(path, model, port)
 	if e.speech {
 		mm := e.n.mmprojPath(model)
 		if mm == "" {

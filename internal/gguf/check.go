@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"os"
 	"regexp"
 	"sort"
 	"strings"
@@ -168,4 +169,19 @@ func sizeText(b int64) string {
 		return fmt.Sprintf("%d KB", b/(1<<10))
 	}
 	return fmt.Sprintf("%d bytes", b)
+}
+
+// PoolingType returns the pooling type named in a GGUF file's metadata, or "" when it is absent or the
+// file cannot be read.
+func PoolingType(path string) string {
+	f, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	h, err := readHeader(f, true)
+	if err != nil {
+		return ""
+	}
+	return h.meta["tokenizer.ggml.pooling_type"].str
 }
