@@ -1,8 +1,10 @@
 package main
 
 import (
+	"context"
 	"net/http"
 	"strings"
+	"time"
 )
 
 // A review that a person asks for, without a merge: the same reading and the same fixes as before a merge by itself
@@ -67,6 +69,23 @@ func (c *Controller) reviewNext(t *Task, p *Project, sha string, round int) {
 	}
 }
 
+// pullEnded says that a pull request was merged or closed on the server, where Outpost may not have seen it: fixes pushed
+// to its branch would reach nobody. "" when it is open, or when the server does not say.
+func (c *Controller) pullEnded(ctx context.Context, p *Project, link string) string {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	st, err := c.askPull(ctx, p, link)
+	switch {
+	case err != nil:
+		return ""
+	case st.Merged:
+		return "its pull request is merged already"
+	case st.Closed:
+		return "its pull request was closed: open it again first"
+	}
+	return ""
+}
+
 // handleTaskReview: POST /api/tasks/{id}/review has the task read its pull request and fix what it finds, and never merges.
 // taskAct holds t.actMu.
 func (c *Controller) handleTaskReview(w http.ResponseWriter, r *http.Request) {
@@ -100,6 +119,10 @@ func (c *Controller) handleTaskReview(w http.ResponseWriter, r *http.Request) {
 	}
 	if _, on := ciWatching.Load(t.ID); on && c.finishes(t, p) {
 		refuse(409, "Outpost reviews this pull request by itself before it merges it. To keep it from merging, press Leave it to me first")
+		return
+	}
+	if over := c.pullEnded(r.Context(), p, pr); over != "" {
+		refuse(409, over)
 		return
 	}
 	head, err := c.taskGit(r.Context(), p, t, "rev-parse", "HEAD")

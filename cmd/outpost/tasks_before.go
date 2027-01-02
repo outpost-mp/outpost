@@ -217,8 +217,9 @@ func runStopsEarly(testCmd, fmtCmd string) bool {
 }
 
 // filesBefore makes a folder with the project's files as they were before the task's first request changed them. changed
-// is false when the task changed none. remove must be called.
-func (t *Task) filesBefore() (dir string, changed bool, remove func(), err error) {
+// is false when the task changed none. remove must be called; after a crash dropOldPacks does it, for a folder in dataDir with
+// this name, which no backup holds either.
+func (t *Task) filesBefore(dataDir string) (dir string, changed bool, remove func(), err error) {
 	type kept struct {
 		how, orig string
 		mode      os.FileMode
@@ -237,7 +238,7 @@ func (t *Task) filesBefore() (dir string, changed bool, remove func(), err error
 	if len(first) == 0 {
 		return "", false, none, nil
 	}
-	if dir, err = os.MkdirTemp(t.dir, "before-"); err != nil {
+	if dir, err = os.MkdirTemp(dataDir, ".inputs-before-"); err != nil {
 		return "", false, none, err
 	}
 	remove = func() { os.RemoveAll(dir) }
@@ -283,10 +284,16 @@ func (t *Task) filesBefore() (dir string, changed bool, remove func(), err error
 }
 
 // testsBefore runs the tests once on the unchanged files. It returns a run without a result when there is nothing to
-// compare with: the task changed no file, there were no tests, or the run could not be made.
+// compare with: the task changed no file, a clean-up removed what they were before, there were no tests, or the run could not be made.
 func (c *Controller) testsBefore(ctx context.Context, t *Task, node string, argv []string, cmd string) *beforeRun {
 	none := &beforeRun{}
-	dir, changed, remove, err := t.filesBefore()
+	t.mu.Lock()
+	cleaned := t.Cleaned != nil
+	t.mu.Unlock()
+	if cleaned { // the files from before its first requests are gone, and what those broke would pass for an old failure
+		return none
+	}
+	dir, changed, remove, err := t.filesBefore(c.dataDir)
 	defer remove()
 	if err != nil {
 		t.logf("warn", "Could not put together the files as they were before, so every failure counts as this task's: %v", explainErr(err))
